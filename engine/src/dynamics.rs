@@ -54,6 +54,7 @@ pub fn dynamic(id: u8) -> bool {
         || crate::motion::machine(id)
         || crate::rail::track(id)
         || crate::depot::container(id)
+        || id == crate::life::KILN
 }
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Default)]
 pub struct Node {
@@ -302,7 +303,9 @@ impl Game {
             let Some(n) = self.sim.node(p) else {
                 continue;
             };
-            if crate::depot::container(n.kind) {
+            if n.kind == crate::life::KILN {
+                self.cook(p, n);
+            } else if crate::depot::container(n.kind) {
                 self.transport(p, n);
             } else if crate::motion::machine(n.kind) {
                 self.actuate(p, n);

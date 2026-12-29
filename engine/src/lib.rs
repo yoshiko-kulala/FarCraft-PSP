@@ -13,6 +13,7 @@ pub mod fluid;
 pub mod input;
 pub mod inventory;
 pub mod landmarks;
+pub mod life;
 pub mod light;
 pub mod lod;
 pub mod meshing;

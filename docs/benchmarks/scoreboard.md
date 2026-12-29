@@ -348,3 +348,7 @@ PC 57 件、Python 17 件。片道 320 m を途中復元し、復路で降車。
 ## Phase 22
 
 PC 60 件、Python 17 件。PPSSPP 143 tick、178 セル。
+
+## Phase 23
+
+PC 61 件、Python 17 件。PPSSPP 通常版で草 1 個を種 1 個にして保存。

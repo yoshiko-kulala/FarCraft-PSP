@@ -52,6 +52,8 @@ pub enum Notice {
 }
 const MENU: usize = 7;
 pub struct Game {
+    pub life: crate::life::Life,
+    pub mining: Option<(edit::Cell, u8)>,
     pub sim: crate::dynamics::Sim,
     pub world: usize,
     pub target: usize,
@@ -98,6 +100,8 @@ impl Game {
         Self {
             terrain: t,
             sim: Default::default(),
+            life: Default::default(),
+            mining: None,
             world: 0,
             target: 0,
             seed_choice: 0,
@@ -207,7 +211,11 @@ impl Game {
         let pressed = pad.keys & !self.old;
         self.old = pad.keys;
         if self.panel {
-            if pressed & (SELECT | CIRCLE | START) != 0 {
+            if pressed & START != 0 {
+                self.craft((self.cursor + 1) as u8);
+                return;
+            }
+            if pressed & (SELECT | CIRCLE) != 0 {
                 self.panel = false;
                 return;
             }
@@ -263,6 +271,12 @@ impl Game {
             if pressed & DOWN != 0 {
                 self.selected = (self.selected + 1) % MENU;
             }
+            if self.selected == 1 && pressed & TRIANGLE != 0 {
+                self.bag.creative = !self.bag.creative;
+                if !self.bag.creative {
+                    self.player.switch(Mode::Walk);
+                }
+            }
             if self.selected == 4 {
                 if pressed & LEFT != 0 {
                     self.target = (self.target + 2) % 3;
@@ -301,6 +315,10 @@ impl Game {
                 match self.selected {
                     0 => self.paused = false,
                     1 => {
+                        if !self.bag.creative {
+                            self.paused = false;
+                            return;
+                        }
                         self.player.switch(if self.player.mode == Mode::Walk {
                             Mode::Fly
                         } else {
@@ -403,19 +421,36 @@ impl Game {
                 }
                 self.repeat = self.repeat.saturating_sub(1);
                 let keys = pad.keys & (L | R);
-                if matches!(keys, L | R) && (pressed & keys != 0 || self.repeat == 0) {
+                let ready = if keys == L && !self.bag.creative {
+                    if let Some(hit) = self.hit {
+                        let needed = self.mining_time(self.block(hit.cell));
+                        let n = self
+                            .mining
+                            .filter(|&(p, _)| p == hit.cell)
+                            .map_or(1, |(_, n)| n + 1);
+                        self.mining = if n >= needed {
+                            None
+                        } else {
+                            Some((hit.cell, n))
+                        };
+                        n >= needed
+                    } else {
+                        self.mining = None;
+                        false
+                    }
+                } else {
+                    self.mining = None;
+                    matches!(keys, L | R) && (pressed & keys != 0 || self.repeat == 0)
+                };
+                if ready {
                     self.repeat = 11;
                     if let Some(hit) = self.hit {
-                        let (cell, m) = if keys == L {
-                            (hit.cell, 0)
+                        let m = if keys == L {
+                            0
                         } else {
-                            (hit.adjacent, self.bag.bar[self.material])
+                            self.bag.bar[self.material]
                         };
-                        let success = if matches!(m, crate::rail::CART | crate::rail::CARGO) {
-                            self.launch_cart(hit.cell, m)
-                        } else {
-                            self.modify(cell, m)
-                        };
+                        let success = self.build_action(hit, m);
                         if success {
                             self.edit_count += 1;
                             self.hit = edit::ray(

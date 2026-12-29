@@ -26,6 +26,7 @@ pub enum Error {
 #[derive(Debug)]
 pub struct Snapshot {
     pub sequence: u32,
+    pub life: crate::life::Life,
     pub sim: crate::dynamics::Sim,
     pub bag: Bag,
     pub terrain: Terrain,
@@ -42,6 +43,7 @@ impl Snapshot {
         *g = Game::new(self.terrain);
         g.bag = self.bag;
         g.sim = self.sim;
+        g.life = self.life;
         g.player = self.player;
         g.edits = self.edits;
         g.material = self.material;
@@ -124,6 +126,9 @@ pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
     if g.sim != Default::default() {
         codec::field(&mut v, 5, &g.sim);
     }
+    if g.life != Default::default() {
+        codec::field(&mut v, 6, &g.life);
+    }
     if v.len() != base {
         v[..8].copy_from_slice(EXT);
     }
@@ -158,6 +163,7 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
     let mut islands = false;
     let mut sun_offset = 0;
     let mut sim = crate::dynamics::Sim::default();
+    let mut life = crate::life::Life::default();
     let mut last = 0;
     while !extra.is_empty() {
         let (tag, mut data) = codec::next(&mut extra)?;
@@ -181,6 +187,12 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
             }
             4 => sim = crate::dynamics::Sim::decode(&mut data, false)?,
             5 if sim == Default::default() => sim = crate::dynamics::Sim::read(&mut data)?,
+            6 => {
+                life = crate::life::Life::read(&mut data)?;
+                if !life.valid() {
+                    return Err(Invalid);
+                }
+            }
             _ => return Err(Error::Version),
         }
         if !data.is_empty() {
@@ -233,7 +245,7 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
             || cell[2].unsigned_abs() > LIMIT as u32
             || !(1..HEIGHT).contains(&cell[1])
             || (v[4] == 1 && m > 15)
-            || (m > 44 && !matches!(m, 60..=63))
+            || (m > 59 && !matches!(m, 60..=63))
             || changes.last().is_some_and(|a| order(a.cell) >= order(cell))
         {
             return Err(Invalid);
@@ -262,6 +274,7 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
     }
     Ok(Snapshot {
         sequence,
+        life,
         sim,
         bag,
         terrain,

@@ -58,6 +58,16 @@ impl Game {
                 }
             }
             self.sim.schedule(p, 1);
+            for d in DIRECTIONS {
+                let q = plus(p, d);
+                if self
+                    .sim
+                    .node(q)
+                    .is_some_and(|a| a.kind == crate::life::KILN)
+                {
+                    self.sim.schedule(q, 1);
+                }
+            }
         }
     }
     pub fn stow(&mut self, p: Cell) -> bool {

@@ -97,3 +97,17 @@ record!(
     age,
     flags
 );
+
+record!(
+    crate::life::Life,
+    hp,
+    breath,
+    food,
+    wear,
+    armor,
+    cooldown,
+    home,
+    grave,
+    lost,
+    deaths
+);

@@ -161,6 +161,16 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             sky::rect(12, 244, 246, 18, 0xff322318);
             sky::rect(15, 249, (p.airspeed() * 2.3) as i32, 7, 0xff80e5ff);
         }
+        if let Some((p, n)) = game.mining {
+            sky::rect(215, 152, 50, 3, 0xff35271e);
+            sky::rect(
+                215,
+                152,
+                50 * n as i32 / game.mining_time(game.block(p)) as i32,
+                3,
+                0xff80dcff,
+            );
+        }
         if game.building {
             sky::rect(16, 231, 448, 29, 0xff322318);
             for (i, &id) in game.bag.bar.iter().enumerate() {
@@ -249,6 +259,18 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
                     label(260, 29, line);
                 }
             }
+        }
+        if !game.bag.creative {
+            line.clear();
+            write!(
+                line,
+                "PICK {}  GUARD {}  STACK {}\0",
+                game.life.wear,
+                game.life.armor,
+                game.bag.count(game.bag.bar[game.material])
+            )
+            .unwrap();
+            label(14, 213, line);
         }
         if game.sim.blocked {
             label(270, 90, "SYSTEM CAPACITY REACHED\0");

@@ -16,7 +16,7 @@ START, UP, DOWN, CROSS, R = 8, 16, 64, 16384, 512
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--group", choices=("all","worlds","controls","night","physics"), default="all")
+    parser.add_argument("--group", choices=("all","worlds","controls","night","physics","survival"), default="all")
     group = parser.parse_args().group
     os.umask(0o077)
     dest = ROOT / "results/screenshots" / f"demo-{secrets.token_hex(4)}"
@@ -127,6 +127,20 @@ def main():
                 [(2.6, "day"), (4.2, "night"), (5.7, "pearl"), (6.5, "shade"), (7.7, "lamp")], 10)
             if (dest / "day.png").read_bytes() == (dest / "night.png").read_bytes():
                 raise ValueError("day and night should differ")
+
+        if group in ("all", "survival"):
+            run("survival", [(2.8, START), (3.1, DOWN), (3.4, 4096), (3.7, START), (4, DOWN),
+                 (4.3, 32), (4.6, CROSS, 0.33), (5.2, 256, 0.30), (5.8, 1),
+                 (6.1, R), (6.4, R), (6.7, R), (7, 32), (7.3, START),
+                 (7.7, CROSS), (8, START), (8.3, DOWN), (8.6, DOWN), (8.9, DOWN),
+                 (9.2, CROSS), (9.6, START), (9.9, START), (10.2, UP), (10.5, CROSS)],
+                [(3.6, "style"), (5.35, "mining"), (6, "loot"), (7.55, "craft"), (9.5, "kept")], 12)
+            data = (root / "FARCRAFT_DEV/A.FCS").read_bytes()
+            n, = struct.unpack_from("<I", data, 64)
+            at = 68 + 10*n
+            if (not n or data[at] != 1 or data[at+5+1] != 47 or
+                    struct.unpack_from("<H", data, at+5+9+2*47)[0] < 1):
+                raise ValueError("expected collected turf crafted into seed")
 
 
 if __name__ == "__main__":
