@@ -110,7 +110,7 @@ impl Scene {
         stream.focus(center, forward, motion);
         // A nearby edit gets at most one completed chunk or 8 ms of work.
         let editing = self.edit_started.is_some();
-        let overlap = cache.is_some() && !editing;
+        let overlap = self.horizon.is_some() && !editing;
         if overlap {
             if let Some(i) = stream.publish(edits) {
                 ge::writeback(&stream.slots[i].mesh.vertices);
@@ -152,13 +152,16 @@ impl Scene {
     }
     /// One private mesh at most, between GU submission and the finish fence.
     pub fn prepare_next(&mut self, g: &farcraft::play::Game) {
+        self.prepare_step(&g.edits, Some((g.origin, &g.tile)));
+    }
+    pub fn prepare_step(&mut self, edits: &Edits, cache: Option<(Key, &farcraft::terrain::Tile)>) {
         let s = self.stream.as_mut().unwrap();
         if self.edit_started.is_some() || s.pending() == 0 {
             return;
         }
         let start = crate::clock();
         for _ in 0..7 {
-            s.prepare(&g.edits, Some((g.origin, &g.tile)));
+            s.prepare(edits, cache);
             if s.ready() || crate::clock().wrapping_sub(start) >= 14_000 {
                 break;
             }
