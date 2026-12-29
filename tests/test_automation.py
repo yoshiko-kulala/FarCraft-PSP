@@ -168,6 +168,25 @@ class AutomationTest(unittest.TestCase):
             with self.subTest(change=a, value=b), self.assertRaises(ValueError):
                 guard(raw.replace(a, b))
 
+    def test_translation_updates_remain_logical_matrix_changes(self):
+        raw = ("PV abc START build head\n"
+               "PV abc GE walk baseline 4 2 1 1 24 24000 32 12 100 4 50 100 20 10\n"
+               "PV abc STREAM 7 169 0 0 100 0 0 1\n"
+               "PV abc LOD 512 6 100 1 0 361\n"
+               "PV abc PLAYER 60 1 12 1 0 0\n"
+               "PV abc OFFSETS 300\n"
+               "PV abc DETAIL 100 408 20 500 8 1408 5 6 2 60 0\n"
+               "PV abc US" + " 16683" * 60 + "\n"
+               "PV abc END 60 1000980 2000 1500 222 111 55 1 0 -1\n")
+        def read(log):
+            return parse(log, "abc", "build", "head", 1, "walk", renderer="offsets")
+        row=read(raw)
+        self.assertEqual((row["matrix_sets"],row["partial_matrix_sets"],row["saved_matrix_bytes"]),
+                         (500,300,10800))
+        for bad in ["OFFSETS -1", "OFFSETS 501", "OFFSETS 4 5", "MISSING 0"]:
+            with self.assertRaises(ValueError):
+                read(raw.replace("OFFSETS 300",bad))
+
     def test_streaming_replay_has_exact_fence_and_tick_counts(self):
         raw = ("PV abc START build head\n"
                "PV abc GE walk baseline 4 2 1 1 24 42000 32 12 100 4 50 100 20 10\n"

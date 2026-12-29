@@ -590,6 +590,11 @@ unsafe fn benchmark() {
     }
     if interactive {
         let [f, v, c, h, q] = totals;
+        if RENDER == "offsets" {
+            line.clear();
+            writeln!(line, "PV {RUN} OFFSETS {}", ge::translations()).unwrap();
+            emit(&line);
+        }
         let [m, t, w] = ge::counters();
         line.clear();
         writeln!(

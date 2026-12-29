@@ -175,3 +175,19 @@ for route in items96 items192 mixed192; do
   done
 done
 ```
+
+## 行列の部分更新
+
+[実装と参照資料](../research/psp-rendering.md#モデル行列の平行移動だけを送る) ・ [結果](optimization-history.md#地形の平行移動だけを送信)
+
+```sh
+source tools/setup/env.sh
+for method in stable offsets; do
+  python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode high --renderer "$method" --duration 2 --capture
+  python3 tools/automation/record.py high --renderer "$method" --duration 3 --keep-source
+done
+python3 tools/automation/compare.py "$before" "$after" --check-same-draws --out results/reports/matrix.html
+python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
+```
+
+before と after は計測ごとの result.json が入ったディレクトリ、left と right は録画先。`partial_matrix_sets` は試験全体の部分更新回数。`saved_matrix_bytes` は従来と同じ回数だけ行列全体を送ったときとの差の合計。フレームごとに変わるので、最大のリスト使用量の差と平均の節約量は区別する。

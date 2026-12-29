@@ -464,6 +464,7 @@ impl Scene {
         let mut calls = 0;
         let mut faces = 0;
         let mut extra = 0;
+        let mut detail_models = ge::TerrainModels::new(128.);
         for (index, (x, z, mesh, slot_id)) in self.meshes().enumerate() {
             if crate::VIEW == "faronly" {
                 break;
@@ -489,10 +490,7 @@ impl Scene {
                     continue;
                 }
             }
-            ge::matrix(
-                MatrixMode::Model,
-                camera::model(128., [x as f32, 0., z as f32]),
-            );
+            detail_models.set([x as f32, 0., z as f32]);
             // Bound per-list command count even for heavily edited terrain.
             let selective = self.horizon.is_some() && self.cull && calls < 800;
             let mut submit = |v: &[Vertex]| {
@@ -591,6 +589,7 @@ impl Scene {
         if let Some(h) = self.horizon.as_ref().filter(|_| crate::VIEW != "nearonly") {
             let s = self.stream.as_ref().unwrap();
             let mut saved_vertices = 0;
+            let mut far_models = ge::TerrainModels::new(2048.);
             let mut submit = |v: &[FarVertex], run: usize, fan: bool| {
                 if fan {
                     sceGuDrawArray(
@@ -656,10 +655,7 @@ impl Scene {
                     if self.cull && !frustum.intersects(x, z, 64, p.heights) {
                         continue;
                     }
-                    ge::matrix(
-                        MatrixMode::Model,
-                        camera::model(2048., [x as f32, 0., z as f32]),
-                    );
+                    far_models.set([x as f32, 0., z as f32]);
                     let patch = if crate::replay::COPIED {
                         self.copies.as_ref().unwrap().patches.get(i)
                     } else {

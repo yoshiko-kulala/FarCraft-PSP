@@ -128,6 +128,11 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 or (result["recorded_list_bytes"] > 0) != (renderer != "paced")):
             raise ValueError("inconsistent streaming replay")
         result.update(page_capacity_high_water=pages, ahead_frames=overlap)
+    if renderer == "offsets":
+        if (rows[1][:1] != ["OFFSETS"] or len(rows[1]) != 2 or
+                scenario not in ("walk", "glide", "build")):
+            raise ValueError("missing partial matrix count")
+        translations = int(rows.pop(1)[1])
     detail = ("sum_faces", "sum_vertices", "sum_calls", "matrix_sets", "texture_sets",
               "writeback_bytes", "sum_fallback", "sum_pending", "peak_pending", "vblanks", "missed_vblanks")
     if rows[1][:1] == ["DETAIL"]:
@@ -135,6 +140,11 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         if min(stats.values()) < 0 or stats["sum_pending"] < stats["peak_pending"]:
             raise ValueError("inconsistent rendering counters")
         result.update(stats)
+    if renderer == "offsets":
+        if (not 0 <= translations <= result.get("matrix_sets", -1)
+                or (view == "sky" and translations != 0)):
+            raise ValueError("invalid partial matrix count")
+        result.update(partial_matrix_sets=translations, saved_matrix_bytes=translations * 9 * 4)
     samples = []
     for row in rows[1:-1]:
         if row[:1] != ["US"] or len(row) < 2:

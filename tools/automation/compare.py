@@ -113,7 +113,8 @@ def main():
                 "cpu_us_per_frame", "ge_wait_us_per_frame", "vblank_us_per_frame", "peak_fallback",
                 "center_misses", "rejected", "sim_us", "survey_us", "meshing_us", "lod_us", "submit_us",
                 "lod_us_per_frame", "guard_us_per_frame", "total_lod_us_per_frame",
-                "guard_prepared", "guard_used"):
+                "guard_prepared", "guard_used", "display_list_bytes", "matrix_sets_per_frame",
+                "partial_matrix_sets", "saved_matrix_bytes"):
         if key in a or key in b:
             cells = "".join(f'<td>{round(r[key], 3) if key in r else "—"}</td>' for r in (a, b))
             report.append(f'<tr><th>{key}</th>{cells}</tr>')

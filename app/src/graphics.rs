@@ -7,11 +7,18 @@ static mut LIST: psp::Align16<[u32; 32768]> = psp::Align16([0; 32768]);
 static mut CALL: psp::Align16<[u32; 8192]> = psp::Align16([0; 8192]);
 // Written only by the rendering thread. Counts exclude preload and readback.
 static mut COUNTERS: [u32; 3] = [0; 3];
+static mut TRANSLATIONS: u32 = 0;
+pub unsafe fn translations() -> u32 {
+    TRANSLATIONS
+}
 pub unsafe fn counters() -> [u32; 3] {
     COUNTERS
 }
 pub unsafe fn reset_counts() {
     COUNTERS = [0; 3];
+    if crate::RENDER == "offsets" {
+        TRANSLATIONS = 0;
+    }
 }
 pub unsafe fn counted_texture() {
     COUNTERS[1] += 1;
@@ -32,6 +39,35 @@ pub unsafe fn matrix(kind: MatrixMode, m: Mat) {
     COUNTERS[0] += 1;
     let [x, y, z, w] = m.map(|[x, y, z, w]| ScePspFVector4 { x, y, z, w });
     sceGuSetMatrix(kind, &ScePspFMatrix4 { x, y, z, w });
+}
+/// A single uninterrupted run of model matrices at one scale. Begin a
+/// new run on each pass, including after camera-space clip repair.
+pub struct TerrainModels {
+    scale: f32,
+    loaded: bool,
+}
+impl TerrainModels {
+    pub fn new(scale: f32) -> Self {
+        Self {
+            scale,
+            loaded: false,
+        }
+    }
+    #[inline(always)]
+    pub unsafe fn set(&mut self, shift: [f32; 3]) {
+        if crate::RENDER == "offsets" && self.loaded {
+            // The GE's 3x4 world matrix stores translation in words 9..12.
+            sceGuSendCommandi(GeCommand::WorldMatrixNumber, 9);
+            for v in shift {
+                sceGuSendCommandf(GeCommand::WorldMatrixData, v);
+            }
+            TRANSLATIONS += 1;
+            COUNTERS[0] += 1;
+        } else {
+            matrix(MatrixMode::Model, camera::model(self.scale, shift));
+            self.loaded = true;
+        }
+    }
 }
 pub unsafe fn init(rgb565: bool) -> usize {
     let frame = 512 * 272 * if rgb565 { 2 } else { 4 };
