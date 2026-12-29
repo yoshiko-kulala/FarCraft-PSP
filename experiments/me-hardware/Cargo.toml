@@ -1,0 +1,20 @@
+[package]
+name = "farcraft-hw"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+farcraft = { path = "../../engine", features=["me-lab"] }
+
+[dev-dependencies]
+farcraft-me = { path = "../media-engine", features=["game"] }
+
+[features]
+default = ["host"]
+host = []
+
+[[bin]]
+name = "soak"
+required-features = ["host"]
