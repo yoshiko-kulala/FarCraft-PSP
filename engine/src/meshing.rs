@@ -153,6 +153,52 @@ pub(crate) fn rectangles(
     }
 }
 
+// Each visible cell belongs to exactly one ID, including liquids, leaves
+// and growth stages. Consume masks as we emit, leaving no per-plane clear.
+// Walk the original occupancy order so shading and vertex slices stay equal.
+pub(crate) fn classified(
+    s: &Section,
+    dir: usize,
+    l: usize,
+    mut rows: [u32; N],
+    ids: &mut [[u16; N]],
+    mut emit: impl FnMut(Face),
+) {
+    let d = dir / 2;
+    let base = OFFSET + l * STEPS[d];
+    let (du, dv) = (STEPS[(d + 1) % 3], STEPS[(d + 2) % 3]);
+    let at = |x: usize, y: usize| s.0[base + x * du + y * dv];
+    for (v, &line) in rows.iter().enumerate() {
+        let mut line = line;
+        while line != 0 {
+            let u = line.trailing_zeros() as usize;
+            ids[at(u, v) as usize][v] |= 1 << u;
+            line &= line - 1;
+        }
+    }
+    for v in 0..N {
+        while rows[v] != 0 {
+            let u = rows[v].trailing_zeros() as usize;
+            let m = at(u, v);
+            let material = &mut ids[m as usize];
+            let w = (material[v] >> u).trailing_ones();
+            debug_assert!(w > 0);
+            let mask = (((1u32 << w) - 1) << u) as u16;
+            let mut h = 0;
+            while v + h < N && material[v + h] & mask == mask {
+                material[v + h] &= !mask;
+                rows[v + h] &= !(mask as u32);
+                h += 1;
+            }
+            emit(Face {
+                width: w as u8,
+                height: h as u8,
+                ..Face::at(d, l, u, v, dir % 2 == 1, m)
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

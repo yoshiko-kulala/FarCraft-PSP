@@ -31,6 +31,7 @@ pub enum Path {
     Standard,
     Portals,
     Masked,
+    Materials,
     Sliced,
 }
 struct Job {
@@ -247,7 +248,7 @@ impl Stream {
         let reuse = slot.key == Some(job.key) && slot.dirty_sections & (1 << (job.y / 16)) == 0;
         let ok = if reuse {
             self.work.mesh.copy_section(&slot.mesh, job.y, LIMIT_QUADS)
-        } else if matches!(self.path, Path::Masked | Path::Sliced) {
+        } else if matches!(self.path, Path::Masked | Path::Materials | Path::Sliced) {
             let w = &mut self.work;
             let mut ok = true;
             if job.part == 0 {
@@ -261,14 +262,19 @@ impl Stream {
                 }
             }
             while job.part <= 6 {
-                self.masks.emit(&w.section, job.part - 1, |q| {
-                    if w.mesh.quads() >= LIMIT_QUADS {
-                        ok = false;
-                    } else {
-                        w.mesh.height = w.mesh.height.max((job.y + 16) as u8);
-                        w.mesh.push(q, job.y, &w.section);
-                    }
-                });
+                self.masks.emit(
+                    &w.section,
+                    job.part - 1,
+                    self.path == Path::Materials,
+                    |q| {
+                        if w.mesh.quads() >= LIMIT_QUADS {
+                            ok = false;
+                        } else {
+                            w.mesh.height = w.mesh.height.max((job.y + 16) as u8);
+                            w.mesh.push(q, job.y, &w.section);
+                        }
+                    },
+                );
                 job.part += 1;
                 if !ok {
                     break;

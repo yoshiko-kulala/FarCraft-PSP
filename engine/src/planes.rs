@@ -6,6 +6,7 @@ const CORE: u32 = 0x1fffe;
 pub struct Planes {
     // Bits 1..=16 cover the section. Border columns occupy bits 0 and 17.
     rows: Vec<u32>,
+    materials: Vec<[u16; 16]>,
     faces: Vec<[u32; 16]>,
 }
 impl Planes {
@@ -70,11 +71,16 @@ impl Planes {
             }
         }
     }
-    pub fn emit(&self, s: &Section, dir: usize, mut emit: impl FnMut(Face)) {
+    pub fn emit(&mut self, s: &Section, dir: usize, classified: bool, mut emit: impl FnMut(Face)) {
         for layer in 0..16 {
             let rows = self.faces[dir * 16 + layer];
             if rows.iter().any(|&v| v != 0) {
-                crate::meshing::rectangles(s, dir / 2, layer, dir % 2 == 1, rows, &mut emit);
+                if classified {
+                    self.materials.resize(crate::inventory::ITEMS, [0; 16]);
+                    crate::meshing::classified(s, dir, layer, rows, &mut self.materials, &mut emit);
+                } else {
+                    crate::meshing::rectangles(s, dir / 2, layer, dir % 2 == 1, rows, &mut emit);
+                }
             }
         }
     }
@@ -100,7 +106,7 @@ mod tests {
                         e.set(
                             world,
                             [x + dx, h, z + 15],
-                            [5, 7, 11, 62, 63, 0, 17, 61][(dx + h) as usize % 8],
+                            [5, 7, 11, 62, 63, 0, 17, 61, 47, 48][(dx + h) as usize % 10],
                         );
                     }
                 }
@@ -113,9 +119,15 @@ mod tests {
                     meshing::mesh(&s, Method::Binary, |q| a.push(q));
                     p.generate(&t, &mut s, y, k, &e);
                     for d in 0..6 {
-                        p.emit(&s, d, |q| b.push(q));
+                        p.emit(&s, d, false, |q| b.push(q));
                     }
                     assert_eq!(a, b);
+                    b.clear();
+                    for d in 0..6 {
+                        p.emit(&s, d, true, |q| b.push(q));
+                    }
+                    assert_eq!(a, b);
+                    assert!(p.materials.iter().all(|m| *m == [0; 16]));
                 }
             }
         }
