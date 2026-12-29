@@ -107,7 +107,9 @@ pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
     ]);
     v.extend(g.ticks.to_le_bytes());
     v.extend((g.edits.0.len() as u32).to_le_bytes());
+    let mut extended_material = false;
     for change in &g.edits.0 {
+        extended_material |= change.material > 15;
         let [x, y, z] = change.cell;
         v.extend(x.to_le_bytes());
         v.extend(z.to_le_bytes());
@@ -128,6 +130,11 @@ pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
     }
     if g.life != Default::default() {
         codec::field(&mut v, 6, &g.life);
+    }
+    // Even with the original hotbar and no running devices, a static
+    // post-v1 block (e.g. CAMP) requires a v2 record.
+    if extended_material && v.len() == base {
+        codec::field(&mut v, 1, &g.bag);
     }
     if v.len() != base {
         v[..8].copy_from_slice(EXT);
@@ -327,6 +334,23 @@ pub fn destination(slots: [Option<&[u8]>; 2]) -> Result<(usize, u32), Error> {
 mod tests {
     use super::*;
     use crate::input::Input;
+    #[test]
+    fn classic_map_with_new_static_item_requires_an_extension() {
+        let mut g = Game::new(Terrain::classic(7));
+        let initial = encode(&g, 1);
+        assert_eq!(&initial[..8], TAG);
+        let cell = [16, 90, -1];
+        assert!(g.modify(cell, crate::life::CAMP));
+        assert_eq!(g.bag, Bag::default());
+        let data = encode(&g, 2);
+        let snap = decode(&data).unwrap();
+        assert_eq!(snap.edits.get(cell), Some(crate::life::CAMP));
+        assert_eq!(&data[..8], EXT);
+        snap.restore(&mut g);
+        assert_eq!(encode(&g, 2), data);
+        assert!(g.modify(cell, 0));
+        assert_eq!(encode(&g, 1), initial);
+    }
     fn edited() -> Game {
         let mut g = Game::new(Terrain::classic(971));
         g.player.pitch = -0.72;
