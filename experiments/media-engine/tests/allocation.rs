@@ -34,3 +34,35 @@ fn worker_has_no_host_allocations_after_setup() {
     }
     assert_eq!(COUNT.with(Cell::get), 0);
 }
+
+#[cfg(feature = "game")]
+#[test]
+fn no_allocations_in_game_kernels() {
+    use farcraft_me::game::*;
+    for payload in [
+        Payload::Far((0..16).map(|_| Far::default()).collect(), 16, 8),
+        Payload::Columns(Box::default()),
+        Payload::Fused(Box::new(Fused::new())),
+    ] {
+        let mut p = Box::new(Packet {
+            terrain: Terrain::islands(7),
+            key: [0; 2],
+            revision: 1,
+            data: payload,
+        });
+        assert_eq!((&*p as *const _ as usize) % 64, 0);
+        COUNT.with(|c| c.set(0));
+        for x in -12..12 {
+            p.key = [x, -x];
+            if let Payload::Far(slabs, _, step) = &mut p.data {
+                *step = if x < 0 { 8 } else { 16 };
+                for (i, f) in slabs.iter_mut().enumerate() {
+                    assert_eq!((f as *const _ as usize) % 64, 0);
+                    f.key = [x, i as i32];
+                }
+            }
+            p.execute().unwrap();
+        }
+        assert_eq!(COUNT.with(Cell::get), 0);
+    }
+}

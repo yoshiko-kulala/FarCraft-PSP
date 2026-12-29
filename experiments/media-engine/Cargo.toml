@@ -17,3 +17,8 @@ path = "benchmarks/simulate.rs"
 
 [features]
 game = ["farcraft/me-lab"]
+
+[[bin]]
+name = "continuous"
+path = "benchmarks/continuous.rs"
+required-features = ["game"]
