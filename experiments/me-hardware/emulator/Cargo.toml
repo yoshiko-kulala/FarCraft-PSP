@@ -1,0 +1,14 @@
+[package]
+name = "hw-wire"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+farcraft-me = {path = "../../media-engine"}
+farcraft-hw = {path = "..", default-features = false}
+psp = {path = "../../../.local/src/rust-psp/psp"}
+
+[profile.release]
+panic = "abort"
