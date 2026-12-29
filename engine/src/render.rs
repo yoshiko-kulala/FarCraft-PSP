@@ -24,6 +24,24 @@ pub fn indices() -> Vec<u16> {
         .flat_map(|i| [0, 1, 2, 2, 1, 3].map(move |a| 4 * i + a))
         .collect()
 }
+// A detector, turnout or chunk boundary can split a long deck into
+// individual squares. Include the one-cell rise/fall used by trolley().
+#[cfg(feature = "equipment")]
+fn east_west(face: Face, section: &Section) -> bool {
+    use crate::chunk::{OFFSET, STEPS};
+    if face.dir != 3 || face.width != 1 || face.height != 1 || !crate::rail::track(face.material) {
+        return false;
+    }
+    let [x, y, z] = face.origin.map(usize::from);
+    let i = OFFSET + x + y * STEPS[1] + z * STEPS[2];
+    let track = |i: usize| {
+        [i, i + STEPS[1], i - STEPS[1]]
+            .into_iter()
+            .any(|j| crate::rail::track(section.0[j])) as u8
+    };
+    track(i - 1) + track(i + 1) > track(i - STEPS[2]) + track(i + STEPS[2])
+}
+
 #[derive(Default)]
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
@@ -116,9 +134,11 @@ impl Mesh {
         self.counts[y as usize / 16][face.dir as usize] += 1;
         let tint = shade(face.material, face.dir);
         let soil = shade(2, face.dir);
-        let band = crate::voxel::band(face.material, face.dir);
+        let (row, extent) = crate::voxel::surface(face.material, face.dir);
         let side = matches!(face.material, 1 | 8) && face.dir != 3;
         let vertical = matches!(face.dir, 1 | 4);
+        #[cfg(feature = "equipment")]
+        let vertical = vertical || east_west(face, section);
         let (w, h) = if face.dir & 1 == 0 {
             (face.height, face.width)
         } else {
@@ -146,9 +166,9 @@ impl Mesh {
                     | (((color & 0xff00) * k >> 8) & 0xff00);
             }
             let color = rgb565(color);
-            let tex_v = if v == 0 { span.min(2) * 8 } else { 0 };
+            let tex_v = if v == 0 { (span * 8).min(extent) } else { 0 };
             self.vertices.push(Vertex {
-                uv: [u * 8, band * 16 + tex_v],
+                uv: [u * 8, row + tex_v],
                 color,
                 xyz: [x as i8, (y + dy as i32) as i8, z as i8],
                 pad: face.material,
@@ -253,6 +273,38 @@ fn facing_matches_per_quad_normals() {
             }
             assert_eq!(actual.len(), expected.len());
             assert_eq!(actual, expected);
+        }
+    }
+}
+
+#[cfg(all(test, feature = "equipment"))]
+#[test]
+fn single_detector_matches_track_axis_across_the_apron() {
+    use crate::rail::{DETECT, RAIL};
+    let mut mesh = Mesh::default();
+    for horizontal in [true, false] {
+        for dy in [-1, 0, 1] {
+            for edge in [0, 15] {
+                let mut section = Section::default();
+                let side = if edge == 0 { -1 } else { 16 };
+                section.set(edge, edge, edge, DETECT);
+                if horizontal {
+                    section.set(side, edge + dy, edge, RAIL);
+                } else {
+                    section.set(edge, edge + dy, side, RAIL);
+                }
+                mesh.clear();
+                assert!(mesh.append(&section, 0, LIMIT_QUADS));
+                let top = mesh
+                    .vertices
+                    .chunks_exact(4)
+                    .find(|q| q.iter().all(|v| v.xyz[1] as i32 == edge + 1))
+                    .unwrap();
+                let axis = if horizontal { 0 } else { 2 };
+                for v in top {
+                    assert_eq!(v.uv[0], (v.xyz[axis] as i32 - edge) as u8 * 8);
+                }
+            }
         }
     }
 }

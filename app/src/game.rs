@@ -843,6 +843,49 @@ fn rail_course(g: &mut Game) {
     g.pending.clear();
 }
 
+// A warehouse above the islands for side-by-side material comparisons.
+// The normal freight simulation moves stock between the two end chests.
+fn depot_course(g: &mut Game) {
+    use farcraft::{
+        depot::{CHEST, EJECT, FILTER, INTAKE, PIPE},
+        life::{KILN, REAPER},
+        motion::{GATE, RAM},
+        pulse::{CLOCK, LEVER, WIRE},
+        rail::{CARGO, DETECT, RAIL},
+        simulation::Mode,
+    };
+    for x in 1..=15 {
+        for z in 3..=7 {
+            assert!(g.modify([x, 79, z], 3));
+        }
+        for z in 3..=4 {
+            assert!(g.modify([x, 80, z], 6));
+        }
+    }
+    for (x, item) in [
+        CHEST, KILN, CHEST, INTAKE, PIPE, FILTER, EJECT, RAM, GATE, WIRE, CLOCK, LEVER, REAPER,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(g.modify([x as i32 + 2, 81, 4], item));
+    }
+    for x in 2..=14 {
+        assert!(g.modify([x, 80, 6], if x == 8 { DETECT } else { RAIL }));
+    }
+    g.bag.facing = 2;
+    assert!(g.modify([2, 80, 5], CHEST));
+    assert!(g.deposit([2, 80, 5], 6, 32));
+    g.bag.facing = 1;
+    assert!(g.modify([14, 80, 5], CHEST));
+    assert!(g.launch_cart([2, 80, 6], CARGO));
+    g.player.pos = [3.5, 81.4, 9.5];
+    g.player.yaw = 0.;
+    g.player.pitch = -0.39;
+    g.player.switch(Mode::Fly);
+    g.pending.clear();
+}
+
 // Headless PPSSPP only. A fixed step per frame keeps file I/O out of timing trials.
 pub unsafe fn movie() {
     let path = c"ms0:/FCFRAMES.RAW";
@@ -861,6 +904,7 @@ pub unsafe fn movie() {
             | "underground"
             | "rail"
             | "railstep"
+            | "depot"
             | "herd12"
             | "herd24"
             | "herd48"
@@ -876,6 +920,7 @@ pub unsafe fn movie() {
     match crate::MODE {
         "underground" => underground(&mut g),
         "rail" | "railstep" => rail_course(&mut g),
+        "depot" => depot_course(&mut g),
         "herd12" => farcraft::wild::herd(&mut g, 12),
         "herd24" => farcraft::wild::herd(&mut g, 24),
         "herd48" => farcraft::wild::herd(&mut g, 48),
@@ -904,15 +949,35 @@ pub unsafe fn movie() {
             g.advance(33334, |tick| match crate::MODE {
                 "walk" | "geology" => Input::demo(tick),
                 "build" => Input::build(tick),
+                "depot" if tick < 360 => Input {
+                    x: 38,
+                    ..Input::default()
+                },
                 _ => Input::default(),
             });
             if crate::MODE == "underground" {
                 g.player.yaw = g.ticks as f32 * (0.8 / 60.);
             }
-            let (faces, _) = frame(&mut g, &mut scene);
-            sceGuFinish();
+            let before = scene.profile[3];
+            let (faces, calls) = frame(&mut g, &mut scene);
+            let bytes = sceGuFinish();
             scene.prepare_next(&g);
             ge::wait();
+            if crate::MODE == "depot" {
+                line.clear();
+                writeln!(
+                    line,
+                    "FC DEPOT {} {} {} {} {faces} {calls} {bytes} {}",
+                    g.ticks,
+                    g.total(6),
+                    g.sim.node([2, 80, 5]).unwrap().count,
+                    g.sim.node([14, 80, 5]).unwrap().count,
+                    scene.profile[3].wrapping_sub(before)
+                )
+                .unwrap();
+                crate::emit(&line);
+                line.clear();
+            }
             hud(&g, 33334, faces, &mut line);
         }
         sceDisplayWaitVblankStart();

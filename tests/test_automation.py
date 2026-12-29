@@ -500,6 +500,17 @@ class RegressionTest(unittest.TestCase):
         old = "FC HERD 2 48 22 1900 79000 105000 0\n"
         self.assertEqual(herd_metrics(old, 48, 1, "stable")["min_submitted"], 22)
 
+    def test_depot_requires_the_whole_freight_delivery_and_every_frame(self):
+        from record import depot_metrics
+        raw = "".join(f"FC DEPOT {t} 32 {32 if t < 6 else 0} {32 if t >= 144 else 0} 90 3 700 4\n"
+                      for t in range(2, 181, 2))
+        row = depot_metrics(raw, 90, "equipment")
+        self.assertEqual((row["delivered"], row["peak_list_bytes"], row["mean_submit_us"]), (32, 700, 4))
+        for bad in (raw.replace("144 32 0 32", "144 32 0 0"), raw.replace("6 32 0 0", "6 0 0 0"),
+                    raw.replace("700", "131072"), raw.replace("FC DEPOT 16 ", "DROP 16 ")):
+            with self.assertRaises(ValueError):
+                depot_metrics(bad, 90, "equipment")
+
     def test_item_yard_counts_complete_groups_and_mixed_updates(self):
         from record import herd_metrics
         rows = "FC YARD 2 192 192 2252 820 27768 192\nFC YARD 4 192 192 150 820 27768 0\n"

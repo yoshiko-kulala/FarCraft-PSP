@@ -442,7 +442,7 @@ unsafe fn benchmark() {
             faces * 4,
             landscape.as_ref().unwrap().vertex_bytes(),
             landscape.as_ref().unwrap().index_bytes(),
-            2048,
+            farcraft::voxel::BYTES,
         )
     } else {
         (

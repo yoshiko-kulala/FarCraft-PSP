@@ -265,13 +265,13 @@ def main():
     parser.add_argument("--terrain", choices=profiles, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable","offsets","formats","buried","guard","occlusion","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
     parser.add_argument("--rust-opt", choices=("2", "3", "s", "z"),
                         help="override Cargo release optimization in a PPSSPP Rust build")
     parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)
     args = parser.parse_args()
-    if args.renderer in ("offsets", "formats") and args.target != "ppsspp":
-        parser.error("GE command experiments require PPSSPP")
+    if args.renderer in ("offsets", "formats", "equipment", "colors", "inlays") and args.target != "ppsspp":
+        parser.error("these rendering experiments require PPSSPP")
     if args.rust_opt and (args.target != "ppsspp" or args.language != "rust"):
         parser.error("--rust-opt requires Rust and PPSSPP")
     if args.clip!="standard" and (args.target!="ppsspp" or args.scenario not in ("walk","glide","build")):

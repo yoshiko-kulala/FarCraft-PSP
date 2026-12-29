@@ -20,6 +20,8 @@ cd FarCraft-PSP
 
 Open **`build/demo/EBOOT.PBP`** in PPSSPP, or copy it into a new `PSP/GAME/FARCRAFT/` folder on a homebrew-capable PSP. The build argument is the world seed. The separate `build/demo/farcraft-psp.prx` is a short PSPLink test that unloads itself.
 
+The PBP adds 15 original patterns to distinguish rails, crates and machinery. Run `FC_EQUIPMENT=classic ./tools/setup/demo.sh 7` to build it with the earlier textures. The short PSPLink build always uses the earlier textures.
+
 On a PSP go in USB storage mode, identify the internal **SS** volume with `lsblk -o NAME,MODEL,SIZE,FSTYPE,MOUNTPOINT`. Set `MOUNT` to its mount point and run `python3 tools/device/install_link.py "$MOUNT" --demo`. The installer verifies the device and files, and stops if the folder exists. Safely eject the volume, leave USB storage mode, then open **Game → System Storage → FarCraft PSP**. PSPLink is optional for normal play.
 
 ## Controls

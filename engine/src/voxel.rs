@@ -1,9 +1,45 @@
 //! Palette in ABGR word order. 0 denotes air.
+#[cfg(feature = "equipment")]
+mod equipment;
+pub const HEIGHT: usize = if cfg!(feature = "equipment") {
+    256
+} else {
+    128
+};
+pub const BYTES: usize = 16 * HEIGHT;
+
 pub const PALETTE: [u32; 16] = [
     0, 0xff6ac29d, 0xff5b93b2, 0xff9f9498, 0xffa7d8f4, 0xffd9b04c, 0xff476b84, 0xff63993f,
     0xff82cfcb, 0xffebece9, 0xff6490e4, 0xff96ba44, 0xff7e5362, 0xff467894, 0xff5ba8c9, 0xffdcfafb,
 ];
+/// Evaluate each of the six face colors once per material at compile time.
+/// The table and the arithmetic path share the exact same rounding.
+#[cfg(feature = "shade-table")]
+static SHADES: [[u32; 6]; 64] = {
+    let mut values = [[0; 6]; 64];
+    let mut id = 0;
+    while id < values.len() {
+        let mut face = 0;
+        while face < 6 {
+            values[id][face] = shade_direct(id as u8, face as u8);
+            face += 1;
+        }
+        id += 1;
+    }
+    values
+};
+
+#[inline]
 pub const fn shade(material: u8, dir: u8) -> u32 {
+    #[cfg(feature = "shade-table")]
+    if material < 64 {
+        return SHADES[material as usize][dir as usize];
+    }
+    shade_direct(material, dir)
+}
+
+#[inline]
+const fn shade_direct(material: u8, dir: u8) -> u32 {
     let color = if material == 48 {
         0xff72cbde
     } else if material == 47 {
@@ -19,16 +55,21 @@ pub const fn shade(material: u8, dir: u8) -> u32 {
     } else {
         PALETTE[material as usize % 16]
     };
+    #[cfg(feature = "equipment")]
+    let color = match equipment::tint(material) {
+        Some(tint) => tint,
+        None => color,
+    };
     let brightness = [167, 212, 116, 255, 184, 229][dir as usize];
     let rb = ((color & 0xff00ff) * brightness >> 8) & 0xff00ff;
     let g = ((color & 0x00ff00) * brightness >> 8) & 0x00ff00;
     0xff000000 | rb | g
 }
 
-/// Eight 16-row bands of original repeatable pixel patterns. The PSP uses
-/// two 4-bit luminance indices per byte and modulates them with vertex color.
-pub const fn atlas() -> [u8; 2048] {
-    let mut pixels = [0u8; 2048];
+/// Eight 16-row terrain bands and optionally fifteen 8-row equipment bands.
+/// Each byte holds two luminance indices, modulated with vertex color.
+pub const fn atlas() -> [u8; BYTES] {
+    let mut pixels = [0u8; BYTES];
     let mut i = 0;
     while i < 4096 {
         let x = i % 32;
@@ -103,7 +144,23 @@ pub const fn atlas() -> [u8; 2048] {
         pixels[i / 2] |= (ink as u8) << (i % 2 * 4);
         i += 1;
     }
+    #[cfg(feature = "equipment")]
+    while i < BYTES * 2 {
+        let ink = equipment::ink(i % 32, i / 32 - 128);
+        pixels[i / 2] |= ink << (4 * (i % 2));
+        i += 1;
+    }
     pixels
+}
+
+/// Keep both ends of each face representable as unsigned byte coordinates.
+/// Equipment rows use 8 pixels per motif and leave the final 8 rows free.
+pub fn surface(material: u8, dir: u8) -> (u8, u8) {
+    #[cfg(feature = "equipment")]
+    if let Some(index) = equipment::tile(material, dir) {
+        return (128 + 8 * index as u8, 8);
+    }
+    (band(material, dir) * 16, 16)
 }
 
 pub fn band(material: u8, dir: u8) -> u8 {
@@ -126,5 +183,47 @@ fn bands_use_distinct_pixels() {
         assert!(!pixels[..i * 256]
             .chunks_exact(256)
             .any(|other| band == other));
+    }
+}
+
+#[cfg(all(test, feature = "equipment"))]
+#[test]
+fn equipment_pixels_repeat_and_do_not_replace_natural_materials() {
+    let pixels = atlas();
+    let mut rows = [false; 15];
+    for m in 0..64 {
+        for d in 0..6 {
+            let (y, h) = surface(m, d);
+            let custom = equipment::tint(m).is_some();
+            assert_eq!(y >= 128, custom);
+            assert!(y as usize + h as usize <= 248);
+            if custom {
+                assert!(matches!(m, 18..=37 | 40..=45 | 56 | 57));
+                assert_eq!(h, 8);
+                rows[((y - 128) / 8) as usize] = true;
+            } else {
+                assert_eq!((y, h), (band(m, d) * 16, 16));
+            }
+        }
+    }
+    assert!(rows.iter().all(|&v| v));
+    for (i, tile) in pixels[2048..3968].chunks_exact(128).enumerate() {
+        assert!(!pixels[2048..2048 + i * 128]
+            .chunks_exact(128)
+            .any(|t| t == tile));
+        for row in tile.chunks_exact(16) {
+            assert!(row.chunks_exact(4).all(|repeat| repeat == &row[..4]));
+        }
+    }
+}
+
+#[cfg(all(test, feature = "shade-table"))]
+#[test]
+fn all_six_colors_match_the_arithmetic_for_every_id() {
+    assert_eq!(core::mem::size_of_val(&SHADES), 1536);
+    for id in 0..=255 {
+        for dir in 0..6 {
+            assert_eq!(shade(id, dir), shade_direct(id, dir));
+        }
     }
 }

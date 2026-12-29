@@ -38,16 +38,35 @@ def herd_metrics(log, count, frames, renderer, yard=False):
                 worst_after_first_us=max(times[1:], default=0))
 
 
+def depot_metrics(log, frames, renderer):
+    """Check the transfer and retain per-frame geometry for comparisons."""
+    samples = [list(map(int, line.split()[2:])) for line in log.splitlines()
+               if line.startswith("FC DEPOT ")]
+    if len(samples) != frames or frames < 72:
+        raise ValueError("missing freight delivery")
+    for i, (tick, total, source, dest, faces, calls, size, us) in enumerate(samples, 1):
+        if (tick != i * 2 or total != 32 or source != (32 if tick < 6 else 0)
+                or dest != (32 if tick >= 144 else 0) or min(faces, calls, size, us) <= 0
+                or size >= 128 * 1024):
+            raise ValueError(f"invalid freight or drawing counters at frame {i}")
+    return dict(renderer=renderer, frames=frames, delivered=samples[-1][3],
+                mean_submit_us=sum(row[-1] for row in samples) / frames,
+                peak_list_bytes=max(row[-2] for row in samples),
+                geometry=[row[4:7] for row in samples])
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("route", choices=(*FLIGHTS, "walk", "build", "geology", "underground", "rail", "railstep", "herd12", "herd24", "herd48", *YARDS))
+    parser.add_argument("route", choices=(*FLIGHTS, "walk", "build", "geology", "underground", "rail", "railstep", "depot", "herd12", "herd24", "herd48", *YARDS))
     parser.add_argument("--duration", type=int, choices=range(1, 16), default=6)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable", "offsets", "formats", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     args = parser.parse_args()
+    if args.route == "depot" and (args.duration < 3 or args.renderer not in ("stable", "colors", "inlays", "equipment")):
+        parser.error("use stable, colors, inlays or equipment for at least 3 seconds at the depot")
     if args.route in YARDS and args.renderer not in ("stable", "singles", "parcels"):
         parser.error("use stable, singles or parcels for the item yard")
     if args.route not in YARDS and args.renderer in ("singles", "parcels"):
@@ -89,6 +108,10 @@ def main():
                         "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", "-movflags",
                         "+faststart", dest / movie], check=True)
 
+    if args.route == "depot":
+        log = (dest / "run.log").read_text(errors="replace")
+        summary = depot_metrics(log, args.duration * 30, args.renderer)
+        (dest / "depot.json").write_text(json.dumps(summary) + "\n")
     if args.route.startswith("herd") or args.route in YARDS:
         log = (dest / "run.log").read_text(errors="replace")
         yard = args.route in YARDS

@@ -5,5 +5,9 @@ edition = "2021"
 publish = false
 license = "MIT"
 
+[features]
+equipment = []
+shade-table = []
+
 [dependencies]
 libm = "=0.2.16"

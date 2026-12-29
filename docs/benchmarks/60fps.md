@@ -195,3 +195,7 @@ before と after は計測ごとの result.json が入ったディレクトリ�
 ## 地形の頂点形式
 
 [設定する区間](../research/psp-rendering.md#頂点形式を再指定する範囲)。行列の比較手順で offsets を formats に置き換える。PPSSPP でのみビルドできる。地形区間の先頭で形式を指定した回数を `terrain_format_sets`、同じ区間内で再指定を省いた回数を `reused_formats` に記録する。`saved_format_bytes` は省いた回数に 4 B を掛けた合計。補正面を別に描いた場合、指定と省略の合計よりも全描画回数が 1 枚につき最大 1 回多くなる。遠景のみでは補正面を描かない。
+
+## 設備の模様と色の計算
+
+行列の比較手順で `for method in stable inlays colors equipment` とする。順に従来、模様のみ、色の表のみ、両方。歩行・建築・島の歩行でも比較し、[倉庫での貨物輸送](experiments.md#倉庫の外観と貨物の追跡)は録画で確認する。模様を揃えて計算と表を比べる場合だけ `--require-identical` を付ける。[結果](optimization-history.md#設備の模様と面の色)。

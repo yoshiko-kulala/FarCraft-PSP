@@ -27,6 +27,8 @@ cd FarCraft-PSP
 `PSP/GAME/FARCRAFT/` にコピーします。ビルド引数は地形シードです。
 `build/demo/farcraft-psp.prx` は短時間の PSPLink 試験用で、自動的に解放されます。
 
+通常版は線路、収納箱、機械を見分けやすくするため、独自の模様を 15 種追加しています。`FC_EQUIPMENT=classic ./tools/setup/demo.sh 7` で従来の模様に戻せます。短時間の PSPLink 版は常に従来の表示です。
+
 PSP go は USB 接続中に `lsblk -o NAME,MODEL,SIZE,FSTYPE,MOUNTPOINT` で内蔵 **SS** を確認します。
 マウント先を MOUNT に設定して `python3 tools/device/install_link.py "$MOUNT" --demo` を実行すると、
 機種と転送ファイルを照合します。既存フォルダーがあれば中止します。PC で安全に取り外し、

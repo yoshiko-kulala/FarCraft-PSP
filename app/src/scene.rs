@@ -83,13 +83,13 @@ pub struct Scene {
     pub chunks: Vec<(i32, i32, Mesh)>,
     indices: Vec<u16>,
     linear: Vec<Vec<Vertex>>,
-    pixels: psp::Align16<[u8; 2048]>,
+    pixels: psp::Align16<[u8; farcraft::voxel::BYTES]>,
     palette: psp::Align16<[u32; 16]>,
 }
 impl Scene {
     pub fn new() -> Self {
         let palette = core::array::from_fn(|i| 0xff000000 | (150 + i as u32 * 7) * 0x010101);
-        const PIXELS: [u8; 2048] = farcraft::voxel::atlas();
+        const PIXELS: [u8; farcraft::voxel::BYTES] = farcraft::voxel::atlas();
         Self {
             animals: Default::default(),
             parcels: Default::default(),
@@ -442,11 +442,11 @@ impl Scene {
             sceGuTexImage(
                 MipmapLevel::None,
                 32,
-                128,
+                farcraft::voxel::HEIGHT as i32,
                 32,
                 self.pixels.0.as_ptr().cast(),
             );
-            sceGuTexScale(4., 1.);
+            sceGuTexScale(4., 128. / farcraft::voxel::HEIGHT as f32);
             sceGuTexFlush();
         }
         if crate::RENDER == "occlusion" {

@@ -19,7 +19,7 @@ fi
 export FC_CLIP=${FC_CLIP:-standard}
 [[ $FC_CLIP == standard || ( $FC_CLIP =~ ^(ge|overlap)$ && $target == ppsspp && $language == rust ) ]] || exit 2
 export FC_RENDER=${FC_RENDER:-stable} FC_BUDGET=${FC_BUDGET:-14}
-[[ $FC_RENDER =~ ^(stable|offsets|formats|animals|herd|singles|parcels|buried|guard|occlusion|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
+[[ $FC_RENDER =~ ^(stable|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
 export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}
 [[ $FC_VIEW =~ ^(full|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
 [[ $FC_RADIUS =~ ^(4|6|8)$ && $FC_FAR =~ ^(512|1024)$ ]] || exit 2
@@ -33,7 +33,7 @@ if [[ $FC_RENDER =~ ^(paced|staged|ahead)$ ]]; then
 fi
 export FC_SEED=${FC_SEED:-7}
 export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
-if [[ $FC_RENDER == offsets || $FC_RENDER == formats ]]; then
+if [[ $FC_RENDER =~ ^(offsets|formats|equipment|colors|inlays)$ ]]; then
     [[ $target == ppsspp && $language == rust && $FC_SCENE =~ ^(walk|glide|build|movie)$ ]] || exit 2
 fi
 if [[ $FC_RENDER == singles || $FC_RENDER == parcels ]]; then
@@ -42,6 +42,8 @@ fi
 if [[ $FC_RENDER == animals || $FC_RENDER == herd ]]; then
     [[ $FC_SCENE == movie && $target == ppsspp && $FC_MODE =~ ^(herd12|herd24|herd48)$ ]] || exit 2
 fi
+export FC_EQUIPMENT=${FC_EQUIPMENT:-patterned}
+[[ $FC_EQUIPMENT =~ ^(classic|patterned)$ ]] || exit 2
 export FC_ITEMS=${FC_ITEMS:-parcels}
 [[ $FC_ITEMS =~ ^(inline|singles|parcels)$ ]] || exit 2
 export FC_ANIMALS=${FC_ANIMALS:-cached}
@@ -55,7 +57,7 @@ if [[ $FC_SCENE != hello ]]; then
         { echo "invalid scene or language" >&2; exit 2; }
     [[ $FC_SEED =~ ^[0-9]{1,10}$ ]] && ((10#$FC_SEED <= 4294967295)) || exit 2
     if [[ $FC_SCENE =~ ^(movie|save)$ && $target != ppsspp ]]; then exit 2; fi
-    if [[ $FC_SCENE == movie && $FC_MODE =~ ^(walk|geology|underground|build|rail|railstep|herd12|herd24|herd48|items96|items192|mixed192)$ ]]; then
+    if [[ $FC_SCENE == movie && $FC_MODE =~ ^(walk|geology|underground|build|rail|railstep|depot|herd12|herd24|herd48|items96|items192|mixed192)$ ]]; then
         [[ ! $FC_RENDER =~ ^(paced|staged|ahead)$ ]] || exit 2
     elif [[ $FC_SCENE =~ ^(movie|glide)$ ]]; then
         [[ $FC_MODE =~ ^(summit|high|forest|dive|turn|coast|frontier)$ ]] || exit 2
@@ -96,7 +98,15 @@ else
         if [[ $FC_SCENE == movie ]]; then out=$ROOT/build/movie; fi
         if [[ $FC_SCENE == save ]]; then out=$ROOT/build/save; fi
         mkdir -p "$out"
-        cargo psp --release --locked
+        features=()
+        if [[ $FC_RENDER == equipment || ( $FC_SCENE == play && $target == ppsspp && $FC_EQUIPMENT == patterned ) ]]; then
+            features=(--features farcraft/equipment,farcraft/shade-table)
+        elif [[ $FC_RENDER == inlays ]]; then
+            features=(--features farcraft/equipment)
+        elif [[ $FC_RENDER == colors ]]; then
+            features=(--features farcraft/shade-table)
+        fi
+        cargo psp --release --locked "${features[@]}"
         cp target/mipsel-sony-psp/release/farcraft-psp.prx "$out/farcraft-psp.prx"
         if [[ $FC_SCENE == play ]]; then
             mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00001 "FarCraft PSP" "$out/PARAM.SFO"
