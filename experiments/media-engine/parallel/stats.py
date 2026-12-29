@@ -32,7 +32,7 @@ def write(name,head,rows):
 def export(name):
     rows=read(name)
     write(name,fields,[r.values() for r in rows])
-    windows={"all":rows,"steady":[r for r in rows if r["i"] not in (108,117,131)]}
+    windows={"all":rows,"steady":[r for r in rows if len(rows)!=495 or r["i"] not in (108,117,131)]}
     if len(rows)==495:
         windows.update(build=rows[:60],walk=rows[60:108],world=rows[108:140],
                        glide=rows[140:315],dive=rows[315:467],land=rows[467:])

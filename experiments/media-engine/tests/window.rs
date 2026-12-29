@@ -203,3 +203,73 @@ fn timeout_keeps_all_unacknowledged_storage_quarantined() {
     assert!(!p.stop());
     assert_eq!(p.pending(), reserved as usize);
 }
+
+#[test]
+fn delayed_dirty_mesh_cannot_overwrite_new_edit_or_publish_twice() {
+    use std::{cell::Cell, rc::Rc};
+    struct Held(Serial, Rc<Cell<bool>>);
+    impl Backend<Box<Packet>> for Held {
+        fn start(&mut self, t: Ticket, p: Box<Packet>) -> Result<(), Box<Packet>> {
+            self.0.start(t, p)
+        }
+        fn poll(&mut self) -> Option<Reply<Box<Packet>>> {
+            if self.1.get() {
+                self.0 .0.pop_back()
+            } else {
+                None
+            }
+        }
+        fn stop(&mut self) -> bool {
+            self.0.stop()
+        }
+    }
+    let t = Terrain::islands(7);
+    let mut s = Stream::new(t, 2, 8 << 20);
+    let mut h = Horizon::new(256);
+    let mut e = Edits::default();
+    let v = View::default();
+    let release = Rc::new(Cell::new(false));
+    let mut p = Pipeline::new(
+        Some(Held(Serial::default(), release.clone())),
+        Mode::Full,
+        4,
+        timer(),
+    );
+    p.parallel(2, false);
+    focus(&mut s, [0, 0]);
+    while s.pending() > 0 {
+        s.step_with(&e);
+    }
+    h.sync(&s, |_| {});
+    let before = s.stats.generated;
+    // The first job will be obsolete. The second will lose an urgent SC race.
+    for x in [0, 1] {
+        s.dirty([x, 0]);
+    }
+    focus(&mut s, [0, 0]);
+    p.ahead(&s, &h, &e, v);
+    assert_eq!(p.pending(), 2);
+    e.set(t, [7, 81, 7], 15);
+    s.dirty([0, 0]);
+    for _ in 0..2 {
+        p.frame(&mut s, &mut h, &e, v, |_| {}, |_| {});
+    }
+    assert_eq!(s.pending(), 0);
+    assert_eq!(p.stats.cpu, 2);
+    assert_eq!(p.stats.stale, 1);
+    release.set(true);
+    p.frame(&mut s, &mut h, &e, v, |_| {}, |_| {});
+    assert_eq!(p.stats.done, 2);
+    assert_eq!(p.stats.cancelled, 2);
+    assert_eq!(p.stats.chunks, 0);
+    assert_eq!(s.stats.generated, before + 2);
+    let mut cpu = Stream::new(t, 2, 8 << 20);
+    focus(&mut cpu, [0, 0]);
+    while cpu.pending() > 0 {
+        cpu.step_with(&e);
+    }
+    for (left, right) in s.slots.iter().zip(cpu.slots.iter()) {
+        assert!(left.mesh.vertices == right.mesh.vertices);
+    }
+    assert!(p.stop());
+}

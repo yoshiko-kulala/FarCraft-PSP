@@ -14,6 +14,10 @@ def standard():
     for v in ['me','cpu']:
         run("fixed-quiet-"+v,v,flags=145)
 
+def repeat():
+    for v in ["cpu","me"]:
+        run("repeat-quiet-"+v,v,flags=145)
+
 def interactive():
     sys.path.insert(0,str(root/'experiments/media-engine/integration'))
     import buttons
@@ -26,4 +30,4 @@ def interactive():
 
 if __name__=="__main__":
     for stage in sys.argv[1:]:
-        {"standard":standard,"interactive":interactive}[stage]()
+        {"standard":standard,"interactive":interactive,"repeat":repeat}[stage]()
