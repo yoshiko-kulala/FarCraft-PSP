@@ -655,6 +655,62 @@ impl Horizon {
     }
 }
 
+/// Sphere enclosing the entire horizontal draw cylinder. Account for
+/// altitude before culling, so looking down never reduces horizontal range.
+pub struct Distance {
+    eye: [f32; 3],
+    squared: f32,
+}
+impl Distance {
+    pub fn new(eye: [f32; 3], far: f32) -> Self {
+        let vertical = eye[1]
+            .abs()
+            .max((eye[1] - crate::terrain::HEIGHT as f32).abs());
+        Self {
+            eye,
+            squared: far * far + vertical * vertical + 1.0,
+        }
+    }
+    pub fn includes(&self, x: i32, z: i32, height: [u8; 2]) -> bool {
+        let dx = self.eye[0] - self.eye[0].clamp(x as f32, (x + 64) as f32);
+        let dz = self.eye[2] - self.eye[2].clamp(z as f32, (z + 64) as f32);
+        let dy = self.eye[1] - self.eye[1].clamp(height[0] as f32, height[1] as f32);
+        dx * dx + dz * dz + dy * dy <= self.squared
+    }
+}
+
+#[test]
+fn altitude_cannot_reduce_horizontal_range() {
+    for y in [-1., 30., 200., 384.] {
+        for far in [256., 512., 1024.] {
+            for eye in [[0., y, 0.], [15.9, y, 8.5]] {
+                let test = Distance::new(eye, far);
+                for a in -18..=18 {
+                    for b in -18..=18 {
+                        let (x, z) = (a * 64, b * 64);
+                        for [u, v] in [
+                            [x, z],
+                            [x + 64, z],
+                            [x, z + 64],
+                            [x + 64, z + 64],
+                            [x + 32, z + 32],
+                        ] {
+                            let (dx, dz) = (u as f32 - eye[0], v as f32 - eye[2]);
+                            if dx * dx + dz * dz <= far * far {
+                                for h in [0, 22, 64, 96] {
+                                    assert!(test.includes(x, z, [h, h]));
+                                }
+                            }
+                        }
+                    }
+                }
+                assert!(!test.includes(1408, 1408, [30, 40]));
+                assert!(test.includes(far as i32, 0, [0, 96]));
+            }
+        }
+    }
+}
+
 /// Precompute the six camera planes once per frame. A box can be excluded
 /// only if its furthest corner along a plane normal is outside that plane.
 pub struct Frustum([[f32; 5]; 6]);

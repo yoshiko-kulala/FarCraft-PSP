@@ -15,7 +15,7 @@ def main():
     parser.add_argument("route", choices=FLIGHTS)
     parser.add_argument("--duration", type=int, choices=range(1, 16), default=6)
     parser.add_argument("--seed", type=int, default=7)
-    parser.add_argument("--renderer", choices=("stable", "lattice", "rim", "water", "predict", "origin", "batch", "masks", "slices", "adaptive", "seams", "sections", "balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable", "sphere", "lattice", "rim", "water", "predict", "origin", "batch", "masks", "slices", "adaptive", "seams", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     args = parser.parse_args()
     ffmpeg = shutil.which("ffmpeg")

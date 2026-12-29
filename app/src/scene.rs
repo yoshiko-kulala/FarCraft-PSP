@@ -487,12 +487,16 @@ impl Scene {
                     submit(v, n, false);
                 });
             } else {
+                let sphere = farcraft::lod::Distance::new(eye, far);
                 for (i, p) in h.patches.iter().enumerate() {
                     if p.mask == u16::MAX {
                         continue;
                     }
                     let [a, b] = p.key.unwrap();
                     let (x, z) = (a * 64 - s.center[0] * 16, b * 64 - s.center[1] * 16);
+                    if crate::RENDER == "sphere" && self.cull && !sphere.includes(x, z, p.heights) {
+                        continue;
+                    }
                     if self.cull && !frustum.intersects(x, z, 64, p.heights) {
                         continue;
                     }
