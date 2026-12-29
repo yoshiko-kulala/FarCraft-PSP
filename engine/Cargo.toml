@@ -7,3 +7,6 @@ license = "MIT"
 
 [dependencies]
 libm = "=0.2.16"
+
+[features]
+me-lab = []

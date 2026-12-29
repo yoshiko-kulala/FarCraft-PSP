@@ -91,9 +91,11 @@ fn strip_indices(n: usize) -> Vec<u16> {
 }
 impl Horizon {
     pub fn new(distance: i32) -> Self {
-        assert!(matches!(distance, 256 | 512 | 1024));
+        assert!(
+            matches!(distance, 256 | 512 | 1024) || (cfg!(feature = "me-lab") && distance == 2048)
+        );
         let radius = distance / 64 + 1;
-        let step = if distance == 1024 { 16 } else { 8 };
+        let step = if distance >= 1024 { 16 } else { 8 };
         let len = ((radius * 2 + 1).pow(2)) as usize;
         let count = ((16 / step) * (16 / step) * 4) as usize;
         Self {
@@ -147,8 +149,19 @@ impl Horizon {
         self.patch(i)[tile as usize * self.count + cell as usize * 4].xyz[1] as i32
     }
     fn rebuild(&mut self, t: Terrain, k: Key, i: usize) {
+        let size = self.count * 16;
+        self.patches[i] = Self::generate(
+            t,
+            k,
+            self.step,
+            &mut self.geometry[i * size..(i + 1) * size],
+        );
+        self.updates += 1;
+    }
+    /// Pure patch expansion. The caller owns the entire destination.
+    pub fn generate(t: Terrain, k: Key, step: i32, dst: &mut [FarVertex]) -> Patch {
+        assert!(matches!(step, 8 | 16));
         let mut nodes = [(0i16, 0u16); 81];
-        let step = self.step;
         let n = 16 / step;
         let (mut low, mut high) = (i16::MAX, 0);
         for v in 0..=n * 4 {
@@ -159,7 +172,7 @@ impl Horizon {
                 nodes[(v * 9 + u) as usize] = node;
             }
         }
-        let mut out = i * 16 * self.count;
+        let mut out = 0;
         for j in 0..16 {
             for dz in 0..n {
                 for dx in 0..n {
@@ -167,7 +180,7 @@ impl Horizon {
                         let x = j % 4 * n + dx + (a & 1);
                         let z = j / 4 * n + dz + (a >> 1);
                         let (y, color) = nodes[(z * 9 + x) as usize];
-                        self.geometry[out] = FarVertex {
+                        dst[out] = FarVertex {
                             color,
                             xyz: [(x * step * 16) as i16, y, (z * step * 16) as i16],
                         };
@@ -176,12 +189,49 @@ impl Horizon {
                 }
             }
         }
-        self.patches[i] = Patch {
+        Patch {
             key: Some(k),
             heights: [(low / 16) as u8, (high / 16) as u8],
             mask: 0,
-        };
+        }
+    }
+    #[cfg(feature = "me-lab")]
+    pub fn spacing(&self) -> i32 {
+        self.step
+    }
+    #[cfg(feature = "me-lab")]
+    pub fn missing(&self, center: Key, keys: &mut Vec<Key>) {
+        keys.clear();
+        let [a, b] = center.map(|v| v.div_euclid(4));
+        if self.anchor == [a, b] && self.deferred == 0 {
+            return;
+        }
+        for z in b - self.radius..=b + self.radius {
+            for x in a - self.radius..=a + self.radius {
+                let k = [x, z];
+                if self.patches[self.patch_index(k)].key != Some(k) {
+                    keys.push(k);
+                }
+            }
+        }
+    }
+    /// Only between the GE fence and sync(). Never overwrite an already resident patch.
+    #[cfg(feature = "me-lab")]
+    pub fn install(&mut self, center: Key, patch: Patch, src: &[FarVertex]) -> Option<usize> {
+        let k = patch.key?;
+        let i = self.patch_index(k);
+        let n = 16 * self.count;
+        if self.patches[i].key == Some(k)
+            || src.len() != n
+            || (0..2).any(|j| k[j].abs_diff(center[j].div_euclid(4)) > self.radius as u32)
+        {
+            return None;
+        }
+        self.geometry[i * n..(i + 1) * n].copy_from_slice(src);
+        self.patches[i] = patch;
+        self.last = None;
         self.updates += 1;
+        Some(i)
     }
     pub fn cached(distance: i32) -> Self {
         Self {

@@ -43,6 +43,8 @@ pub struct Stream {
     job: Option<Job>,
     limit: usize,
     direction: [i32; 2],
+    #[cfg(feature = "me-lab")]
+    pub revision: u64,
 }
 impl Stream {
     pub fn new(t: Terrain, radius: i32, limit: usize) -> Self {
@@ -61,6 +63,8 @@ impl Stream {
             job: None,
             limit,
             direction: [99, 99],
+            #[cfg(feature = "me-lab")]
+            revision: 0,
         }
     }
     pub(crate) fn index(&self, [x, z]: Key) -> usize {
@@ -80,6 +84,10 @@ impl Stream {
         self.dirty_sections(key, 0b111111);
     }
     pub fn dirty_sections(&mut self, key: Key, mask: u8) {
+        #[cfg(feature = "me-lab")]
+        {
+            self.revision += 1;
+        }
         if self.job.as_ref().is_some_and(|j| j.key == key) {
             self.job = None;
         }
@@ -284,6 +292,64 @@ impl Stream {
         self.last_slot = i;
         self.stats.generated += 1;
         self.stats.peak = self.stats.peak.max(self.bytes());
+        Some(i)
+    }
+}
+
+#[cfg(feature = "me-lab")]
+impl Stream {
+    pub fn candidates(&self) -> &[Key] {
+        &self.queue
+    }
+    pub fn dirty_key(&self, k: Key) -> bool {
+        self.slots[self.index(k)].dirty_sections != 0
+    }
+    pub fn select(&mut self, k: Key) -> bool {
+        let Some(i) = self.queue.iter().position(|x| *x == k) else {
+            return false;
+        };
+        let j = self.queue.len() - 1;
+        self.queue.swap(i, j);
+        true
+    }
+    /// The SC keeps light propagation and rim generation. One copy to persistent storage.
+    pub fn accept(
+        &mut self,
+        k: Key,
+        revision: u64,
+        tile: &Tile,
+        source: &Mesh,
+        top: i32,
+        edits: &Edits,
+    ) -> Option<usize> {
+        if self.job.is_some() || self.revision != revision || !self.queue.contains(&k) {
+            return None;
+        }
+        self.work.tile.clone_from(tile);
+        self.work.mesh.clear();
+        for y in (0..=top).step_by(16) {
+            let start = self.work.mesh.vertices.len();
+            if !self.work.mesh.copy_section(source, y, LIMIT_QUADS) {
+                return None;
+            }
+            if self.terrain.islands {
+                self.light.shade(
+                    self.terrain,
+                    edits,
+                    k,
+                    y,
+                    tile,
+                    &mut self.work.mesh.vertices[start..],
+                );
+            }
+        }
+        self.job = Some(Job {
+            key: k,
+            y: top + 1,
+            top,
+        });
+        let i = self.publish(edits)?;
+        self.queue.retain(|p| *p != k);
         Some(i)
     }
 }

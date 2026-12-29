@@ -207,3 +207,6 @@ impl<T: Job> Job for alloc::boxed::Box<T> {
     }
 }
 pub mod trace;
+
+#[cfg(feature = "game")]
+pub mod game;

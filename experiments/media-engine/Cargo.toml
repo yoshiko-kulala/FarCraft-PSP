@@ -14,3 +14,6 @@ farcraft = { path = "../../engine" }
 [[bin]]
 name = "simulate"
 path = "benchmarks/simulate.rs"
+
+[features]
+game = ["farcraft/me-lab"]
