@@ -68,3 +68,9 @@ PC では全体走査と差分更新を比較した。別途 256 / 512 / 1024 m�
 [使用中の rust-psp の GU 実装](https://github.com/overdrivenpotato/rust-psp/blob/dced052df3a85cdd2de18f15d8bfbf809129c766/psp/src/sys/gu.rs#L3344-L3371)でモデル行列の送信順と成分数を確認した。[PPSSPP の行列番号の処理](https://github.com/hrydgard/ppsspp/blob/master/GPU/GPUCommon.cpp#L1595-L1643)では番号で指定した先から順に行列データを適用する。FarCraft の地形は詳細 128 倍、遠景 2048 倍のそれぞれの区間で基底が一定。最初に全 12 成分を送り、次から開始位置を 9 に指定し、平行移動の 3 成分だけ送る実験を加えた。各成分の精度は従来と同じ。
 
 詳細と遠景は別々に初期化する。近接面の補正が別のモデル行列を使う場合や、片方の地形だけを描く場合に対応するため。フレーム間で状態を持ち越さない。割り込み、常駐処理、同期の変更はない。行列の更新回数は従来と同じ定義で数え、部分更新 1 回で 9 ワード、36 B を省いたとして別に集計する。PSPLink 用のビルドではこの実験を指定できない。
+
+## 頂点形式を再指定する範囲
+
+[PSPSDK の送信処理](https://github.com/pspdev/pspsdk/blob/master/src/gu/sceGuDrawArray.c#L18-L34)とプロジェクトでビルドしている [rust-psp の実装](https://github.com/overdrivenpotato/rust-psp/blob/dced052df3a85cdd2de18f15d8bfbf809129c766/psp/src/sys/gu.rs#L1969-L1991)を確認した。形式を空にすると頂点形式を指定する命令が 1 語省かれる。頂点と索引は引き続き毎回指定する。
+
+`formats` では 1 枚の中で同じ形式を使い続ける範囲を 2 つに分ける。詳細地形はテクスチャ付き 8 ビット座標、遠景はテクスチャなし 16 ビット座標。最初の描画で必ず形式を送る。手前の補正面は独自の浮動小数点形式を送るため範囲外。空、HUD、生物、次のフレームと形式を共有しない。平行移動を部分更新する実験とは分離した。

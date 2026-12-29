@@ -133,6 +133,11 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 scenario not in ("walk", "glide", "build")):
             raise ValueError("missing partial matrix count")
         translations = int(rows.pop(1)[1])
+    if renderer == "formats":
+        if (rows[1][:1] != ["FORMATS"] or len(rows[1]) != 3 or
+                scenario not in ("walk", "glide", "build")):
+            raise ValueError("missing vertex format counts")
+        sets, reused = map(int, rows.pop(1)[1:])
     detail = ("sum_faces", "sum_vertices", "sum_calls", "matrix_sets", "texture_sets",
               "writeback_bytes", "sum_fallback", "sum_pending", "peak_pending", "vblanks", "missed_vblanks")
     if rows[1][:1] == ["DETAIL"]:
@@ -145,6 +150,16 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 or (view == "sky" and translations != 0)):
             raise ValueError("invalid partial matrix count")
         result.update(partial_matrix_sets=translations, saved_matrix_bytes=translations * 9 * 4)
+    if renderer == "formats":
+        # One initial word per nonempty terrain pass. Clip repair has its
+        # own non-indexed format and may add one independent draw per frame.
+        frames = result["frames"]
+        passes = 0 if view == "sky" else 1 if view in ("nearonly", "faronly") else 2
+        other = result.get("sum_calls", -1) - sets - reused
+        if (not 0 <= sets <= passes * frames or reused < 0 or (not sets and reused)
+                or not 0 <= other <= (0 if view in ("sky", "faronly") else frames)):
+            raise ValueError("inconsistent vertex format counts")
+        result.update(terrain_format_sets=sets, reused_formats=reused, saved_format_bytes=4 * reused)
     samples = []
     for row in rows[1:-1]:
         if row[:1] != ["US"] or len(row) < 2:

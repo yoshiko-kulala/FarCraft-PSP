@@ -197,6 +197,32 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(raw.replace("OFFSETS 300",bad))
 
+    def test_vertex_type_reuse_checks_pass_count_and_independent_clip_draw(self):
+        raw = ("PV abc START build head\n"
+               "PV abc GE walk baseline 4 2 1 1 24 24000 32 12 100 4 50 100 20 10\n"
+               "PV abc STREAM 7 169 0 0 100 0 0 1\n"
+               "PV abc LOD 512 6 100 1 0 361\n"
+               "PV abc PLAYER 60 1 12 1 0 0\n"
+               "PV abc FORMATS 120 300\n"
+               "PV abc DETAIL 1000 4008 425 500 8 1408 5 6 2 60 0\n"
+               "PV abc US" + " 16683" * 60 + "\n"
+               "PV abc END 60 1000980 2000 1500 222 111 55 1 0 -1\n")
+
+        def read(log, view="full"):
+            return parse(log, "abc", "build", "head", 1, "walk", view=view, renderer="formats")
+
+        row = read(raw)
+        self.assertEqual((row["terrain_format_sets"], row["reused_formats"], row["saved_format_bytes"]),
+                         (120, 300, 1200))
+        for bad in ("FORMATS 121 300", "FORMATS 120 -1", "FORMATS 0 420", "FORMATS 120 306",
+                    "FORMATS 120 244", "FORMATS 120", "MISSING 0 0"):
+            with self.assertRaises(ValueError):
+                read(raw.replace("FORMATS 120 300", bad))
+        with self.assertRaises(ValueError):
+            read(raw, "nearonly")
+        with self.assertRaises(ValueError):
+            read(raw.replace("120 300", "60 360"), "faronly")
+
     def test_streaming_replay_has_exact_fence_and_tick_counts(self):
         raw = ("PV abc START build head\n"
                "PV abc GE walk baseline 4 2 1 1 24 42000 32 12 100 4 50 100 20 10\n"

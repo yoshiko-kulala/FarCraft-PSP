@@ -8,6 +8,10 @@ static mut CALL: psp::Align16<[u32; 8192]> = psp::Align16([0; 8192]);
 // Written only by the rendering thread. Counts exclude preload and readback.
 static mut COUNTERS: [u32; 3] = [0; 3];
 static mut TRANSLATIONS: u32 = 0;
+static mut FORMATS: [u32; 2] = [0; 2];
+pub unsafe fn format_counts() -> [u32; 2] {
+    FORMATS
+}
 pub unsafe fn translations() -> u32 {
     TRANSLATIONS
 }
@@ -16,6 +20,9 @@ pub unsafe fn counters() -> [u32; 3] {
 }
 pub unsafe fn reset_counts() {
     COUNTERS = [0; 3];
+    if crate::RENDER == "formats" {
+        FORMATS = [0; 2];
+    }
     if crate::RENDER == "offsets" {
         TRANSLATIONS = 0;
     }
@@ -39,6 +46,34 @@ pub unsafe fn matrix(kind: MatrixMode, m: Mat) {
     COUNTERS[0] += 1;
     let [x, y, z, w] = m.map(|[x, y, z, w]| ScePspFVector4 { x, y, z, w });
     sceGuSetMatrix(kind, &ScePspFMatrix4 { x, y, z, w });
+}
+/// One contiguous run of indexed draws, scoped to a single pass. A zero
+/// type leaves the GE format intact. Addresses still advance on every draw.
+pub struct TerrainFormat {
+    kind: VertexType,
+    draws: u32,
+}
+impl TerrainFormat {
+    pub fn new(kind: VertexType) -> Self {
+        Self { kind, draws: 0 }
+    }
+    #[inline(always)]
+    pub fn next(&mut self) -> VertexType {
+        if crate::RENDER == "formats" {
+            self.draws += 1;
+            if self.draws > 1 {
+                return VertexType::empty();
+            }
+        }
+        self.kind
+    }
+    #[inline(always)]
+    pub unsafe fn finish(self) {
+        if crate::RENDER == "formats" && self.draws != 0 {
+            FORMATS[0] += 1;
+            FORMATS[1] += self.draws - 1;
+        }
+    }
 }
 /// A single uninterrupted run of model matrices at one scale. Begin a
 /// new run on each pass, including after camera-space clip repair.

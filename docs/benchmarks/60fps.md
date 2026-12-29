@@ -191,3 +191,7 @@ python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
 ```
 
 before と after は計測ごとの result.json が入ったディレクトリ、left と right は録画先。`partial_matrix_sets` は試験全体の部分更新回数。`saved_matrix_bytes` は従来と同じ回数だけ行列全体を送ったときとの差の合計。フレームごとに変わるので、最大のリスト使用量の差と平均の節約量は区別する。
+
+## 地形の頂点形式
+
+[設定する区間](../research/psp-rendering.md#頂点形式を再指定する範囲)。行列の比較手順で offsets を formats に置き換える。PPSSPP でのみビルドできる。地形区間の先頭で形式を指定した回数を `terrain_format_sets`、同じ区間内で再指定を省いた回数を `reused_formats` に記録する。`saved_format_bytes` は省いた回数に 4 B を掛けた合計。補正面を別に描いた場合、指定と省略の合計よりも全描画回数が 1 枚につき最大 1 回多くなる。遠景のみでは補正面を描かない。

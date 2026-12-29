@@ -464,6 +464,12 @@ impl Scene {
         let mut calls = 0;
         let mut faces = 0;
         let mut extra = 0;
+        let mut detail_format = ge::TerrainFormat::new(
+            VertexType::TEXTURE_8BIT
+                | VertexType::COLOR_5650
+                | VertexType::VERTEX_8BIT
+                | VertexType::INDEX_16BIT,
+        );
         let mut detail_models = ge::TerrainModels::new(128.);
         for (index, (x, z, mesh, slot_id)) in self.meshes().enumerate() {
             if crate::VIEW == "faronly" {
@@ -530,10 +536,7 @@ impl Scene {
                     } else {
                         sceGuDrawArray(
                             GuPrimitive::Triangles,
-                            VertexType::TEXTURE_8BIT
-                                | VertexType::COLOR_5650
-                                | VertexType::VERTEX_8BIT
-                                | VertexType::INDEX_16BIT,
+                            detail_format.next(),
                             (chunk.len() / 4 * 6) as i32,
                             self.indices.as_ptr().cast(),
                             chunk.as_ptr().cast(),
@@ -568,6 +571,7 @@ impl Scene {
                 submit(&mesh.vertices);
             }
         }
+        detail_format.finish();
         if !near.is_empty() {
             ge::writeback(&near);
             let identity = camera::model(1., [0.; 3]);
@@ -589,12 +593,15 @@ impl Scene {
         if let Some(h) = self.horizon.as_ref().filter(|_| crate::VIEW != "nearonly") {
             let s = self.stream.as_ref().unwrap();
             let mut saved_vertices = 0;
+            let mut far_format = ge::TerrainFormat::new(
+                VertexType::COLOR_5650 | VertexType::VERTEX_16BIT | VertexType::INDEX_16BIT,
+            );
             let mut far_models = ge::TerrainModels::new(2048.);
             let mut submit = |v: &[FarVertex], run: usize, fan: bool| {
                 if fan {
                     sceGuDrawArray(
                         GuPrimitive::TriangleFan,
-                        VertexType::COLOR_5650 | VertexType::VERTEX_16BIT | VertexType::INDEX_16BIT,
+                        far_format.next(),
                         h.fan.len() as i32,
                         h.fan.as_ptr().cast(),
                         v.as_ptr().cast(),
@@ -608,7 +615,7 @@ impl Scene {
                 if run != 0 {
                     sceGuDrawArray(
                         GuPrimitive::TriangleStrip,
-                        VertexType::COLOR_5650 | VertexType::VERTEX_16BIT | VertexType::INDEX_16BIT,
+                        far_format.next(),
                         h.strip_for(run).len() as i32,
                         h.strip.as_ptr().cast(),
                         v.as_ptr().cast(),
@@ -620,7 +627,7 @@ impl Scene {
                 for part in v.chunks(BATCH * 4) {
                     sceGuDrawArray(
                         GuPrimitive::Triangles,
-                        VertexType::COLOR_5650 | VertexType::VERTEX_16BIT | VertexType::INDEX_16BIT,
+                        far_format.next(),
                         (part.len() / 4 * 6) as i32,
                         self.indices.as_ptr().cast(),
                         part.as_ptr().cast(),
@@ -703,6 +710,7 @@ impl Scene {
             } else {
                 submit(&h.skirts, 0, false);
             }
+            far_format.finish();
             self.vertex_count += faces * 4 - saved_vertices;
         } else {
             self.vertex_count += faces * 4;

@@ -595,6 +595,12 @@ unsafe fn benchmark() {
             writeln!(line, "PV {RUN} OFFSETS {}", ge::translations()).unwrap();
             emit(&line);
         }
+        if RENDER == "formats" {
+            line.clear();
+            let [sets, reused] = ge::format_counts();
+            writeln!(line, "PV {RUN} FORMATS {sets} {reused}").unwrap();
+            emit(&line);
+        }
         let [m, t, w] = ge::counters();
         line.clear();
         writeln!(
