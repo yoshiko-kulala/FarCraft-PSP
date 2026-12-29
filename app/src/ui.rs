@@ -196,18 +196,17 @@ pub unsafe fn text(g: &Game, line: &mut String) {
             }
         }
         line.clear();
-        write!(
-            line,
-            "SEED  {}\0",
-            if g.selected == 4 {
-                g.seed()
-            } else if g.selected == 5 {
-                7
-            } else {
-                g.terrain.seed
-            }
-        )
-        .unwrap();
+        if g.selected == 5 && g.sprint.best != 0 {
+            let best = g.sprint.best;
+            write!(line, "BEST  {}.{:02} S\0", best / 60, best % 60 * 100 / 60).unwrap();
+        } else {
+            let seed = match g.selected {
+                4 => g.seed(),
+                5 => 7,
+                _ => g.terrain.seed,
+            };
+            write!(line, "SEED  {seed}\0").unwrap();
+        }
         label(252, 181, line);
     }
     label(

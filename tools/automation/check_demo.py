@@ -172,9 +172,50 @@ def main():
                 raise ValueError("failed to preserve and copy conflicting generations")
             root = Path(tmp) / "PSP"
         if "race" in groups:
-            run("race", [(2.8, START), (3.1, UP), (3.4, UP), (3.7, 4096, 0.32), (4.1, R, 4.9),
-                         (9.1, START), (9.4, UP), (9.7, CROSS)],
-                [(3.6, "race-menu"), (4.5, "race-start"), (8.9, "race-finish")], 11)
+            probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                     str(ROOT / "engine/Cargo.toml"), "--example", "sprint", "--"]
+
+            def save_flight(t):
+                return [(t, START), (t+.3, DOWN), (t+.6, DOWN), (t+.9, DOWN), (t+1.2, CROSS),
+                        (t+2, START), (t+2.3, START), (t+2.6, UP), (t+2.9, CROSS)]
+
+            # At ground level the old run hits the cliff before 100 m.
+            root = Path(tmp) / "impact/PSP"
+            root.mkdir(parents=True)
+            run("race-impact", [(2.8, START), (3.1, UP), (3.4, UP), (3.7, 4096, .32),
+                                (4.1, R, 4.9)] + save_flight(9.2),
+                [(4.5, "impact-start"), (8.9, "impact-stop")], 14)
+            subprocess.run(probe + ["--impact", str(root / "FARCRAFT_DEV/A.FCS")], cwd=ROOT, check=True)
+
+            # Gain altitude in free flight using ordinary buttons before racing.
+            root = Path(tmp) / "race/PSP"
+            root.mkdir(parents=True)
+            run("race", [(2.8, START), (3.1, DOWN), (3.4, CROSS), (3.7, R, 5),
+                         (9, START), (9.3, UP), (9.6, UP), (9.9, 4096, .32),
+                         (10.3, R, 4.9)] + save_flight(15.4),
+                [(9.8, "race-menu"), (10.7, "race-start"), (15.1, "race-finish")], 20)
+            subprocess.run(probe + ["--finish", str(root / "FARCRAFT_DEV/A.FCS")], cwd=ROOT, check=True)
+            root = Path(tmp) / "sprint/PSP"
+            base = root / "FARCRAFT_DEV"
+            base.mkdir(parents=True)
+            a, b = base / "A.FCS", base / "B.FCS"
+            probe = probe + [str(a)]
+            subprocess.run(probe, cwd=ROOT, check=True)
+            load_race = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                         (4.3, CROSS), (4.6, CROSS)]
+            run("race-resume", load_race + [(8.4, START), (15.9, START), (16.2, DOWN),
+                                           (16.5, DOWN), (16.8, DOWN), (17.1, CROSS), (17.7, START),
+                                           (18, START), (18.3, UP), (18.6, CROSS)],
+                [(8.6, "burn-resumed"), (9.5, "burn-used"), (15.7, "sprint-finish"),
+                 (17.5, "sprint-saved")], 20)
+            subprocess.run(probe + [str(b)], cwd=ROOT, check=True)
+            before = (a.read_bytes(), b.read_bytes())
+            run("race-best", load_race + [(8.4, DOWN), (9.1, START), (9.8, START),
+                                          (10.1, UP), (10.4, CROSS)],
+                [(8.9, "sprint-best"), (9.6, "sprint-reloaded")], 12)
+            if before != (a.read_bytes(), b.read_bytes()):
+                raise ValueError("reloading a completed race changed its saves")
+            root = Path(tmp) / "PSP"
         for fixture, labels in (
             ("flooded_camp", ("flood-load", "lava-fall", "safe-bank", "flood-save")),
             ("rescue", ("rescue-load", "descent", "respawn", "rescue-save")),

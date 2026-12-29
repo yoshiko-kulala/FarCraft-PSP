@@ -461,6 +461,7 @@ impl Client {
         g.edits = snap.edits;
         g.sim = snap.sim;
         g.life = snap.life;
+        g.sprint = snap.sprint;
         g.bag = snap.bag;
         g.material = snap.material;
         g.building = snap.building;

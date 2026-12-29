@@ -348,6 +348,7 @@ impl Game {
             }
             if self.selected == 1 && pressed & TRIANGLE != 0 && self.rider().is_none() {
                 self.bag.creative = !self.bag.creative;
+                self.sprint.end_flight();
                 if !self.bag.creative {
                     self.player.switch(Mode::Walk);
                 }
@@ -409,6 +410,7 @@ impl Game {
                             self.paused = false;
                             return;
                         }
+                        self.sprint.end_flight();
                         self.player.switch(if self.player.mode == Mode::Walk {
                             Mode::Fly
                         } else {

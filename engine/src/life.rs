@@ -392,6 +392,7 @@ impl Game {
         };
         p.sensitivity = self.player.sensitivity;
         self.player = p;
+        self.sprint.end_flight();
         self.life.hp = 20;
         self.life.breath = 100;
         self.life.food = 10;

@@ -373,6 +373,23 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
         sky::rect(236, 136, 9, 1, 0xffffffff);
         sky::rect(240, 132, 1, 9, 0xffffffff);
         if p.mode == Mode::Glide {
+            if game.sprint.elapsed != 0 {
+                sky::rect(154, 12, 314, 18, 0xff322318);
+                sky::rect(
+                    154,
+                    12,
+                    4,
+                    18,
+                    if game.sprint.metres == 100 {
+                        0xffa2eb65
+                    } else {
+                        0xff80dcff
+                    },
+                );
+            }
+            if !game.bag.creative {
+                sky::rect(308, 244, 160, 18, 0xff322318);
+            }
             sky::rect(12, 244, 246, 18, 0xff322318);
             sky::rect(15, 249, (p.airspeed() * 2.3) as i32, 7, 0xff80e5ff);
         }

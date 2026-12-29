@@ -1,6 +1,7 @@
 //! FarCraft development saves. All integers and IEEE-754 fields are little endian.
 use crate::{
     codec::{self, Value},
+    flight::Sprint,
     inventory::Bag,
 };
 use crate::{
@@ -27,6 +28,7 @@ pub enum Error {
 pub struct Snapshot {
     pub sequence: u32,
     pub life: crate::life::Life,
+    pub sprint: Sprint,
     pub sim: crate::dynamics::Sim,
     pub bag: Bag,
     pub terrain: Terrain,
@@ -44,6 +46,7 @@ impl Snapshot {
         g.bag = self.bag;
         g.sim = self.sim;
         g.life = self.life;
+        g.sprint = self.sprint;
         g.player = self.player;
         g.edits = self.edits;
         g.material = self.material;
@@ -131,6 +134,9 @@ pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
     if g.life != Default::default() {
         codec::field(&mut v, 6, &g.life);
     }
+    if g.sprint != Sprint::default() {
+        codec::field(&mut v, 7, &g.sprint);
+    }
     // Even with the original hotbar and no running devices, a static
     // post-v1 block (e.g. CAMP) requires a v2 record.
     if extended_material && v.len() == base {
@@ -177,6 +183,7 @@ pub(crate) fn decode_for(v: &[u8], peers: Option<&[crate::edit::Cell]>) -> Resul
     let mut sun_offset = 0;
     let mut sim = crate::dynamics::Sim::default();
     let mut life = crate::life::Life::default();
+    let mut sprint = Sprint::default();
     let mut last = 0;
     while !extra.is_empty() {
         let (tag, mut data) = codec::next(&mut extra)?;
@@ -206,6 +213,7 @@ pub(crate) fn decode_for(v: &[u8], peers: Option<&[crate::edit::Cell]>) -> Resul
                     return Err(Invalid);
                 }
             }
+            7 => sprint = Sprint::read(&mut data)?,
             _ => return Err(Error::Version),
         }
         if !data.is_empty() {
@@ -247,6 +255,7 @@ pub(crate) fn decode_for(v: &[u8], peers: Option<&[crate::edit::Cell]>) -> Resul
         || material >= MATERIALS.len()
         || v[59] > 7
         || (building && p.mode == Mode::Glide)
+        || !sprint.resume(p, bag.creative)
     {
         return Err(Invalid);
     }
@@ -300,6 +309,7 @@ pub(crate) fn decode_for(v: &[u8], peers: Option<&[crate::edit::Cell]>) -> Resul
     }
     Ok(Snapshot {
         sequence,
+        sprint,
         life,
         sim,
         bag,

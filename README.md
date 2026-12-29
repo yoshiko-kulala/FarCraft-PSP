@@ -64,6 +64,7 @@ In survival, use a CAMP to set your return point. If it becomes blocked, the gam
 | Use a storage container | In build mode, press up to put one selected item into an empty container or take an entire stack. Only the host can withdraw items in a room. On a filter, up sets the item to sort |
 | Attack | Left while exploring |
 | Race 100 m | Highlight FLIGHT TEST and press △. Survival requires a SAIL and consumes one BOOST per burst |
+| Resume a race | Save during flight to keep your start point, time, remaining boost and best result for this world |
 | Local co-op in PPSSPP | In creative mode pause on RESUME. □ hosts, △ searches, up/down selects an island, × joins, START leaves |
 
 The island list shows up to four nearby hosts. Match the four-digit room number with your host. Each ad hoc room supports one host and up to three guests. Use only with trusted peers. Guest edits stay with the host. If the host stops responding, REJOIN keeps the last received view visible while the game waits for the same host. Press START to leave. Guests return to their own island on exit. The PSPLink build excludes the room. On isolated loopback, four PPSSPP players placed, removed and replaced blocks on the same wall. Only the host can ride a passenger cart. Physical multiplayer is untested.
