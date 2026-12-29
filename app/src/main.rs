@@ -251,7 +251,7 @@ unsafe fn benchmark() {
                 }
             });
             if matches!(VIEW, "spin" | "fixed") {
-                g.player.yaw = elapsed as f32 * 0.0008;
+                g.player.yaw = g.ticks as f32 * (0.8 / 60.);
             }
             sim_us += clock().wrapping_sub(prev);
             last_us = elapsed;

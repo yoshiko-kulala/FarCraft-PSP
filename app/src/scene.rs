@@ -95,6 +95,11 @@ impl Scene {
         let mut h = Horizon::new(distance);
         h.sync(self.stream.as_ref().unwrap(), |v| ge::writeback(v));
         ge::writeback(&h.strip);
+        if crate::VIEW == "fixed" {
+            self.marks
+                .update(self.stream.as_ref().unwrap(), &Edits::default(), true);
+            ge::writeback(&self.marks.vertices);
+        }
         self.horizon = Some(h);
     }
     pub unsafe fn update(
