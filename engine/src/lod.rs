@@ -35,6 +35,10 @@ pub struct Horizon {
     incremental: bool,
     #[cfg(feature = "me-lab")]
     pub async_guard: bool,
+    #[cfg(feature = "me-lab")]
+    pub exact_delta: bool,
+    #[cfg(feature = "me-lab")]
+    scratch: Vec<FarVertex>,
     segments: Vec<Segment>,
     origin: Key,
     guard: Vec<Key>,
@@ -104,6 +108,10 @@ impl Horizon {
             incremental: false,
             #[cfg(feature = "me-lab")]
             async_guard: false,
+            #[cfg(feature = "me-lab")]
+            exact_delta: false,
+            #[cfg(feature = "me-lab")]
+            scratch: Vec::new(),
             segments: Vec::new(),
             origin: [0, 0],
             guard: Vec::new(),
@@ -125,7 +133,11 @@ impl Horizon {
         }
     }
     pub fn bytes(&self) -> usize {
-        (self.geometry.capacity() + self.skirts.capacity()) * size_of::<FarVertex>()
+        #[cfg(feature = "me-lab")]
+        let extra = self.scratch.capacity();
+        #[cfg(not(feature = "me-lab"))]
+        let extra = 0;
+        (extra + self.geometry.capacity() + self.skirts.capacity()) * size_of::<FarVertex>()
             + self.patches.capacity() * size_of::<Patch>()
             + self.strip.capacity() * 2
             + self.edges.capacity() * size_of::<Edge>()
@@ -362,6 +374,67 @@ impl Horizon {
             [0.; 3]
         }
     }
+    // One new slot with no change of origin. Rebuild its rim and the
+    // four touching rims. Preserve the exact slot order, model matrix,
+    // merged draws and integer coordinates of a full reconstruction.
+    #[cfg(feature = "me-lab")]
+    fn local_stitch(&mut self, s: &Stream) {
+        let [x, z] = s.slots[s.last_slot].key.unwrap();
+        let pi = self.patch_index([x.div_euclid(4), z.div_euclid(4)]);
+        let bit = 1 << (x.rem_euclid(4) + 4 * z.rem_euclid(4));
+        if self.patches[pi].mask & bit == 0 {
+            self.fallback -= 1;
+            self.changes += 1;
+            self.patches[pi].mask |= bit;
+        }
+        let mut data = core::mem::take(&mut self.scratch);
+        if data.capacity() < 256 {
+            data.reserve(256);
+        }
+        for k in [[x, z], [x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]] {
+            if !s.has(k) {
+                continue;
+            }
+            let i = s.index(k);
+            let at =
+                |e: &Edge| s.index([s.center[0] + e.x as i32 / 16, s.center[1] + e.z as i32 / 16]);
+            let pos = self.edges.partition_point(|e| at(e) < i);
+            let found = self.edges.get(pos).is_some_and(|e| at(e) == i);
+            let begin = if pos == 0 { 0 } else { self.edges[pos - 1].end };
+            let end = if found { self.edges[pos].end } else { begin };
+            data.clear();
+            let open = Self::sides(s, k);
+            if open != 0 {
+                self.stitch(s, s.center, i, open, &mut data);
+            }
+            let next = begin + data.len();
+            if end != next {
+                let len = self.skirts.len();
+                if next > end {
+                    self.skirts.resize(len + next - end, FarVertex::default());
+                }
+                self.skirts.copy_within(end..len, next);
+                self.skirts.truncate(len + next - end);
+                for e in &mut self.edges[pos..] {
+                    e.end = e.end + next - end;
+                }
+                if next == begin {
+                    self.edges.remove(pos);
+                } else if !found {
+                    self.edges.insert(
+                        pos,
+                        Edge {
+                            x: ((k[0] - s.center[0]) * 16) as i16,
+                            z: ((k[1] - s.center[1]) * 16) as i16,
+                            end: next,
+                        },
+                    );
+                }
+            }
+            self.skirts[begin..next].copy_from_slice(&data);
+        }
+        self.scratch = data;
+    }
     pub fn sync(&mut self, stream: &Stream, mut upload: impl FnMut(&[FarVertex])) {
         let tag = (stream.center, stream.stats.generated);
         let changed = self.last != Some(tag);
@@ -414,6 +487,15 @@ impl Horizon {
             }
         }
         if !changed {
+            return;
+        }
+        #[cfg(feature = "me-lab")]
+        if self.exact_delta
+            && !self.incremental
+            && old.is_some_and(|(last, n)| last == center && n.wrapping_add(1) == tag.1)
+        {
+            self.local_stitch(stream);
+            upload(&self.skirts);
             return;
         }
         if self.incremental && old.is_some_and(|(last, n)| last == center && n + 1 == tag.1) {
@@ -736,4 +818,44 @@ fn cached_edges_match_full_scan() {
         assert!(delta.geometry == reference.geometry);
     }
     assert!(transferred[1] < transferred[0]);
+}
+
+#[test]
+#[cfg(feature = "me-lab")]
+fn local_stitch_is_byte_exact_after_edits_and_origin_changes() {
+    use crate::edit::Edits;
+    for (d, r) in [(256, 4), (512, 6), (1024, 6), (2048, 8)] {
+        let t = Terrain::islands(73);
+        let mut s = Stream::new(t, r, 8 << 20);
+        let mut a = Horizon::new(d);
+        let mut b = Horizon::new(d);
+        b.exact_delta = true;
+        let mut edits = Edits::default();
+        for key in [[0, 0], [-1, 0], [0, -1], [0, -1], [6, -4], [-4, 7]] {
+            let k = [key[0] + r, key[1]];
+            edits.set(t, [16 * k[0] + 15, 80, 16 * k[1]], 10);
+            s.dirty(k);
+            s.focus(key, [0., -1.], [0., -1.]);
+            let mut frame = 0;
+            while s.pending() > 0 || a.deferred > 0 {
+                for _ in 0..if frame % 19 == 0 { 48 } else { 8 } {
+                    if s.step_with(&edits).is_some() && frame % 19 != 0 {
+                        break;
+                    }
+                }
+                frame += 1;
+                a.sync(&s, |_| {});
+                b.sync(&s, |_| {});
+                assert!(a.skirts == b.skirts);
+                let edge = |e: &Edge| (e.x, e.z, e.end);
+                assert!(a.edges.iter().map(edge).eq(b.edges.iter().map(edge)));
+                assert_eq!((a.fallback, a.changes), (b.fallback, b.changes));
+                assert!(a
+                    .patches
+                    .iter()
+                    .zip(&b.patches)
+                    .all(|(x, y)| x.mask == y.mask));
+            }
+        }
+    }
 }
