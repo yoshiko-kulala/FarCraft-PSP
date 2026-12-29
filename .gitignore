@@ -1,0 +1,20 @@
+# Local SDKs, host dependencies and private machine configuration
+/.local/
+/.codex/
+/.env
+/.env.*
+/.vscode/
+/.idea/
+# Builds and test output
+/build/
+/results/
+target/
+__pycache__/
+*.py[cod]
+*.o
+*.elf
+*.prx
+*.PBP
+*.SFO
+*.log
+*.core
