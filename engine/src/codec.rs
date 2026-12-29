@@ -67,3 +67,6 @@ pub fn next<'a>(r: &mut &'a [u8]) -> Result<(u8, &'a [u8]), Error> {
     *r = tail;
     Ok((k, v))
 }
+
+record!(crate::dynamics::Node, kind, face, due, order);
+record!(crate::dynamics::Body, id, cell, kind, item, fall);

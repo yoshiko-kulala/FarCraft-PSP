@@ -26,6 +26,51 @@ struct Corner {
     color: u32,
     pos: [f32; 3],
 }
+// Vertices live in this frame's fenced command list. Leave space for UI and debug.
+unsafe fn actors(game: &Game) {
+    if game.sim.bodies == 0 {
+        return;
+    }
+    let [a, b] = game.player.base;
+    ge::matrix(MatrixMode::Model, camera::model(1., [0.; 3]));
+    for body in game.sim.active([a, b]) {
+        if sceGuCheckList() > 100 * 1024 {
+            break;
+        }
+        let [x, y, z] = body.cell;
+        let center = [
+            (x - a * 16) as f32 + 0.5,
+            y as f32 + 0.5,
+            (z - b * 16) as f32 + 0.5,
+        ];
+        cuboid(center, [0.45; 3], body.item);
+    }
+}
+unsafe fn cuboid(center: [f32; 3], scale: [f32; 3], id: u8) {
+    let v = sceGuGetMemory((36 * size_of::<Corner>()) as i32).cast::<Corner>();
+    let mut at = 0;
+    for f in 0..6 {
+        for corner in [0, 1, 2, 2, 1, 3] {
+            let mut pos = center;
+            for (i, side) in [f & 1, corner & 1, corner >> 1].into_iter().enumerate() {
+                let axis = (f / 2 + i) % 3;
+                pos[axis] += if side == 0 { -scale[axis] } else { scale[axis] };
+            }
+            v.add(at).write(Corner {
+                color: farcraft::voxel::shade(id, f as u8),
+                pos,
+            });
+            at += 1;
+        }
+    }
+    sceGuDrawArray(
+        GuPrimitive::Triangles,
+        VertexType::COLOR_8888 | VertexType::VERTEX_32BITF,
+        36,
+        core::ptr::null(),
+        v.cast(),
+    );
+}
 unsafe fn outline(game: &Game) {
     let Some(hit) = game.hit else { return };
     wire(game, hit.cell, 0xff87ffff);
@@ -89,6 +134,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     if matches!(crate::VIEW, "nohud" | "sky" | "faronly" | "nearonly") {
         return metrics;
     }
+    actors(game);
     if game.building {
         outline(game);
     }
@@ -178,6 +224,9 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
             )
             .unwrap();
             label(248, 241, line);
+        }
+        if game.sim.blocked {
+            label(270, 90, "SYSTEM CAPACITY REACHED\0");
         }
         if game.debug {
             let [x, y, z] = p.xyz();

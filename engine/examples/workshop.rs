@@ -1,0 +1,29 @@
+//! Make a standard manual save for controller tests, then inspect the next generation.
+use farcraft::{dynamics::GRAVEL, play::Game, save, simulation::Mode, terrain::Terrain};
+fn main() {
+    let mut g = Game::new(Terrain::islands(7));
+    let args: Vec<_> = std::env::args().collect();
+    if let Some(path) = args.get(2) {
+        let bytes = std::fs::read(path).unwrap();
+        save::decode(&bytes).unwrap().restore(&mut g);
+        assert_eq!(bytes, save::encode(&g, 2));
+        assert_eq!(g.sim.bodies, 0);
+        for x in 4..13 {
+            assert_eq!(g.block([x, 81, 1]), if x % 2 == 0 { GRAVEL } else { 4 });
+        }
+        println!("verified {} ticks and {} edits", g.ticks, g.edits.0.len());
+        return;
+    }
+    g.player.switch(Mode::Fly);
+    g.player.pos = [8.5, 84., 12.];
+    g.player.pitch = -0.19;
+    for x in 2..15 {
+        for z in -2..6 {
+            assert!(g.modify([x, 80, z], 3));
+        }
+    }
+    for x in 4..13 {
+        assert!(g.modify([x, 93, 1], if x % 2 == 0 { GRAVEL } else { 4 }));
+    }
+    std::fs::write(&args[1], save::encode(&g, 1)).unwrap();
+}

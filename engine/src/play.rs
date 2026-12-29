@@ -52,6 +52,7 @@ pub enum Notice {
 }
 const MENU: usize = 7;
 pub struct Game {
+    pub sim: crate::dynamics::Sim,
     pub world: usize,
     pub target: usize,
     pub seed_choice: usize,
@@ -96,6 +97,7 @@ impl Game {
         );
         Self {
             terrain: t,
+            sim: Default::default(),
             world: 0,
             target: 0,
             seed_choice: 0,
@@ -151,12 +153,10 @@ impl Game {
         if self.player.overlaps(cell) {
             return false;
         }
-        let old = self.edits.get(cell);
-        if !self.edits.set(self.terrain, cell, m) {
+        if self.sim.active(self.player.base).any(|b| b.cell == cell) {
             return false;
         }
-        self.changed(cell, old);
-        true
+        self.replace(cell, m, self.bag.facing)
     }
     pub fn changed(&mut self, cell: edit::Cell, old: Option<u8>) {
         let [x, y, z] = cell;
@@ -384,6 +384,9 @@ impl Game {
             }
         }
         self.ticks = self.ticks.wrapping_add(1);
+        if self.ticks % 6 == 0 {
+            self.dynamics();
+        }
     }
 }
 #[test]

@@ -4,7 +4,11 @@ pub const PALETTE: [u32; 16] = [
     0xff82cfcb, 0xffebece9, 0xff6490e4, 0xff96ba44, 0xff7e5362, 0xff467894, 0xff5ba8c9, 0xffdcfafb,
 ];
 pub fn shade(material: u8, dir: u8) -> u32 {
-    let color = PALETTE[material as usize % 16];
+    let color = if material == 16 {
+        0xff878490
+    } else {
+        PALETTE[material as usize % 16]
+    };
     let brightness = [167, 212, 116, 255, 184, 229][dir as usize];
     let rb = ((color & 0xff00ff) * brightness >> 8) & 0xff00ff;
     let g = ((color & 0x00ff00) * brightness >> 8) & 0x00ff00;

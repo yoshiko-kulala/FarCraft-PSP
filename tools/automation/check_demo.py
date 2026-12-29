@@ -16,7 +16,7 @@ START, UP, DOWN, CROSS, R = 8, 16, 64, 16384, 512
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--group", choices=("all","worlds","controls","night"), default="all")
+    parser.add_argument("--group", choices=("all","worlds","controls","night","physics"), default="all")
     group = parser.parse_args().group
     os.umask(0o077)
     dest = ROOT / "results/screenshots" / f"demo-{secrets.token_hex(4)}"
@@ -48,6 +48,18 @@ def main():
                 raise ValueError(f"no clean exit in {name}")
             print(name, "ok", flush=True)
 
+        if group in ("all", "physics"):
+            path = root / "FARCRAFT_DEV"
+            path.mkdir()
+            probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                     str(ROOT / "engine/Cargo.toml"), "--example", "workshop", "--", str(path / "E.FCS")]
+            subprocess.run(probe, cwd=ROOT, check=True)
+            run("physics", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                            (4.3, 128), (4.6, CROSS), (4.9, CROSS), (8.4, START),
+                            (10.8, START), (11.1, DOWN), (11.4, DOWN), (11.7, DOWN),
+                            (12, CROSS), (12.6, START), (12.9, START), (13.2, UP), (13.5, CROSS)],
+                [(8.2, "physics-load"), (9, "falling"), (10.6, "landed"), (12.4, "physics-save")], 15)
+            subprocess.run(probe + [str(path / "F.FCS")], cwd=ROOT, check=True)
         if group in ("all", "worlds"):
             worlds = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN), (4.3, 32)]
             run("create", worlds + [(4.6, 4096), (4.9, 32768), (5.2, 32768), (8.7, CROSS),
