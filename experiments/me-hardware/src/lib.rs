@@ -253,3 +253,49 @@ impl Wire {
         Ok(data)
     }
 }
+
+/// Private to one processor. Preallocate on the host before any job can run.
+/// Never encode this type, its addresses or native Rust layout in Wire.
+pub struct Scratch(farcraft::render::Work);
+impl Default for Scratch {
+    fn default() -> Self {
+        let mut work = farcraft::render::Work::default();
+        work.mesh.vertices.reserve_exact(MAX / 8);
+        Self(work)
+    }
+}
+impl Scratch {
+    pub fn compute(&mut self, w: &mut Wire) -> Result<(), Error> {
+        if w.request[5] != 4 {
+            return w.execute();
+        }
+        w.check()?;
+        let h = w.request;
+        let edited = h[9] != 0;
+        let work = &mut self.0;
+        work.mesh.clear();
+        work.tile
+            .generate(Terrain::islands(h[6]), h[7] as i32 * 16, h[8] as i32 * 16);
+        let top = work.tile.max_height().max(if edited { 32 } else { 0 });
+        for y in (0..=top).step_by(16) {
+            work.tile.fill(&mut work.section, y);
+            if edited && (-1..=16).contains(&(32 - y)) {
+                work.section.set(8, 32 - y, 8, 15);
+            }
+            if !work.mesh.append_fixed(&work.section, y, MAX / 32) {
+                return Err(Error::Overflow);
+            }
+        }
+        let v = &mut work.mesh.vertices;
+        if !edited {
+            farcraft::light::skylight(&work.tile, v)
+        }
+        for (p, b) in v.iter().zip(w.output.chunks_exact_mut(8)) {
+            b[..2].copy_from_slice(&p.uv);
+            b[2..4].copy_from_slice(&p.color.to_le_bytes());
+            b[4..7].copy_from_slice(&p.xyz.map(|i| i as u8));
+            b[7] = p.pad;
+        }
+        w.finish(v.len() * 8)
+    }
+}

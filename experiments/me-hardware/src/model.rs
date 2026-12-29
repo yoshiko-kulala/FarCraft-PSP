@@ -2,7 +2,6 @@
 //! Quarantine lasts for the lifetime of this simulated machine, including reinitialization.
 use super::*;
 use core::sync::atomic::{AtomicU32, Ordering};
-use farcraft::render::Work;
 
 // A second controller (notably the fallback) must never accept the same token.
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -91,7 +90,7 @@ impl Slot {
         self.owner = Owner::Free;
         self.token = None;
     }
-    fn step(&mut self) -> Result<(), Error> {
+    fn step(&mut self, private: &mut Scratch) -> Result<(), Error> {
         use Fault::*;
         let f = self.fault;
         match f {
@@ -119,7 +118,7 @@ impl Slot {
         if self.me.request != self.sc.request || self.me.input != self.sc.input {
             return Err(Error::Descriptor);
         }
-        compute(&mut self.me)?;
+        private.compute(&mut self.me)?;
         let n = self.me.response[6] as usize;
         if f == EarlyDone || f == DelayedWrite {
             self.ram.done = self.me.done;
@@ -159,40 +158,6 @@ impl Slot {
         Ok(())
     }
 }
-fn compute(w: &mut Wire) -> Result<(), Error> {
-    if w.request[5] != 4 {
-        return w.execute();
-    }
-    w.check()?;
-    let h = w.request;
-    let edited = h[9] != 0;
-    let mut work = Work::default();
-    work.mesh.vertices.reserve_exact(MAX / 8);
-    work.tile
-        .generate(Terrain::islands(h[6]), h[7] as i32 * 16, h[8] as i32 * 16);
-    let top = work.tile.max_height().max(if edited { 32 } else { 0 });
-    for y in (0..=top).step_by(16) {
-        work.tile.fill(&mut work.section, y);
-        if edited && (-1..=16).contains(&(32 - y)) {
-            work.section.set(8, 32 - y, 8, 15);
-        }
-        if !work.mesh.append_fixed(&work.section, y, MAX / 32) {
-            return Err(Error::Overflow);
-        }
-    }
-    let v = &mut work.mesh.vertices;
-    if !edited {
-        farcraft::light::skylight(&work.tile, v)
-    }
-    for (p, b) in v.iter().zip(w.output.chunks_exact_mut(8)) {
-        b[..2].copy_from_slice(&p.uv);
-        b[2..4].copy_from_slice(&p.color.to_le_bytes());
-        b[4..7].copy_from_slice(&p.xyz.map(|i| i as u8));
-        b[7] = p.pad;
-    }
-    w.finish(v.len() * 8)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Cpu,
@@ -203,6 +168,7 @@ pub struct Controller {
     kind: Kind,
     state: State,
     slots: Vec<Slot>,
+    scratch: Option<Box<Scratch>>,
     epoch: u32,
     id: u32,
     world: u32,
@@ -236,6 +202,7 @@ impl Controller {
         Self {
             kind,
             state: State::Disabled,
+            scratch: (n > 0).then(Box::default),
             slots: (0..n).map(|_| Slot::new()).collect(),
             epoch: 0,
             id: 0,
@@ -371,7 +338,12 @@ impl Controller {
         self.stats.submitted += 1;
         self.state = State::Running;
         if self.kind == Kind::Cpu {
-            if let Err(e) = compute(&mut s.sc) {
+            if let Err(e) = self
+                .scratch
+                .as_mut()
+                .ok_or(Error::Unavailable)?
+                .compute(&mut s.sc)
+            {
                 s.release();
                 self.stats.retired += 1;
                 self.stats.dropped += 1;
@@ -384,7 +356,9 @@ impl Controller {
     }
     pub fn step(&mut self, t: Token) -> Result<(), Error> {
         let i = self.find(t, Owner::Worker)?;
-        self.slots[i].step().map_err(|e| self.quarantine(e))
+        self.slots[i]
+            .step(self.scratch.as_mut().ok_or(Error::Unavailable)?)
+            .map_err(|e| self.quarantine(e))
     }
     pub fn cancel(&mut self, t: Token) -> Result<(), Error> {
         let i = self

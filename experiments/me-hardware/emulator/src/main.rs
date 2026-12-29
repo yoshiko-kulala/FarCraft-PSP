@@ -4,7 +4,7 @@
 #![feature(asm_experimental_arch)]
 extern crate alloc;
 use alloc::{boxed::Box, format};
-use farcraft_hw::{Task, Token, Wire};
+use farcraft_hw::{Scratch, Task, Token, Wire};
 use farcraft_me::{Backend, Job, Ticket};
 use psp::sys::*;
 
@@ -14,9 +14,17 @@ use ppsspp::Me as PpssppMeBackend;
 psp::module!("PPSSPP_ONLY_HW", 1, 0);
 #[repr(transparent)]
 struct WireTask(Wire);
+// Pre-provisioned before boot. No handle is present in the descriptor.
+// The emulated ME alone uses this scratch from boot to confirmed stop.
+static mut PRIVATE: *mut Scratch = core::ptr::null_mut();
 impl Job for WireTask {
     fn execute(&mut self) -> Result<(), farcraft_me::Error> {
-        self.0.execute().map_err(|_| farcraft_me::Error::Invalid)
+        // SAFETY: only me_entry calls this method. Its serial ring cannot
+        // reenter and the SC does not use this pointer while booted.
+        let local = unsafe { PRIVATE.as_mut() }.ok_or(farcraft_me::Error::Invalid)?;
+        local
+            .compute(&mut self.0)
+            .map_err(|_| farcraft_me::Error::Invalid)
     }
 }
 
@@ -39,9 +47,14 @@ fn buffer() -> Box<WireTask> {
 fn run() -> Option<()> {
     let mut sc = buffer();
     let mut me = buffer();
+    let mut cpu = Scratch::default();
+    // On any early return the allocation stays pinned for this guest's lifetime.
+    unsafe {
+        PRIVATE = Box::into_raw(Box::<Scratch>::default());
+    }
     let mut bus = unsafe { PpssppMeBackend::boot() }?;
     emit("PPSSPP ONLY HW WIRE core=1\n");
-    for id in 1u32..=256 {
+    for id in 1u32..=320 {
         let tok = Token {
             epoch: 1,
             id,
@@ -49,6 +62,11 @@ fn run() -> Option<()> {
             edit: id / 8,
         };
         let task = match id % 4 {
+            _ if id > 256 => Task::Near {
+                seed: 7 + (id % 7),
+                key: [id as i32 - 287, 1 - id as i32 / 8],
+                edited: id % 2 == 0,
+            },
             0 => Task::Integer(id),
             1 => Task::Array(core::array::from_fn(|i| id.rotate_left(i as u32))),
             step => Task::Far {
@@ -64,7 +82,7 @@ fn run() -> Option<()> {
             id,
         };
         bus.start(ticket, me).ok()?;
-        sc.execute().ok()?;
+        cpu.compute(&mut sc.0).ok()?;
         let start = unsafe { sceKernelGetSystemTimeLow() };
         let reply = loop {
             if let Some(r) = bus.poll() {
@@ -89,8 +107,13 @@ fn run() -> Option<()> {
     if !bus.stop() {
         return None;
     }
+    // SAFETY: PPSSPP acknowledged the drained ring and held its virtual core.
+    unsafe {
+        drop(Box::from_raw(PRIVATE));
+        PRIVATE = core::ptr::null_mut();
+    }
     emit(&format!(
-        "HW WIRE OK matched=256 stopped=1 stack={}\n",
+        "HW WIRE OK matched=320 near=64 stopped=1 stack={}\n",
         unsafe { ppsspp::stack_high_water() }
     ));
     Some(())

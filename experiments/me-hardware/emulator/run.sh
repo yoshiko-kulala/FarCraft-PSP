@@ -26,6 +26,6 @@ for core in jit interpreter; do
         --memstick="$run/ms" --nand="$run/nand" --timeout-wall=90 "$trial/PPSSPP_ONLY-wire.prx") > "$log" 2>&1
     grep -q 'Media Engine created' "$log"
     grep -q 'sceKernelExitGame' "$log"
-    grep '^HW WIRE OK matched=256 stopped=1' "$log"
+    grep '^HW WIRE OK matched=320 near=64 stopped=1' "$log"
     if grep -Eq 'HW WIRE FAIL|E\[ME\]|SIGSEGV' "$log"; then exit 1; fi
 done
