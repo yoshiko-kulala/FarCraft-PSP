@@ -105,3 +105,10 @@ check_saves.py は専用の仮想ストレージに限って破損と復旧を�
 任意の動画は FFmpeg と libx264 が使える環境で
 `python3 tools/automation/record.py coast --duration 6` を実行する。
 ゲーム内の実フレームを生成して results/videos/ に無音の MP4 を出力する。
+
+## ビルド成果物のパス
+
+Rust はパニックの発生場所にソースの絶対パスを含める場合がある。build.sh では
+`--remap-path-prefix` でチェックアウトと SDK を仮想の /farcraft 以下に置き換える。
+検証時は PBP 全体を調べ、現在のホーム、リポジトリまたは SDK の実パスが残っていれば拒否する。
+ビルドログと過去の成果物はローカル専用。バイナリ公開前には別途第三者表記を確認する。

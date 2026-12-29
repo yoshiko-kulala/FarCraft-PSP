@@ -68,6 +68,9 @@ class AutomationTest(unittest.TestCase):
             (folder / "pvhello.prx").write_bytes(prx)
             (folder / "EBOOT.PBP").write_bytes(pbp)
             self.assertEqual(runner.verify(folder), prx)
+            with self.assertRaisesRegex(ValueError, "local path"):
+                (folder / "EBOOT.PBP").write_bytes(pbp + bytes(runner.ROOT) + b"/sensitive")
+                runner.verify(folder)
             (folder / "EBOOT.PBP").write_bytes(pbp[:-1] + b"x")
             with self.assertRaises(ValueError):
                 runner.verify(folder)
