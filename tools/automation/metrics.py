@@ -6,7 +6,12 @@ FIELDS = ("frames", "elapsed_us", "free_bytes", "largest_bytes", "cpu_mhz", "bus
           "battery_pct", "external_power", "charging", "temperature_c")
 
 
-def parse(text, run, build, revision, seconds):
+GE_FIELDS = ("vertices", "triangles", "faces", "draw_calls", "display_list_bytes",
+             "recorded_list_bytes", "vertex_bytes", "index_bytes", "vram_bytes",
+             "texture_bytes", "mesh_us", "cpu_us", "ge_wait_us", "vblank_us")
+
+
+def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"):
     prefix = f"PV {run} "
     rows = [s[len(prefix):].split() for s in text.splitlines() if s.startswith(prefix)]
     if not rows or rows[0] != ["START", build, revision]:
@@ -14,6 +19,16 @@ def parse(text, run, build, revision, seconds):
     if rows[-1][:1] != ["END"] or len(rows[-1]) != len(FIELDS) + 1:
         raise ValueError("missing END")
     result = dict(zip(FIELDS, map(int, rows[-1][1:]), strict=True))
+    if scenario != "hello":
+        if rows[1][:3] != ["GE", scenario, mode]:
+            raise ValueError("wrong geometry workload")
+        geom = dict(zip(GE_FIELDS, map(int, rows.pop(1)[3:]), strict=True))
+        if (min(geom.values()) < 0 or not geom["draw_calls"] or not geom["vertices"]
+                or geom["vram_bytes"] > 2**21 or geom["display_list_bytes"] > 131072
+                or geom["recorded_list_bytes"] > 32768
+                or sum(geom[k] for k in GE_FIELDS[-3:]) > result["elapsed_us"]):
+            raise ValueError("inconsistent geometry counters")
+        result.update(geom)
     samples = []
     for row in rows[1:-1]:
         if row[:1] != ["US"] or len(row) < 2:
@@ -27,6 +42,9 @@ def parse(text, run, build, revision, seconds):
     for field in FIELDS[4:]:
         if result[field] < 0:
             result[field] = None
+    if scenario != "hello":
+        for k in GE_FIELDS[-3:]:
+            result[k + "_per_frame"] = result[k] / n
     samples.sort()
     slow = samples[-math.ceil(n / 100):]
     result.update(fps=n * 1e6 / sum(samples), low_1pct_fps=len(slow) * 1e6 / sum(slow),

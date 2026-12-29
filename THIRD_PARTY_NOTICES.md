@@ -1,7 +1,7 @@
 # FarCraft PSP third-party notices
 
 The [MIT license](LICENSE) covers FarCraft PSP's own code and documentation.
-This repository distributes source, build recipes and a Cargo lockfile. The
+This repository distributes source, build recipes and Cargo lockfiles. The
 installer downloads external software into an ignored local directory.
 It does not add SDK source trees, prebuilt archives, firmware, game assets
 or linked binaries to this repository.
@@ -16,7 +16,8 @@ or linked binaries to this repository.
 | [rust-psp](https://github.com/overdrivenpotato/rust-psp/blob/dced052df3a85cdd2de18f15d8bfbf809129c766/LICENSE) | MIT, copyright © 2020 Marko Mijalkovic. The upstream license also retains PSPSDK notices. The SDK links its own bundled libunwind archive. Check the [upstream build inputs](https://github.com/overdrivenpotato/rust-psp/tree/dced052df3a85cdd2de18f15d8bfbf809129c766/libunwind) and [LLVM libunwind notices](https://github.com/llvm/llvm-project/blob/main/libunwind/LICENSE.TXT) before packaging that archive. |
 | [Rust](https://github.com/rust-lang/rust/blob/master/COPYRIGHT) | MIT or Apache-2.0, with additional component notices. The PSP build compiles core, alloc, compiler builtins and panic support. |
 
-The following dependencies are recorded in [Cargo.lock](experiments/rust/Cargo.lock).
+The following dependencies are recorded in the [probe](experiments/rust/Cargo.lock),
+[engine](engine/Cargo.lock) and [PSP app](app/Cargo.lock) lockfiles.
 License expressions come from the resolved package manifests. The list includes
 procedural macros and build-time dependencies.
 

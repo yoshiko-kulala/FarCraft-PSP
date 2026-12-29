@@ -16,6 +16,7 @@ if [[ $target == standalone ]]; then
     [[ $language == cpp ]] || { echo "standalone requires cpp" >&2; exit 2; }
     PV_BASELINE=1
 fi
+export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
 out=$ROOT/build/$language
 if [[ $target == standalone ]]; then out=$ROOT/build/standalone; fi
 mkdir -p "$out"
@@ -25,6 +26,16 @@ if [[ $language == cpp ]]; then
         -DPV_SECONDS="$PV_SECONDS" -DPV_LINK="$PV_LINK" -DPV_CAPTURE="$PV_CAPTURE" -DPV_BASELINE="$PV_BASELINE"
     cmake --build "$out"
 else
+    if [[ $FC_SCENE != hello ]]; then
+        cd app
+        out=$ROOT/build/farcraft
+        mkdir -p "$out"
+        cargo psp --release --locked
+        cp target/mipsel-sony-psp/release/farcraft-psp.prx "$out/farcraft-psp.prx"
+        cp target/mipsel-sony-psp/release/EBOOT.PBP "$out"
+        echo "$out | $PV_BUILD | $PV_RUN"
+        exit
+    fi
     cd experiments/rust
     PATH="$CARGO_HOME/bin:$PATH" cargo psp --release --locked
     cp target/mipsel-sony-psp/release/{pvhello.prx,EBOOT.PBP} "$out"

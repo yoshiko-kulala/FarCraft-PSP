@@ -1,0 +1,88 @@
+use core::{ffi::c_void, ptr};
+use farcraft::camera::{self, Mat};
+use psp::sys::*;
+
+// All lists are written through the uncached GU alias. Wait before reuse.
+static mut LIST: psp::Align16<[u32; 32768]> = psp::Align16([0; 32768]);
+static mut CALL: psp::Align16<[u32; 8192]> = psp::Align16([0; 8192]);
+pub unsafe fn start() {
+    sceGuStart(GuContextType::Direct, ptr::addr_of_mut!(LIST).cast())
+}
+pub unsafe fn record() {
+    sceGuStart(GuContextType::Call, ptr::addr_of_mut!(CALL).cast())
+}
+pub unsafe fn replay() {
+    sceGuCallList(ptr::addr_of!(CALL).cast())
+}
+pub unsafe fn wait() {
+    sceGuSync(GuSyncMode::Finish, GuSyncBehavior::Wait);
+}
+pub unsafe fn matrix(kind: MatrixMode, m: Mat) {
+    let [x, y, z, w] = m.map(|[x, y, z, w]| ScePspFVector4 { x, y, z, w });
+    sceGuSetMatrix(kind, &ScePspFMatrix4 { x, y, z, w });
+}
+pub unsafe fn init(rgb565: bool) -> usize {
+    let frame = 512 * 272 * if rgb565 { 2 } else { 4 };
+    sceGuInit();
+    start();
+    sceGuDrawBuffer(
+        if rgb565 {
+            DisplayPixelFormat::Psm5650
+        } else {
+            DisplayPixelFormat::Psm8888
+        },
+        ptr::null_mut(),
+        512,
+    );
+    sceGuDispBuffer(480, 272, frame as *mut _, 512);
+    sceGuDepthBuffer((2 * frame) as *mut _, 512);
+    sceGuOffset(1808, 1912);
+    sceGuViewport(2048, 2048, 480, 272);
+    sceGuScissor(0, 0, 480, 272);
+    sceGuDepthRange(65535, 0);
+    sceGuDepthFunc(DepthFunc::GreaterOrEqual);
+    sceGuClearDepth(0);
+    for s in [
+        GuState::ScissorTest,
+        GuState::DepthTest,
+        GuState::ClipPlanes,
+    ] {
+        sceGuEnable(s);
+    }
+    sceGuShadeModel(ShadingModel::Smooth);
+    matrix(MatrixMode::Projection, camera::perspective(0.25, 720.));
+    sceGuFinish();
+    wait();
+    sceDisplayWaitVblankStart();
+    sceGuDisplay(true);
+    2 * frame + 512 * 272 * 2
+}
+pub unsafe fn begin(sky: u32, view: Mat) {
+    start();
+    sceGuClearColor(sky);
+    sceGuClear(ClearBuffer::COLOR_BUFFER_BIT | ClearBuffer::DEPTH_BUFFER_BIT);
+    matrix(MatrixMode::View, view);
+}
+pub unsafe fn writeback<T>(v: &[T]) {
+    if !v.is_empty() {
+        sceKernelDcacheWritebackRange(v.as_ptr().cast(), size_of_val(v) as u32);
+    }
+}
+pub unsafe fn texture(
+    format: TexturePixelFormat,
+    swizzled: bool,
+    pixels: *const c_void,
+    pal: *const c_void,
+) {
+    sceGuEnable(GuState::Texture2D);
+    sceGuTexMode(format, 0, 0, swizzled as i32);
+    if !pal.is_null() {
+        sceGuClutMode(ClutPixelFormat::Psm8888, 0, 15, 0);
+        sceGuClutLoad(2, pal);
+    }
+    sceGuTexImage(MipmapLevel::None, 32, 32, 32, pixels);
+    sceGuTexFunc(TextureEffect::Modulate, TextureColorComponent::Rgb);
+    sceGuTexFilter(TextureFilter::Nearest, TextureFilter::Nearest);
+    sceGuTexScale(1., 1.);
+    sceGuTexFlush();
+}
