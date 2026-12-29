@@ -46,14 +46,35 @@ def regressions(a, b):
     return issues
 
 
+def culling_issues(a, b, before, after):
+    """Check matched PPSSPP runs in which only invisible draws may be removed."""
+    if any(r["target"] != "ppsspp" or not r["capture"] for r in (a, b)):
+        raise ValueError("culling checks require two PPSSPP captures")
+    if any(a[k] != b[k] for k in ("terrain", "budget_ms", "rust_opt")):
+        raise ValueError("different rendering conditions")
+    issues = [k for k in ("frames", "ticks", "player_x", "player_y", "player_z",
+                          "sum_pending", "sum_fallback", "generated", "switches") if a[k] != b[k]]
+    issues += [k for k in ("sum_faces", "sum_vertices") if b[k] > a[k] or b[k] <= 0]
+    if a["center_misses"] or a["rejected"]:
+        issues.append("invalid terrain reference")
+    if not before.startswith(b"\x89PNG\r\n\x1a\n") or before != after:
+        issues.append("final PNG")
+    return issues
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--check-culling", action="store_true",
+                        help="also compare PPSSPP simulation, mesh counts and final PNG")
     args = parser.parse_args()
     (a, first), (b, last) = map(read, (args.before, args.after))
     issues = regressions(a, b)
+    if args.check_culling:
+        issues += culling_issues(a, b, (args.before / "screen.png").read_bytes(),
+                                 (args.after / "screen.png").read_bytes())
     title = html.escape(f"{a['target']}  /  {a['scenario']}  /  {a['mode']}  /  {a['duration_s']} s")
     report = ['<!doctype html><meta charset="utf-8"><title>FarCraft PSP</title>',
               '<style>body{margin:4% auto;max-width:900px;background:#142634;color:#eff9ff;font:16px system-ui}td,th{padding:6px;text-align:right}svg{width:100%;background:#20394a}</style>',
@@ -72,7 +93,9 @@ def main():
             report.append(f'<path d="M40 {168-y*2.5}h840" stroke="#617a88"/><text x="4" y="{172-y*2.5}" fill="white">{y}</text>')
         report.append(f'<polyline stroke="{color}" fill="none" points="{" ".join(points)}"/></svg>')
     report.append("<p>各フレームの時間（ms、64 ms で上限表示）を経過時間順に表示。</p><table>")
-    for key in ("frames", "p95_ms", "p99_ms", "max_ms", "mesh_peak_bytes", "free_bytes",
+    report.append("<tr><th>指標</th><th>変更前</th><th>変更後</th></tr>")
+    for key in ("frames", "sum_faces_per_frame", "sum_vertices_per_frame", "sum_calls_per_frame",
+                "outside_vblank_wait_ms", "low_1pct_fps", "p95_ms", "p99_ms", "max_ms", "mesh_peak_bytes", "free_bytes",
                 "cpu_us_per_frame", "ge_wait_us_per_frame", "vblank_us_per_frame", "peak_fallback",
                 "center_misses", "rejected", "sim_us", "survey_us", "meshing_us", "lod_us", "submit_us",
                 "lod_us_per_frame", "guard_us_per_frame", "total_lod_us_per_frame",
@@ -81,6 +104,9 @@ def main():
             cells = "".join(f'<td>{round(r[key], 3) if key in r else "—"}</td>' for r in (a, b))
             report.append(f'<tr><th>{key}</th>{cells}</tr>')
     report.append("</table>")
+    if args.check_culling:
+        report.append("<p>最終画像とシミュレーション、送信する地形の量を検査。途中の画像は別途比較する。</p>")
+    report.append("<p>" + ("要確認　" + html.escape(", ".join(issues)) if issues else "検査合格") + "</p>")
     args.out.parent.mkdir(exist_ok=True, parents=True)
     args.out.write_text("\n".join(report))
     print(args.out, issues)

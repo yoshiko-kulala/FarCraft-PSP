@@ -390,6 +390,41 @@ class EditSaveTest(unittest.TestCase):
             parse(text.replace("PV abc RAM 82 3200 1\n", ""), "abc", "build", "head", 1, "build")
 
 class RegressionTest(unittest.TestCase):
+    def test_movie_checks_intermediate_pixels_but_not_alpha_or_padding(self):
+        from frame_diff import SIZE, compare
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = (Path(tmp) / name for name in ("left", "right"))
+            for path in (a, b):
+                path.mkdir()
+                (path / "frames.rgba").write_bytes(bytes(3*SIZE))
+            changed = bytearray(3*SIZE)
+            changed[3] = 255
+            changed[480*4] = 255
+            changed[SIZE+4*(271*512+479)+2] = 120
+            (b / "frames.rgba").write_bytes(changed)
+            diff = compare(a, b)
+            self.assertEqual([row[0] for row in diff], [0, 1, 0])
+            self.assertEqual(diff[1][2], 120)
+            (b / "frames.rgba").write_bytes(changed[:-1])
+            with self.assertRaises(ValueError):
+                compare(a, b)
+
+    def test_culling_requires_matching_capture_and_trajectory(self):
+        from compare import culling_issues
+        row = dict(target="ppsspp", terrain="balanced", capture=True, rust_opt=None,
+                   budget_ms=14, frames=120, ticks=119, player_x=4, player_y=24, player_z=-9,
+                   sum_pending=0, sum_fallback=0, generated=169, switches=169, center_misses=0,
+                   rejected=0, sum_faces=200, sum_vertices=800)
+        png = b"\x89PNG\r\n\x1a\nabc"
+        reduced = row | dict(sum_faces=196, sum_vertices=784)
+        self.assertEqual(culling_issues(row, reduced, png, png), [])
+        for key in ("ticks", "player_x", "sum_fallback", "sum_faces", "sum_vertices"):
+            self.assertIn(key, culling_issues(row, row | {key: row[key]+1}, png, png))
+        self.assertIn("final PNG", culling_issues(row, reduced, png, png+b"d"))
+        for change in (dict(capture=False), dict(budget_ms=2), dict(target="psp")):
+            with self.assertRaises(ValueError):
+                culling_issues(row, row | change, png, png)
+
     def test_conditions_and_thresholds(self):
         from compare import regressions
         a = dict(target="psp", fps=30, low_1pct_fps=20, slow_fraction=.05, seed=7,

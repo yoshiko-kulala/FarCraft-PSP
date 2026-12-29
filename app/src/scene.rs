@@ -159,6 +159,9 @@ impl Scene {
         self.marks = Default::default();
         self.horizon = None;
         let mut stream = Stream::new(t, r, 8 << 20);
+        if crate::RENDER == "occlusion" {
+            stream.occlusion = Some(alloc::boxed::Box::new(farcraft::occlusion::Field::new(r)));
+        }
         stream.path = match crate::RENDER {
             "portals" => farcraft::stream::Path::Portals,
             "patchbits" => farcraft::stream::Path::PatchBits,
@@ -435,6 +438,13 @@ impl Scene {
             sceGuTexScale(4., 1.);
             sceGuTexFlush();
         }
+        if crate::RENDER == "occlusion" {
+            let s = self.stream.as_mut().unwrap();
+            s.occlusion
+                .as_mut()
+                .unwrap()
+                .update(s.center, &s.slots, eye);
+        }
         if crate::RENDER == "portals" {
             self.portals.update(self.stream.as_ref().unwrap(), eye[1]);
         }
@@ -449,8 +459,18 @@ impl Scene {
             }
             let mut slabs = 63;
             if self.horizon.is_some() && self.cull {
-                if crate::RENDER == "slabs" && calls < 800 {
+                if matches!(crate::RENDER, "slabs" | "occlusion") && calls < 800 {
                     slabs = frustum.sections(x, z, mesh.height);
+                    if crate::RENDER == "occlusion" {
+                        slabs &= self
+                            .stream
+                            .as_ref()
+                            .unwrap()
+                            .occlusion
+                            .as_ref()
+                            .unwrap()
+                            .sections(slot_id);
+                    }
                     if slabs == 0 {
                         continue;
                     }
@@ -512,7 +532,7 @@ impl Scene {
             };
             if selective {
                 let local = [eye[0] - x as f32, eye[1], eye[2] - z as f32];
-                if crate::RENDER == "slabs" {
+                if matches!(crate::RENDER, "slabs" | "occlusion") {
                     mesh.filtered(local, |i| slabs & (1 << i) != 0, submit);
                 } else if matches!(crate::RENDER, "sections" | "balanced" | "portals") {
                     let visible = if crate::RENDER == "portals" {

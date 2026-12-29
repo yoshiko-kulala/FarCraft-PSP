@@ -110,3 +110,18 @@ PSP go、外部給電、222 / 111 MHz、55 MiB、シード 7、高空 2 秒、13
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | rim | 29.48 | 19.98 | 33.37 | 33.44 | 50.05 | 14.837 | 5.498 | 12.928 | 6.139 | 5.776 | 0.849 | 16427.1 | 65708.2 | 421.7 | 185.1 | 2.0 | 5556.1 | 2266 | 51970 | 13 | 13 | 61 |
 | guard | 29.48 | 19.98 | 33.37 | 33.45 | 50.05 | 16.030 | 6.684 | 12.392 | 5.482 | 5.755 | 0.668 | 16427.1 | 65708.2 | 421.7 | 185.1 | 2.0 | 5556.1 | 2266 | 51969 | 13 | 13 | 61 |
+
+## 途中のフレームを含む遮蔽の比較
+
+[遮蔽実験の結果](optimization-history.md#視点から通れる区画に絞る遮蔽実験)。PPSSPP の `--renderer slabs` と `--renderer occlusion` を比較する。後者は画素の差がある実験。両方とも詳細 13×13、512 m を維持する。最終画像に加えて途中の画素を検査する。
+
+```sh
+python3 tools/automation/run_benchmark.py --target ppsspp --scenario walk --view underground --renderer slabs --duration 2 --capture
+python3 tools/automation/run_benchmark.py --target ppsspp --scenario walk --view underground --renderer occlusion --duration 2 --capture
+python3 tools/automation/compare.py "$before" "$after" --check-culling --out results/reports/culling.html
+python3 tools/automation/record.py underground --renderer slabs --duration 3 --keep-source
+python3 tools/automation/record.py underground --renderer occlusion --duration 3 --keep-source
+python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
+```
+
+before と after は result.json のある各試行のディレクトリ。left と right は各録画のディレクトリ。録画は滑空経路に加えて walk、build、geology、underground に対応。比較は異なる設定や視点のずれ、空の描画、送信量の増加、画像の不一致を検出する。録画の検査は RGB が 1 画素でも異なると失敗する。上の地下の組では両方の不一致を再現できる。

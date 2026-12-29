@@ -548,6 +548,24 @@ pub unsafe fn run() {
     crate::emit("FC EXIT\n");
 }
 
+pub fn underground(g: &mut Game) {
+    let world = g.terrain;
+    let [x, y, z] = (-64..64)
+        .flat_map(|x| (-64..64).map(move |z| (x, z)))
+        .find_map(|(x, z)| {
+            let [low, high] = world.column(x, z).cave;
+            (high >= low + 3).then_some([x, low as i32 + 1, z])
+        })
+        .unwrap();
+    g.player.base = farcraft::stream::key(x, z);
+    g.player.pos = [
+        x.rem_euclid(16) as f32 + 0.5,
+        y as f32,
+        z.rem_euclid(16) as f32 + 0.5,
+    ];
+    g.player.switch(farcraft::simulation::Mode::Fly);
+}
+
 // Headless PPSSPP only. A fixed step per frame keeps file I/O out of timing trials.
 pub unsafe fn movie() {
     let path = c"ms0:/FCFRAMES.RAW";
@@ -559,9 +577,19 @@ pub unsafe fn movie() {
     if fd.0 < 0 {
         return;
     }
-    let t = Terrain::classic(env!("FC_SEED").parse().unwrap());
+    let seed = env!("FC_SEED").parse().unwrap();
+    let t = if matches!(crate::MODE, "geology" | "underground") {
+        Terrain::islands(seed)
+    } else {
+        Terrain::classic(seed)
+    };
     let mut g = Game::new(t);
-    g.route(env!("FC_MODE"));
+    match crate::MODE {
+        "underground" => underground(&mut g),
+        "build" => g.player.pitch = -0.72,
+        "walk" | "geology" => {}
+        _ => g.route(crate::MODE),
+    }
     ge::init(false);
     let mut scene = Scene::new();
     scene.preload(t, g.player.base, 6);
@@ -577,7 +605,14 @@ pub unsafe fn movie() {
             ge::wait();
             replay.complete(&mut scene);
         } else {
-            g.advance(33334, |_| Input::default());
+            g.advance(33334, |tick| match crate::MODE {
+                "walk" | "geology" => Input::demo(tick),
+                "build" => Input::build(tick),
+                _ => Input::default(),
+            });
+            if crate::MODE == "underground" {
+                g.player.yaw = g.ticks as f32 * (0.8 / 60.);
+            }
             let (faces, _) = frame(&mut g, &mut scene);
             sceGuFinish();
             scene.prepare_next(&g);

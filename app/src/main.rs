@@ -100,20 +100,7 @@ unsafe fn benchmark() {
     let mut session = interactive.then(|| farcraft::play::Game::new(world));
     if VIEW == "underground" {
         let g = session.as_mut().unwrap();
-        let [x, y, z] = (-64..64)
-            .flat_map(|x| (-64..64).map(move |z| (x, z)))
-            .find_map(|(x, z)| {
-                let [low, high] = world.column(x, z).cave;
-                (high >= low + 3).then_some([x, low as i32 + 1, z])
-            })
-            .unwrap();
-        g.player.base = farcraft::stream::key(x, z);
-        g.player.pos = [
-            x.rem_euclid(16) as f32 + 0.5,
-            y as f32,
-            z.rem_euclid(16) as f32 + 0.5,
-        ];
-        g.player.switch(farcraft::simulation::Mode::Fly);
+        game::underground(g);
     }
     if SCENE == "build" {
         session.as_mut().unwrap().player.pitch = -0.72;

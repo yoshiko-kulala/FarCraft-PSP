@@ -45,6 +45,7 @@ struct Job {
 }
 pub struct Stream {
     pub path: Path,
+    pub occlusion: Option<alloc::boxed::Box<crate::occlusion::Field>>,
     masks: crate::planes::Planes,
     pub terrain: Terrain,
     pub radius: i32,
@@ -67,6 +68,7 @@ impl Stream {
         Self {
             terrain: t,
             path: Path::Standard,
+            occlusion: None,
             masks: Default::default(),
             radius,
             center: [0; 2],
@@ -144,6 +146,9 @@ impl Stream {
         let i = self.index(key);
         if self.has(key) {
             self.slots[i].dirty_sections |= mask;
+            if let Some(field) = &mut self.occlusion {
+                field.open_slot(i);
+            }
         }
         self.direction = [99, 99];
     }
@@ -173,6 +178,9 @@ impl Stream {
                 let slot = &mut self.slots[i];
                 if slot.key != Some(k) {
                     if slot.key.take().is_some() {
+                        if let Some(field) = &mut self.occlusion {
+                            field.invalidate();
+                        }
                         self.stats.replaced += 1;
                     }
                     slot.mesh.clear();
@@ -396,6 +404,9 @@ impl Stream {
                     break;
                 }
             }
+        }
+        if let Some(field) = &mut self.occlusion {
+            field.publish(i, &self.work.tile, !edits.region(job.key).is_empty());
         }
         slot.key = Some(job.key);
         slot.dirty_sections = 0;

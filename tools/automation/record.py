@@ -12,12 +12,15 @@ from run_benchmark import FLIGHTS, LOCAL, ROOT, verify
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("route", choices=FLIGHTS)
+    parser.add_argument("route", choices=(*FLIGHTS, "walk", "build", "geology", "underground"))
     parser.add_argument("--duration", type=int, choices=range(1, 16), default=6)
     parser.add_argument("--seed", type=int, default=7)
-    parser.add_argument("--renderer", choices=("stable", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "slabs", "sections", "balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     args = parser.parse_args()
+    if args.route not in FLIGHTS and args.renderer in ("paced", "staged", "ahead"):
+        parser.error("streaming list recordings require a flight")
+    movie = "glide.mp4" if args.route in FLIGHTS else f"{args.route}.mp4"
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         parser.error("add FFmpeg to PATH to record a video")
@@ -43,7 +46,7 @@ def main():
         subprocess.run([ffmpeg, "-v", "error", "-n", "-f", "rawvideo", "-pixel_format", "rgba",
                         "-video_size", "512x272", "-framerate", "30", "-i", raw, "-vf", "crop=480:272:0:0",
                         "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", "-movflags",
-                        "+faststart", dest / "glide.mp4"], check=True)
+                        "+faststart", dest / movie], check=True)
 
 
 if __name__ == "__main__":
