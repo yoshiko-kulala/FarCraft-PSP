@@ -4,7 +4,7 @@
 
 Explore the Tideglass islands on a PlayStation Portable. Walk through forests, glide over river valleys, and build with a nine-slot hotbar. New islands include palm-lined beaches, twin desert spires and mineral veins below the caves. FarCraft PSP is an original Rust voxel sandbox demo for the 64 MB PSP-2000, PSP-3000 and PSP go.
 
-The current build is tested in PPSSPP. A PSP go booted an earlier demo from the XMB and displayed terrain. Short PSPLink runs exercised walking, gliding, building and in-memory save recovery. A five-second flight at 200 m altitude and 30 m/s with a 512 m horizon averaged 29.08 fps on that PSP go. File recovery was tested on the host and in PPSSPP. Saving to the PSP go’s internal storage remains unverified. No firmware, game assets or prebuilt executables are included.
+The current build is tested in PPSSPP. A PSP go booted an earlier demo from the XMB and displayed terrain. Short PSPLink runs exercised walking, gliding, building and in-memory save recovery. A five-second flight at 200 m altitude and 30 m/s with a 512 m horizon averaged 29.08 fps at Phase 10 and 29.18 fps in the latest stable-renderer test on that PSP go. [The 59.94 fps target](docs/benchmarks/60fps.md) at 13×13 detailed chunks and 512 m remains open. File recovery was tested on the host and in PPSSPP. Saving to the PSP go’s internal storage remains unverified. No firmware, game assets or prebuilt executables are included.
 
 ## Build and play
 
@@ -54,7 +54,7 @@ Turn grass and soil into irrigated fields, then link harvesters to collection pi
 | Race 100 m | Highlight FLIGHT TEST and press △. Survival requires a SAIL and consumes one BOOST per burst |
 | Local co-op in PPSSPP | In creative mode pause on RESUME. □ hosts, △ searches, × joins, START leaves |
 
-The experimental ad hoc room supports one host and up to three guests. Use only with trusted peers. Guest edits stay with the host. Guests return to their own island on exit. The PSPLink build excludes the room. Two PPSSPP processes have built together on isolated loopback. Physical multiplayer is untested.
+The experimental ad hoc room supports one host and up to three guests. Use only with trusted peers. Guest edits stay with the host. Guests return to their own island on exit. The PSPLink build excludes the room. Co-building was tested with two and four PPSSPP instances on isolated loopback. Physical multiplayer is untested.
 
 ## Verify without a console
 
