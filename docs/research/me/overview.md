@@ -1,5 +1,7 @@
 # FarCraft PSP の Media Engine 研究
 
+[ME-16〜29 の並列処理、画質、追加実験と再現手順](parallel.md)
+
 ME-1 〜 ME-7 の基点は `72166d1`。通常版の engine をパス依存として読み、実装は [experiments/media-engine](../../../experiments/media-engine/) に限定した。実験の PRX は **PPSSPP 専用**。実機用の起動方式は未決定。
 
 |段階|検証できたこと|境界|
