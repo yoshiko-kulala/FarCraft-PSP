@@ -163,6 +163,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     let mut old = game::read().keys;
     let mut acc = 0;
     let mut refreshed = false;
+    let mut lost = false;
     let mut count = 0;
     let mut seen = 0;
     let mut meter = 0;
@@ -223,6 +224,18 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                         Ok(true) => {
                             if !refreshed {
                                 emit("FC ROOM JOINED\n");
+                            } else if lost {
+                                emit("FC ROOM RESUMED\n");
+                            }
+                            lost = false;
+                            // The returning host may have loaded a different
+                            // island. Never combine its edits with the old seed.
+                            if !refreshed
+                                || scene
+                                    .stream
+                                    .as_ref()
+                                    .is_none_or(|s| s.terrain != view.terrain)
+                            {
                                 scene.preload_with(view.terrain, view.player.base, 6, &view.edits);
                                 scene.extend(512, true);
                                 refreshed = true;
@@ -288,6 +301,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
             if let Some(addr) = found {
                 if now.wrapping_sub(last_seen) > TIMEOUT_US {
                     found = None;
+                    lost = true;
                     client.reconnect();
                     emit("FC ROOM LOST\n");
                 } else if now.wrapping_sub(last_send) >= 30000 {
@@ -341,10 +355,10 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         line.clear();
         let name = if hosting {
             "HOST"
-        } else if found.is_some() {
+        } else if !lost && found.is_some() {
             "GUEST"
         } else {
-            "RECONNECT"
+            "REJOIN"
         };
         if hosting {
             write!(line, "ISLE {number}  {players}/4   START LEAVE\0").unwrap();

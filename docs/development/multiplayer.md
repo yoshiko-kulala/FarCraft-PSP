@@ -30,6 +30,7 @@ cargo build --locked --release --manifest-path engine/Cargo.toml --example found
 unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py
 unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --players 4
 unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --choose
+unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --rejoin
 unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --foundry
 ```
 
@@ -48,3 +49,9 @@ unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --f
 部屋番号は画面の照合用で衝突しうる。選択は通信相手のアドレスごとに管理し、アドレスを表示・記録しない。3 秒を超えて広告がなければ一覧から外し、選択していた部屋の消失と同時の × 入力は無効にする。参加後の通信先は他のホストの広告では変わらない。機器のモジュールや設定を変更する試験は行っていない。
 
 PPSSPP の --choose はホスト 2 台とゲスト 1 台。初回は 2 番目のホストが準備中にゲストが参加し、試験が誤接続を検出した。参加操作を 7.5 秒から 10.5 秒に変更し、2 件のうち後の行を選択した。最初のホストは参加と編集がともに 0。選んだホストで応答 206、ゲストで反映 205、双方で編集 2。全員の退出を確認した。
+
+### 切断からの復帰
+
+--rejoin では最初の建築を共有した後、12 秒でホストが島から退出する。ゲストは 3 秒を超える無応答で REJOIN に切り替わる。ホストは 16.8 秒で同じ島を再び開く。ゲストは同じ通信先の再発見後、最初の完全な状態を受信するまで REJOIN を維持する。前の状態との差分は適用せず、再開時に島の種や生成器が変わっていれば地形も作り直す。
+
+PPSSPP の 2 台で初回の編集 1 → 切断 → 再同期 → 編集 2 の順に確認した。ホストは 74 応答と再開後 151 応答、ゲストは計 224 件の反映を記録して双方正常終了。別の島への変更、通信相手のアドレスが変わる場合、実機での再接続は未検証。部屋の作り直しでゲストの持ち物と視点は引き継がれない。

@@ -56,7 +56,7 @@ In survival, use a CAMP to set your return point. If it becomes blocked, the gam
 | Race 100 m | Highlight FLIGHT TEST and press △. Survival requires a SAIL and consumes one BOOST per burst |
 | Local co-op in PPSSPP | In creative mode pause on RESUME. □ hosts, △ searches, up/down selects an island, × joins, START leaves |
 
-The island list shows up to four nearby hosts. Match the four-digit room number with your host. Each ad hoc room supports one host and up to three guests. Use only with trusted peers. Guest edits stay with the host. Guests return to their own island on exit. The PSPLink build excludes the room. Co-building was tested with two and four PPSSPP instances on isolated loopback. Physical multiplayer is untested.
+The island list shows up to four nearby hosts. Match the four-digit room number with your host. Each ad hoc room supports one host and up to three guests. Use only with trusted peers. Guest edits stay with the host. If the host stops responding, REJOIN keeps the last received view visible while the game waits for the same host. Press START to leave. Guests return to their own island on exit. The PSPLink build excludes the room. Co-building was tested with two and four PPSSPP instances on isolated loopback. Physical multiplayer is untested.
 
 ## Verify without a console
 

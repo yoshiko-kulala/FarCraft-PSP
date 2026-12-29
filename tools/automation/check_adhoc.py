@@ -13,17 +13,20 @@ def main():
     parser = argparse.ArgumentParser()
     layouts = parser.add_mutually_exclusive_group()
     layouts.add_argument("--foundry", action="store_true")
+    layouts.add_argument("--rejoin", action="store_true", help="host leaves and opens the same island again")
     layouts.add_argument("--choose", action="store_true", help="second host joins discovery later")
     parser.add_argument("--loss", type=int, default=0, choices=range(0, 21))
     parser.add_argument("--players", type=int, choices=(2, 3, 4), default=2)
     parser.add_argument("--delay-ms", type=int, choices=range(0, 201), default=0)
     options = parser.parse_args()
     roles = ("host", "guest", "scout", "pilot")[:options.players]
+    if (options.choose or options.rejoin) and options.players != 2:
+        parser.error("--choose and --rejoin have fixed player counts")
     if options.choose:
         roles=("host","guest","harbor")
     # The same 30 emulated seconds can cost several minutes with software
     # rendering and simultaneous host builds. Keep the in-game duration fixed.
-    limit = (180 if options.foundry else 90) * len(roles)
+    limit = (180 if options.foundry or options.rejoin else 90) * len(roles)
     if {line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]} != {"lo"}:
         raise RuntimeError("use unshare --user --map-root-user --net with a private loopback")
     os.umask(0o077)
@@ -65,7 +68,18 @@ def main():
                         keys="8.8:8:0.1,9.2:4096:0.1,14:16384:0.15,18:256:0.3"
                     keys+=",24:8:0.1,28:16:0.1,28.4:16384:0.1"
                     screens=",".join(f"{t}:{dest}/{role}-{t}.png" for t in [13, 15, 19, 23])
-                duration = 30 if options.foundry else 25 if options.choose else 22
+                if options.rejoin:
+                    # Host leaves after the first edit and returns after the guest
+                    # has exhausted its 3-second silence deadline.
+                    if role=="host":
+                        keys=("2.8:8:0.1,3.2:32768:0.1,9.8:64:0.15,10.2:16384:0.35,10.8:512:0.15,"
+                              "12:8:0.12,16.8:32768:0.12")
+                    else:
+                        keys=("2.8:8:0.1,3.2:4096:0.1,7.5:16384:0.15,22:64:0.15,22.4:16384:0.49,"
+                              "23.1:32:0.15,23.5:512:0.16")
+                    keys+=",25.4:8:0.12,29:16:0.1,29.4:16384:0.1"
+                    screens=",".join(f"{t}:{dest}/{role}-{t}.png" for t in [11,16,21,25])
+                duration = 31 if options.rejoin else 30 if options.foundry else 25 if options.choose else 22
                 args = [LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software",
                         f"--instance={i}", f"--sync-file={sync}", f"--sync-count={len(roles)}",
                         "--port-offset=14000", f"--memstick={mem}", f"--press={keys}",
@@ -90,6 +104,17 @@ def main():
             print(role, [s for s in log.splitlines()
                          if s.startswith("FC ") and not (options.foundry and s.startswith("FC ROOM EDITS "))],
                   flush=True)
+            if options.rejoin:
+                if role == "host":
+                    if log.count("FC ROOM ARRIVAL")!=2 or log.count("FC ROOM END")!=2:
+                        raise RuntimeError("host did not welcome the returning player")
+                else:
+                    cursor=0
+                    for event in ("JOINED","EDITS 1","LOST","RESUMED","EDITS 2","END"):
+                        pos=log.find(f"FC ROOM {event}",cursor)
+                        if pos<0:
+                            raise RuntimeError(f"missing recovery event {event}")
+                        cursor=pos+1
             if options.choose and role == "host":
                 if "FC ROOM ARRIVAL" in log or "FC ROOM END 0 EDITS 0" not in log or "FC EXIT" not in log:
                     raise RuntimeError("unselected host received a guest or failed to close")
