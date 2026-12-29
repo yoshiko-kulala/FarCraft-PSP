@@ -37,3 +37,8 @@ required-features = ["game"]
 name = "routes"
 path = "benchmarks/routes.rs"
 required-features = ["game"]
+
+[[bin]]
+name = "publish"
+path = "benchmarks/publish.rs"
+required-features = ["game"]

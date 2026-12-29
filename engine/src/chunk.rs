@@ -12,6 +12,10 @@ impl Default for Section {
     }
 }
 impl Section {
+    #[cfg(feature = "me-lab")]
+    pub fn padded(&self) -> &[u8] {
+        &self.0
+    }
     pub fn fill(&mut self, mut sample: impl FnMut(i32, i32, i32) -> u8) {
         for (i, v) in self.0.iter_mut().enumerate() {
             *v = sample(
