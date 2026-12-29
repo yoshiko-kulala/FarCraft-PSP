@@ -49,7 +49,7 @@ pub struct Horizon {
     pub fallback: usize,
     pub updates: u32,
     pub deferred: usize,
-    radius: i32,
+    pub(crate) radius: i32,
     step: i32,
     anchor: Key,
     last: Option<(Key, u32)>,

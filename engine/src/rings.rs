@@ -210,3 +210,108 @@ mod tests {
         }
     }
 }
+
+// A conservative first pass in physical slot order. A toroidal seam may
+// enlarge a box, never narrow it. Child tests still use the exact planes.
+#[derive(Default)]
+pub struct Groups {
+    epoch: Option<u32>,
+    boxes: Vec<(usize, i32, i32, i32)>,
+}
+impl Groups {
+    pub fn bytes(&self) -> usize {
+        self.boxes.capacity() * size_of::<(usize, i32, i32, i32)>()
+    }
+    pub fn visible(
+        &mut self,
+        h: &Horizon,
+        center: Key,
+        f: &crate::lod::Frustum,
+        alternate: bool,
+        bits: &mut [u64; 71],
+    ) {
+        const W: usize = 6;
+        let n = (2 * h.radius + 1) as usize;
+        if self.epoch != Some(h.updates) {
+            self.boxes.clear();
+            for b in (0..n).step_by(W) {
+                for a in (0..n).step_by(W) {
+                    let (mut x, mut z, mut u, mut v) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+                    for j in b..(b + W).min(n) {
+                        for p in &h.patches[j * n + a..j * n + (a + W).min(n)] {
+                            let [i, k] = p.key.unwrap();
+                            x = x.min(i);
+                            z = z.min(k);
+                            u = u.max(i);
+                            v = v.max(k);
+                        }
+                    }
+                    self.boxes.push((
+                        b * n + a,
+                        x * 64 - 1,
+                        z * 64 - 1,
+                        ((u - x).max(v - z) + 1) * 64 + 2,
+                    ));
+                }
+            }
+            self.epoch = Some(h.updates);
+        }
+        let [cx, cz] = center.map(|x| x * 16);
+        for &(start, x, z, size) in &self.boxes {
+            if !f.intersects(x - cx, z - cz, size, [0, 96]) {
+                continue;
+            }
+            let w = W.min(n - start % n);
+            for j in 0..W.min(n - start / n) {
+                let a = start + j * n;
+                for (i, p) in h.patches[a..a + w].iter().enumerate() {
+                    if p.mask == u16::MAX {
+                        continue;
+                    }
+                    let [x, z] = p.key.unwrap();
+                    if f.intersects(
+                        x * 64 - cx,
+                        z * 64 - cz,
+                        64,
+                        if alternate { [0, 96] } else { p.heights },
+                    ) {
+                        bits[(a + i) / 64] |= 1 << ((a + i) % 64);
+                    }
+                }
+            }
+        }
+    }
+}
+#[test]
+fn group_masks_match_six_planes() {
+    use crate::{camera, lod::Frustum, terrain::Terrain};
+    for d in [256, 512, 1024, 2048] {
+        let mut g = Groups::default();
+        let mut h = Horizon::new(d);
+        let mut s = Stream::new(Terrain::islands(7), 6, 8 << 20);
+        for k in [[0, 0], [-1, 1], [143, -201]] {
+            s.focus(k, [0., 1.], [0.; 2]);
+            h.sync(&s, |_| {});
+            for i in 0..36 {
+                let f = Frustum::new(
+                    &camera::view(
+                        [1., (i % 3 * 87 + 30) as f32, 13.],
+                        i as f32 * 0.41,
+                        -0.07 * (i % 14) as f32,
+                    ),
+                    d as f32,
+                );
+                let mut bits = [0; 71];
+                g.visible(&h, k, &f, false, &mut bits);
+                for (j, p) in h.patches.iter().enumerate() {
+                    let [x, z] = p.key.unwrap();
+                    assert_eq!(
+                        bits[j / 64] >> (j % 64) & 1 != 0,
+                        p.mask != u16::MAX
+                            && f.intersects(x * 64 - k[0] * 16, z * 64 - k[1] * 16, 64, p.heights)
+                    );
+                }
+            }
+        }
+    }
+}

@@ -19,6 +19,8 @@ pub struct Scene {
     #[cfg(feature = "lab")]
     pub flags: u8,
     #[cfg(feature = "lab")]
+    pub groups: Option<farcraft::rings::Groups>,
+    #[cfg(feature = "lab")]
     pub rings: Option<farcraft::rings::Rings>,
     #[cfg(feature = "lab")]
     view_cache: Option<([u32; 10], ([u64; 5], [u64; 71]))>,
@@ -68,6 +70,8 @@ impl Scene {
             timing: [0; 3],
             #[cfg(feature = "lab")]
             flags: 0,
+            #[cfg(feature = "lab")]
+            groups: None,
             #[cfg(feature = "lab")]
             rings: None,
             #[cfg(feature = "lab")]
@@ -123,6 +127,9 @@ impl Scene {
         {
             self.rings = None;
             self.view_cache = None;
+            if self.groups.is_some() {
+                self.groups = Some(Default::default());
+            }
         }
         let mut stream = Stream::new(t, r, 8 << 20);
         stream.focus(center, [0., -1.], [0.; 2]);
@@ -376,24 +383,28 @@ impl Scene {
                             visible.0[i / 64] |= 1 << (i % 64);
                         }
                     }
-                    for (i, p) in h.patches.iter().enumerate() {
-                        if p.mask == u16::MAX {
-                            continue;
-                        }
-                        let [x, z] = p.key.unwrap();
-                        if !self.cull
-                            || frustum.intersects(
-                                x * 64 - s.center[0] * 16,
-                                z * 64 - s.center[1] * 16,
-                                64,
-                                if self.rings.is_some() {
-                                    [0, 96]
-                                } else {
-                                    p.heights
-                                },
-                            )
-                        {
-                            visible.1[i / 64] |= 1 << (i % 64);
+                    if let Some(groups) = self.groups.as_mut().filter(|_| self.cull) {
+                        groups.visible(h, s.center, &frustum, self.rings.is_some(), &mut visible.1);
+                    } else {
+                        for (i, p) in h.patches.iter().enumerate() {
+                            if p.mask == u16::MAX {
+                                continue;
+                            }
+                            let [x, z] = p.key.unwrap();
+                            if !self.cull
+                                || frustum.intersects(
+                                    x * 64 - s.center[0] * 16,
+                                    z * 64 - s.center[1] * 16,
+                                    64,
+                                    if self.rings.is_some() {
+                                        [0, 96]
+                                    } else {
+                                        p.heights
+                                    },
+                                )
+                            {
+                                visible.1[i / 64] |= 1 << (i % 64);
+                            }
                         }
                     }
                     if self.flags & 128 != 0 {
@@ -540,16 +551,31 @@ impl Scene {
                     calls += 1;
                 }
             };
-            for (i, p) in h.patches.iter().enumerate() {
+            #[cfg(feature = "lab")]
+            let patches = visible
+                .1
+                .iter()
+                .enumerate()
+                .flat_map(|(base, &word)| {
+                    let mut bits = word;
+                    core::iter::from_fn(move || {
+                        if bits == 0 {
+                            return None;
+                        }
+                        let j = bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        Some(base * 64 + j)
+                    })
+                })
+                .map(|i| (i, &h.patches[i]));
+            #[cfg(not(feature = "lab"))]
+            let patches = h.patches.iter().enumerate();
+            for (i, p) in patches {
                 if p.mask == u16::MAX {
                     continue;
                 }
                 let [a, b] = p.key.unwrap();
                 let (x, z) = (a * 64 - s.center[0] * 16, b * 64 - s.center[1] * 16);
-                #[cfg(feature = "lab")]
-                if visible.1[i / 64] & (1 << (i % 64)) == 0 {
-                    continue;
-                }
                 #[cfg(not(feature = "lab"))]
                 if self.cull && !frustum.intersects(x, z, 64, p.heights) {
                     continue;

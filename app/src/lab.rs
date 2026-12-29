@@ -327,7 +327,7 @@ unsafe fn replay(p: [u8; 10], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
             (s.wait_us - prev_wait) as u32,
             m.moved,
             wb,
-            s.peak_bytes as u32,
+            (s.peak_bytes + scene.groups.as_ref().map_or(0, |g| g.bytes())) as u32,
             scene.vertex_count as u32,
             refs,
             tris,
@@ -385,7 +385,9 @@ unsafe fn replay(p: [u8; 10], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
     }
     Ok(())
 }
-pub unsafe fn run(p: [u8; 10]) {
+pub unsafe fn run(mut p: [u8; 10]) {
+    let grouped = p[8] & 128 != 0;
+    p[8] &= 127;
     if p[0] > 5
         || !matches!(p[8], 0 | 1 | 2 | 3 | 4 | 8)
         || !matches!(p[1], 4 | 6 | 8)
@@ -407,6 +409,7 @@ pub unsafe fn run(p: [u8; 10]) {
     ge::init(false);
     let mut scene = Scene::new();
     scene.flags = p[9];
+    scene.groups = grouped.then(Default::default);
     scene.lab = Some(attach(p[3] as usize, p[4] != 0, p[5] != 0));
     if p[8] != 0 {
         scene
