@@ -152,7 +152,12 @@ pub unsafe fn text(g: &Game, line: &mut String) {
     write!(line, "LOOK SPEED   < {} >\0", g.player.sensitivity).unwrap();
     label(48, 105, line);
     line.clear();
-    write!(line, "SAVE WORLD     {}\0", g.world + 1).unwrap();
+    let verb = if g.save_target == g.world {
+        "SAVE WORLD"
+    } else {
+        "SAVE COPY "
+    };
+    write!(line, "{verb} < {} >\0", g.save_target + 1).unwrap();
     label(48, 125, line);
     line.clear();
     write!(line, "WORLD      < {} >\0", g.target + 1).unwrap();
@@ -170,7 +175,9 @@ pub unsafe fn text(g: &Game, line: &mut String) {
             1=>("PLAY STYLE\0",if g.bag.creative {"CREATIVE\n\nTRIANGLE   SURVIVAL\nX   FLIGHT / WALK\0"}else{"SURVIVAL\n\nTRIANGLE   CREATIVE\nX   RESUME\0"}),
             2=>("CAMERA\0", if g.bag.invert {"TRIANGLE  INVERT Y\n\nY INVERTED\n\nR  DAY / NIGHT\0"}else{"TRIANGLE  INVERT Y\n\nY NORMAL\n\nR  DAY / NIGHT\0"}),
             4=>("CHOOSE WORLD\0","LEFT / RIGHT   SLOT\nX    LOAD\n\nTRIANGLE    NEW SEED\nSQUARE   CREATE NEW\nEMPTY SLOT ONLY\nUNSAVED WORK IS LOST\0"),
-            3=>("WORLD  /  MANUAL SAVE\0","TWO SAVE GENERATIONS\n\nLOAD REPLACES YOUR\nUNSAVED CHANGES.\n\nKEEP POWER ON WHILE\nSAVING.\0"),
+            3 if matches!(g.notice,Some(Notice::ConfirmSave(_)))=>("SLOT IN USE\0","X AGAIN  REPLACE\nSTART    CANCEL\n\nLEFT / RIGHT TO SAVE\nIN AN EMPTY SLOT\n\nKEEP POWER ON\0"),
+            3 if g.save_target!=g.world=>("SAVE COPY\0","EMPTY SLOT ONLY\n\nX   SAVE AND SWITCH\nTO THE NEW SLOT\n\nORIGINAL KEPT\0"),
+            3=>("WORLD  /  MANUAL SAVE\0","X   SAVE WORLD\nLEFT / RIGHT   COPY\n\nTWO GENERATIONS\n\nKEEP POWER ON WHILE\nSAVING.\0"),
             5=>("FLIGHT TEST  /  5 S\0","TRIANGLE  RACE 100 M\nX    TEST 200 M HIGH\n30 M/S   512 M VIEW\n\nUSE EXTERNAL POWER\nSTAY WITH THE DEVICE\nSTART TO CANCEL\0"),
             6=>("LEAVE WORLD\0","NO AUTOMATIC SAVE.\n\nUSE SAVE WORLD FIRST\nTO KEEP YOUR CHANGES.\0"),
             _ if g.building=>("BUILD\0","LEFT RIGHT  MATERIAL\nL           REMOVE\nR           PLACE\nHOLD        REPEAT\nDOWN        EXPLORE\n\nSELECT BAG    UP USE\0"),
@@ -209,6 +216,7 @@ pub unsafe fn text(g: &Game, line: &mut String) {
             Some(Notice::Saved) => "SAVED AND VERIFIED\0",
             Some(Notice::Loaded) => "WORLD LOADED\0",
             Some(Notice::Recovered) => "USED VALID BACKUP\0",
+            Some(Notice::ConfirmSave(_)) => "X AGAIN TO REPLACE SAVE\0",
             Some(Notice::ConfirmLoad) => "X AGAIN TO REPLACE WORLD\0",
             Some(Notice::Failed(e)) => crate::storage::message(e),
             Some(Notice::Stopped) => "TEST CANCELLED\0",

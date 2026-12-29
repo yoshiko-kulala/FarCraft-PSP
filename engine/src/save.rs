@@ -330,6 +330,107 @@ pub fn destination(slots: [Option<&[u8]>; 2]) -> Result<(usize, u32), Error> {
     }
 }
 
+/// Session reference to a validated generation. This is not serialized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Revision {
+    pub sequence: u32,
+    checksum: u32,
+}
+impl Revision {
+    pub fn from_verified(record: &[u8]) -> Result<Self, Error> {
+        if record.len() < BASE {
+            return Err(Error::Invalid);
+        }
+        Ok(Self {
+            sequence: u32::from_le_bytes(record[8..12].try_into().unwrap()),
+            checksum: u32::from_le_bytes(record[record.len() - 4..].try_into().unwrap()),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plan {
+    Confirm(Revision),
+    Write(usize, u32),
+}
+/// Only a fresh game on its default slot can ask to replace an existing
+/// world. Saving to a different slot is always an empty-slot copy.
+pub fn plan(
+    slots: [Option<&[u8]>; 2],
+    same_slot: bool,
+    expected: Option<Revision>,
+) -> Result<Plan, Error> {
+    if slots == [None, None] {
+        return if same_slot && expected.is_some() {
+            Err(Error::Protected)
+        } else {
+            Ok(Plan::Write(0, 1))
+        };
+    }
+    if !same_slot {
+        return Err(Error::Protected);
+    }
+    let (index, sequence) = destination(slots)?;
+    // Keep damaged or unfamiliar generations for manual recovery when
+    // neither copy could be loaded. Never guess a revision from such bytes.
+    if sequence <= 1 {
+        return Err(Error::Protected);
+    }
+    let prior = Revision::from_verified(slots[1 - index].ok_or(Error::Protected)?)?;
+    match expected {
+        Some(v) if v == prior => Ok(Plan::Write(index, sequence)),
+        Some(_) => Err(Error::Protected),
+        None => Ok(Plan::Confirm(prior)),
+    }
+}
+
+#[test]
+fn new_game_copy_and_resumed_world_obey_generation_ownership() {
+    let mut g = Game::new(Terrain::islands(73));
+    let bytes = encode(&g, 1);
+    let slot = [Some(bytes.as_slice()), None];
+    let source = Revision::from_verified(&bytes).unwrap();
+    assert_eq!(plan(slot, true, None), Ok(Plan::Confirm(source)));
+    assert_eq!(plan(slot, true, Some(source)), Ok(Plan::Write(1, 2)));
+    assert_eq!(plan(slot, false, Some(source)), Err(Error::Protected));
+    assert_eq!(
+        plan([None, None], false, Some(source)),
+        Ok(Plan::Write(0, 1))
+    );
+    assert_eq!(
+        plan([None, None], true, Some(source)),
+        Err(Error::Protected)
+    );
+    assert_eq!(plan([None, None], true, None), Ok(Plan::Write(0, 1)));
+    assert_eq!(
+        plan([Some(b"other"), None], true, None),
+        Err(Error::Protected)
+    );
+    assert_eq!(
+        plan([slot[0], Some(b"other")], true, Some(source)),
+        Err(Error::Protected)
+    );
+    g.ticks = 321;
+    let different = encode(&g, 1);
+    assert_eq!(
+        plan([Some(&different), None], true, Some(source)),
+        Err(Error::Protected)
+    );
+    let newer = encode(&g, 2);
+    assert_eq!(
+        plan([slot[0], Some(&newer)], true, Some(source)),
+        Err(Error::Protected)
+    );
+    assert_eq!(
+        plan(
+            [slot[0], Some(&newer[..newer.len() - 3])],
+            true,
+            Some(source)
+        ),
+        Ok(Plan::Write(1, 2))
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

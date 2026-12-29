@@ -410,6 +410,7 @@ pub unsafe fn run() {
     }
     let t = Terrain::islands(env!("FC_SEED").parse().unwrap());
     let mut game = Game::new(t);
+    let mut revision = None;
     let mut scene = Scene::new();
     sceCtrlSetSamplingMode(CtrlMode::Analog);
     ge::init(false);
@@ -482,16 +483,28 @@ pub unsafe fn run() {
                     game.old = read().keys;
                     result
                 }
-                Action::Save => match crate::storage::write(&game) {
-                    Ok(_) => Notice::Saved,
-                    Err(e) => Notice::Failed(e),
-                },
+                Action::Save => {
+                    let expected = match game.notice {
+                        Some(Notice::ConfirmSave(stamp)) => Some(stamp),
+                        _ => revision,
+                    };
+                    match crate::storage::write(&game, expected) {
+                        Ok(crate::storage::Outcome::Saved(stamp)) => {
+                            revision = Some(stamp);
+                            game.bind(game.save_target);
+                            Notice::Saved
+                        }
+                        Ok(crate::storage::Outcome::Confirm(stamp)) => Notice::ConfirmSave(stamp),
+                        Err(e) => Notice::Failed(e),
+                    }
+                }
                 Action::Create => match crate::storage::vacant(game.target) {
                     Ok(()) => {
                         let world = game.target;
                         let t = Terrain::islands(game.seed());
                         crate::ui::loading("GENERATING ISLANDS...\0");
                         game = Game::new(t);
+                        revision = None;
                         game.bind(world);
                         game.old = input.keys;
                         game.paused = true;
@@ -503,7 +516,8 @@ pub unsafe fn run() {
                     Err(e) => Notice::Failed(e),
                 },
                 Action::Load => match crate::storage::load(game.target) {
-                    Ok((s, backup)) => {
+                    Ok((s, backup, stamp)) => {
+                        revision = Some(stamp);
                         crate::ui::loading("RESTORING WORLD...\0");
                         let world = game.target;
                         s.restore(&mut game);

@@ -39,6 +39,7 @@ pub enum Action {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notice {
     ConfirmLoad,
+    ConfirmSave(crate::save::Revision),
     ConfirmCreate,
     Created,
     Trial(crate::trial::Result),
@@ -59,6 +60,7 @@ pub struct Game {
     pub mining: Option<(edit::Cell, u8)>,
     pub sim: crate::dynamics::Sim,
     pub world: usize,
+    pub save_target: usize,
     pub target: usize,
     pub seed_choice: usize,
     pub action: Option<Action>,
@@ -110,6 +112,7 @@ impl Game {
             sprint: Default::default(),
             mining: None,
             world: 0,
+            save_target: 0,
             target: 0,
             seed_choice: 0,
             action: None,
@@ -144,6 +147,7 @@ impl Game {
     }
     pub fn bind(&mut self, id: usize) {
         self.world = id;
+        self.save_target = id;
         self.target = id;
     }
     pub fn sun(&self) -> u32 {
@@ -272,6 +276,7 @@ impl Game {
         if pressed & START != 0 {
             self.paused = !self.paused;
             self.target = self.world;
+            self.save_target = self.world;
             self.selected = 0;
             self.notice = None;
             return;
@@ -302,6 +307,16 @@ impl Game {
                 if !self.bag.creative {
                     self.player.switch(Mode::Walk);
                 }
+            }
+            if self.selected == 3 {
+                if pressed & LEFT != 0 {
+                    self.save_target = (self.save_target + 2) % 3;
+                }
+                if pressed & RIGHT != 0 {
+                    self.save_target = (self.save_target + 1) % 3;
+                }
+            } else {
+                self.save_target = self.world;
             }
             if self.selected == 4 {
                 if pressed & LEFT != 0 {
@@ -703,4 +718,38 @@ fn leaving_menus_does_not_steer_or_repeat_held_actions() {
     }
     assert!(!g.paused);
     assert_eq!(g.player.pitch, aim);
+}
+
+#[test]
+fn copy_selection_does_not_rebind_or_reuse_confirmation() {
+    let mut g = Game::new(Terrain::islands(7));
+    g.bind(2);
+    g.paused = true;
+    g.selected = 3;
+    let data = crate::save::encode(&g, 1);
+    let stamp = crate::save::Revision::from_verified(&data).unwrap();
+    g.notice = Some(Notice::ConfirmSave(stamp));
+    let press = |game: &mut Game, keys| {
+        game.tick(Input {
+            keys,
+            ..Input::default()
+        });
+        game.tick(Input::default());
+    };
+    press(&mut g, RIGHT);
+    assert_eq!(
+        (g.world, g.save_target, g.target, g.notice),
+        (2, 0, 2, None)
+    );
+    press(&mut g, DOWN);
+    assert_eq!((g.world, g.save_target, g.target), (2, 2, 2));
+    press(&mut g, LEFT);
+    assert_eq!((g.world, g.save_target, g.target), (2, 2, 1));
+    press(&mut g, UP);
+    press(&mut g, LEFT);
+    press(&mut g, CROSS);
+    assert_eq!(g.action.take(), Some(Action::Save));
+    assert_eq!((g.world, g.save_target), (2, 1));
+    press(&mut g, START);
+    assert_eq!(g.save_target, g.world);
 }

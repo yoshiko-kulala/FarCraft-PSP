@@ -4,7 +4,7 @@ use alloc::{format, vec, vec::Vec};
 use core::ffi::CStr;
 use farcraft::{
     play::Game,
-    save::{self, Error, Snapshot},
+    save::{self, Error, Plan, Revision, Snapshot},
     terrain::Terrain,
 };
 use psp::sys::*;
@@ -120,16 +120,28 @@ pub unsafe fn vacant(world: usize) -> Result<(), Error> {
     }
     Ok(())
 }
-pub unsafe fn load(world: usize) -> Result<(Snapshot, bool), Error> {
+pub unsafe fn load(world: usize) -> Result<(Snapshot, bool, Revision), Error> {
     let s = open(false, world)?;
     let slots = [read(s.files[0])?, read(s.files[1])?];
-    let (_, snapshot, recovered) = save::newest(slots.each_ref().map(|s| s.as_deref()))?;
-    Ok((snapshot, recovered))
+    let (i, snapshot, recovered) = save::newest(slots.each_ref().map(|s| s.as_deref()))?;
+    let revision = Revision::from_verified(slots[i].as_deref().ok_or(Error::Invalid)?)?;
+    Ok((snapshot, recovered, revision))
 }
-pub unsafe fn write(g: &Game) -> Result<u32, Error> {
-    let s = open(true, g.world)?;
+pub enum Outcome {
+    Saved(Revision),
+    Confirm(Revision),
+}
+pub unsafe fn write(g: &Game, expected: Option<Revision>) -> Result<Outcome, Error> {
+    let s = open(true, g.save_target)?;
     let slots = [read(s.files[0])?, read(s.files[1])?];
-    let (i, seq) = save::destination(slots.each_ref().map(|s| s.as_deref()))?;
+    let (i, seq) = match save::plan(
+        slots.each_ref().map(|s| s.as_deref()),
+        g.save_target == g.world,
+        expected,
+    )? {
+        Plan::Write(i, seq) => (i, seq),
+        Plan::Confirm(stamp) => return Ok(Outcome::Confirm(stamp)),
+    };
     let flags = IoOpenFlags::WR_ONLY
         | if slots[i].is_none() {
             IoOpenFlags::CREAT | IoOpenFlags::EXCL
@@ -160,7 +172,7 @@ pub unsafe fn write(g: &Game) -> Result<u32, Error> {
     {
         return Err(Error::Io);
     }
-    Ok(seq)
+    Ok(Outcome::Saved(Revision::from_verified(&bytes)?))
 }
 pub fn message(e: Error) -> &'static str {
     match e {
@@ -178,8 +190,10 @@ pub unsafe fn probe() {
     }
     let mut game = Game::new(Terrain::classic(7));
     let now = clock();
+    let mut revision = None;
     match load(0) {
-        Ok((s, recovered)) => {
+        Ok((s, recovered, stamp)) => {
+            revision = Some(stamp);
             emit(&format!(
                 "FC LOAD {} {} {} {}\n",
                 s.sequence,
@@ -200,6 +214,9 @@ pub unsafe fn probe() {
     }
     game.player.sensitivity = game.player.sensitivity % 6 + 1;
     let now = clock();
-    let res = write(&game);
+    let res = write(&game, revision).and_then(|result| match result {
+        Outcome::Saved(revision) => Ok(revision.sequence),
+        Outcome::Confirm(_) => Err(Error::Protected),
+    });
     emit(&format!("FC WRITE {res:?} {}\n", clock().wrapping_sub(now)));
 }

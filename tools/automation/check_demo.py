@@ -17,7 +17,7 @@ START, UP, DOWN, CROSS, R = 8, 16, 64, 16384, 512
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "race",
-               "foundry", "rescue", "flooded_camp", "kit")
+               "foundry", "rescue", "flooded_camp", "kit", "copies")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     groups = set(parser.parse_args().group or ["all"])
@@ -41,7 +41,7 @@ def main():
         def run(name, buttons, screens, end):
             keys = ",".join(f"{t}:{k}:{length[0] if length else 0.1}" for t, k, *length in buttons)
             captures = ",".join(f"{t}:{dest}/{label}.png" for t, label in screens)
-            cmd = [LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software", f"--memstick={tmp}",
+            cmd = [LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software", f"--memstick={root.parent}",
                    f"--timeout-emulated={end}", f"--press={keys}", f"--screenshot-at={captures}", pbp]
             with (dest / f"{name}.log").open("wb") as log:
                 subprocess.run(cmd, cwd=tmp, env=dict(os.environ, HOME=tmp), timeout=180, check=True,
@@ -53,6 +53,44 @@ def main():
                 raise ValueError(f"no clean exit in {name}")
             print(name, "ok", flush=True)
 
+        if "copies" in groups:
+            root = Path(tmp) / "copies/PSP"
+            base = root / "FARCRAFT_DEV"
+            base.mkdir(parents=True)
+            slot = base / "A.FCS"
+            subprocess.run(["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                            str(ROOT / "engine/Cargo.toml"), "--example", "kit", "--", str(slot)],
+                           cwd=ROOT, check=True)
+            source = slot.read_bytes()
+            run("copies", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, CROSS),
+                           (4.6, 32), (5.1, CROSS), (5.7, 128), (6, CROSS), (6.4, CROSS),
+                           (7, 32), (7.3, CROSS), (7.9, START), (8.2, START), (8.5, UP), (8.8, CROSS)],
+                [(4.4, "save-warning"), (4.9, "empty-copy"), (5.5, "copied"),
+                 (6.8, "busy-copy"), (7.7, "copy-saved")], 10)
+            if slot.read_bytes() != source or (base / "B.FCS").exists():
+                raise ValueError("occupied source changed without consent")
+            a, b = [(base / name).read_bytes() for name in ("C.FCS", "D.FCS")]
+            for seq, data in enumerate((a, b), 1):
+                if (struct.unpack_from("<III", data, 4) != (2, seq, 7)
+                        or zlib.crc32(data[:-4]) != int.from_bytes(data[-4:], "little")):
+                    raise ValueError("bad generation in copy")
+            if a[:8]+a[12:-4] != b[:8]+b[12:-4] or a == source:
+                raise ValueError("copy did not retain current world")
+            # Reload the edited survival island without advancing the simulation.
+            # Wrap left from the first slot to the third. Both writes must go there.
+            run("copy-loaded", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                                (4.3, CROSS), (4.6, CROSS), (8.4, UP), (8.7, 128), (9, CROSS),
+                                (9.6, CROSS), (10.2, START), (10.5, START), (10.8, UP), (11.1, CROSS)],
+                [(8.2, "copy-source"), (9.4, "copy-third"), (10, "copy-verified")], 13)
+            expected = bytearray(source)
+            struct.pack_into("<I", expected, 8, 2)
+            struct.pack_into("<I", expected, len(expected) - 4, zlib.crc32(expected[:-4]))
+            for i, value in enumerate((source, None, a, b, source, expected)):
+                path = base / f"{'ABCDEF'[i]}.FCS"
+                if (path.read_bytes() if path.exists() else None) != value:
+                    raise ValueError(f"unexpected generation after reload and copy in {path.name}")
+            print("all three slots match after copying a fresh and a loaded world", flush=True)
+            root = Path(tmp) / "PSP"
         if "race" in groups:
             run("race", [(2.8, START), (3.1, UP), (3.4, UP), (3.7, 4096, 0.32), (4.1, R, 4.9),
                          (9.1, START), (9.4, UP), (9.7, CROSS)],
@@ -157,9 +195,9 @@ def main():
                 raise ValueError("inconsistent trial")
             print(reports[0])
             run("bag", [(2.8, DOWN), (3.1, 1), (3.4, 32), (3.7, 4096), (4, CROSS),
-                        (4.4, START), (4.7, DOWN), (5, DOWN), (5.3, DOWN), (5.6, CROSS),
-                        (6, START), (6.3, START), (6.6, UP), (6.9, CROSS)],
-                [(3.9, "pack"), (4.3, "bar")], 8)
+                        (4.4, START), (4.7, DOWN), (5, DOWN), (5.3, DOWN), (5.6, CROSS), (6, CROSS),
+                        (6.5, START), (6.8, START), (7.1, UP), (7.4, CROSS)],
+                [(3.9, "pack"), (4.3, "bar"), (5.9, "bag-confirm")], 9)
             new = (slot.parent / "B.FCS").read_bytes()
             if (struct.unpack_from("<III", new, 4) != (2, 2, 7)
                     or zlib.crc32(new[:-4]) != int.from_bytes(new[-4:], "little")
@@ -181,6 +219,8 @@ def main():
                 raise ValueError("day and night should differ")
 
         if "survival" in groups:
+            root = Path(tmp) / "survival/PSP"
+            root.mkdir(parents=True)
             run("survival", [(2.8, START), (3.1, DOWN), (3.4, 4096), (3.7, START), (4, DOWN),
                  (4.3, 32), (4.6, CROSS, 0.33), (5.2, 256, 0.30), (5.8, 1),
                  (6.1, R), (6.4, R), (6.7, R), (7, 32), (7.3, START),
