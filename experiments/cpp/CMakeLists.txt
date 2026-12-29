@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.20)
+project(pvhello LANGUAGES C CXX)
+add_executable(pvhello main.cpp)
+target_compile_options(pvhello PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
+target_compile_definitions(pvhello PRIVATE PV_RUN="${PV_RUN}" PV_GIT="${PV_GIT}"
+    PV_BUILD="${PV_BUILD}" PV_SECONDS=${PV_SECONDS} PV_LINK=${PV_LINK} PV_CAPTURE=${PV_CAPTURE})
+if(PV_LINK)
+    target_link_options(pvhello PRIVATE -Wl,--wrap=sceKernelExitGame)
+endif()
+target_link_libraries(pvhello PRIVATE pspgum pspgu pspdebug pspdisplay pspge psppower m)
+create_pbp_file(TARGET pvhello TITLE "PSP Voxel / C++" BUILD_PRX MEMSIZE 1 EFAWARE 1)
