@@ -25,7 +25,7 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         geom = dict(zip(GE_FIELDS, map(int, rows.pop(1)[3:]), strict=True))
         if (min(geom.values()) < 0 or (view != "sky" and (not geom["draw_calls"] or not geom["vertices"]))
                 or geom["vram_bytes"] > 2**21 or geom["display_list_bytes"] > 131072
-                or geom["recorded_list_bytes"] > 32768
+                or geom["recorded_list_bytes"] > (131072 if view == "fixed" else 32768)
                 or sum(geom[k] for k in GE_FIELDS[-3:]) > result["elapsed_us"]):
             raise ValueError("inconsistent geometry counters")
         result.update(geom)

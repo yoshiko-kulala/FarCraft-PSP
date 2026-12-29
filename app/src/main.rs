@@ -99,6 +99,10 @@ unsafe fn benchmark() {
     if SCENE == "glide" {
         session.as_mut().unwrap().route(MODE);
     }
+    let buffered =
+        matches!(RENDER, "buffered" | "pipeline") && env!("PV_LINK") == "0" && VIEW == "fixed";
+    let mut spare = Vec::new();
+    let mut ready = None;
     let mut last_us = 0;
     let mut sim_us = 0;
     if stream {
@@ -179,7 +183,7 @@ unsafe fn benchmark() {
         );
     }
     matrix_setup(&b);
-    let recorded = if MODE == "reuse" {
+    let mut recorded = if MODE == "reuse" {
         ge::record();
         submit(&b);
         sceGuFinish()
@@ -253,11 +257,28 @@ unsafe fn benchmark() {
                 }
             });
             if matches!(VIEW, "spin" | "fixed") {
-                g.player.yaw = g.ticks as f32 * (0.8 / 60.);
+                g.player.yaw = if RENDER == "direct" {
+                    frames.len() as f32
+                } else {
+                    g.ticks as f32
+                } * (0.8 / 60.);
             }
             sim_us += clock().wrapping_sub(prev);
             last_us = elapsed;
-            submitted = game::frame(g, landscape.as_mut().unwrap());
+            if buffered {
+                let bank = frames.len() & 1;
+                if let Some(metrics) = ready.take() {
+                    submitted = metrics;
+                } else {
+                    ge::recording(bank);
+                    g.player.yaw = frames.len() as f32 * (0.8 / 60.);
+                    submitted = game::frame(g, landscape.as_mut().unwrap());
+                    recorded = recorded.max(sceGuFinish());
+                }
+                ge::issue(bank);
+            } else {
+                submitted = game::frame(g, landscape.as_mut().unwrap());
+            }
         } else if stream {
             let z = 8. - elapsed as f32 * 0.00003;
             let center = farcraft::stream::key(0, (z as i32) - ((z as i32 as f32) > z) as i32);
@@ -308,6 +329,19 @@ unsafe fn benchmark() {
             ]) {
                 *sum += n as u64;
             }
+        }
+        if buffered && RENDER == "pipeline" && elapsed + 16_667 < duration {
+            // The submitted generation and its clipped vertices stay alive until
+            // the finish fence below. Only the unused bank may be written here.
+            let land = landscape.as_mut().unwrap();
+            core::mem::swap(&mut spare, &mut land.near);
+            let g = session.as_mut().unwrap();
+            let yaw = g.player.yaw;
+            g.player.yaw = (frames.len() + 1) as f32 * (0.8 / 60.);
+            ge::recording((frames.len() + 1) & 1);
+            ready = Some(game::frame(g, land));
+            recorded = recorded.max(sceGuFinish());
+            g.player.yaw = yaw;
         }
         if let Some(g) = &session {
             if VIEW != "fixed" {

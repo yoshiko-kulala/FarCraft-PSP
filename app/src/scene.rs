@@ -11,7 +11,7 @@ use farcraft::{
 use psp::sys::*;
 pub struct Scene {
     order: Vec<Key>,
-    near: Vec<farcraft::clip::Near>,
+    pub(crate) near: Vec<farcraft::clip::Near>,
     pub horizon: Option<Horizon>,
     pub daylight: u32,
     pub cull: bool,

@@ -69,8 +69,26 @@ pub unsafe fn init(rgb565: bool) -> usize {
     sceGuDisplay(true);
     2 * frame + 512 * 272 * 2
 }
-pub unsafe fn begin(sky: u32, view: Mat) {
+// Fixed-terrain diagnostic only. Each generation owns its embedded GU vertices.
+static mut BANK: psp::Align16<[[u32; 32768]; 2]> = psp::Align16([[0; 32768]; 2]);
+static mut WRITER: Option<usize> = None;
+pub unsafe fn recording(id: usize) {
+    debug_assert!(id < 2);
+    WRITER = Some(id);
+}
+pub unsafe fn issue(id: usize) {
     start();
+    sceGuCallList(ptr::addr_of!(BANK.0[id]).cast());
+}
+pub unsafe fn begin(sky: u32, view: Mat) {
+    if let Some(id) = WRITER.filter(|_| matches!(crate::RENDER, "buffered" | "pipeline")) {
+        WRITER = None;
+        sceGuStart(GuContextType::Call, ptr::addr_of_mut!(BANK.0[id]).cast());
+        // Clear values belong to each GU context. This renderer uses reversed depth.
+        sceGuClearDepth(0);
+    } else {
+        start();
+    }
     sceGuClearColor(sky);
     sceGuClear(ClearBuffer::COLOR_BUFFER_BIT | ClearBuffer::DEPTH_BUFFER_BIT);
     matrix(MatrixMode::View, view);
