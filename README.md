@@ -32,7 +32,9 @@ On a PSP go in USB storage mode, identify the internal **SS** volume with `lsblk
 | Build, return to exploration | D-pad down. Left / right select a material. Hold L to remove or R to place |
 | Pause, see controls | START. Use up / down to select, × to confirm |
 | Free flight | Choose FREE FLIGHT. R rises, L descends outside build mode |
-| Debug overlay | SELECT |
+| Backpack | SELECT while building. Choose with D-pad, rotate with △, assign to the active slot with ×, cancel with ○ |
+| Debug overlay | SELECT while exploring |
+| Invert vertical look | Pause, highlight LOOK SPEED and press △ |
 | Exit | START, up, × |
 
 **Save manually before exiting.** In the pause menu select SAVE WORLD. Wait for SAVED AND VERIFIED. On the next launch select LOAD WORLD and press × twice. Loading discards unsaved changes. The demo keeps two generations in `PSP/FARCRAFT_DEV/` on internal storage when available, otherwise on the memory stick. There is one world per storage location. The current limit is 65,536 changed cells.

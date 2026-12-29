@@ -66,6 +66,9 @@ pub struct Game {
     pub building: bool,
     pub hit: Option<Hit>,
     pub material: usize,
+    pub bag: crate::inventory::Bag,
+    pub panel: bool,
+    pub cursor: usize,
     pub pending: Vec<(Key, u8)>,
     pub edit_count: u32,
     repeat: u8,
@@ -103,6 +106,9 @@ impl Game {
             building: false,
             hit: None,
             material: 0,
+            bag: Default::default(),
+            panel: false,
+            cursor: 0,
             pending: Vec::new(),
             edit_count: 0,
             repeat: 0,
@@ -124,6 +130,29 @@ impl Game {
     pub fn tick(&mut self, pad: Input) {
         let pressed = pad.keys & !self.old;
         self.old = pad.keys;
+        if self.panel {
+            if pressed & (SELECT | CIRCLE | START) != 0 {
+                self.panel = false;
+                return;
+            }
+            let n = crate::inventory::NAMES.len() - 1;
+            let delta = match pressed & (UP | DOWN | RIGHT | LEFT) {
+                UP => -3,
+                DOWN => 3,
+                LEFT => -1,
+                RIGHT => 1,
+                _ => 0,
+            };
+            self.cursor = (self.cursor as i32 + delta).rem_euclid(n as i32) as usize;
+            if pressed & TRIANGLE != 0 {
+                self.bag.facing = (self.bag.facing + 1) % 4;
+            }
+            if pressed & CROSS != 0 {
+                self.bag.bar[self.material] = (self.cursor + 1) as u8;
+                self.panel = false;
+            }
+            return;
+        }
         if pressed & START != 0 {
             self.paused = !self.paused;
             self.selected = 0;
@@ -141,6 +170,9 @@ impl Game {
                 self.selected = (self.selected + 1) % MENU;
             }
             if self.selected == 2 {
+                if pressed & TRIANGLE != 0 {
+                    self.bag.invert = !self.bag.invert;
+                }
                 if pressed & LEFT != 0 {
                     self.player.sensitivity = (self.player.sensitivity - 1).max(1);
                 }
@@ -175,7 +207,18 @@ impl Game {
             return;
         }
         if pressed & SELECT != 0 {
+            if self.building {
+                self.panel = true;
+                self.cursor = self.bag.bar[self.material] as usize - 1;
+                return;
+            }
             self.debug = !self.debug;
+        }
+        let mut pad = pad;
+        if self.bag.invert {
+            pad.keys = (pad.keys & !(TRIANGLE | CROSS))
+                | ((pad.keys & TRIANGLE) << 2)
+                | ((pad.keys & CROSS) >> 2);
         }
         let key = self.player.base.map(|v| v * 16);
         if key != self.origin && self.player.pos[1] < (crate::terrain::HEIGHT + 10) as f32 {
@@ -229,7 +272,7 @@ impl Game {
                         let (cell, m) = if keys == L {
                             (hit.cell, 0)
                         } else {
-                            (hit.adjacent, MATERIALS[self.material])
+                            (hit.adjacent, self.bag.bar[self.material])
                         };
                         if !self.player.overlaps(cell) && self.edits.set(self.terrain, cell, m) {
                             self.edit_count += 1;
@@ -344,4 +387,19 @@ fn load_needs_a_second_press_and_navigation_cancels_it() {
         g.tick(Input::default());
     }
     assert_eq!(g.action, Some(Action::Load));
+}
+
+#[test]
+fn assign_hotbar_with_buttons() {
+    let mut g = Game::new(Terrain(7));
+    for keys in [DOWN, SELECT, LEFT, TRIANGLE, CROSS] {
+        g.tick(Input {
+            keys,
+            ..Default::default()
+        });
+        g.tick(Input::default());
+    }
+    assert_eq!(g.bag.bar[0], 9);
+    assert_eq!(g.bag.facing, 1);
+    assert!(!g.panel);
 }

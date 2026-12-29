@@ -7,6 +7,7 @@ use alloc::string::String;
 use core::fmt::Write;
 use farcraft::{
     camera,
+    inventory::{COMPASS, NAMES},
     play::{Game, Notice},
     simulation::Mode,
 };
@@ -110,11 +111,12 @@ pub unsafe fn text(g: &Game, line: &mut String) {
         label(252, 72, line);
     } else {
         let (title,body)=match g.selected{
+            2=>("CAMERA\0", if g.bag.invert {"TRIANGLE  INVERT Y\n\nY INVERTED\0"}else{"TRIANGLE  INVERT Y\n\nY NORMAL\0"}),
             3|4=>("WORLD  /  MANUAL SAVE\0","TWO SAVE GENERATIONS\n\nLOAD REPLACES YOUR\nUNSAVED CHANGES.\n\nKEEP POWER ON WHILE\nSAVING.\0"),
             5=>("FLIGHT TEST  /  5 S\0","ALTITUDE    200 M\nSPEED      30 M/S\nHORIZON     512 M\n\nUSE EXTERNAL POWER\nSTAY WITH THE DEVICE\nSTART TO CANCEL\0"),
             6=>("LEAVE WORLD\0","NO AUTOMATIC SAVE.\n\nUSE SAVE WORLD FIRST\nTO KEEP YOUR CHANGES.\0"),
-            _ if g.building=>("BUILD\0","LEFT RIGHT  MATERIAL\nL           REMOVE\nR           PLACE\nHOLD        REPEAT\nDOWN        EXPLORE\n\nSELECT      STATS\0"),
-            _ if g.player.mode==Mode::Glide=>("GLIDE\0","STICK       STEER\nR           BOOST\nL           BRAKE\nUP          LAND\n\nSELECT      STATS\0"),
+            _ if g.building=>("BUILD\0","LEFT RIGHT  MATERIAL\nL           REMOVE\nR           PLACE\nHOLD        REPEAT\nDOWN        EXPLORE\n\nSELECT      BAG\0"),
+            _ if g.player.mode==Mode::Glide=>("GLIDE\0","STICK       STEER\nR           BOOST\nL           BRAKE\nUP          LAND\n\nSELECT      BAG\0"),
             _=>("CONTROLS\0",if g.player.mode==Mode::Walk{"STICK       MOVE\nFACE KEYS   LOOK\nL  RUN      R  JUMP\nUP          GLIDE\nDOWN        BUILD\nSELECT      STATS\0"}else{"STICK       MOVE\nFACE KEYS   LOOK\nL  DOWN     R  UP\nUP          GLIDE\nDOWN        BUILD\nSELECT      STATS\0"}),
         };
         label(252, 43, title);
@@ -150,4 +152,55 @@ pub unsafe fn text(g: &Game, line: &mut String) {
         },
     );
     label(348, 226, "START  BACK\0");
+}
+
+pub unsafe fn swatch(x: i32, y: i32, id: u8) {
+    let color = farcraft::voxel::shade(id, 3);
+    rect(x, y, 16, 16, farcraft::voxel::shade(id, 4));
+    rect(x, y, 16, 10, color);
+    rect(x + 11, y + 10, 5, 6, farcraft::voxel::shade(id, 0));
+}
+pub unsafe fn bag(g: &Game) {
+    rect(16, 14, 448, 244, INK);
+    rect(16, 14, 448, 3, MINT);
+    let start = g.cursor / 15 * 15;
+    for i in 0..15.min(NAMES.len() - 1 - start) {
+        let x = 28 + (i % 3) as i32 * 143;
+        let y = 54 + (i / 3) as i32 * 31;
+        let selected = start + i == g.cursor;
+        rect(x, y, 138, 28, if selected { 0xff664630 } else { PANEL });
+        if selected {
+            rect(x, y, 3, 28, SUN);
+        }
+        swatch(x + 8, y + 6, (start + i + 1) as u8);
+    }
+}
+pub unsafe fn bag_text(g: &Game, line: &mut String) {
+    let start = g.cursor / 15 * 15;
+    line.clear();
+    write!(
+        line,
+        "PACK    /   SLOT {}    /   {}    /   FACING {}\0",
+        g.material + 1,
+        if g.bag.creative {
+            "UNLIMITED"
+        } else {
+            "SURVIVAL"
+        },
+        COMPASS[g.bag.facing as usize]
+    )
+    .unwrap();
+    label(32, 31, line);
+    for i in 0..15.min(NAMES.len() - 1 - start) {
+        let id = start + i + 1;
+        line.clear();
+        if g.bag.creative {
+            write!(line, "{}\0", NAMES[id]).unwrap();
+        } else {
+            write!(line, "{} {}\0", NAMES[id], g.bag.count(id as u8)).unwrap();
+        }
+        label(58 + (i % 3) as i32 * 143, 64 + (i / 3) as i32 * 31, line);
+    }
+    label(32, 218, "D-PAD   CHOOSE       TRIANGLE   ROTATE\0");
+    label(32, 235, "X       ASSIGN       O          BACK\0");
 }

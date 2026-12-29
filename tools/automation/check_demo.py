@@ -1,4 +1,4 @@
-"""Play the normal seed-7 PBP twice. Use only an isolated emulated memory stick."""
+"""Replay the normal seed-7 PBP. Use only an isolated emulated memory stick."""
 import hashlib
 import os
 from pathlib import Path
@@ -71,6 +71,21 @@ def main():
         if us < 5000000 or avg != 10000000*n//us or gaps or min(low, tail, peak) <= 0:
             raise ValueError("inconsistent trial")
         print(reports[0])
+        run("bag", [(2.8, DOWN), (3.1, 1), (3.4, 32), (3.7, 4096), (4, CROSS),
+                    (4.4, START), (4.7, DOWN), (5, DOWN), (5.3, DOWN), (5.6, CROSS),
+                    (6, START), (6.3, START), (6.6, UP), (6.9, CROSS)],
+            [(3.9, "pack"), (4.3, "bar")], 8)
+        new = (slot.parent / "B.FCS").read_bytes()
+        if (struct.unpack_from("<III", new, 4) != (2, 2, 7)
+                or zlib.crc32(new[:-4]) != int.from_bytes(new[-4:], "little")
+                or slot.read_bytes() != data):
+            raise ValueError("new inventory or previous generation damaged")
+        run("reload-bag", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                     (4.3, CROSS), (4.6, CROSS), (7.2, START), (7.8, START), (8.1, UP), (8.4, CROSS)],
+            [(7.6, "restored-bar")], 10)
+        if (dest / "bar.png").read_bytes() != (dest / "restored-bar.png").read_bytes():
+            raise ValueError("inventory HUD changed on load")
+        print("custom hotbar and rotation restored")
 
 
 if __name__ == "__main__":

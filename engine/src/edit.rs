@@ -9,9 +9,6 @@ use alloc::vec::Vec;
 pub type Cell = [i32; 3];
 pub const MAX_EDITS: usize = 65_536;
 pub const MATERIALS: [u8; 9] = [10, 1, 3, 4, 6, 7, 9, 11, 12];
-pub const NAMES: [&str; 9] = [
-    "EMBER", "MEADOW", "SLATE", "SAND", "CEDAR", "PINE", "SNOW", "MINT", "BASALT",
-];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {
     pub cell: Cell,

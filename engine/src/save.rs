@@ -1,5 +1,9 @@
 //! FarCraft development saves. All integers and IEEE-754 fields are little endian.
 use crate::{
+    codec::{self, Value},
+    inventory::Bag,
+};
+use crate::{
     edit::{order, Change, Edits, MATERIALS, MAX_EDITS},
     play::Game,
     simulation::{Blocks, Mode, Player},
@@ -8,7 +12,8 @@ use crate::{
 use alloc::vec::Vec;
 const TAG: &[u8; 8] = b"FCPS\x01\0\0\0";
 pub const BASE: usize = 72;
-pub const MAX_BYTES: usize = BASE + 10 * MAX_EDITS;
+const EXT: &[u8; 8] = b"FCPS\x02\0\0\0";
+pub const MAX_BYTES: usize = BASE + 10 * MAX_EDITS + 512 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Error {
@@ -21,6 +26,7 @@ pub enum Error {
 #[derive(Debug)]
 pub struct Snapshot {
     pub sequence: u32,
+    pub bag: Bag,
     pub terrain: Terrain,
     pub player: Player,
     pub edits: Edits,
@@ -32,6 +38,7 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn restore(self, g: &mut Game) {
         *g = Game::new(self.terrain);
+        g.bag = self.bag;
         g.player = self.player;
         g.edits = self.edits;
         g.material = self.material;
@@ -100,6 +107,13 @@ pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
         v.extend(z.to_le_bytes());
         v.extend([y as u8, change.material]);
     }
+    let base = v.len();
+    if g.bag != Bag::default() {
+        codec::field(&mut v, 1, &g.bag);
+    }
+    if v.len() != base {
+        v[..8].copy_from_slice(EXT);
+    }
     v.extend(crc(&v).to_le_bytes());
     v
 }
@@ -108,7 +122,7 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
     if v.len() < 8 || &v[..4] != b"FCPS" {
         return Err(Invalid);
     }
-    if &v[..8] != TAG {
+    if &v[..8] != TAG && &v[..8] != EXT {
         return Err(Error::Version);
     }
     if !(BASE..=MAX_BYTES).contains(&v.len()) {
@@ -117,10 +131,36 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
     let word = |i: usize| u32::from_le_bytes(v[i..i + 4].try_into().unwrap());
     let count = word(64) as usize;
     if count > MAX_EDITS
-        || v.len() != BASE + count * 10
+        || v.len() < BASE + count * 10
         || word(v.len() - 4) != crc(&v[..v.len() - 4])
     {
         return Err(Invalid);
+    }
+    let end = 68 + count * 10;
+    let mut extra = &v[end..v.len() - 4];
+    if (&v[..8] == TAG) != extra.is_empty() {
+        return Err(Invalid);
+    }
+    let mut bag = Bag::default();
+    let mut last = 0;
+    while !extra.is_empty() {
+        let (tag, mut data) = codec::next(&mut extra)?;
+        if tag <= last {
+            return Err(Invalid);
+        }
+        last = tag;
+        match tag {
+            1 => {
+                bag = Bag::read(&mut data)?;
+                if !bag.valid() {
+                    return Err(Invalid);
+                }
+            }
+            _ => return Err(Error::Version),
+        }
+        if !data.is_empty() {
+            return Err(Invalid);
+        }
     }
     let sequence = word(8);
     let terrain = Terrain(word(12));
@@ -158,7 +198,7 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
         return Err(Invalid);
     }
     let mut changes: Vec<Change> = Vec::with_capacity(count);
-    for i in (68..v.len() - 4).step_by(10) {
+    for i in (68..end).step_by(10) {
         let cell = [word(i) as i32, v[i + 8] as i32, word(i + 4) as i32];
         let m = v[i + 9];
         if cell[0].unsigned_abs() > LIMIT as u32
@@ -185,6 +225,7 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
     }
     Ok(Snapshot {
         sequence,
+        bag,
         terrain,
         player: p,
         edits,
@@ -216,7 +257,10 @@ pub fn newest(slots: [Option<&[u8]>; 2]) -> Result<(usize, Snapshot, bool), Erro
 pub fn destination(slots: [Option<&[u8]>; 2]) -> Result<(usize, u32), Error> {
     match newest(slots) {
         Ok((i, s, _)) => {
-            if slots[1 - i].is_some_and(|v| !v.starts_with(TAG)) {
+            if slots[1 - i].is_some_and(|v| {
+                (!v.starts_with(TAG) && !v.starts_with(EXT))
+                    || matches!(decode(v), Err(Error::Version))
+            }) {
                 return Err(Error::Protected);
             }
             Ok((1 - i, s.sequence.checked_add(1).ok_or(Error::Protected)?))
@@ -308,7 +352,27 @@ mod tests {
         }
         assert!(!g.edits.set(g.terrain, [0, 95, 0], 10));
         let v = encode(&g, 1);
-        assert_eq!(v.len(), MAX_BYTES);
+        assert_eq!(v.len(), BASE + MAX_EDITS * 10);
         assert_eq!(decode(&v).unwrap().edits, g.edits);
     }
+}
+
+#[test]
+fn custom_inventory_round_trip_and_forward_protection() {
+    let mut g = Game::new(Terrain(73));
+    let old = encode(&g, 1);
+    assert_eq!(&old[..8], TAG);
+    g.bag.bar[0] = 4;
+    g.bag.invert = true;
+    g.bag.facing = 3;
+    assert!(g.bag.add(3, 29));
+    let mut new = encode(&g, 2);
+    assert_eq!(&new[..8], EXT);
+    assert_eq!(decode(&new).unwrap().bag, g.bag);
+    assert_eq!(destination([Some(&old), Some(&new)]), Ok((0, 3)));
+    new[68] = 77;
+    let end = new.len() - 4;
+    let sum = crc(&new[..end]);
+    new[end..].copy_from_slice(&sum.to_le_bytes());
+    assert_eq!(destination([Some(&old), Some(&new)]), Err(Error::Protected));
 }
