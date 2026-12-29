@@ -121,7 +121,7 @@ pub unsafe fn text(g: &Game, line: &mut String) {
             2=>("CAMERA\0", if g.bag.invert {"TRIANGLE  INVERT Y\n\nY INVERTED\n\nR  DAY / NIGHT\0"}else{"TRIANGLE  INVERT Y\n\nY NORMAL\n\nR  DAY / NIGHT\0"}),
             4=>("CHOOSE WORLD\0","LEFT / RIGHT   SLOT\nX    LOAD\n\nTRIANGLE    NEW SEED\nSQUARE   CREATE NEW\nEMPTY SLOT ONLY\nUNSAVED WORK IS LOST\0"),
             3=>("WORLD  /  MANUAL SAVE\0","TWO SAVE GENERATIONS\n\nLOAD REPLACES YOUR\nUNSAVED CHANGES.\n\nKEEP POWER ON WHILE\nSAVING.\0"),
-            5=>("FLIGHT TEST  /  5 S\0","ALTITUDE    200 M\nSPEED      30 M/S\nHORIZON     512 M\n\nUSE EXTERNAL POWER\nSTAY WITH THE DEVICE\nSTART TO CANCEL\0"),
+            5=>("FLIGHT TEST  /  5 S\0","TRIANGLE  RACE 100 M\nX    TEST 200 M HIGH\n30 M/S   512 M VIEW\n\nUSE EXTERNAL POWER\nSTAY WITH THE DEVICE\nSTART TO CANCEL\0"),
             6=>("LEAVE WORLD\0","NO AUTOMATIC SAVE.\n\nUSE SAVE WORLD FIRST\nTO KEEP YOUR CHANGES.\0"),
             _ if g.building=>("BUILD\0","LEFT RIGHT  MATERIAL\nL           REMOVE\nR           PLACE\nHOLD        REPEAT\nDOWN        EXPLORE\n\nSELECT BAG    UP USE\0"),
             _ if g.player.mode==Mode::Glide=>("GLIDE\0","STICK       STEER\nR           BOOST\nL           BRAKE\nUP          LAND\n\nSELECT BAG    UP USE\0"),

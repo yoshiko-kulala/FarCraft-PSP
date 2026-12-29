@@ -16,7 +16,7 @@ START, UP, DOWN, CROSS, R = 8, 16, 64, 16384, 512
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--group", choices=("all","worlds","controls","night","physics","survival"), default="all")
+    parser.add_argument("--group", choices=("all","worlds","controls","night","physics","survival","race"), default="all")
     group = parser.parse_args().group
     os.umask(0o077)
     dest = ROOT / "results/screenshots" / f"demo-{secrets.token_hex(4)}"
@@ -48,6 +48,10 @@ def main():
                 raise ValueError(f"no clean exit in {name}")
             print(name, "ok", flush=True)
 
+        if group in ("all", "race"):
+            run("race", [(2.8, START), (3.1, UP), (3.4, UP), (3.7, 4096, 0.32), (4.1, R, 4.9),
+                         (9.1, START), (9.4, UP), (9.7, CROSS)],
+                [(3.6, "race-menu"), (4.5, "race-start"), (8.9, "race-finish")], 11)
         if group in ("all", "physics"):
             path = root / "FARCRAFT_DEV"
             path.mkdir()

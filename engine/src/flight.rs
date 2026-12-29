@@ -182,3 +182,83 @@ fn drag_and_steering() {
     }
     assert!(p.airspeed() < 30. && p.velocity[1] > 0.);
 }
+
+/// A standing-start sprint measured by horizontal displacement across chunk boundaries.
+#[derive(Default)]
+pub struct Sprint {
+    start: Option<Player>,
+    pub elapsed: u32,
+    pub metres: u32,
+    pub best: u32,
+    pub burn: u8,
+}
+impl Sprint {
+    pub fn start(&mut self, p: Player) {
+        self.start = Some(p);
+        self.elapsed = 0;
+        self.metres = 0;
+        self.burn = 0;
+    }
+    pub fn advance(&mut self, p: Player) {
+        if p.mode != Mode::Glide {
+            self.start = None;
+            self.burn = 0;
+            self.elapsed = 0;
+            return;
+        }
+        let Some(a) = self.start else { return };
+        self.elapsed = self.elapsed.saturating_add(1);
+        let x = (p.base[0] - a.base[0]) as f32 * 16. + p.pos[0] - a.pos[0];
+        let z = (p.base[1] - a.base[1]) as f32 * 16. + p.pos[2] - a.pos[2];
+        self.metres = (libm::sqrtf(x * x + z * z) as u32).min(100);
+        if self.metres == 100 {
+            if self.best == 0 || self.elapsed < self.best {
+                self.best = self.elapsed;
+            }
+            self.start = None;
+        }
+    }
+}
+#[test]
+fn timed_sail_with_consumable_thrust() {
+    use crate::{
+        life::{BOOST, SAIL},
+        play::Game,
+    };
+    let mut g = Game::new(Terrain::islands(7));
+    g.bag.creative = false;
+    g.tick(Input {
+        keys: UP,
+        ..Default::default()
+    });
+    assert_ne!(g.player.mode, Mode::Glide);
+    g.player.pos[1] = 82.;
+    g.bag.add(SAIL, 1);
+    g.bag.add(BOOST, 2);
+    g.paused = true;
+    g.selected = 5;
+    g.tick(Input {
+        keys: TRIANGLE,
+        ..Default::default()
+    });
+    assert_eq!(g.player.mode, Mode::Glide);
+    for _ in 0..450 {
+        g.tick(Input {
+            keys: R,
+            ..Default::default()
+        });
+    }
+    assert_eq!(g.bag.count(BOOST), 1);
+    assert_eq!(g.sprint.metres, 100);
+    assert!((180..400).contains(&g.sprint.best));
+    assert!(g.player.base[1] < -5);
+    let [x, y, z] = g.player.xyz();
+    for dy in -2..=2 {
+        g.modify([x, y + dy, z - 2], 3);
+    }
+    for _ in 0..10 {
+        g.tick(Input::default());
+    }
+    assert_eq!(g.player.mode, Mode::Walk);
+    assert!(g.life.hp < 20);
+}

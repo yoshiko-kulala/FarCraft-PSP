@@ -364,3 +364,7 @@ PC 65 件、Python 17 件。fauna の 1,800 更新で 8 / 24 / 48 体の平均 1
 ## Phase 26
 
 PC 66 件、Python 17 件。PPSSPP 通常版で 143 tick、187 編集の保存を再読込し成長を検出。
+
+## Phase 27
+
+PC 67 件、Python 17 件。PPSSPP 通常版のシード 7、100 m で 3.86 秒、表示時 33 m/s、高度 71 m。

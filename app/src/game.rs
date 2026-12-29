@@ -270,6 +270,32 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
             )
             .unwrap();
             label(136, 249, line);
+            let s = &game.sprint;
+            if s.elapsed > 0 {
+                line.clear();
+                write!(
+                    line,
+                    "{} /100 M  {}.{:02} S  BEST {}.{:02}\0",
+                    s.metres,
+                    s.elapsed / 60,
+                    s.elapsed % 60 * 100 / 60,
+                    s.best / 60,
+                    s.best % 60 * 100 / 60
+                )
+                .unwrap();
+                label(165, 17, line);
+            }
+            if !game.bag.creative {
+                line.clear();
+                write!(
+                    line,
+                    "BOOST {}  {} T\0",
+                    game.bag.count(farcraft::life::BOOST),
+                    s.burn
+                )
+                .unwrap();
+                label(320, 249, line);
+            }
         }
         if game.building {
             line.clear();

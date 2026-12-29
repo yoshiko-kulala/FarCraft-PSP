@@ -52,6 +52,7 @@ pub enum Notice {
 }
 const MENU: usize = 7;
 pub struct Game {
+    pub sprint: crate::flight::Sprint,
     pub life: crate::life::Life,
     pub mining: Option<(edit::Cell, u8)>,
     pub sim: crate::dynamics::Sim,
@@ -101,6 +102,7 @@ impl Game {
             terrain: t,
             sim: Default::default(),
             life: Default::default(),
+            sprint: Default::default(),
             mining: None,
             world: 0,
             target: 0,
@@ -271,6 +273,17 @@ impl Game {
             if pressed & DOWN != 0 {
                 self.selected = (self.selected + 1) % MENU;
             }
+            if self.selected == 5
+                && pressed & TRIANGLE != 0
+                && self.rider().is_none()
+                && (self.bag.creative || self.bag.count(crate::life::SAIL) > 0)
+            {
+                self.building = false;
+                self.paused = false;
+                self.player.glide();
+                self.sprint.start(self.player);
+                return;
+            }
             if self.selected == 1 && pressed & TRIANGLE != 0 {
                 self.bag.creative = !self.bag.creative;
                 if !self.bag.creative {
@@ -369,6 +382,12 @@ impl Game {
         if !self.building && pressed & LEFT != 0 {
             self.swing();
         }
+        let impacts = self.player.impacts;
+        let speed = if self.player.mode == Mode::Glide {
+            self.player.airspeed()
+        } else {
+            0.
+        };
         let falling_speed = -self.player.velocity[1];
         let key = self.player.base.map(|v| v * 16);
         if key != self.origin && self.player.pos[1] < (crate::terrain::HEIGHT + 10) as f32 {
@@ -401,7 +420,7 @@ impl Game {
                 self.building = false;
                 if self.player.mode == Mode::Glide {
                     self.player.switch(Mode::Walk);
-                } else {
+                } else if self.bag.creative || self.bag.count(crate::life::SAIL) > 0 {
                     self.player.glide();
                 }
             }
@@ -476,10 +495,27 @@ impl Game {
                 }
             } else {
                 self.hit = None;
+                if self.player.mode == Mode::Glide && !self.bag.creative {
+                    pad.keys &= !R;
+                    if pressed & R != 0
+                        && self.sprint.burn == 0
+                        && self.bag.take(crate::life::BOOST, 1)
+                    {
+                        self.sprint.burn = 45;
+                    }
+                    if self.sprint.burn > 0 {
+                        self.sprint.burn -= 1;
+                        pad.keys |= R;
+                    }
+                }
                 self.player.tick(&blocks, pad, pressed);
+                self.sprint.advance(self.player);
             }
         }
-        if self.player.grounded
+        if self.player.impacts != impacts && speed > 12. {
+            self.hurt(((speed - 10.) * 0.5) as u8);
+        } else if (self.player.grounded
+            || (speed > 0. && self.player.mode == Mode::Walk && pressed & UP == 0))
             && falling_speed > 14.
             && !crate::fluid::liquid(self.block(self.player.xyz()))
         {
