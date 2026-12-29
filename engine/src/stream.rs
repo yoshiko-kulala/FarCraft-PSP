@@ -12,6 +12,8 @@ pub fn key(x: i32, z: i32) -> Key {
 
 #[derive(Default)]
 pub struct Slot {
+    #[cfg(feature = "me-lab")]
+    pub slab: u8,
     pub key: Option<Key>,
     pub mesh: Mesh,
     pub dirty_sections: u8,
@@ -31,6 +33,8 @@ struct Job {
     top: i32,
 }
 pub struct Stream {
+    #[cfg(feature = "me-lab")]
+    pub occlude: bool,
     pub terrain: Terrain,
     pub radius: i32,
     pub center: Key,
@@ -54,6 +58,8 @@ impl Stream {
         assert!((1..=8).contains(&radius));
         let len = (radius * 2 + 1).pow(2) as usize;
         Self {
+            #[cfg(feature = "me-lab")]
+            occlude: false,
             terrain: t,
             radius,
             center: [0; 2],
@@ -296,6 +302,10 @@ impl Stream {
                     break;
                 }
             }
+        }
+        #[cfg(feature = "me-lab")]
+        if self.occlude {
+            slot.slab = crate::cover::slab(tile, edits, job.key);
         }
         slot.key = Some(job.key);
         slot.dirty_sections = 0;

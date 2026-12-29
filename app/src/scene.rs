@@ -19,6 +19,12 @@ pub struct Scene {
     #[cfg(feature = "lab")]
     pub flags: u8,
     #[cfg(feature = "lab")]
+    pub draw_flags: u8,
+    #[cfg(feature = "lab")]
+    pub reduced: [u32; 3],
+    #[cfg(feature = "lab")]
+    fan: Vec<u16>,
+    #[cfg(feature = "lab")]
     pub groups: Option<farcraft::rings::Groups>,
     #[cfg(feature = "lab")]
     pub rings: Option<farcraft::rings::Rings>,
@@ -70,6 +76,12 @@ impl Scene {
             timing: [0; 3],
             #[cfg(feature = "lab")]
             flags: 0,
+            #[cfg(feature = "lab")]
+            draw_flags: 0,
+            #[cfg(feature = "lab")]
+            reduced: [0; 3],
+            #[cfg(feature = "lab")]
+            fan: Vec::new(),
             #[cfg(feature = "lab")]
             groups: None,
             #[cfg(feature = "lab")]
@@ -132,6 +144,10 @@ impl Scene {
             }
         }
         let mut stream = Stream::new(t, r, 8 << 20);
+        #[cfg(feature = "lab")]
+        {
+            stream.occlude = self.draw_flags & 2 != 0;
+        }
         stream.focus(center, [0., -1.], [0.; 2]);
         #[cfg(feature = "lab")]
         if let Some(l) = self.lab.as_mut() {
@@ -174,6 +190,30 @@ impl Scene {
         }
         h.sync(self.stream.as_ref().unwrap(), |v| ge::writeback(v));
         ge::writeback(&h.strip);
+        #[cfg(feature = "lab")]
+        if self.draw_flags & 12 != 0 {
+            // Keep all boundary samples. The first index is the fan center.
+            let m = 16 / h.spacing();
+            let n = m * 4;
+            let id = |x: i32, z: i32| {
+                let (a, b) = (x.min(n - 1), z.min(n - 1));
+                (((b / m * 4 + a / m) * m * m + b % m * m + a % m) * 4 + x - a + 2 * (z - b)) as u16
+            };
+            self.fan.clear();
+            self.fan.push(id(n / 2, n / 2));
+            for j in 0..4 * n + 1 {
+                let k = j % n;
+                let (x, z) = match j / n {
+                    0 => (0, k),
+                    1 => (k, n),
+                    2 => (n, n - k),
+                    3 => (n - k, 0),
+                    _ => (0, 0),
+                };
+                self.fan.push(id(x, z));
+            }
+            ge::writeback(&self.fan);
+        }
         if crate::VIEW == "fixed" {
             self.marks
                 .update(self.stream.as_ref().unwrap(), &Edits::default(), true);
@@ -339,6 +379,7 @@ impl Scene {
         #[cfg(feature = "lab")]
         {
             self.timing[0] = submission;
+            ge::layout(self.draw_flags & 1 != 0);
         }
         let night = 15 - farcraft::light::sky(self.daylight);
         let sky = if night > 8 { 0xffaa8069 } else { 0xffe8d8b3 };
@@ -448,6 +489,19 @@ impl Scene {
             sceGuTexScale(4., 1.);
             sceGuTexFlush();
         }
+        #[cfg(feature = "lab")]
+        let cover = self
+            .stream
+            .as_ref()
+            .filter(|s| {
+                s.occlude
+                    && pitch < 0.
+                    && eye[1] > 96.0
+                    && (0.0..16.).contains(&eye[0])
+                    && (0.0..16.).contains(&eye[2])
+            })
+            .map(farcraft::cover::mask);
+        let mut reduced = [0u32; 3];
         let mut near = core::mem::take(&mut self.near);
         near.clear();
         let mut calls = 0;
@@ -495,9 +549,19 @@ impl Scene {
             if selective {
                 let local = [eye[0] - x as f32, eye[1], eye[2] - z as f32];
                 if matches!(crate::RENDER, "sections" | "balanced") || self.options() & 16 != 0 {
+                    #[cfg(feature = "lab")]
+                    let hidden = cover
+                        .as_ref()
+                        .is_some_and(|m| m[((z / 16 + 8) * 17 + x / 16 + 8) as usize] != 0);
+                    #[cfg(not(feature = "lab"))]
+                    let hidden = false;
+                    reduced[0] += hidden as u32;
                     mesh.filtered(
                         local,
-                        |i| frustum.intersects(x, z, 16, [i as u8 * 16, (i as u8 + 1) * 16]),
+                        |i| {
+                            !(hidden && i == 0)
+                                && frustum.intersects(x, z, 16, [i as u8 * 16, (i as u8 + 1) * 16])
+                        },
                         submit,
                     );
                 } else {
@@ -530,13 +594,21 @@ impl Scene {
             let mut submit = |v: &[FarVertex], full: bool, indices: &[u16], quads: usize| {
                 if full {
                     crate::graphics::draw(
-                        GuPrimitive::TriangleStrip,
+                        if quads == 0 {
+                            GuPrimitive::TriangleFan
+                        } else {
+                            GuPrimitive::TriangleStrip
+                        },
                         VertexType::COLOR_5650 | VertexType::VERTEX_16BIT | VertexType::INDEX_16BIT,
                         indices.len() as i32,
                         indices.as_ptr().cast(),
                         v.as_ptr().cast(),
                     );
-                    faces += quads;
+                    faces += if quads == 0 {
+                        (indices.len() - 2) / 2
+                    } else {
+                        quads
+                    };
                     calls += 1;
                     return;
                 }
@@ -591,6 +663,26 @@ impl Scene {
                     submit(vertices, true, indices, quads);
                     continue;
                 }
+                #[cfg(feature = "lab")]
+                if p.mask == 0 && self.draw_flags & 12 != 0 {
+                    let (dx, dz) = (x as f32 + 32. - eye[0], z as f32 + 32. - eye[2]);
+                    let dy = eye[1] - p.heights[1] as f32;
+                    let dist = dx * dx + dy * dy + dz * dz;
+                    let water = self.draw_flags & 4 != 0
+                        && p.heights == [23, 23]
+                        && h.patch(i).iter().all(|v| v.color == h.patch(i)[0].color);
+                    // At 211 px focal length a 64 m tile subtends about 40 px
+                    // at 338 m. No topology change near masked terrain.
+                    let projected = self.draw_flags & 8 != 0
+                        && dist > 338. * 338.
+                        && (p.heights[1] - p.heights[0]) <= 5;
+                    if water || projected {
+                        reduced[1] += water as u32;
+                        reduced[2] += (!water) as u32;
+                        submit(h.patch(i), true, &self.fan, 0);
+                        continue;
+                    }
+                }
                 let mut bits = !p.mask;
                 while bits != 0 {
                     let begin = bits.trailing_zeros() as usize;
@@ -614,6 +706,10 @@ impl Scene {
             } else {
                 submit(&h.skirts, false, &[], 0);
             }
+        }
+        #[cfg(feature = "lab")]
+        {
+            self.reduced = reduced;
         }
         self.vertex_count += faces * 4;
         sceGuDisable(GuState::Fog);

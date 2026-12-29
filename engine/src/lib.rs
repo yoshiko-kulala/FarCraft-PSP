@@ -4,6 +4,8 @@ pub mod benchmark;
 pub mod camera;
 pub mod chunk;
 pub mod clip;
+#[cfg(feature="me-lab")]
+pub mod cover;
 pub mod codec;
 pub mod depot;
 pub mod dynamics;

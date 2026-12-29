@@ -66,7 +66,7 @@ def run(name,v="me",s=13,d=512,kind=0,n=0,slots=2,flags=0,repeat=False,*,extensi
             data.replace(out/(name+".bin"))
         if extension:
             detail=b/"ms/FCTIMES.BIN"
-            assert detail.stat().st_size==frames*96,name
+            assert detail.stat().st_size in (frames*96,frames*112),name
             detail.replace(out/(name+".aux"))
         final.write_text(signature)
         print(name,round(time.monotonic()-start,2),tail[-1],flush=True)

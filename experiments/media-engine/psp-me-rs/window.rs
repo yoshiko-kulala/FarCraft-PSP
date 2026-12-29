@@ -102,7 +102,7 @@ impl Window {
                     }
                 }
                 f.snapshot(k, edits);
-                f.skylight = p.budget.offload && f.edits.0.is_empty();
+                f.skylight = !self.no_transfer && p.budget.offload && f.edits.0.is_empty();
             }
             Payload::Far(arr, n, d) => {
                 *n = slot.len;

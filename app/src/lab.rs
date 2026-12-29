@@ -118,7 +118,7 @@ unsafe fn replay(p: [u8; 20], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
     let opt = p[12];
     let extra = p[13] as u32 * 1000;
     let mut load_work = load_lab::Load::new();
-    let mut samples = alloc::vec::Vec::<[u32; 24]>::with_capacity(496);
+    let mut samples = alloc::vec::Vec::<[u32; 28]>::with_capacity(496);
     let seed = if p[15] == 0 { 7 } else { p[15] as u32 };
     let capture = flags & 1 == 0;
     let mut rows = alloc::vec::Vec::<[u32; 48]>::with_capacity(496);
@@ -359,6 +359,10 @@ unsafe fn replay(p: [u8; 20], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
             g.player.yaw.to_bits(),
             g.player.pitch.to_bits(),
             scene.horizon.as_ref().unwrap().deferred as u32,
+            ge::types(),
+            scene.reduced[0],
+            scene.reduced[1],
+            scene.reduced[2],
         ]);
         let [x, y, z] = g.player.xyz();
         rows.push([
@@ -483,6 +487,7 @@ pub unsafe fn run(mut p: [u8; 20]) {
     ge::init(false);
     let mut scene = Scene::new();
     scene.flags = p[9];
+    scene.draw_flags = p[16];
     scene.groups = grouped.then(Default::default);
     scene.lab = Some(attach(p[3] as usize, p[4] != 0, p[5] != 0));
     if p[8] != 0 {

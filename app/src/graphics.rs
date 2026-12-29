@@ -10,6 +10,22 @@ static mut SECOND: psp::Align16<[u32; LIST_WORDS]> = psp::Align16([0; LIST_WORDS
 #[cfg(feature = "lab")]
 static mut ODD: bool = false;
 #[cfg(feature = "lab")]
+static mut LAST_VERTEX: i32 = 0;
+#[cfg(feature = "lab")]
+static mut TYPES: u32 = 0;
+#[cfg(feature = "lab")]
+static mut REUSE_TYPE: bool = false;
+#[cfg(feature = "lab")]
+pub unsafe fn layout(reuse: bool) {
+    LAST_VERTEX = 0;
+    TYPES = 0;
+    REUSE_TYPE = reuse;
+}
+#[cfg(feature = "lab")]
+pub unsafe fn types() -> u32 {
+    TYPES
+}
+#[cfg(feature = "lab")]
 static mut DRAW: [u32; 4] = [0; 4];
 #[cfg(feature = "lab")]
 pub unsafe fn draws() -> [u32; 4] {
@@ -34,12 +50,20 @@ pub unsafe fn draw(
         DRAW[1] += n as u32;
         DRAW[2] += match mode {
             GuPrimitive::Triangles => n / 3,
-            GuPrimitive::TriangleStrip => (n - 2).max(0),
+            GuPrimitive::TriangleStrip | GuPrimitive::TriangleFan => (n - 2).max(0),
             GuPrimitive::Sprites => n,
             _ => 0,
         } as u32;
         DRAW[3] += (!idx.is_null()) as u32;
     }
+    #[cfg(feature = "lab")]
+    let format = if REUSE_TYPE && format.bits() == LAST_VERTEX {
+        VertexType::empty()
+    } else {
+        TYPES += 1;
+        LAST_VERTEX = format.bits();
+        format
+    };
     sceGuDrawArray(mode, format, n, idx, v);
 }
 static mut CALL: psp::Align16<[u32; 8192]> = psp::Align16([0; 8192]);

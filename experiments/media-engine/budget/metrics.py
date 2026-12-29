@@ -7,12 +7,13 @@ base=root/'results/parallel'
 def read(name):
     path=base/'columns-quiet.bin' if name=='base' else out/(name+'.bin')
     a=layout.iter_unpack(path.read_bytes())
-    details=struct.Struct('<24I')
+    count=path.with_suffix('.aux').stat().st_size//(path.stat().st_size//layout.size)//4 if name!='base' else 24
+    details=struct.Struct(f'<{count}I')
     b=details.iter_unpack(path.with_suffix('.aux').read_bytes()) if name!='base' else [[0]*24]*495
     rows=[]
     for r,t in zip(a,b,strict=True):
         assert sum(r[4:13])==r[13] and r[0]==len(rows)
-        x=dict(zip(fields+more,list(r)+list(t),strict=True))
+        x=dict(zip(fields+more+"types covered water projected".split(),list(r)+list(t)+[0]*(28-count),strict=True))
         x['preblank']=x['frame']-x['swap']-x['vblank']
         x['active']=x['frame']-x['vblank']-x['ge_wait']-x['response_wait']
         x['fence']=x['ge_wait']+x['next']
