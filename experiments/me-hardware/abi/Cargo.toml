@@ -1,0 +1,25 @@
+[package]
+name = "hw-transfer-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[lib]
+path = "worker.rs"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+opt-level = 2
+
+[features]
+probes = []
+link-diagnostic = []
+
+[[bin]]
+name = "symbols"
+path = "symbols.rs"
+test = false
+required-features = ["link-diagnostic"]
+bench = false
