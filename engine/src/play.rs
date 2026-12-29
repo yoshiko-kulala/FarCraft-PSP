@@ -63,7 +63,7 @@ pub struct Game {
     pub building: bool,
     pub hit: Option<Hit>,
     pub material: usize,
-    pub pending: Vec<Key>,
+    pub pending: Vec<(Key, u8)>,
     pub edit_count: u32,
     repeat: u8,
     acc: u32,
@@ -231,8 +231,13 @@ impl Game {
                         if !self.player.overlaps(cell) && self.edits.set(self.terrain, cell, m) {
                             self.edit_count += 1;
                             edit::affected(cell, |k| {
-                                if !self.pending.contains(&k) {
-                                    self.pending.push(k)
+                                let mask = edit::sections(cell[1]);
+                                if let Some((_, dirty)) =
+                                    self.pending.iter_mut().find(|(key, _)| *key == k)
+                                {
+                                    *dirty |= mask;
+                                } else {
+                                    self.pending.push((k, mask));
                                 }
                             });
                             self.hit = edit::ray(

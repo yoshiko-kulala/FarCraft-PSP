@@ -86,6 +86,17 @@ impl Edits {
         }
     }
 }
+/// A changed cell can also expose a face just above or below its section.
+pub fn sections(y: i32) -> u8 {
+    let mut mask = 0;
+    for h in y - 1..=y + 1 {
+        if (0..HEIGHT).contains(&h) {
+            mask |= 1 << (h / 16);
+        }
+    }
+    mask
+}
+
 pub fn affected([x, _, z]: Cell, mut add: impl FnMut(Key)) {
     let k = key(x, z);
     add(k);
