@@ -1,5 +1,6 @@
 #include <pspuser.h>
 #include <pspdebug.h>
+#include <pspctrl.h>
 #include <pspdisplay.h>
 #include <pspgu.h>
 #include <pspgum.h>
@@ -8,7 +9,7 @@
 #include <cstring>
 #include <initializer_list>
 
-PSP_MODULE_INFO("PVHello", PSP_MODULE_USER, 1, 0);
+PSP_MODULE_INFO(PVHello, PSP_MODULE_USER, 1, 0);
 PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
 PSP_HEAP_SIZE_KB(256);
 PSP_DISABLE_AUTOSTART_PTHREAD();
@@ -79,9 +80,23 @@ int main() {
     if (temp >= 0) std::snprintf(temp_text, sizeof temp_text, "%d C", temp);
     const unsigned available = sceKernelTotalFreeMemSize(), largest = sceKernelMaxFreeMemSize();
     emit("PV " PV_RUN " START " PV_BUILD " " PV_GIT "\n");
+#if PV_CAPTURE && PV_LINK
+    int previous_mode = 0;
+    sceCtrlGetSamplingMode(&previous_mode);
+    sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
+    unsigned seen = 0;
+    bool analog = false;
+#endif
     const auto start = sceKernelGetSystemTimeWide();
     unsigned elapsed = 0, frames = 0, offset = 0;
     while (elapsed < PV_SECONDS * 1000000u && frames < 4096) {
+#if PV_CAPTURE && PV_LINK
+        SceCtrlData pad{};
+        if (sceCtrlPeekBufferPositive(&pad, 1) > 0) {
+            seen |= pad.Buttons & (PSP_CTRL_CROSS | PSP_CTRL_SQUARE);
+            analog |= pad.Lx > 223 && pad.Ly < 32;
+        }
+#endif
         draw();
         pspDebugScreenSetOffset(offset);
         pspDebugScreenSetXY(2, 3);
@@ -100,6 +115,12 @@ int main() {
     }
 #if PV_CAPTURE && !PV_LINK
     sceIoDevctl("emulator:", 0x20, nullptr, 0, nullptr, 0);
+#endif
+#if PV_CAPTURE && PV_LINK
+    sceCtrlSetSamplingMode(previous_mode);
+    std::snprintf(line, sizeof line, "PAD " PV_RUN " CROSS=%d SQUARE=%d ANALOG=%d\n",
+                  !!(seen & PSP_CTRL_CROSS), !!(seen & PSP_CTRL_SQUARE), analog);
+    emit(line);
 #endif
     sceGuTerm();
     for (unsigned i = 0; i < frames;) {
