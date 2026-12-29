@@ -1,16 +1,23 @@
 use crate::{
+    edit::{self, Edits, Hit, MATERIALS},
     input::*,
     simulation::{Blocks, Mode, Player},
+    stream::Key,
     terrain::{Terrain, Tile},
 };
+use alloc::vec::Vec;
 /// Short-lived collision cache. Full terrain queries remain the reference.
 pub struct Local<'a> {
     pub terrain: Terrain,
     pub tile: &'a Tile,
+    pub edits: &'a Edits,
     pub origin: [i32; 2],
 }
 impl Blocks for Local<'_> {
     fn block(&self, x: i32, y: i32, z: i32) -> u8 {
+        if let Some(m) = self.edits.get([x, y, z]) {
+            return m;
+        }
         let (a, b) = (x - self.origin[0], z - self.origin[1]);
         if (-1..=16).contains(&a) && (-1..=16).contains(&b) {
             self.tile.col(a, b).block(y)
@@ -31,6 +38,13 @@ pub struct Game {
     pub old: u16,
     pub tile: Tile,
     pub origin: [i32; 2],
+    pub edits: Edits,
+    pub building: bool,
+    pub hit: Option<Hit>,
+    pub material: usize,
+    pub pending: Vec<Key>,
+    pub edit_count: u32,
+    repeat: u8,
     acc: u32,
 }
 impl Game {
@@ -41,6 +55,7 @@ impl Game {
             &Local {
                 terrain: t,
                 tile: &tile,
+                edits: &Edits::default(),
                 origin: [0; 2],
             },
             [0; 2],
@@ -58,6 +73,13 @@ impl Game {
             tile,
             origin: [0; 2],
             acc: 0,
+            edits: Edits::default(),
+            building: false,
+            hit: None,
+            material: 0,
+            pending: Vec::new(),
+            edit_count: 0,
+            repeat: 0,
         }
     }
     pub fn route(&mut self, route: &'static str) {
@@ -124,19 +146,75 @@ impl Game {
         let blocks = Local {
             terrain: self.terrain,
             tile: &self.tile,
+            edits: &self.edits,
             origin: key,
         };
         if let Some(name) = self.route_name {
             self.player.auto(&blocks, name, self.ticks);
         } else {
+            if pressed & DOWN != 0 && self.player.mode != Mode::Glide {
+                self.building = !self.building;
+                self.repeat = 0;
+            }
             if pressed & UP != 0 {
+                self.building = false;
                 if self.player.mode == Mode::Glide {
                     self.player.switch(Mode::Walk);
                 } else {
                     self.player.glide();
                 }
             }
-            self.player.tick(&blocks, pad, pressed);
+            if self.building {
+                let n = MATERIALS.len();
+                if pressed & LEFT != 0 {
+                    self.material = (self.material + n - 1) % n;
+                }
+                if pressed & RIGHT != 0 {
+                    self.material = (self.material + 1) % n;
+                }
+                let mask = !(L | R);
+                self.player.tick(
+                    &blocks,
+                    Input {
+                        keys: pad.keys & mask,
+                        ..pad
+                    },
+                    pressed & mask,
+                );
+                self.hit = edit::ray(&blocks, self.player);
+                self.repeat = self.repeat.saturating_sub(1);
+                let keys = pad.keys & (L | R);
+                if matches!(keys, L | R) && (pressed & keys != 0 || self.repeat == 0) {
+                    self.repeat = 11;
+                    if let Some(hit) = self.hit {
+                        let (cell, m) = if keys == L {
+                            (hit.cell, 0)
+                        } else {
+                            (hit.adjacent, MATERIALS[self.material])
+                        };
+                        if !self.player.overlaps(cell) && self.edits.set(self.terrain, cell, m) {
+                            self.edit_count += 1;
+                            edit::affected(cell, |k| {
+                                if !self.pending.contains(&k) {
+                                    self.pending.push(k)
+                                }
+                            });
+                            self.hit = edit::ray(
+                                &Local {
+                                    terrain: self.terrain,
+                                    tile: &self.tile,
+                                    origin: key,
+                                    edits: &self.edits,
+                                },
+                                self.player,
+                            );
+                        }
+                    }
+                }
+            } else {
+                self.hit = None;
+                self.player.tick(&blocks, pad, pressed);
+            }
         }
         self.ticks = self.ticks.wrapping_add(1);
     }
@@ -173,4 +251,31 @@ fn replay_at_multiple_frame_rates_and_pause() {
     click(&mut a, UP);
     click(&mut a, CROSS);
     assert!(a.quit);
+}
+
+#[test]
+fn editing_replays_and_respects_player() {
+    for seed in [7, 73, 971] {
+        let mut g = Game::new(Terrain(seed));
+        g.player.pitch = -0.72;
+        for i in 0..120 {
+            g.tick(Input::build(i));
+            let world = Local {
+                terrain: g.terrain,
+                tile: &g.tile,
+                origin: g.origin,
+                edits: &g.edits,
+            };
+            assert!(!g.player.blocked(&world, g.player.pos));
+        }
+        assert!(g.building && g.edit_count >= 4 && g.hit.is_some());
+        assert!(!g.pending.is_empty() && g.pending.len() <= 4);
+        assert_eq!(g.material, 1);
+        assert!(g.edits.0.iter().any(|c| c.material == 1));
+        g.tick(Input {
+            keys: UP,
+            ..Input::default()
+        });
+        assert!(!g.building && g.hit.is_none());
+    }
 }

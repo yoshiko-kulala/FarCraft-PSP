@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 use farcraft::{
     benchmark::texture,
     camera,
+    edit::Edits,
     lod::{visible, FarVertex, Horizon},
     render::{self, Mesh, Vertex, Work, BATCH},
     stream::{Key, Stream},
@@ -18,6 +19,9 @@ pub struct Scene {
     pub late: u32,
     pub gaps: u32,
     pub worst_step: u32,
+    pub edit_started: Option<u32>,
+    pub edit_worst: u32,
+    pub edit_batches: u32,
     pub chunks: Vec<(i32, i32, Mesh)>,
     indices: Vec<u16>,
     pixels: psp::Align16<[u8; 512]>,
@@ -42,6 +46,9 @@ impl Scene {
             late: 0,
             gaps: 0,
             worst_step: 0,
+            edit_started: None,
+            edit_worst: 0,
+            edit_batches: 0,
             indices: render::indices(),
             pixels: psp::Align16(pixels),
             palette: psp::Align16(palette),
@@ -65,10 +72,15 @@ impl Scene {
         ge::writeback(&self.pixels.0);
     }
     pub unsafe fn preload(&mut self, t: Terrain, center: Key, r: i32) {
+        self.preload_with(t, center, r, &Edits::default());
+    }
+    pub unsafe fn preload_with(&mut self, t: Terrain, center: Key, r: i32, edits: &Edits) {
+        self.stream = None;
+        self.horizon = None;
         let mut stream = Stream::new(t, r, 8 << 20);
         stream.focus(center, [0., -1.], [0.; 2]);
         while stream.pending() > 0 {
-            if let Some(i) = stream.step() {
+            if let Some(i) = stream.step_with(edits) {
                 ge::writeback(&stream.slots[i].mesh.vertices);
             }
         }
@@ -87,23 +99,38 @@ impl Scene {
         forward: [f32; 2],
         motion: [f32; 2],
         sliced: bool,
+        edits: &Edits,
+        cache: Option<(Key, &farcraft::terrain::Tile)>,
     ) {
         let t = crate::clock();
         let stream = self.stream.as_mut().unwrap();
         stream.focus(center, forward, motion);
+        // A nearby edit gets at most one completed chunk or 8 ms of work.
+        let editing = self.edit_started.is_some();
+        let budget = if editing { 8000 } else { 4000 };
         let mut n = 0;
         while stream.pending() > 0 {
-            if let Some(i) = stream.step() {
+            if let Some(i) = stream.step_cached(edits, cache) {
                 ge::writeback(&stream.slots[i].mesh.vertices);
+                if editing {
+                    break;
+                }
             }
             n += 1;
-            if sliced && (n >= 6 || crate::clock().wrapping_sub(t) >= 4000) {
+            if sliced && (n >= 6 || crate::clock().wrapping_sub(t) >= budget) {
                 break;
             }
         }
         if let Some(h) = &mut self.horizon {
             h.sync(stream, |v| ge::writeback(v));
             self.peak_fallback = self.peak_fallback.max(h.fallback);
+        }
+        if let Some(start) = self.edit_started {
+            if !stream.slots.iter().any(|s| s.dirty) {
+                self.edit_started = None;
+                self.edit_batches += 1;
+                self.edit_worst = self.edit_worst.max(crate::clock().wrapping_sub(start));
+            }
         }
         self.worst_step = self.worst_step.max(crate::clock().wrapping_sub(t));
         if stream.pending() > 0 {

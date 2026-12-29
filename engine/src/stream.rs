@@ -1,7 +1,8 @@
 //! A bounded toroidal cache. Work is resumable at vertical section boundaries.
 use crate::{
+    edit::Edits,
     render::{Mesh, Work, LIMIT_QUADS},
-    terrain::Terrain,
+    terrain::{Terrain, Tile},
 };
 use alloc::vec::Vec;
 pub type Key = [i32; 2];
@@ -129,18 +130,35 @@ impl Stream {
     }
     /// One column survey or one 16³ section. The caller owns the per-frame time limit.
     pub fn step(&mut self) -> Option<usize> {
+        self.step_with(&Edits::default())
+    }
+    pub fn step_with(&mut self, edits: &Edits) -> Option<usize> {
+        self.step_cached(edits, None)
+    }
+    pub fn step_cached(&mut self, edits: &Edits, cache: Option<(Key, &Tile)>) -> Option<usize> {
         let Some(mut job) = self.job.take() else {
             let k = self.queue.pop()?;
-            self.work.tile.generate(self.terrain, k[0] * 16, k[1] * 16);
+            if let Some((_, columns)) =
+                cache.filter(|(origin, _)| *origin == [k[0] * 16, k[1] * 16])
+            {
+                self.work.tile.clone_from(columns);
+            } else {
+                self.work.tile.generate(self.terrain, k[0] * 16, k[1] * 16);
+            }
             self.work.mesh.vertices.clear();
             self.job = Some(Job {
                 key: k,
                 y: 0,
-                top: self.work.tile.max_height(),
+                top: self
+                    .work
+                    .tile
+                    .max_height()
+                    .max(edits.region(k).last().map_or(0, |v| v.cell[1])),
             });
             return None;
         };
         self.work.tile.fill(&mut self.work.section, job.y);
+        edits.overlay(&mut self.work.section, job.key, job.y);
         if !self
             .work
             .mesh
@@ -183,6 +201,33 @@ impl Stream {
                         col.top
                     },
                 );
+            }
+        }
+        // Only resample rim columns touched by an override.
+        let mut sampled = [0u16; 16];
+        for change in edits.region(job.key) {
+            let [a, _, b] = change.cell;
+            let (x, z) = (a - job.key[0] * 16, b - job.key[1] * 16);
+            if x != 0 && x != 15 && z != 0 && z != 15 {
+                continue;
+            }
+            if sampled[z as usize] & (1 << x) != 0 {
+                continue;
+            }
+            sampled[z as usize] |= 1 << x;
+            let col = self.work.tile.col(x, z);
+            for y in (0..=job.top).rev() {
+                let m = edits.get([a, y, b]).unwrap_or_else(|| col.block(y));
+                if m != 0 {
+                    let sample = ((y + 1) as u8, m);
+                    if x == 0 || x == 15 {
+                        slot.rim[(x / 15) as usize][z as usize] = sample;
+                    }
+                    if z == 0 || z == 15 {
+                        slot.rim[2 + (z / 15) as usize][x as usize] = sample;
+                    }
+                    break;
+                }
             }
         }
         slot.key = Some(job.key);
@@ -245,4 +290,39 @@ mod tests {
         assert_eq!(s.stats.rejected, 9);
         assert_eq!(s.bytes(), 0);
     }
+}
+
+#[test]
+fn edits_cross_seams_survive_eviction_and_restore_original_mesh() {
+    let t = Terrain(7);
+    let mut s = Stream::new(t, 1, 8 << 20);
+    let mut edits = Edits::default();
+    let settle = |s: &mut Stream, e: &Edits, k| {
+        s.focus(k, [0., -1.], [0.; 2]);
+        while s.pending() > 0 {
+            s.step_with(e);
+        }
+    };
+    settle(&mut s, &edits, [0, 0]);
+    let count = |s: &Stream| s.slots.iter().map(|v| v.mesh.quads()).sum::<usize>();
+    let base = count(&s);
+    for x in [-1, 0] {
+        let cell = [x, 95, 8];
+        assert!(edits.set(t, cell, 10));
+        crate::edit::affected(cell, |k| s.dirty(k));
+        settle(&mut s, &edits, [0, 0]);
+    }
+    assert_eq!(s.stats.generated, 9 + 4);
+    assert_eq!(count(&s), base + 10);
+    assert_eq!(s.slots[s.index([-1, 0])].rim[1][8], (96, 10));
+    settle(&mut s, &edits, [20, 10]);
+    settle(&mut s, &edits, [0, 0]);
+    assert_eq!(count(&s), base + 10);
+    for x in [-1, 0] {
+        assert!(edits.set(t, [x, 95, 8], 0));
+        crate::edit::affected([x, 95, 8], |k| s.dirty(k));
+    }
+    settle(&mut s, &edits, [0, 0]);
+    assert_eq!(count(&s), base);
+    assert!(edits.0.is_empty());
 }

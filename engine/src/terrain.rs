@@ -170,6 +170,7 @@ impl Terrain {
     }
 }
 
+#[derive(Clone)]
 pub struct Tile {
     columns: [Column; 18 * 18],
 }

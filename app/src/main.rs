@@ -79,7 +79,7 @@ unsafe fn benchmark() {
     let mut frames = Vec::with_capacity(4096);
     let duration = env!("PV_SECONDS").parse::<u32>().unwrap() * 1_000_000;
     let build_start = clock();
-    let interactive = matches!(SCENE, "walk" | "pause" | "glide");
+    let interactive = matches!(SCENE, "walk" | "pause" | "glide" | "build");
     let lod = SCENE == "horizon" || interactive;
     let stream = SCENE == "stream" || lod;
     let panorama = SCENE == "panorama" || stream;
@@ -87,6 +87,9 @@ unsafe fn benchmark() {
     let seed = env!("FC_SEED").parse::<u32>().unwrap();
     let mut session =
         interactive.then(|| farcraft::play::Game::new(farcraft::terrain::Terrain(seed)));
+    if SCENE == "build" {
+        session.as_mut().unwrap().player.pitch = -0.72;
+    }
     if SCENE == "glide" {
         session.as_mut().unwrap().route(MODE);
     }
@@ -222,7 +225,9 @@ unsafe fn benchmark() {
                 g.paused = true;
             }
             g.advance(elapsed - last_us, |tick| {
-                if SCENE == "glide" {
+                if SCENE == "build" {
+                    farcraft::input::Input::build(tick)
+                } else if SCENE == "glide" {
                     farcraft::input::Input::default()
                 } else {
                     farcraft::input::Input::demo(tick)
@@ -234,7 +239,14 @@ unsafe fn benchmark() {
             let z = 8. - elapsed as f32 * 0.00003;
             let center = farcraft::stream::key(0, (z as i32) - ((z as i32 as f32) > z) as i32);
             let land = landscape.as_mut().unwrap();
-            land.update(center, [0., -1.], [0., -1.], MODE == "sliced" || lod);
+            land.update(
+                center,
+                [0., -1.],
+                [0., -1.],
+                MODE == "sliced" || lod,
+                &farcraft::edit::Edits::default(),
+                None,
+            );
             submitted = land.frame(
                 [8., 65., z - (center[1] * 16) as f32],
                 0.,
@@ -357,6 +369,20 @@ unsafe fn benchmark() {
         )
         .unwrap();
         emit(&line);
+        if SCENE == "build" {
+            let land = landscape.as_ref().unwrap();
+            line.clear();
+            writeln!(
+                line,
+                "PV {RUN} EDIT {} {} {} {}",
+                g.edit_count,
+                g.edits.0.len(),
+                land.edit_batches,
+                land.edit_worst
+            )
+            .unwrap();
+            emit(&line);
+        }
         if SCENE == "glide" {
             line.clear();
             writeln!(

@@ -29,7 +29,7 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 or sum(geom[k] for k in GE_FIELDS[-3:]) > result["elapsed_us"]):
             raise ValueError("inconsistent geometry counters")
         result.update(geom)
-    if scenario in ("stream", "horizon", "walk", "pause", "glide"):
+    if scenario in ("stream", "horizon", "walk", "pause", "glide", "build"):
         if rows[1][:2] != ["STREAM", str(seed)]:
             raise ValueError("missing or wrong stream seed")
         stats = dict(zip(("generated", "discarded", "rejected", "mesh_peak_bytes", "center_misses",
@@ -38,7 +38,7 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 or stats["pending_frames"] > result["frames"]):
             raise ValueError("invalid streaming counters")
         result.update(stats)
-    if scenario in ("horizon", "walk", "pause", "glide"):
+    if scenario in ("horizon", "walk", "pause", "glide", "build"):
         if rows[1][:1] != ["LOD"]:
             raise ValueError("missing LOD")
         lod = dict(zip(("distance_m", "radius", "lod_bytes", "switches", "peak_fallback", "tiles"),
@@ -47,7 +47,7 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 or lod["distance_m"] != {"far": 512, "wide": 512, "km": 1024}.get(mode, 256 if scenario=="horizon" else 512)):
             raise ValueError("wrong LOD profile")
         result.update(lod)
-    if scenario in ("walk", "pause", "glide"):
+    if scenario in ("walk", "pause", "glide", "build"):
         if rows[1][:1] != ["PLAYER"]:
             raise ValueError("missing player")
         state = dict(zip(("ticks", "player_x", "player_y", "player_z", "paused", "impacts"),
@@ -56,6 +56,13 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 or not 0 <= state["player_y"] <= 384):
             raise ValueError("unexpected simulation state")
         result.update(state)
+    if scenario == "build":
+        if rows[1][:1] != ["EDIT"]:
+            raise ValueError("missing editing counters")
+        edits, changes, batches, worst = map(int, rows.pop(1)[1:])
+        if not 0 < batches <= edits or not 0 <= changes <= edits or worst <= 0 or result["rejected"]:
+            raise ValueError("invalid edit or mesh replacement")
+        result.update(edits=edits, changes=changes, edit_batches=batches, edit_max_us=worst)
     if scenario=="glide":
         if rows[1][:1]!=["AIR"]:
             raise ValueError("missing airspeed")
