@@ -29,7 +29,7 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 or sum(geom[k] for k in GE_FIELDS[-3:]) > result["elapsed_us"]):
             raise ValueError("inconsistent geometry counters")
         result.update(geom)
-    if scenario in ("stream", "horizon"):
+    if scenario in ("stream", "horizon", "walk", "pause"):
         if rows[1][:2] != ["STREAM", str(seed)]:
             raise ValueError("missing or wrong stream seed")
         stats = dict(zip(("generated", "discarded", "rejected", "mesh_peak_bytes", "center_misses",
@@ -38,15 +38,24 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 or stats["pending_frames"] > result["frames"]):
             raise ValueError("invalid streaming counters")
         result.update(stats)
-    if scenario == "horizon":
+    if scenario in ("horizon", "walk", "pause"):
         if rows[1][:1] != ["LOD"]:
             raise ValueError("missing LOD")
         lod = dict(zip(("distance_m", "radius", "lod_bytes", "switches", "peak_fallback", "tiles"),
                        map(int, rows.pop(1)[1:]), strict=True))
         if (min(lod.values()) < 0 or lod["radius"] != (8 if mode == "wide" else 6)
-                or lod["distance_m"] != {"far": 512, "wide": 512, "km": 1024}.get(mode, 256)):
+                or lod["distance_m"] != {"far": 512, "wide": 512, "km": 1024}.get(mode, 256 if scenario=="horizon" else 512)):
             raise ValueError("wrong LOD profile")
         result.update(lod)
+    if scenario in ("walk", "pause"):
+        if rows[1][:1] != ["PLAYER"]:
+            raise ValueError("missing player")
+        state = dict(zip(("ticks", "player_x", "player_y", "player_z", "paused", "impacts"),
+                         map(int, rows.pop(1)[1:]), strict=True))
+        if (state["paused"] != int(scenario == "pause") or (state["ticks"] == 0) != (scenario == "pause")
+                or not 0 <= state["player_y"] <= 384):
+            raise ValueError("unexpected simulation state")
+        result.update(state)
     samples = []
     for row in rows[1:-1]:
         if row[:1] != ["US"] or len(row) < 2:

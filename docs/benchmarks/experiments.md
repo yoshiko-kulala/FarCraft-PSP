@@ -141,3 +141,21 @@ Quad/Octree より規則格子を先に比較した。遮蔽判定による誤�
 速度比は採用判断の補助に限る。更新を即時と仮定した回帰テストが一度失敗した。
 必須範囲を毎回検査し、予備更新が収束してから再転送が止まることを検査するよう変更した。
 全 5 設定で中心欠落・容量超過なし。マスク検査は画素単位の無欠落を保証しない。
+
+## Phase 6 一人称操作
+
+```bash
+source tools/setup/env.sh
+cargo run --locked --release --manifest-path engine/Cargo.toml --example walk
+python3 tools/automation/run_benchmark.py --target ppsspp --scenario walk --duration 2 --capture
+python3 tools/automation/run_benchmark.py --target ppsspp --scenario pause --duration 2 --capture
+./tools/setup/demo.sh 7
+```
+
+固定 60 Hz、4 バイトの入力を再生。20 / 50 ms 間隔で 240 更新後の位置・視点・速度が一致。
+1 m の段差、壁、ジャンプと着地、負座標・遠隔座標、ポーズと終了をホストで検査。
+最初の walk のログは正常でも、俯角の大きい視点で草地が抜け地下が見えた。
+画面外に大きく張り出す近傍面をカメラ空間でクリップして補う。再撮影で同じ
+119 tick、位置 (12,35,6) の地面がつながった。pause の文字欠けは SDK の文字列ごとの
+バッファ先頭書き込みを確認し、行ごとに描画して修正。再撮影で全項目を確認した。
+補完三角形は基本地形の面数には含めない。実機での視点操作・正常終了は未確認。

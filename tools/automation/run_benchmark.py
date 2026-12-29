@@ -225,7 +225,7 @@ def save(batch, rows, planned):
     (batch / "results.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
-SCENES = ("hello", "triangle", "islands", "grid", "flat", "ridge", "caves", "checker", "arch", "panorama", "stream", "horizon")
+SCENES = ("hello", "triangle", "islands", "grid", "flat", "ridge", "caves", "checker", "arch", "panorama", "stream", "horizon", "walk", "pause")
 MODES = ("baseline", "rgb565", "i8", "i16", "indexed", "strip", "small", "reuse", "overlap",
          "rgba", "clut4", "clut8", "swizzle", "vram", "flush")
 LOD_MODES = ("unculled", "far", "wide", "km")
@@ -255,8 +255,8 @@ def main():
     if ((args.scenario == "stream" and args.mode not in ("baseline", "sliced"))
             or (args.mode == "sliced" and args.scenario != "stream")):
         parser.error("stream supports baseline and sliced")
-    if args.scenario == "panorama" and args.mode != "baseline":
-        parser.error("panorama requires baseline")
+    if args.scenario in ("panorama","walk","pause") and args.mode != "baseline":
+        parser.error("scenario requires baseline")
     if (args.scenario == "arch") != (args.mode in MESH_MODES):
         parser.error("arch requires --mode all, visible, greedy or binary")
     if args.scenario != "hello" and args.language != "rust":

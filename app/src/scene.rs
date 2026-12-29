@@ -10,6 +10,7 @@ use farcraft::{
 };
 use psp::sys::*;
 pub struct Scene {
+    near: Vec<farcraft::clip::Near>,
     pub horizon: Option<Horizon>,
     pub cull: bool,
     pub peak_fallback: usize,
@@ -33,6 +34,7 @@ impl Scene {
         pixels.copy_from_slice(&tex);
         Self {
             chunks: Vec::new(),
+            near: Vec::with_capacity(farcraft::clip::MAX_VERTICES),
             horizon: None,
             cull: true,
             peak_fallback: 0,
@@ -120,7 +122,7 @@ impl Scene {
             })
         }))
     }
-    pub unsafe fn frame(&self, eye: [f32; 3], yaw: f32, pitch: f32) -> (usize, usize) {
+    pub unsafe fn frame(&mut self, eye: [f32; 3], yaw: f32, pitch: f32) -> (usize, usize) {
         let sky = 0xffe8d8b3;
         let view = camera::view(eye, yaw, pitch);
         ge::begin(sky, view);
@@ -145,11 +147,16 @@ impl Scene {
             self.palette.0.as_ptr().cast(),
         );
         sceGuTexScale(4., 4.);
+        let mut near = core::mem::take(&mut self.near);
+        near.clear();
         let mut calls = 0;
         let mut faces = 0;
         for (x, z, mesh) in self.meshes() {
             if self.horizon.is_some() && self.cull && !visible(&view, x, z, 16, far) {
                 continue;
+            }
+            if self.horizon.is_some() {
+                farcraft::clip::repair(&mut near, &mesh.vertices, x, z, eye, &view);
             }
             ge::matrix(
                 MatrixMode::Model,
@@ -170,6 +177,22 @@ impl Scene {
                 faces += chunk.len() / 4;
             }
         }
+        if !near.is_empty() {
+            ge::writeback(&near);
+            let identity = camera::model(1., [0.; 3]);
+            ge::matrix(MatrixMode::View, identity);
+            ge::matrix(MatrixMode::Model, identity);
+            sceGuDrawArray(
+                GuPrimitive::Triangles,
+                VertexType::TEXTURE_32BITF | VertexType::COLOR_8888 | VertexType::VERTEX_32BITF,
+                near.len() as i32,
+                core::ptr::null(),
+                near.as_ptr().cast(),
+            );
+            ge::matrix(MatrixMode::View, view);
+            calls += 1;
+        }
+        self.near = near;
         sceGuDisable(GuState::Texture2D);
         if let Some(h) = &self.horizon {
             let s = self.stream.as_ref().unwrap();
