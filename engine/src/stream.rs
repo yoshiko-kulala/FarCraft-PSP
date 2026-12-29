@@ -108,7 +108,7 @@ impl Stream {
                     if slot.key.take().is_some() {
                         self.stats.replaced += 1;
                     }
-                    slot.mesh.vertices.clear();
+                    slot.mesh.clear();
                     slot.dirty = false;
                 }
                 if (slot.key.is_none() || slot.dirty)
@@ -145,7 +145,7 @@ impl Stream {
             } else {
                 self.work.tile.generate(self.terrain, k[0] * 16, k[1] * 16);
             }
-            self.work.mesh.vertices.clear();
+            self.work.mesh.clear();
             self.job = Some(Job {
                 key: k,
                 y: 0,

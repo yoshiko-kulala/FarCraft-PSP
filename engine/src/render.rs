@@ -27,8 +27,71 @@ pub fn indices() -> Vec<u16> {
 #[derive(Default)]
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
+    counts: [[u16; 6]; 6],
+    pub height: u8,
 }
 impl Mesh {
+    pub fn clear(&mut self) {
+        self.vertices.clear();
+        self.counts = [[0; 6]; 6];
+        self.height = 0;
+    }
+    /// Only faces whose outward half-space contains the eye can be seen.
+    /// Adjacent accepted slices share an indexed draw. The test uses local
+    /// coordinates, so the same planes apply after rebasing the camera.
+    pub fn facing<'a>(&'a self, eye: [f32; 3], mut draw: impl FnMut(&'a [Vertex])) {
+        let mut base = 0usize;
+        let mut range = 0..0;
+        for (section, counts) in self.counts.iter().enumerate() {
+            if base == self.vertices.len() {
+                break;
+            }
+            for (dir, &count) in counts.iter().enumerate() {
+                if count == 0 {
+                    continue;
+                }
+                let axis = dir / 2;
+                let e = eye[axis];
+                let min = if axis == 1 { section as f32 * 16. } else { 0. };
+                let end = base + 4 * count as usize;
+                let mut lo = base;
+                let mut hi = end;
+                if dir % 2 == 0 {
+                    if e > min + 16.0 {
+                        lo = hi;
+                    } else if e > min {
+                        lo += 4 * self.vertices[base..end]
+                            .as_chunks::<4>()
+                            .0
+                            .partition_point(|q| (q[0].xyz[axis] as f32) < e);
+                    }
+                } else if e < min {
+                    hi = lo;
+                } else if e < min + 16. {
+                    hi = base
+                        + 4 * self.vertices[base..end]
+                            .as_chunks::<4>()
+                            .0
+                            .partition_point(|q| (q[0].xyz[axis] as f32) <= e);
+                }
+                if lo < hi {
+                    if range.end != lo {
+                        if !range.is_empty() {
+                            draw(&self.vertices[range]);
+                        }
+                        range = lo..hi;
+                    } else {
+                        range.end = hi;
+                    }
+                }
+                base = end;
+            }
+        }
+        if !range.is_empty() {
+            draw(&self.vertices[range]);
+        }
+        debug_assert_eq!(base, self.vertices.len());
+    }
     pub fn bytes(&self) -> usize {
         self.vertices.capacity() * size_of::<Vertex>()
     }
@@ -36,6 +99,7 @@ impl Mesh {
         self.vertices.len() / 4
     }
     fn push(&mut self, face: Face, y: i32) {
+        self.counts[y as usize / 16][face.dir as usize] += 1;
         let color = rgb565(shade(face.material, face.dir));
         let (w, h) = if face.dir & 1 == 0 {
             (face.height, face.width)
@@ -58,6 +122,7 @@ impl Mesh {
             if self.quads() == limit {
                 ok = false;
             } else {
+                self.height = self.height.max((y + 16) as u8);
                 self.push(q, y);
             }
         });
@@ -74,7 +139,7 @@ pub struct Work {
 impl Work {
     pub fn generate(&mut self, t: Terrain, x: i32, z: i32) -> bool {
         self.tile.generate(t, x, z);
-        self.mesh.vertices.clear();
+        self.mesh.clear();
         for y in (0..=self.tile.max_height()).step_by(16) {
             self.tile.fill(&mut self.section, y);
             if !self.mesh.append(&self.section, y, LIMIT_QUADS) {
@@ -101,5 +166,35 @@ fn bounds_and_index_order() {
             .vertices
             .iter()
             .all(|v| v.xyz[1] >= 0 && v.xyz[1] <= 96));
+    }
+}
+
+#[test]
+fn facing_matches_per_quad_normals() {
+    let mut w = Work::default();
+    for seed in [7, 73, 971] {
+        assert!(w.generate(Terrain(seed), 0, 0));
+        for eye in [
+            [0., 0., 0.],
+            [8.5, 35.5, 8.5],
+            [-5., 200., 16.],
+            [18., 26., -1.],
+            [3.6, 18.2, 8.0],
+        ] {
+            let mut actual = Vec::new();
+            let mut expected = Vec::new();
+            w.mesh.facing(eye, |v| actual.extend_from_slice(v));
+            for q in w.mesh.vertices.chunks_exact(4) {
+                let [a, b, c] = [q[0].xyz, q[1].xyz, q[2].xyz].map(|v| v.map(|x| x as f32));
+                let axis = (0..3).find(|&i| a[i] == b[i] && a[i] == c[i]).unwrap();
+                let (i, j) = ((axis + 1) % 3, (axis + 2) % 3);
+                let sign = (b[i] - a[i]) * (c[j] - a[j]) - (b[j] - a[j]) * (c[i] - a[i]);
+                if sign * (eye[axis] - a[axis]) >= 0. {
+                    expected.extend_from_slice(q);
+                }
+            }
+            assert_eq!(actual.len(), expected.len());
+            assert_eq!(actual, expected);
+        }
     }
 }
