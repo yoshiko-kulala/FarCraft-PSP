@@ -9,7 +9,7 @@ from run_benchmark import ROOT, SCENES, MODES
 
 
 def matrix(capture, repeat):
-    cases = [(s, "baseline") for s in SCENES if s not in ("hello", "ridge", "arch")]
+    cases = [(s, "baseline") for s in SCENES if s not in ("hello", "ridge", "arch", "panorama")]
     cases.extend(("ridge", m) for m in MODES)
     for scene, mode in cases:
         cmd = [sys.executable, ROOT / "tools/automation/run_benchmark.py", "--target", "ppsspp",
