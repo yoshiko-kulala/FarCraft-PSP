@@ -302,7 +302,7 @@ impl Game {
                 self.sprint.start(self.player);
                 return;
             }
-            if self.selected == 1 && pressed & TRIANGLE != 0 {
+            if self.selected == 1 && pressed & TRIANGLE != 0 && self.rider().is_none() {
                 self.bag.creative = !self.bag.creative;
                 if !self.bag.creative {
                     self.player.switch(Mode::Walk);
@@ -356,6 +356,11 @@ impl Game {
                 match self.selected {
                     0 => self.paused = false,
                     1 => {
+                        if self.rider().is_some() {
+                            self.board([0; 3]);
+                            self.paused = false;
+                            return;
+                        }
                         if !self.bag.creative {
                             self.paused = false;
                             return;
@@ -398,6 +403,7 @@ impl Game {
                 | ((pad.keys & CROSS) >> 2);
         }
         if self.rider().is_some() {
+            self.player.look(pad);
             if pressed & UP != 0 {
                 self.board([0; 3]);
             }

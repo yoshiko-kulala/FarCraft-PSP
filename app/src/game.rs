@@ -401,7 +401,11 @@ pub(crate) unsafe fn overlay(
         .unwrap();
         label(20, 38, line);
     } else if !game.building && p.mode != Mode::Glide && game.ticks < 480 {
-        label(22, 246, "UP GLIDE    DOWN BUILD    START GUIDE / PAUSE\0");
+        if game.rider().is_some() {
+            label(22, 246, "FACE KEYS LOOK   UP GET OUT   START PAUSE\0");
+        } else {
+            label(22, 246, "UP GLIDE    DOWN BUILD    START GUIDE / PAUSE\0");
+        }
     }
 }
 pub unsafe fn run() {

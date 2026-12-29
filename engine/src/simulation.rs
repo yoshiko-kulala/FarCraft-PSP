@@ -169,13 +169,16 @@ impl Player {
         self.velocity = [0.; 3];
         self.grounded = false;
     }
-    pub fn tick(&mut self, w: &impl Blocks, pad: Input, pressed: u16) {
+    pub(crate) fn look(&mut self, pad: Input) {
         let turn = self.sensitivity as f32 * 0.013;
         self.yaw += pad.axis(CIRCLE, SQUARE) * turn;
         if self.yaw.abs() > core::f32::consts::PI {
             self.yaw -= core::f32::consts::TAU * self.yaw.signum();
         }
         self.pitch = (self.pitch + pad.axis(TRIANGLE, CROSS) * turn * 0.77).clamp(-1.5, 1.5);
+    }
+    pub fn tick(&mut self, w: &impl Blocks, pad: Input, pressed: u16) {
+        self.look(pad);
         if self.mode == Mode::Glide {
             self.steer(w, pad);
             return;

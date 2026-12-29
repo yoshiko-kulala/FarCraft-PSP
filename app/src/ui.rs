@@ -140,7 +140,9 @@ pub unsafe fn text(g: &Game, line: &mut String) {
     label(
         48,
         85,
-        if !g.bag.creative {
+        if g.rider().is_some() {
+            "LEAVE CART\0"
+        } else if !g.bag.creative {
             "SURVIVAL\0"
         } else if g.player.mode == Mode::Walk {
             "FREE FLIGHT\0"
@@ -172,6 +174,7 @@ pub unsafe fn text(g: &Game, line: &mut String) {
         label(252, 72, line);
     } else {
         let (title,body)=match g.selected{
+            0|1 if g.rider().is_some()=>("CART\0","FACE KEYS   LOOK\nUP          GET OUT\n\nLEAVE CART BEFORE\nCHANGING PLAY STYLE\0"),
             1=>("PLAY STYLE\0",if g.bag.creative {"CREATIVE\n\nTRIANGLE   SURVIVAL\nX   FLIGHT / WALK\0"}else{"SURVIVAL\n\nTRIANGLE   CREATIVE\nX   RESUME\0"}),
             2=>("CAMERA\0", if g.bag.invert {"TRIANGLE  INVERT Y\n\nY INVERTED\n\nR  DAY / NIGHT\0"}else{"TRIANGLE  INVERT Y\n\nY NORMAL\n\nR  DAY / NIGHT\0"}),
             4=>("CHOOSE WORLD\0","LEFT / RIGHT   SLOT\nX    LOAD\n\nTRIANGLE    NEW SEED\nSQUARE   CREATE NEW\nEMPTY SLOT ONLY\nUNSAVED WORK IS LOST\0"),

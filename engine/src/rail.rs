@@ -66,7 +66,12 @@ impl Game {
         let Some(cart) = here.or_else(|| self.vehicle(above(p))) else {
             return false;
         };
-        if cart.kind != RIDE || (here.is_none() && self.block(above(cart.cell)) != 0) {
+        if cart.kind != RIDE
+            || (here.is_none()
+                && (self.block(above(cart.cell)) != 0
+                    || self.other_at(cart.cell)
+                    || self.other_at(above(cart.cell))))
+        {
             return false;
         }
         let Some(b) = self
@@ -114,8 +119,9 @@ impl Game {
                 if !valid(q)
                     || self.block(q) != 0
                     || self.vehicle(q).is_some()
+                    || self.other_at(q)
                     || (!rider && self.player.overlaps(q))
-                    || (rider && self.block(above(q)) != 0)
+                    || (rider && (self.block(above(q)) != 0 || self.other_at(above(q))))
                 {
                     return;
                 }
@@ -141,6 +147,110 @@ impl Game {
 mod tests {
     use super::*;
     use crate::{pulse::LEVER, save, terrain::Terrain};
+    #[test]
+    fn carts_wait_for_guests_at_chunk_boundaries() {
+        for kind in [CART, CARGO] {
+            let mut g = Game::new(Terrain::islands(7));
+            let rail = [15, 80, 4];
+            let next = [16, 80, 4];
+            for p in [rail, next] {
+                assert!(g.modify(p, RAIL));
+            }
+            g.bag.facing = 1;
+            assert!(g.launch_cart(rail, kind));
+            if kind == CART {
+                assert!(g.board(rail));
+                g.visitors.push(above(above(next)));
+            } else {
+                g.visitors.push(above(next));
+            }
+            for _ in 0..5 {
+                g.dynamics();
+                assert!(g.vehicle(above(rail)).is_some());
+            }
+            assert_eq!(g.sim.bodies, 1);
+            g.visitors.clear();
+            g.dynamics();
+            assert!(g.vehicle(above(next)).is_some());
+            assert_eq!(g.sim.bodies, 1);
+        }
+    }
+
+    #[test]
+    fn riders_can_look_without_walking_and_can_dismount() {
+        use crate::input::{Input, CIRCLE, TRIANGLE, UP};
+        let mut g = Game::new(Terrain::islands(7));
+        let rail = [8, 80, 4];
+        assert!(g.modify(rail, RAIL));
+        assert!(g.launch_cart(rail, CART));
+        assert!(g.interact(rail));
+        let start = g.player;
+        let pad = Input {
+            keys: CIRCLE | TRIANGLE,
+            x: 127,
+            y: -127,
+        };
+        for _ in 0..12 {
+            g.tick(pad);
+        }
+        assert!(g.player.yaw > start.yaw && g.player.pitch > start.pitch);
+        assert_eq!(g.player.pos, start.pos);
+        assert_eq!(g.player.velocity, [0.; 3]);
+        let data = save::encode(&g, 1);
+        save::decode(&data).unwrap().restore(&mut g);
+        assert_eq!(data, save::encode(&g, 1));
+        assert!(g.rider().is_some());
+        g.paused = false;
+        g.bag.invert = true;
+        let pitch = g.player.pitch;
+        g.tick(pad);
+        assert!(g.player.pitch < pitch);
+        g.tick(Input {
+            keys: UP,
+            ..Default::default()
+        });
+        assert!(g.rider().is_none());
+    }
+
+    #[test]
+    fn guests_prevent_boarding_but_never_trap_a_rider() {
+        let mut g = Game::new(Terrain::islands(7));
+        let rail = [3, 80, 4];
+        assert!(g.modify(rail, RAIL));
+        assert!(g.launch_cart(rail, CART));
+        g.visitors.push(above(above(rail)));
+        assert!(!g.interact(rail));
+        assert!(g.rider().is_none());
+        g.visitors.clear();
+        assert!(g.interact(rail));
+        g.visitors.push(above(rail));
+        assert!(g.board(rail));
+        assert!(g.rider().is_none());
+    }
+
+    #[test]
+    fn menu_dismount_does_not_switch_modes_or_survival() {
+        use crate::input::{Input, CROSS, DOWN, START, TRIANGLE};
+        let mut g = Game::new(Terrain::islands(7));
+        let rail = [12, 80, 1];
+        assert!(g.modify(rail, RAIL));
+        assert!(g.launch_cart(rail, CART));
+        assert!(g.board(rail));
+        for keys in [START, 0, DOWN, 0, TRIANGLE, 0] {
+            g.tick(Input {
+                keys,
+                ..Default::default()
+            });
+        }
+        assert!(g.bag.creative && g.rider().is_some());
+        g.tick(Input {
+            keys: CROSS,
+            ..Default::default()
+        });
+        assert!(g.rider().is_none() && !g.paused);
+        assert_eq!(g.player.mode, Mode::Walk);
+    }
+
     #[test]
     fn turns_slopes_and_fork() {
         let mut g = Game::new(Terrain::islands(7));

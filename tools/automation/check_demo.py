@@ -17,7 +17,7 @@ START, UP, DOWN, CROSS, R = 8, 16, 64, 16384, 512
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "race",
-               "foundry", "rescue", "flooded_camp", "kit", "copies")
+               "foundry", "rescue", "flooded_camp", "kit", "copies", "ride")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     groups = set(parser.parse_args().group or ["all"])
@@ -53,6 +53,33 @@ def main():
                 raise ValueError(f"no clean exit in {name}")
             print(name, "ok", flush=True)
 
+        if "ride" in groups:
+            root = Path(tmp) / "ride/PSP"
+            base = root / "FARCRAFT_DEV"
+            base.mkdir(parents=True)
+            a, b = base / "A.FCS", base / "B.FCS"
+            probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                     str(ROOT / "engine/Cargo.toml"), "--example", "ride", "--", str(a)]
+            subprocess.run(probe, cwd=ROOT, check=True)
+            first = a.read_bytes()
+            load = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                    (4.3, CROSS), (4.6, CROSS), (8.4, START)]
+            def finish(t):
+                return [(t, START), (t+.3, DOWN), (t+.6, DOWN), (t+.9, DOWN), (t+1.2, CROSS),
+                        (t+1.8, START), (t+2.1, START), (t+2.4, UP), (t+2.7, CROSS)]
+            run("ride", load + [(8.8, UP), (9.2, 4096 | 8192, .45)] + finish(11.8),
+                [(8.7, "platform"), (9.1, "cart-seat"), (11.6, "ride-look"),
+                 (11.95, "ride-guide"), (13.4, "ride-save")], 16)
+            subprocess.run(probe + [str(b)], cwd=ROOT, check=True)
+            if a.read_bytes() != first:
+                raise ValueError("lost the previous cart save")
+            seated = b.read_bytes()
+            run("ride-reload", load + [(8.9, UP)] + finish(9.6),
+                [(8.7, "ride-resumed"), (9.4, "on-foot"), (11.15, "platform-save")], 14)
+            subprocess.run(probe + [str(b), str(a)], cwd=ROOT, check=True)
+            if b.read_bytes() != seated:
+                raise ValueError("seated save was overwritten")
+            root = Path(tmp) / "PSP"
         if "copies" in groups:
             root = Path(tmp) / "copies/PSP"
             base = root / "FARCRAFT_DEV"
