@@ -1,6 +1,6 @@
 # FarCraft PSP の Media Engine 研究
 
-基点は `72166d1`。通常版の engine をパス依存として読み、実装は [experiments/media-engine](../../../experiments/media-engine/) に限定した。実験の PRX は **PPSSPP 専用**。実機用の起動方式は未決定。
+ME-1 〜 ME-7 の基点は `72166d1`。通常版の engine をパス依存として読み、実装は [experiments/media-engine](../../../experiments/media-engine/) に限定した。実験の PRX は **PPSSPP 専用**。実機用の起動方式は未決定。
 
 |段階|検証できたこと|境界|
 |---|---|---|
@@ -10,6 +10,10 @@
 |ME-4|PC の逐次・別スレッド、障害、遅延、所有権|通信遅延は合成値|
 |ME-5/6|地形、断面、面と頂点、遠景の比較|本編の描画・編集システム全体は対象外|
 |ME-7|詳細 3 種 × 遠景 3 種。PPSSPP で 16,005 件の頂点列が一致、117 件の取り消しを確認|生成処理の統合試験。実機 fps は不明|
+
+## ME-8 〜 ME-15　PPSSPP ONLY
+
+[ゲーム統合試験の結果と再現方法](integration.md) を参照。研究ブランチで app と engine を d51cfdd に固定し、feature で本編に接続した。同期の 2,126 画面対が一致。非同期では滑空中に ME が近景 160 チャンクと遠景 76 パッチを生成した。詳細の出現時刻の差は残っている。
 
 ## 読み方
 
