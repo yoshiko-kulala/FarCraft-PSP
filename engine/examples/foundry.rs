@@ -239,10 +239,16 @@ fn run(restore: bool) -> Vec<u8> {
     }
     out
 }
+#[path = "trace/room_hour.rs"]
+mod room_hour;
 mod trace;
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     if let Some(path) = args.get(1) {
+        if path == "--room-hour" {
+            room_hour::hour();
+            return;
+        }
         let mut g = start();
         g.player.pos = [8.5, 83., 14.5];
         g.player.pitch = -0.24;
@@ -252,7 +258,8 @@ fn main() {
             // the ticks falling between the normal one-second log samples.
             for arg in &args[2..] {
                 let tick: u32 = arg.parse().unwrap();
-                assert!((g.ticks..=5400).contains(&tick));
+                // The four-player minute starts after the initial warm-up.
+                assert!((g.ticks..=9000).contains(&tick));
                 let elapsed = tick - g.ticks;
                 advance(&mut g, elapsed);
                 if path == "--world-trace" {
