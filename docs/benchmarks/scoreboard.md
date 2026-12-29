@@ -332,3 +332,7 @@ PC 47 件、Python 17 件。256 個を同時に起動し頭上停止と着地を
 ## Phase 18
 
 PC 49 件、Python 17 件。PPSSPP 高所水路 143 tick、152 差分を保存。建築基準 59.95 fps。
+
+## Phase 19
+
+PC 52 件、Python 17 件。PPSSPP 143 tick、155 セル。

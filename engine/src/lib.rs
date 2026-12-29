@@ -16,6 +16,7 @@ pub mod light;
 pub mod lod;
 pub mod meshing;
 pub mod play;
+pub mod pulse;
 pub mod render;
 pub mod save;
 pub mod simulation;

@@ -13,6 +13,8 @@ fn main() {
         }
         assert!((4..=12).any(|x| g.block([x, 81, 4]) == 12));
         assert_eq!(g.block([5, 81, 4]), 62);
+        assert!(g.sim.node([3, 82, 0]).unwrap().signal == 14);
+        assert!(g.sim.node([13, 82, 0]).unwrap().age <= 2);
         println!("verified {} ticks and {} edits", g.ticks, g.edits.0.len());
         return;
     }
@@ -37,5 +39,9 @@ fn main() {
     }
     assert!(g.modify([4, 81, 4], 5));
     assert!(g.modify([12, 81, 4], 17));
+    assert!(g.modify([2, 82, 0], farcraft::pulse::LEVER));
+    assert!(g.interact([2, 82, 0]));
+    assert!(g.modify([3, 82, 0], farcraft::pulse::WIRE));
+    assert!(g.modify([13, 82, 0], farcraft::pulse::CLOCK));
     std::fs::write(&args[1], save::encode(&g, 1)).unwrap();
 }

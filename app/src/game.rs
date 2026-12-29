@@ -224,6 +224,18 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
             )
             .unwrap();
             label(248, 241, line);
+            if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)) {
+                line.clear();
+                write!(
+                    line,
+                    "{} {}  SIGNAL {}   UP USE\0",
+                    name(n.kind),
+                    COMPASS[n.face as usize],
+                    n.signal
+                )
+                .unwrap();
+                label(185, 17, line);
+            }
         }
         if game.sim.blocked {
             label(270, 90, "SYSTEM CAPACITY REACHED\0");

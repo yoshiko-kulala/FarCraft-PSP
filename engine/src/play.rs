@@ -202,6 +202,12 @@ impl Game {
                 return;
             }
             let n = crate::inventory::NAMES.len() - 1;
+            if pressed & L != 0 {
+                self.cursor = self.cursor.saturating_sub(15);
+            }
+            if pressed & R != 0 {
+                self.cursor = (self.cursor + 15).min(n - 1);
+            }
             let delta = match pressed & (UP | DOWN | RIGHT | LEFT) {
                 UP => -3,
                 DOWN => 3,
@@ -328,7 +334,12 @@ impl Game {
                 self.building = !self.building;
                 self.repeat = 0;
             }
-            if pressed & UP != 0 {
+            let using = self.building
+                && self
+                    .hit
+                    .and_then(|h| self.sim.node(h.cell))
+                    .is_some_and(|n| n.kind >= 18);
+            if !using && pressed & UP != 0 {
                 self.building = false;
                 if self.player.mode == Mode::Glide {
                     self.player.switch(Mode::Walk);
@@ -354,6 +365,11 @@ impl Game {
                     pressed & mask,
                 );
                 self.hit = edit::ray(&blocks, self.player);
+                if pressed & UP != 0 {
+                    if let Some(h) = self.hit {
+                        self.interact(h.cell);
+                    }
+                }
                 self.repeat = self.repeat.saturating_sub(1);
                 let keys = pad.keys & (L | R);
                 if matches!(keys, L | R) && (pressed & keys != 0 || self.repeat == 0) {

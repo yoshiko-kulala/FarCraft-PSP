@@ -48,7 +48,7 @@ pub fn nearby([x, z]: Key) -> impl Iterator<Item = Key> {
     (-2..=2).flat_map(move |j| (-2..=2).map(move |i| [x + i, z + j]))
 }
 pub fn dynamic(id: u8) -> bool {
-    matches!(id, 4 | GRAVEL) || crate::fluid::liquid(id)
+    matches!(id, 4 | GRAVEL) || crate::fluid::liquid(id) || crate::pulse::circuit(id)
 }
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Default)]
 pub struct Node {
@@ -281,6 +281,7 @@ impl Game {
             return;
         }
         let cells = self.sim.pending(center);
+        self.signals(&cells);
         for p in cells {
             let Some(n) = self.sim.node(p) else {
                 continue;
