@@ -396,6 +396,7 @@ pub unsafe fn run() {
         pipe.budget.offload = true;
         // PPSSPP ONLY. Section culling and exact-view reuse at the 512 m preset.
         scene.flags = 16 | 128;
+        scene.draw_flags = 32 | 64; // Ordered local seams and perimeter scan.
         scene.lab = Some(pipe);
     }
     sceCtrlSetSamplingMode(CtrlMode::Analog);

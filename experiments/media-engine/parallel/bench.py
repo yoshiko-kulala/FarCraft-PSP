@@ -55,7 +55,7 @@ def run(name,v="me",s=13,d=512,kind=0,n=0,slots=2,flags=0,repeat=False,*,extensi
         assert bool(keys["sent"])==me and not keys["errors"],name
         if kind==0:
             assert "LAB LOAD_OK" in msg and "landed=1" in msg,name
-        frames=495 if kind==0 else max(n,1)
+        frames=495 if kind==0 else (480 if kind==6 and n==0 else max(n,1))
         if not flags&1:
             raw=b/"ms/FCFRAMES.RAW"
             assert raw.stat().st_size==(frames+1)*512*272*4,name

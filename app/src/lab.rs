@@ -142,7 +142,13 @@ unsafe fn replay(p: [u8; 20], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
     let mut broken = 0;
     let mut placed = 0;
     let mut landed = false;
-    let frames = if tour { 495 } else { n.max(1) as usize };
+    let frames = if tour {
+        495
+    } else if kind == 6 && n == 0 {
+        480
+    } else {
+        n.max(1) as usize
+    };
     let mut last = clock();
     let mut total = 0u64;
     let mut fill = 0usize;
