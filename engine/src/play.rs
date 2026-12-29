@@ -15,6 +15,9 @@ pub struct Local<'a> {
 }
 impl Blocks for Local<'_> {
     fn block(&self, x: i32, y: i32, z: i32) -> u8 {
+        if y >= crate::terrain::HEIGHT {
+            return 0;
+        }
         if let Some(m) = self.edits.get([x, y, z]) {
             return m;
         }
@@ -175,7 +178,7 @@ impl Game {
             self.debug = !self.debug;
         }
         let key = self.player.base.map(|v| v * 16);
-        if key != self.origin {
+        if key != self.origin && self.player.pos[1] < (crate::terrain::HEIGHT + 10) as f32 {
             self.tile.generate(self.terrain, key[0], key[1]);
             self.origin = key;
         }
@@ -183,7 +186,7 @@ impl Game {
             terrain: self.terrain,
             tile: &self.tile,
             edits: &self.edits,
-            origin: key,
+            origin: self.origin,
         };
         if let Some(name) = self.route_name {
             self.player.auto(&blocks, name, self.ticks);
@@ -244,7 +247,7 @@ impl Game {
                                 &Local {
                                     terrain: self.terrain,
                                     tile: &self.tile,
-                                    origin: key,
+                                    origin: self.origin,
                                     edits: &self.edits,
                                 },
                                 self.player,

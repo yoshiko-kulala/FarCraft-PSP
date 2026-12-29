@@ -76,6 +76,12 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         if mode=="high" and (speed!=3000 or flying!=1 or result["player_y"]!=200):
             raise ValueError("flight left challenge envelope")
         result.update(speed_cms=speed, gliding=flying)
+    if rows[1][:1] == ["PARTS"]:
+        parts = dict(zip(("sim_us", "survey_us", "meshing_us", "lod_us", "submit_us"),
+                         map(int, rows.pop(1)[1:]), strict=True))
+        if min(parts.values()) < 0 or sum(parts.values()) > result["cpu_us"]:
+            raise ValueError("inconsistent profile")
+        result.update(parts)
     samples = []
     for row in rows[1:-1]:
         if row[:1] != ["US"] or len(row) < 2:
@@ -92,6 +98,8 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
     if scenario != "hello":
         for k in GE_FIELDS[-3:]:
             result[k + "_per_frame"] = result[k] / n
+    result["frames_50ms"] = sum(us >= 50_000 for us in samples)
+    result["slow_fraction"] = result["frames_50ms"] / n
     samples.sort()
     slow = samples[-math.ceil(n / 100):]
     result.update(fps=n * 1e6 / sum(samples), low_1pct_fps=len(slow) * 1e6 / sum(slow),

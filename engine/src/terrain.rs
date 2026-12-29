@@ -191,7 +191,14 @@ impl Tile {
         self.columns[((z + 1) * 18 + x + 1) as usize]
     }
     pub fn fill(&self, s: &mut Section, y: i32) {
-        s.fill(|x, dy, z| self.col(x, z).block(y + dy))
+        // A plane is contiguous, including the 1-cell apron. Avoid division
+        // and row-index reconstruction for each voxel on the Allegrex CPU.
+        for (dy, plane) in s.0.chunks_exact_mut(18 * 18).enumerate() {
+            let h = y + dy as i32 - 1;
+            for (v, col) in plane.iter_mut().zip(&self.columns) {
+                *v = col.block(h);
+            }
+        }
     }
     pub fn max_height(&self) -> i32 {
         self.columns.iter().map(|c| c.crest()).max().unwrap()
@@ -278,6 +285,21 @@ fn connected_canopies_and_basin_seams() {
                             .any(|n| n.crown == c.crown && n.block(c.crest()) != 0)
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn plane_fill_matches_all_apron_samples() {
+    let mut a = Section::default();
+    let mut b = Section::default();
+    let mut tile = Tile::default();
+    for seed in [7, 73, 971] {
+        tile.generate(Terrain(seed), -16, 48);
+        for y in (0..96).step_by(16) {
+            tile.fill(&mut a, y);
+            b.fill(|x, dy, z| tile.col(x, z).block(y + dy));
+            assert_eq!(a.0, b.0);
         }
     }
 }

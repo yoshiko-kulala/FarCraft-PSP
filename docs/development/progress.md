@@ -1,6 +1,8 @@
 # 開発進捗
 
-## 現在地
+[Phase 11 以降の現在地](status.md)
+
+## Phase 10 時点の記録
 
 Phase 0.9〜10 の技術デモと短時間の実機評価が完了した。最新の実装は `02b2f32`。
 通常起動用の `build/demo/EBOOT.PBP` と開発用の `build/demo/farcraft-psp.prx` を

@@ -1,0 +1,80 @@
+"""Compare two timed trials from the same platform, including historical logs."""
+import argparse
+import html
+import json
+from pathlib import Path
+
+CONDITIONS = ("target", "scenario", "mode", "language", "seed", "duration_s", "capture",
+              "cpu_mhz", "bus_mhz", "partition_bytes", "distance_m", "radius", "profile",
+              "emulator", "firmware", "model_id", "sdk")
+
+
+def read(folder):
+    r = json.loads((folder / "result.json").read_text())
+    prefix = f"PV {r['run_id']} US "
+    samples = [int(us) for line in (folder / "stdout.log").read_text().splitlines()
+               if line.startswith(prefix) for us in line[len(prefix):].split()]
+    if (r["result"] != "ok" or len(samples) != r["frames"] or
+            sum(samples) != r["elapsed_us"] or min(samples) <= 0):
+        raise ValueError("invalid samples")
+    r["slow_fraction"] = sum(v >= 50000 for v in samples) / len(samples)
+    return r, samples
+
+
+def regressions(a, b):
+    different = [k for k in CONDITIONS if a.get(k) != b.get(k)]
+    if different:
+        raise ValueError(f"different conditions {different}")
+    issues = [k for k in ("center_misses", "rejected") if b.get(k, 0)]
+    for key, allowance in (("fps", .03), ("low_1pct_fps", .10)):
+        if b[key] < a[key] * (1 - allowance):
+            issues.append(key)
+    if b["slow_fraction"] > a["slow_fraction"] + .03:
+        issues.append("50 ms")
+    if b.get("mesh_peak_bytes", 0) > 8 << 20:
+        issues.append("mesh capacity")
+    if b["target"] == "psp" and any(b[k+"_after"] < b[k+"_before"] for k in ("free", "largest")):
+        issues.append("memory")
+    return issues
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("before", type=Path)
+    parser.add_argument("after", type=Path)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    (a, first), (b, last) = map(read, (args.before, args.after))
+    issues = regressions(a, b)
+    title = html.escape(f"{a['target']}  /  {a['scenario']}  /  {a['mode']}  /  {a['duration_s']} s")
+    report = ['<!doctype html><meta charset="utf-8"><title>FarCraft PSP</title>',
+              '<style>body{margin:4% auto;max-width:900px;background:#142634;color:#eff9ff;font:16px system-ui}td,th{padding:6px;text-align:right}svg{width:100%;background:#20394a}</style>',
+              f"<h1>FarCraft PSP</h1><h2>{title}</h2>"]
+    for row, times, label, color in [(a, first, "変更前", "#ffe19a"), (b, last, "変更後", "#86e5d3")]:
+        report.append(f'<h3>{label}　{row["fps"]:.2f} fps　1% Low {row["low_1pct_fps"]:.2f}　'
+                      f'50 ms 以上 {row["slow_fraction"]:.2%}</h3>')
+        t = 0
+        points = []
+        for us in times:
+            t += us
+            points.append(f"{40+840*t/row['elapsed_us']:.2f},{168-min(160,us/400):.2f}")
+        report.append('<svg viewBox="0 0 900 188">')
+        for y in (16, 33, 50):
+            report.append(f'<path d="M40 {168-y*2.5}h840" stroke="#617a88"/><text x="4" y="{172-y*2.5}" fill="white">{y}</text>')
+        report.append(f'<polyline stroke="{color}" fill="none" points="{" ".join(points)}"/></svg>')
+    report.append("<p>各フレームの時間（ms、64 ms で上限表示）を経過時間順に表示。</p><table>")
+    for key in ("frames", "p95_ms", "p99_ms", "max_ms", "mesh_peak_bytes", "free_bytes",
+                "cpu_us_per_frame", "ge_wait_us_per_frame", "vblank_us_per_frame", "peak_fallback",
+                "center_misses", "rejected", "sim_us", "survey_us", "meshing_us", "lod_us", "submit_us"):
+        if key in b:
+            report.append(f'<tr><th>{key}</th><td>{round(a[key],3) if key in a else "—"}</td><td>{round(b[key],3)}</td></tr>')
+    report.append("</table>")
+    args.out.parent.mkdir(exist_ok=True, parents=True)
+    args.out.write_text("\n".join(report))
+    print(args.out, issues)
+    if issues:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

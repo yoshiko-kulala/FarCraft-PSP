@@ -20,6 +20,7 @@ pub struct Scene {
     pub gaps: u32,
     pub worst_step: u32,
     front_us: u32,
+    pub profile: [u32; 4],
     pub edit_started: Option<u32>,
     pub edit_worst: u32,
     pub edit_batches: u32,
@@ -48,6 +49,7 @@ impl Scene {
             gaps: 0,
             worst_step: 0,
             front_us: 0,
+            profile: [0; 4],
             edit_started: None,
             edit_worst: 0,
             edit_batches: 0,
@@ -119,7 +121,11 @@ impl Scene {
         let budget = if editing { 8000 } else { 4000 };
         let mut n = 0;
         while !overlap && stream.pending() > 0 {
-            if let Some(i) = stream.step_cached(edits, cache) {
+            let t0 = crate::clock();
+            let index = if stream.surveying() { 0 } else { 1 };
+            let done = stream.step_cached(edits, cache);
+            self.profile[index] = self.profile[index].wrapping_add(crate::clock().wrapping_sub(t0));
+            if let Some(i) = done {
                 ge::writeback(&stream.slots[i].mesh.vertices);
                 if editing {
                     break;
@@ -131,7 +137,9 @@ impl Scene {
             }
         }
         if let Some(h) = &mut self.horizon {
+            let t0 = crate::clock();
             h.sync(stream, |v| ge::writeback(v));
+            self.profile[2] = self.profile[2].wrapping_add(crate::clock().wrapping_sub(t0));
             self.peak_fallback = self.peak_fallback.max(h.fallback);
         }
         if let Some(start) = self.edit_started {
@@ -161,7 +169,10 @@ impl Scene {
         }
         let start = crate::clock();
         for _ in 0..7 {
+            let t0 = crate::clock();
+            let index = if s.surveying() { 0 } else { 1 };
             s.prepare(edits, cache);
+            self.profile[index] = self.profile[index].wrapping_add(crate::clock().wrapping_sub(t0));
             if s.ready() || crate::clock().wrapping_sub(start) >= 14_000 {
                 break;
             }
@@ -180,6 +191,7 @@ impl Scene {
         }))
     }
     pub unsafe fn frame(&mut self, eye: [f32; 3], yaw: f32, pitch: f32) -> (usize, usize) {
+        let submission = crate::clock();
         let sky = 0xffe8d8b3;
         let view = camera::view(eye, yaw, pitch);
         ge::begin(sky, view);
@@ -323,6 +335,7 @@ impl Scene {
             }
         }
         sceGuDisable(GuState::Fog);
+        self.profile[3] = self.profile[3].wrapping_add(crate::clock().wrapping_sub(submission));
         (faces, calls)
     }
     pub fn index_bytes(&self) -> usize {
