@@ -153,3 +153,53 @@ fn real_fifo_fills_drains_and_stops() {
     }
     assert!(fifo.stop());
 }
+
+#[test]
+fn timeout_keeps_all_unacknowledged_storage_quarantined() {
+    // Deliberately retain each packet. Never acknowledge a write or a stop.
+    struct Stalled(Vec<Box<Packet>>);
+    impl Backend<Box<Packet>> for Stalled {
+        fn start(&mut self, _: Ticket, b: Box<Packet>) -> Result<(), Box<Packet>> {
+            assert!(self.0.iter().all(|other| !std::ptr::eq(&**other, &*b)));
+            self.0.push(b);
+            Ok(())
+        }
+        fn poll(&mut self) -> Option<Reply<Box<Packet>>> {
+            None
+        }
+        fn stop(&mut self) -> bool {
+            panic!("stop before drain")
+        }
+    }
+    static TIME: AtomicU64 = AtomicU64::new(0);
+    let mut p = Pipeline::new(
+        Some(Stalled(Vec::new())),
+        Mode::Full,
+        4,
+        Timer {
+            now: || TIME.load(Ordering::Relaxed),
+            idle: || {},
+        },
+    );
+    p.parallel(2, false);
+    let mut s = Stream::new(Terrain::islands(7), 2, 8 << 20);
+    let mut h = Horizon::new(256);
+    focus(&mut s, [0, 0]);
+    let e = Edits::default();
+    let v = View::default();
+    p.frame(&mut s, &mut h, &e, v, |_| {}, |_| {});
+    p.ahead(&s, &h, &e, v);
+    let reserved = p.stats.sent;
+    assert!(reserved > 0);
+    TIME.store(2_000_001, Ordering::Relaxed);
+    for _ in 0..30 {
+        p.frame(&mut s, &mut h, &e, v, |_| {}, |_| {});
+        p.ahead(&s, &h, &e, v);
+    }
+    assert_eq!(s.pending(), 0);
+    assert!(p.blocked && p.stats.fallback > 0);
+    assert_eq!(p.stats.sent, reserved);
+    assert_eq!(p.stats.done, 0);
+    assert!(!p.stop());
+    assert_eq!(p.pending(), reserved as usize);
+}

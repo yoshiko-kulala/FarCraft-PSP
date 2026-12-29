@@ -27,3 +27,8 @@ required-features = ["game"]
 name = "parallel"
 path = "benchmarks/parallel.rs"
 required-features = ["game"]
+
+[[bin]]
+name = "candidates"
+path = "benchmarks/candidates.rs"
+required-features = ["game"]
