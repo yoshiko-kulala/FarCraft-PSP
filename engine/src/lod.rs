@@ -105,6 +105,18 @@ impl Horizon {
     pub fn patch(&self, i: usize) -> &[FarVertex] {
         &self.geometry[i * 16 * self.count..(i + 1) * 16 * self.count]
     }
+    // The near edge is always inside the resident grid, even with radius 8
+    // at 256 m. Read the first vertex of the cell starting at this grid node.
+    fn node_height(&self, x: i32, z: i32) -> i32 {
+        let [a, b] = [x, z].map(|c| c.div_euclid(64));
+        let side = 2 * self.radius + 1;
+        let i = (b.rem_euclid(side) * side + a.rem_euclid(side)) as usize;
+        debug_assert_eq!(self.patches[i].key, Some([a, b]));
+        let [u, v] = [x, z].map(|c| c.rem_euclid(64));
+        let tile = v / 16 * 4 + u / 16;
+        let cell = v % 16 / self.step * (16 / self.step) + u % 16 / self.step;
+        self.patch(i)[tile as usize * self.count + cell as usize * 4].xyz[1] as i32
+    }
     fn rebuild(&mut self, t: Terrain, k: Key, i: usize) {
         let mut nodes = [(0i16, 0u16); 81];
         let step = self.step;
@@ -156,7 +168,7 @@ impl Horizon {
             // Defer only the outer 64 m guard band. Never postpone visible patches.
             let cold = (0..2).any(|i| self.anchor[i].abs_diff(anchor[i]) > 1);
             self.deferred = 0;
-            let mut budget = 3i32;
+            let mut budget = 1i32;
             self.anchor = anchor;
             let side = 2 * r + 1;
             for z in anchor[1] - r..=anchor[1] + r {
@@ -215,16 +227,19 @@ impl Horizon {
                     if i % self.step == 0 {
                         let [a, b] = point(i);
                         let [c, d] = point(i + self.step);
-                        h0 = sample(stream.terrain, a, b).0 as i32;
-                        h1 = sample(stream.terrain, c, d).0 as i32;
+                        h0 = self.node_height(a, b);
+                        h1 = self.node_height(c, d);
                     }
                     let (height, material) = slot.rim[side][i as usize];
                     let y = height as i32 * 16;
+                    let far = [0, 1].map(|j| h0 + (h1 - h0) * (i % self.step + j) / self.step);
+                    if far == [y, y] {
+                        continue;
+                    }
                     let color = rgb565(shade(material, 1));
                     for j in 0..4 {
                         let [u, v] = point(i + (j & 1));
-                        let fy = h0 + (h1 - h0) * (i % self.step + (j & 1)) / self.step;
-                        let h = if j < 2 { y } else { fy };
+                        let h = if j < 2 { y } else { far[(j & 1) as usize] };
                         self.skirts.push(FarVertex {
                             color,
                             xyz: [
@@ -305,7 +320,7 @@ fn every_footprint_covered_once() {
                     assert_eq!(h.patches[i].key, Some([x, z]));
                 }
             }
-            for _ in 0..60 {
+            for _ in 0..4 * side {
                 if h.deferred == 0 {
                     break;
                 }
@@ -353,5 +368,27 @@ fn full_patch_strip_preserves_shapes_colors_and_diagonals() {
         a.sort();
         b.sort();
         assert_eq!(a, b);
+    }
+}
+
+#[test]
+fn cached_seam_samples_match_terrain_during_guard_updates() {
+    let t = Terrain(73);
+    let mut s = Stream::new(t, 8, 8 << 20);
+    for d in [256, 512, 1024] {
+        let mut h = Horizon::new(d);
+        for center in [[0, 0], [-1, -1], [-4, -5], [3, 7], [-5_500_000, 5_500_000]] {
+            s.focus(center, [0., -1.], [0.; 2]);
+            h.sync(&s, |_| {});
+            let [x, z] = center.map(|c| c * 16);
+            for u in (-128..=144).step_by(h.step as usize) {
+                for v in (-128..=144).step_by(h.step as usize) {
+                    assert_eq!(
+                        h.node_height(x + u, z + v),
+                        sample(t, x + u, z + v).0 as i32
+                    );
+                }
+            }
+        }
     }
 }

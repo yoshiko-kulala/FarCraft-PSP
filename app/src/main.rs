@@ -275,6 +275,11 @@ unsafe fn benchmark() {
         dl = dl.max(sceGuFinish());
         if let Some(g) = &session {
             landscape.as_mut().unwrap().prepare_next(g);
+        } else if lod {
+            landscape
+                .as_mut()
+                .unwrap()
+                .prepare_step(&farcraft::edit::Edits::default(), None);
         }
         let id = frames.len() as u32;
         if MODE == "overlap" {
