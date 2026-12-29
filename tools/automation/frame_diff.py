@@ -1,0 +1,41 @@
+"""Compare visible RGB samples from two matched record.py --keep-source runs."""
+import argparse
+from pathlib import Path
+from statistics import mean
+
+SIZE = 512 * 272 * 4
+
+
+def compare(a, b):
+    left, right = a / "frames.rgba", b / "frames.rgba"
+    size = left.stat().st_size
+    if not size or size % SIZE or size != right.stat().st_size:
+        raise ValueError("different durations or incomplete recording")
+    samples = []
+    with left.open("rb") as ref, right.open("rb") as trial:
+        for _ in range(size // SIZE):
+            p = memoryview(ref.read(SIZE)).cast("I")
+            q = memoryview(trial.read(SIZE)).cast("I")
+            changed = error = peak = 0
+            for i in range(0, len(p), 512):
+                for j in range(i, i + 480):
+                    x, y = p[j], q[j]
+                    if (x ^ y) & 0xffffff:
+                        changed += 1
+                        for k in (0, 8, 16):
+                            d = abs(((x >> k) & 255) - ((y >> k) & 255))
+                            error += d
+                            peak = max(peak, d)
+            samples.append((changed, error / (480 * 272 * 3), peak))
+    return samples
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("before", type=Path)
+    parser.add_argument("after", type=Path)
+    args = parser.parse_args()
+    values = compare(args.before, args.after)
+    counts, errors, peaks = zip(*values)
+    print(f"frames={len(values)} changed_mean={mean(counts):.2f} changed_max={max(counts)} "
+          f"mae={mean(errors):.4f} peak={max(peaks)}")

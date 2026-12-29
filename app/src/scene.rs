@@ -115,6 +115,9 @@ impl Scene {
         } else {
             Horizon::new(distance)
         };
+        if matches!(crate::RENDER, "origin" | "batch") {
+            h.group(crate::RENDER == "batch");
+        }
         h.sync(self.stream.as_ref().unwrap(), |v| ge::writeback(v));
         ge::writeback(&h.strip);
         if crate::VIEW == "fixed" {
@@ -360,12 +363,12 @@ impl Scene {
         sceGuDisable(GuState::Texture2D);
         if let Some(h) = self.horizon.as_ref().filter(|_| crate::VIEW != "nearonly") {
             let s = self.stream.as_ref().unwrap();
-            let mut submit = |v: &[FarVertex], full: bool| {
-                if full {
+            let mut submit = |v: &[FarVertex], run: usize| {
+                if run != 0 {
                     sceGuDrawArray(
                         GuPrimitive::TriangleStrip,
                         VertexType::COLOR_5650 | VertexType::VERTEX_16BIT | VertexType::INDEX_16BIT,
-                        h.strip.len() as i32,
+                        h.strip_for(run).len() as i32,
                         h.strip.as_ptr().cast(),
                         v.as_ptr().cast(),
                     );
@@ -385,39 +388,53 @@ impl Scene {
                     calls += 1;
                 }
             };
-            for (i, p) in h.patches.iter().enumerate() {
-                if p.mask == u16::MAX {
-                    continue;
-                }
-                let [a, b] = p.key.unwrap();
-                let (x, z) = (a * 64 - s.center[0] * 16, b * 64 - s.center[1] * 16);
-                if self.cull && !frustum.intersects(x, z, 64, p.heights) {
-                    continue;
-                }
-                ge::matrix(
-                    MatrixMode::Model,
-                    camera::model(2048., [x as f32, 0., z as f32]),
-                );
-                let mut bits = !p.mask;
-                while bits != 0 {
-                    let begin = bits.trailing_zeros() as usize;
-                    let len = (bits >> begin).trailing_ones() as usize;
-                    submit(
-                        &h.patch(i)[begin * h.count..(begin + len) * h.count],
-                        p.mask == 0,
+            if matches!(crate::RENDER, "origin" | "batch") {
+                let mut old = None;
+                h.ranges(s.center, self.cull, &frustum, |shift, v, n| {
+                    if old != Some(shift) {
+                        ge::matrix(
+                            MatrixMode::Model,
+                            camera::model(2048., [shift[0] as f32, 0., shift[1] as f32]),
+                        );
+                        old = Some(shift);
+                    }
+                    submit(v, n);
+                });
+            } else {
+                for (i, p) in h.patches.iter().enumerate() {
+                    if p.mask == u16::MAX {
+                        continue;
+                    }
+                    let [a, b] = p.key.unwrap();
+                    let (x, z) = (a * 64 - s.center[0] * 16, b * 64 - s.center[1] * 16);
+                    if self.cull && !frustum.intersects(x, z, 64, p.heights) {
+                        continue;
+                    }
+                    ge::matrix(
+                        MatrixMode::Model,
+                        camera::model(2048., [x as f32, 0., z as f32]),
                     );
-                    bits &= !((((1u32 << len) - 1) << begin) as u16);
+                    let mut bits = !p.mask;
+                    while bits != 0 {
+                        let begin = bits.trailing_zeros() as usize;
+                        let len = (bits >> begin).trailing_ones() as usize;
+                        submit(
+                            &h.patch(i)[begin * h.count..(begin + len) * h.count],
+                            usize::from(p.mask == 0),
+                        );
+                        bits &= !((((1u32 << len) - 1) << begin) as u16);
+                    }
                 }
             }
             ge::matrix(MatrixMode::Model, camera::model(2048., [0.; 3]));
-            submit(&self.marks.vertices, false);
+            submit(&self.marks.vertices, 0);
             if self.cull {
                 if matches!(crate::RENDER, "seams" | "balanced") {
                     ge::matrix(MatrixMode::Model, camera::model(2048., h.shift(s.center)));
                 }
-                h.visible_skirts(&frustum, |v| submit(v, false));
+                h.visible_skirts(&frustum, |v| submit(v, 0));
             } else {
-                submit(&h.skirts, false);
+                submit(&h.skirts, 0);
             }
         }
         self.vertex_count += faces * 4;

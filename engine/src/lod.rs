@@ -32,6 +32,7 @@ struct Segment {
     data: Vec<FarVertex>,
 }
 pub struct Horizon {
+    group: usize,
     incremental: bool,
     segments: Vec<Segment>,
     origin: Key,
@@ -97,6 +98,7 @@ impl Horizon {
         let len = ((radius * 2 + 1).pow(2)) as usize;
         let count = ((16 / step) * (16 / step) * 4) as usize;
         Self {
+            group: 0,
             incremental: false,
             segments: Vec::new(),
             origin: [0, 0],
@@ -159,6 +161,11 @@ impl Horizon {
                 nodes[(v * 9 + u) as usize] = node;
             }
         }
+        let offset = if self.group == 0 {
+            [0; 2]
+        } else {
+            k.map(|x| x.rem_euclid(16) * 64)
+        };
         let mut out = i * 16 * self.count;
         for j in 0..16 {
             for dz in 0..n {
@@ -169,7 +176,11 @@ impl Horizon {
                         let (y, color) = nodes[(z * 9 + x) as usize];
                         self.geometry[out] = FarVertex {
                             color,
-                            xyz: [(x * step * 16) as i16, y, (z * step * 16) as i16],
+                            xyz: [
+                                ((x * step + offset[0]) * 16) as i16,
+                                y,
+                                ((z * step + offset[1]) * 16) as i16,
+                            ],
                         };
                         out += 1;
                     }
@@ -182,6 +193,81 @@ impl Horizon {
             mask: 0,
         };
         self.updates += 1;
+    }
+    /// Tile islands of 16x16 patches share an immutable quantization origin.
+    /// Every coordinate is in 0..=16384 and remains valid when the ring scrolls.
+    pub fn group(&mut self, batch: bool) {
+        assert!(self.last.is_none());
+        self.group = if batch { 8 } else { 1 };
+        let len = self.strip.len();
+        for part in 1..self.group {
+            let shift = (part * 16 * self.count) as u16;
+            self.strip.push(*self.strip.last().unwrap());
+            self.strip.push(shift);
+            for i in 0..len {
+                self.strip.push(self.strip[i] + shift);
+            }
+        }
+    }
+    pub fn strip_for(&self, run: usize) -> &[u16] {
+        let stride = (self.strip.len() + 2) / self.group.max(1);
+        &self.strip[..run * stride - 2]
+    }
+    pub fn ranges(
+        &self,
+        center: Key,
+        cull: bool,
+        frustum: &Frustum,
+        mut draw: impl FnMut(Key, &[FarVertex], usize),
+    ) {
+        let mut i = 0;
+        let visible = |p: &Patch| {
+            let [a, b] = p.key.unwrap();
+            p.mask != u16::MAX
+                && (!cull
+                    || frustum.intersects(
+                        a * 64 - center[0] * 16,
+                        b * 64 - center[1] * 16,
+                        64,
+                        p.heights,
+                    ))
+        };
+        let base = |p: &Patch| p.key.unwrap().map(|v| v.div_euclid(16) * 1024);
+        while i < self.patches.len() {
+            let p = &self.patches[i];
+            if !visible(p) {
+                i += 1;
+                continue;
+            }
+            let origin = base(p);
+            let shift = [origin[0] - center[0] * 16, origin[1] - center[1] * 16];
+            if p.mask == 0 {
+                let mut n = 1;
+                while n < self.group && i + n < self.patches.len() {
+                    let q = &self.patches[i + n];
+                    if q.mask != 0 || base(q) != origin || !visible(q) {
+                        break;
+                    }
+                    n += 1;
+                }
+                let stride = 16 * self.count;
+                draw(shift, &self.geometry[i * stride..(i + n) * stride], n);
+                i += n;
+            } else {
+                let mut bits = !p.mask;
+                while bits != 0 {
+                    let begin = bits.trailing_zeros() as usize;
+                    let len = (bits >> begin).trailing_ones() as usize;
+                    draw(
+                        shift,
+                        &self.patch(i)[begin * self.count..(begin + len) * self.count],
+                        0,
+                    );
+                    bits &= !((((1u32 << len) - 1) << begin) as u16);
+                }
+                i += 1;
+            }
+        }
     }
     pub fn cached(distance: i32) -> Self {
         Self {
@@ -670,4 +756,56 @@ fn cached_edges_match_full_scan() {
         assert!(delta.geometry == reference.geometry);
     }
     assert!(transferred[1] < transferred[0]);
+}
+
+#[test]
+fn shared_origin_preserves_every_visible_world_vertex() {
+    let t = Terrain::classic(7);
+    let mut s = Stream::new(t, 2, 8 << 20);
+    let mut h = Horizon::new(512);
+    let mut b = Horizon::new(512);
+    b.group(true);
+    for center in [[0, 0], [-1, 0], [15, -15], [64, 0], [-129, 96]] {
+        s.focus(center, [0., -1.], [0.; 2]);
+        for _ in 0..42 {
+            s.step();
+        }
+        h.sync(&s, |_| {});
+        b.sync(&s, |_| {});
+        let f = Frustum::new(&crate::camera::perspective(0.25, 720.), 512.);
+        let mut expected = Vec::new();
+        let mut actual = Vec::new();
+        let world = |v: &FarVertex, shift: Key| {
+            (
+                [
+                    v.xyz[0] as i32 + 16 * shift[0],
+                    v.xyz[1] as i32,
+                    v.xyz[2] as i32 + 16 * shift[1],
+                ],
+                v.color,
+            )
+        };
+        for (i, p) in h.patches.iter().enumerate() {
+            let [a, z] = p.key.unwrap();
+            let origin = [a * 64 - center[0] * 16, z * 64 - center[1] * 16];
+            for (j, cell) in h.patch(i).chunks(h.count).enumerate() {
+                if (1 << j) & p.mask == 0 {
+                    expected.extend(cell.iter().map(|v| world(v, origin)));
+                }
+            }
+        }
+        b.ranges(center, false, &f, |origin, v, n| {
+            actual.extend(v.iter().map(|a| world(a, origin)));
+            if n > 0 {
+                let indices = b.strip_for(n);
+                assert!(indices.iter().all(|&x| (x as usize) < v.len()));
+                let triangles = indices
+                    .windows(3)
+                    .filter(|q| q[0] != q[1] && q[0] != q[2] && q[1] != q[2])
+                    .count();
+                assert_eq!(triangles, v.len() / 2);
+            }
+        });
+        assert!(actual == expected);
+    }
 }
