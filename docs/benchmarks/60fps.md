@@ -162,3 +162,16 @@ python3 tools/automation/check_demo.py --group fauna
 ```
 
 FFmpeg が必要。各録画の `animals.json` に送信した最少個体数、更新スロットの合計、送信の平均時間、初回時間、2 枚目以降の最大時間、移動体描画直後までのリスト使用量などを残す。自然発生の周期は 600 tick で、個体数を固定する録画はその手前で終える。通常版の比較には `FC_ANIMALS=inline` で従来方式を使える。PSPLink 版は従来方式を維持する。
+
+## アイテムが多い場所
+
+[落下物の描画比較](optimization-history.md#落下物とアイテムのまとめ描画)も同じ撮影専用経路を使う。結果は各録画先の `items.json`。通常版は `FC_ITEMS=inline` でリスト内の頂点、`FC_ITEMS=singles` で個別描画、既定の `FC_ITEMS=parcels` でまとめ描画を選択する。
+
+```sh
+source tools/setup/env.sh
+for route in items96 items192 mixed192; do
+  for method in stable singles parcels; do
+    python3 tools/automation/record.py "$route" --renderer "$method" --duration 3 --keep-source
+  done
+done
+```

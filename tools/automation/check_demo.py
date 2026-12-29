@@ -17,7 +17,7 @@ START, UP, DOWN, CROSS, R = 8, 16, 64, 16384, 512
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "race",
-               "foundry", "fauna", "rescue", "flooded_camp", "kit", "copies", "ride")
+               "foundry", "fauna", "yard", "rescue", "flooded_camp", "kit", "copies", "ride")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     groups = set(parser.parse_args().group or ["all"])
@@ -144,6 +144,7 @@ def main():
         for fixture, labels in (
             ("flooded_camp", ("flood-load", "lava-fall", "safe-bank", "flood-save")),
             ("rescue", ("rescue-load", "descent", "respawn", "rescue-save")),
+            ("yard", ("yard-load", "yard-falling", "yard-settled", "yard-saved")),
             ("fauna", ("herd-load", "herd-start", "herd-running", "herd-saved")),
             ("foundry", ("works-load", "tower", "works", "works-save")),
         ):
@@ -156,7 +157,7 @@ def main():
             subprocess.run(probe, cwd=ROOT, check=True)
             flooded = fixture == "flooded_camp"
             end = 17.4 if flooded else 13.0
-            shots = [(8.2, labels[0]), (9, labels[1]), (end - .2, labels[2]), (end + 1.6, labels[3])]
+            shots = [(8.2, labels[0]), (8.7 if fixture == "yard" else 9, labels[1]), (end - .2, labels[2]), (end + 1.6, labels[3])]
             if flooded:
                 shots.append((13.3, "camp-covered"))
             run(fixture, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),

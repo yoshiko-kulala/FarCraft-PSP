@@ -1,19 +1,14 @@
 //! Shared local meshes and cached, camera-relative animal geometry.
 //! Keep the shade of each world-facing side and the original draw order.
-use crate::{inventory::DIRECTIONS, voxel::shade};
+use crate::inventory::DIRECTIONS;
+#[cfg(test)]
+use crate::voxel::shade;
 
-const PARTS: usize = 6;
+const PARTS: usize = crate::actor::BATCH;
 const FACES: usize = PARTS * 6;
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[repr(C)]
-pub struct Point {
-    color: u32,
-    pos: [f32; 3],
-}
+pub use crate::actor::{indices, Point};
 #[repr(align(16))]
 struct Mesh([Point; FACES * 4]);
-#[repr(align(16))]
-struct Elements([u8; FACES * 6]);
 
 const fn build(keel: bool, face: usize) -> Mesh {
     let mut mesh = Mesh::EMPTY;
@@ -22,12 +17,7 @@ const fn build(keel: bool, face: usize) -> Mesh {
 }
 
 impl Mesh {
-    const EMPTY: Self = Self(
-        [Point {
-            color: 0,
-            pos: [0.; 3],
-        }; FACES * 4],
-    );
+    const EMPTY: Self = Self([Point::EMPTY; FACES * 4]);
     const fn update(&mut self, keel: bool, face: usize, [x, y, z]: [f32; 3]) {
         let [u, _, w] = DIRECTIONS[face];
         let (dx, dz) = (u as f32, w as f32);
@@ -66,26 +56,8 @@ impl Mesh {
         // directly to the retained buffer, with the same diagonal as cuboid().
         let mut i = 0;
         while i < PARTS {
-            let ([x, y, z], [a, b, c], id) = parts[i];
-            let (l, r) = (x - a, x + a);
-            let (d, u) = (y - b, y + b);
-            let (n, f) = (z - c, z + c);
-            macro_rules! quad {
-                ($side:literal, $p:expr, $q:expr, $r:expr, $s:expr) => {{
-                    let at = 24 * i + 4 * $side;
-                    let color = shade(id, $side);
-                    self.0[at] = Point { color, pos: $p };
-                    self.0[at + 1] = Point { color, pos: $q };
-                    self.0[at + 2] = Point { color, pos: $r };
-                    self.0[at + 3] = Point { color, pos: $s };
-                }};
-            }
-            quad!(0, [l, d, n], [l, u, n], [l, d, f], [l, u, f]);
-            quad!(1, [r, d, n], [r, u, n], [r, d, f], [r, u, f]);
-            quad!(2, [l, d, n], [l, d, f], [r, d, n], [r, d, f]);
-            quad!(3, [l, u, n], [l, u, f], [r, u, n], [r, u, f]);
-            quad!(4, [l, d, n], [r, d, n], [l, u, n], [r, u, n]);
-            quad!(5, [l, d, f], [r, d, f], [l, u, f], [r, u, f]);
+            let (center, scale, id) = parts[i];
+            crate::actor::cube(&mut self.0, i, center, scale, id);
             i += 1;
         }
     }
@@ -105,23 +77,9 @@ static ANIMALS: [[Mesh; 4]; 2] = [
         build(true, 3),
     ],
 ];
-static INDICES: Elements = {
-    let mut indices = [0; FACES * 6];
-    let mut i = 0;
-    while i < indices.len() {
-        indices[i] = (i / 6 * 4) as u8 + [0, 1, 2, 2, 1, 3][i % 6];
-        i += 1;
-    }
-    Elements(indices)
-};
-
 pub fn points(keel: bool, face: u8) -> &'static [Point] {
     &ANIMALS[keel as usize][face as usize].0
 }
-pub fn indices() -> &'static [u8] {
-    &INDICES.0
-}
-
 // Each entry has a stable address even when growing the pool. A frame
 // uses each entry once. The caller must wait for the GE before starting
 // another frame that uses the pool.

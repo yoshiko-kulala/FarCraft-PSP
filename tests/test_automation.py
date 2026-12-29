@@ -445,6 +445,19 @@ class RegressionTest(unittest.TestCase):
         old = "FC HERD 2 48 22 1900 79000 105000 0\n"
         self.assertEqual(herd_metrics(old, 48, 1, "stable")["min_submitted"], 22)
 
+    def test_item_yard_counts_complete_groups_and_mixed_updates(self):
+        from record import herd_metrics
+        rows = "FC YARD 2 192 192 2252 820 27768 192\nFC YARD 4 192 192 150 820 27768 0\n"
+        ok = herd_metrics(rows, 192, 2, "parcels", True)
+        self.assertEqual((ok["max_actor_bytes"], ok["updates"]), (820, 192))
+        self.assertEqual(herd_metrics(rows, 192, 2, "singles", True)["frames"], 2)
+        for bad in (rows.replace("YARD", "HERD"), rows.replace("27768 192", "27768 0"),
+                    rows.replace("192 192 150", "192 191 150")):
+            with self.assertRaises(ValueError):
+                herd_metrics(bad, 192, 2, "parcels", True)
+        self.assertEqual(herd_metrics("FC YARD 2 192 172 1400 75604 102552 48\n", 192, 1,
+                                      "stable", True)["min_submitted"], 172)
+
     def test_motion_checks_successive_visible_rgb_without_the_edge_hud(self):
         from frame_diff import SIZE, static_steps
         with tempfile.TemporaryDirectory() as tmp:

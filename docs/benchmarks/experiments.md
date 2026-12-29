@@ -505,3 +505,16 @@ before と after は各録画の保存先。150 枚のうち隣り合う 149 組
 ## 共同建築での競合
 
 PC で同じ面を狙う 4 人の設置がすべて成功する問題を再現。照準の確認を加え、同じ位置の素材だけが変わった場合と 3 ページの転送中も検査した。[PPSSPP 4 台の試験](../development/multiplayer.md#同じ面に向けた建築)で各 12 回の押下に対して意図した 3 件が反映された。ループバック上の試験で、実機通信は未検証。
+
+## アイテムと落下ブロック
+
+```sh
+source tools/setup/env.sh
+cargo test --release --locked --manifest-path engine/Cargo.toml --example yard
+cargo run --release --locked --manifest-path engine/Cargo.toml --example yard
+python3 tools/automation/check_demo.py --group yard
+```
+
+アイテム 192 個を 96 スタックに分け、別の 96 セルに砂と砂利を交互に設置して落下させる。6 tick 後に全 192 枠が埋まった状態で保存。最初の PC 再生は復元した側の一時停止を解除し忘れたため失敗した。読込直後の停止を確認して解除し、以降 90 tick の物理とセル差分を毎回照合する。PC の連続運転と復元後 280 tick 時点の保存が一致した。
+
+PPSSPP の通常版も一時保存から再開し、落下中と着地後を撮影。281 tick で再保存。15 種の品目ごとの合計、着地位置と元の空間、世代番号を検査。連続実行した PC の 13,390 B と全バイトが一致した。

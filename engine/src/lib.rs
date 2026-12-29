@@ -1,5 +1,6 @@
 #![no_std]
 extern crate alloc;
+pub mod actor;
 pub mod benchmark;
 pub mod camera;
 pub mod chunk;

@@ -11,19 +11,24 @@ from tempfile import TemporaryDirectory
 from run_benchmark import FLIGHTS, LOCAL, ROOT, verify
 
 
-def herd_metrics(log, count, frames, renderer):
+YARDS = {"items96": 96, "items192": 192, "mixed192": 192}
+
+
+def herd_metrics(log, count, frames, renderer, yard=False):
     """Measure CPU submission separately from emulation and video I/O."""
+    tag = "FC YARD " if yard else "FC HERD "
     rows = [list(map(int, line.split()[2:])) for line in log.splitlines()
-            if line.startswith("FC HERD ")]
+            if line.startswith(tag)]
     if len(rows) != frames or not frames:
-        raise ValueError("missing animal diagnostics")
+        raise ValueError("missing actor diagnostics")
     for i, (tick, bodies, submitted, us, added, end, dirty) in enumerate(rows, 1):
         if (tick != 2 * i or bodies != count or not 0 < submitted <= bodies
                 or us <= 0 or not 0 < added <= end < 128 * 1024 or not 0 <= dirty <= submitted):
-            raise ValueError(f"invalid animal diagnostics at frame {i}")
-        if renderer in ("herd", "animals") and submitted < bodies:
-            raise ValueError(f"missing animal at frame {i}")
-        if (renderer != "herd" and dirty) or (renderer == "herd" and i == 1 and dirty != bodies):
+            raise ValueError(f"invalid actor diagnostics at frame {i}")
+        if renderer != "stable" and submitted < bodies:
+            raise ValueError(f"missing actor at frame {i}")
+        cached = renderer in ("herd", "singles", "parcels")
+        if (not cached and not yard and dirty) or (cached and i == 1 and dirty != bodies):
             raise ValueError(f"unexpected vertex updates at frame {i}")
     _, _, shown, times, costs, ends, changes = zip(*rows)
     return dict(renderer=renderer, frames=frames, bodies=count, min_submitted=min(shown),
@@ -35,19 +40,25 @@ def herd_metrics(log, count, frames, renderer):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("route", choices=(*FLIGHTS, "walk", "build", "geology", "underground", "rail", "railstep", "herd12", "herd24", "herd48"))
+    parser.add_argument("route", choices=(*FLIGHTS, "walk", "build", "geology", "underground", "rail", "railstep", "herd12", "herd24", "herd48", *YARDS))
     parser.add_argument("--duration", type=int, choices=range(1, 16), default=6)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable", "animals", "herd", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     args = parser.parse_args()
+    if args.route in YARDS and args.renderer not in ("stable", "singles", "parcels"):
+        parser.error("use stable, singles or parcels for the item yard")
+    if args.route not in YARDS and args.renderer in ("singles", "parcels"):
+        parser.error("select an item yard for these renderers")
+    if args.route.startswith("herd") and args.renderer not in ("stable", "animals", "herd"):
+        parser.error("use stable, animals or herd for the animal comparison")
     if args.renderer in ("animals", "herd") and args.route not in ("herd12", "herd24", "herd48"):
         parser.error("the animal mesh comparison requires a herd recording")
     if args.route not in FLIGHTS and args.renderer in ("paced", "staged", "ahead"):
         parser.error("streaming list recordings require a flight")
-    if args.route.startswith("herd") and args.duration >= 10:
+    if (args.route.startswith("herd") or args.route in YARDS) and args.duration >= 10:
         parser.error("the fixed population trial ends before natural spawning at 10 seconds")
     movie = "glide.mp4" if args.route in FLIGHTS else f"{args.route}.mp4"
     ffmpeg = shutil.which("ffmpeg")
@@ -78,10 +89,13 @@ def main():
                         "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", "-movflags",
                         "+faststart", dest / movie], check=True)
 
-    if args.route.startswith("herd"):
+    if args.route.startswith("herd") or args.route in YARDS:
         log = (dest / "run.log").read_text(errors="replace")
-        summary = herd_metrics(log, int(args.route[4:]), 30 * args.duration, args.renderer)
-        (dest / "animals.json").write_text(json.dumps(summary, indent=2) + "\n")
+        yard = args.route in YARDS
+        count = YARDS[args.route] if yard else int(args.route[4:])
+        summary = herd_metrics(log, count, 30 * args.duration, args.renderer, yard)
+        name = "items.json" if yard else "animals.json"
+        (dest / name).write_text(json.dumps(summary, indent=2) + "\n")
 
 
 if __name__ == "__main__":

@@ -30,9 +30,32 @@ struct Corner {
 // after ge::wait(). The replay and PSPLink paths retain inline vertices.
 fn cache_animals() -> bool {
     crate::RENDER == "herd"
+        || crate::MODE == "mixed192"
         || (crate::SCENE == "play"
             && env!("PV_LINK") == "0"
             && option_env!("FC_ANIMALS") != Some("inline"))
+}
+fn parcel_limit() -> usize {
+    let mode = if crate::SCENE == "play" && env!("PV_LINK") == "0" {
+        option_env!("FC_ITEMS").unwrap_or("parcels")
+    } else {
+        crate::RENDER
+    };
+    match mode {
+        "singles" => 1,
+        "parcels" => farcraft::actor::BATCH,
+        _ => 0,
+    }
+}
+
+unsafe fn send_parcels(pool: &farcraft::actor::Parcels, start: usize, n: usize) {
+    sceGuDrawArray(
+        GuPrimitive::Triangles,
+        VertexType::COLOR_8888 | VertexType::VERTEX_32BITF | VertexType::INDEX_8BIT,
+        (n * 36) as i32,
+        farcraft::actor::indices().as_ptr().cast(),
+        pool.range(start, n).as_ptr().cast(),
+    );
 }
 // Publish immutable vertices and indices once before the first draw.
 pub unsafe fn upload_actors() {
@@ -49,11 +72,11 @@ pub unsafe fn upload_actors() {
             }
         }
         ge::writeback(animals::indices());
-    } else if cache_animals() {
-        ge::writeback(farcraft::wild::model::indices());
+    } else if cache_animals() || parcel_limit() > 0 {
+        ge::writeback(farcraft::actor::indices());
     }
 }
-// Other actors live in this frame's fenced command list. Leave space for UI and debug.
+// Reserve space at the end of this list for UI and debug drawing.
 unsafe fn actors(game: &Game, rider_pos: [f32; 3], scene: &mut Scene) -> (usize, usize) {
     if game.sim.bodies == 0 && game.visitors.is_empty() {
         return (0, 0);
@@ -61,6 +84,8 @@ unsafe fn actors(game: &Game, rider_pos: [f32; 3], scene: &mut Scene) -> (usize,
     let mut drawn = 0;
     let mut changes = 0;
     let mut animal = 0;
+    let mut item = 0;
+    let mut group = 0;
     let [a, b] = game.player.base;
     ge::matrix(MatrixMode::Model, camera::model(1., [0.; 3]));
     for &[x, y, z] in &game.visitors {
@@ -86,6 +111,27 @@ unsafe fn actors(game: &Game, rider_pos: [f32; 3], scene: &mut Scene) -> (usize,
             y as f32 + 0.5,
             (z - b * 16) as f32 + 0.5,
         ];
+        if parcel_limit() > 0 {
+            let small = body.kind == farcraft::depot::DROP;
+            if small || body.kind == farcraft::dynamics::FALL {
+                if scene.parcels.prepare(item, center, body.item, small) {
+                    ge::writeback(scene.parcels.range(item, 1));
+                    changes += 1;
+                }
+                item += 1;
+                group += 1;
+                if group == parcel_limit() {
+                    send_parcels(&scene.parcels, item - group, group);
+                    group = 0;
+                }
+                continue;
+            }
+            // Keep the original draw order across animals and rolling stock.
+            if group > 0 {
+                send_parcels(&scene.parcels, item - group, group);
+                group = 0;
+            }
+        }
         if matches!(body.kind, farcraft::rail::RIDE | farcraft::rail::HAUL) {
             use farcraft::rail::model;
             let car = if body.kind == farcraft::rail::RIDE {
@@ -182,6 +228,9 @@ unsafe fn actors(game: &Game, rider_pos: [f32; 3], scene: &mut Scene) -> (usize,
         };
         cuboid(center, scale, id);
     }
+    if group > 0 {
+        send_parcels(&scene.parcels, item - group, group);
+    }
     (drawn, changes)
 }
 unsafe fn cuboid(center: [f32; 3], scale: [f32; 3], id: u8) {
@@ -276,16 +325,24 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     if matches!(crate::VIEW, "nohud" | "sky" | "faronly" | "nearonly") {
         return metrics;
     }
-    if matches!(crate::MODE, "herd12" | "herd24" | "herd48") {
+    if matches!(
+        crate::MODE,
+        "herd12" | "herd24" | "herd48" | "items96" | "items192" | "mixed192"
+    ) {
         let start = sceGuCheckList();
         let t = clock();
         let (drawn, changes) = actors(game, p.pos, scene);
         let us = clock().wrapping_sub(t);
         let end = sceGuCheckList();
         let mut msg = String::with_capacity(64);
+        let tag = if matches!(crate::MODE, "items96" | "items192" | "mixed192") {
+            "YARD"
+        } else {
+            "HERD"
+        };
         writeln!(
             msg,
-            "FC HERD {} {} {} {} {} {} {changes}",
+            "FC {tag} {} {} {} {} {} {} {changes}",
             game.ticks,
             game.sim.bodies,
             drawn,
@@ -724,7 +781,16 @@ pub unsafe fn movie() {
     let seed = env!("FC_SEED").parse().unwrap();
     let t = if matches!(
         crate::MODE,
-        "geology" | "underground" | "rail" | "railstep" | "herd12" | "herd24" | "herd48"
+        "geology"
+            | "underground"
+            | "rail"
+            | "railstep"
+            | "herd12"
+            | "herd24"
+            | "herd48"
+            | "items96"
+            | "items192"
+            | "mixed192"
     ) {
         Terrain::islands(seed)
     } else {
@@ -737,6 +803,8 @@ pub unsafe fn movie() {
         "herd12" => farcraft::wild::herd(&mut g, 12),
         "herd24" => farcraft::wild::herd(&mut g, 24),
         "herd48" => farcraft::wild::herd(&mut g, 48),
+        "items96" => farcraft::depot::yard(&mut g, 96, false),
+        "items192" | "mixed192" => farcraft::depot::yard(&mut g, 192, crate::MODE == "mixed192"),
         "build" => g.player.pitch = -0.72,
         "walk" | "geology" => {}
         _ => g.route(crate::MODE),

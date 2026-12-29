@@ -13,6 +13,21 @@ pub const PIPE: u8 = 42;
 pub const EJECT: u8 = 43;
 pub const FILTER: u8 = 44;
 pub const DROP: u8 = 4;
+/// Isolated high-density load and replay fixture. Stacks start above a
+/// floor and fall under normal simulation. No forced motion or production.
+pub fn yard(g: &mut Game, count: usize, mixed: bool) {
+    let animals = if mixed { crate::wild::MAX_WILD } else { 0 };
+    assert!((animals..=MAX_BODIES).contains(&count));
+    crate::wild::herd(g, animals as i32);
+    g.player.pos = [8.5, 91., 15.5];
+    g.player.pitch = -0.68;
+    for i in 0..count - animals {
+        let k = i as i32;
+        let p = [k % 16, 83 + k % 4, k / 16 - 4];
+        assert!(g.drop_stack(p, (i % 15 + 1) as u8, (i % 3 + 1) as u16));
+    }
+}
+
 pub fn container(id: u8) -> bool {
     matches!(id, CHEST..=FILTER)
 }
