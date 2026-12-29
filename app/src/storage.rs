@@ -35,11 +35,32 @@ unsafe fn directory(path: &CStr) -> bool {
     let f = sceIoDopen(path.as_ptr().cast());
     f.0 >= 0 && sceIoDclose(f) >= 0
 }
-unsafe fn open(create: bool) -> Result<Store, Error> {
-    let s = if directory(c"ef0:/PSP") {
+unsafe fn open(create: bool, world: usize) -> Result<Store, Error> {
+    let mut s = if directory(c"ef0:/PSP") {
         INTERNAL
     } else {
         STICK
+    };
+    let internal = s.device == INTERNAL.device;
+    s.files = match (internal, world) {
+        (_, 0) => s.files,
+        (true, 1) => [
+            c"ef0:/PSP/FARCRAFT_DEV/C.FCS",
+            c"ef0:/PSP/FARCRAFT_DEV/D.FCS",
+        ],
+        (true, 2) => [
+            c"ef0:/PSP/FARCRAFT_DEV/E.FCS",
+            c"ef0:/PSP/FARCRAFT_DEV/F.FCS",
+        ],
+        (false, 1) => [
+            c"ms0:/PSP/FARCRAFT_DEV/C.FCS",
+            c"ms0:/PSP/FARCRAFT_DEV/D.FCS",
+        ],
+        (false, 2) => [
+            c"ms0:/PSP/FARCRAFT_DEV/E.FCS",
+            c"ms0:/PSP/FARCRAFT_DEV/F.FCS",
+        ],
+        _ => return Err(Error::Protected),
     };
     if !directory(s.root) {
         if !create {
@@ -87,14 +108,26 @@ unsafe fn read(path: &CStr) -> Result<Option<Vec<u8>>, Error> {
     }
     result
 }
-pub unsafe fn load() -> Result<(Snapshot, bool), Error> {
-    let s = open(false)?;
+pub unsafe fn vacant(world: usize) -> Result<(), Error> {
+    let s = match open(false, world) {
+        Err(Error::Empty) => return Ok(()),
+        other => other?,
+    };
+    for file in s.files {
+        if read(file)?.is_some() {
+            return Err(Error::Protected);
+        }
+    }
+    Ok(())
+}
+pub unsafe fn load(world: usize) -> Result<(Snapshot, bool), Error> {
+    let s = open(false, world)?;
     let slots = [read(s.files[0])?, read(s.files[1])?];
     let (_, snapshot, recovered) = save::newest(slots.each_ref().map(|s| s.as_deref()))?;
     Ok((snapshot, recovered))
 }
 pub unsafe fn write(g: &Game) -> Result<u32, Error> {
-    let s = open(true)?;
+    let s = open(true, g.world)?;
     let slots = [read(s.files[0])?, read(s.files[1])?];
     let (i, seq) = save::destination(slots.each_ref().map(|s| s.as_deref()))?;
     let flags = IoOpenFlags::WR_ONLY
@@ -145,7 +178,7 @@ pub unsafe fn probe() {
     }
     let mut game = Game::new(Terrain::classic(7));
     let now = clock();
-    match load() {
+    match load(0) {
         Ok((s, recovered)) => {
             emit(&format!(
                 "FC LOAD {} {} {} {}\n",

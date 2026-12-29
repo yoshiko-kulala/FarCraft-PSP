@@ -254,10 +254,28 @@ pub unsafe fn run() {
                     Ok(_) => Notice::Saved,
                     Err(e) => Notice::Failed(e),
                 },
-                Action::Load => match crate::storage::load() {
+                Action::Create => match crate::storage::vacant(game.target) {
+                    Ok(()) => {
+                        let world = game.target;
+                        let t = Terrain::islands(game.seed());
+                        crate::ui::loading("GENERATING ISLANDS...\0");
+                        game = Game::new(t);
+                        game.bind(world);
+                        game.old = input.keys;
+                        game.paused = true;
+                        game.selected = 3;
+                        scene.preload(t, game.player.base, 6);
+                        scene.extend(512, true);
+                        Notice::Created
+                    }
+                    Err(e) => Notice::Failed(e),
+                },
+                Action::Load => match crate::storage::load(game.target) {
                     Ok((s, backup)) => {
                         crate::ui::loading("RESTORING WORLD...\0");
+                        let world = game.target;
                         s.restore(&mut game);
+                        game.bind(world);
                         game.old = input.keys;
                         scene.preload_with(game.terrain, game.player.base, 6, &game.edits);
                         scene.extend(512, true);

@@ -37,7 +37,7 @@ On a PSP go in USB storage mode, identify the internal **SS** volume with `lsblk
 | Invert vertical look | Pause, highlight LOOK SPEED and press △ |
 | Exit | START, up, × |
 
-**Save manually before exiting.** In the pause menu select SAVE WORLD. Wait for SAVED AND VERIFIED. On the next launch select LOAD WORLD and press × twice. Loading discards unsaved changes. The demo keeps two generations in `PSP/FARCRAFT_DEV/` on internal storage when available, otherwise on the memory stick. There is one world per storage location. The current limit is 65,536 changed cells.
+**Save manually before exiting.** In the pause menu select SAVE WORLD. Wait for SAVED AND VERIFIED. On the next launch select WORLD, choose a slot with ← / → and press × twice. Loading discards unsaved changes. The demo keeps two generations in `PSP/FARCRAFT_DEV/` on internal storage when available, otherwise on the memory stick. Each of the three slots has its own two generations. In WORLD, press △ to cycle through six seeds and □ twice to start in an empty slot. Save to keep the new island. The current limit is 65,536 changed cells.
 
 FLIGHT TEST runs a separate five-second route at 200 m altitude and 30 m/s with a 512 m horizon. Use external power, supervise the console and stop with START if necessary. Check battery and temperature before any device test. Water is static and distant terrain omits player edits until the detailed chunks return.
 

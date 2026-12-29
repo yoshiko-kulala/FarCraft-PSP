@@ -33,11 +33,14 @@ impl Blocks for Local<'_> {
 pub enum Action {
     Save,
     Load,
+    Create,
     Benchmark,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notice {
     ConfirmLoad,
+    ConfirmCreate,
+    Created,
     Trial(crate::trial::Result),
     Stopped,
     Power,
@@ -49,6 +52,9 @@ pub enum Notice {
 }
 const MENU: usize = 7;
 pub struct Game {
+    pub world: usize,
+    pub target: usize,
+    pub seed_choice: usize,
     pub action: Option<Action>,
     pub notice: Option<Notice>,
     pub terrain: Terrain,
@@ -90,6 +96,9 @@ impl Game {
         );
         Self {
             terrain: t,
+            world: 0,
+            target: 0,
+            seed_choice: 0,
             action: None,
             notice: None,
             player,
@@ -115,6 +124,13 @@ impl Game {
             edit_count: 0,
             repeat: 0,
         }
+    }
+    pub fn seed(&self) -> u32 {
+        [7, 73, 971, 3419, 8111, 54321][self.seed_choice]
+    }
+    pub fn bind(&mut self, id: usize) {
+        self.world = id;
+        self.target = id;
     }
     pub fn sun(&self) -> u32 {
         self.ticks.wrapping_add(self.sun_offset)
@@ -205,6 +221,7 @@ impl Game {
         }
         if pressed & START != 0 {
             self.paused = !self.paused;
+            self.target = self.world;
             self.selected = 0;
             self.notice = None;
             return;
@@ -218,6 +235,26 @@ impl Game {
             }
             if pressed & DOWN != 0 {
                 self.selected = (self.selected + 1) % MENU;
+            }
+            if self.selected == 4 {
+                if pressed & LEFT != 0 {
+                    self.target = (self.target + 2) % 3;
+                }
+                if pressed & RIGHT != 0 {
+                    self.target = (self.target + 1) % 3;
+                }
+                if pressed & TRIANGLE != 0 {
+                    self.seed_choice = (self.seed_choice + 1) % 6;
+                    self.notice = None;
+                }
+                if pressed & SQUARE != 0 {
+                    if self.notice == Some(Notice::ConfirmCreate) {
+                        self.action = Some(Action::Create);
+                    } else {
+                        self.notice = Some(Notice::ConfirmCreate);
+                    }
+                    return;
+                }
             }
             if self.selected == 2 && pressed & R != 0 && self.bag.creative {
                 self.sun_offset = (self.sun_offset + crate::light::DAY / 2) % crate::light::DAY;
@@ -445,4 +482,28 @@ fn assign_hotbar_with_buttons() {
     assert_eq!(g.bag.bar[0], 9);
     assert_eq!(g.bag.facing, 1);
     assert!(!g.panel);
+}
+
+#[test]
+fn creation_is_confirmed_and_save_is_bound() {
+    let mut g = Game::new(Terrain::islands(7));
+    fn press(g: &mut Game, k: u16) {
+        g.tick(Input {
+            keys: k,
+            ..Default::default()
+        });
+        g.tick(Input::default());
+    }
+    for k in [START, DOWN, DOWN, DOWN, DOWN, RIGHT, TRIANGLE, SQUARE] {
+        press(&mut g, k);
+    }
+    assert_eq!((g.target, g.seed(), g.world, g.action), (1, 73, 0, None));
+    press(&mut g, RIGHT);
+    press(&mut g, SQUARE);
+    assert_eq!(g.action, None);
+    press(&mut g, SQUARE);
+    assert_eq!(g.action.take(), Some(Action::Create));
+    press(&mut g, UP);
+    press(&mut g, CROSS);
+    assert_eq!((g.action, g.world), (Some(Action::Save), 0));
 }
