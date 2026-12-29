@@ -11,25 +11,44 @@ struct Peer {
     dropped: u32,
     last_tick: u32,
     max_gap: u32,
+    age: u32,
+    replies: u32,
+    paced: bool,
 }
 
 impl Peer {
-    fn new(tick: u32) -> Self {
+    fn new(tick: u32, packed: bool, paced: bool) -> Self {
         Self {
-            client: Client::default(),
+            client: if packed {
+                Client::packed()
+            } else {
+                Client::default()
+            },
             view: Game::new(Terrain::classic(0)),
             snapshots: 0,
             bytes: 0,
             dropped: 0,
             last_tick: tick,
             max_gap: 0,
+            age: 0,
+            replies: 0,
+            paced,
         }
     }
 
-    fn page(&mut self, g: &mut Game, host: &mut Host, id: usize, drop_reply: bool) -> bool {
+    fn page(&mut self, g: &mut Game, host: &mut Host, id: usize, tick: Option<u32>) -> bool {
         let packet = self.client.request(Input::default());
-        let reply = host.reply(g, id, &packet).unwrap();
-        self.bytes += packet.len() + reply.len();
+        self.bytes += packet.len();
+        let Some(reply) = host.reply(g, id, &packet) else {
+            assert!(self.paced && host.active(id) && self.client.revision > 0);
+            return false;
+        };
+        self.bytes += reply.len();
+        let drop_reply = tick.is_some_and(|t| {
+            let slot = if self.paced { self.replies } else { t / 2 };
+            (slot + id as u32 * 7) % 23 == 9
+        });
+        self.replies += 1;
         if drop_reply {
             self.dropped += 1;
             return false;
@@ -44,18 +63,23 @@ impl Peer {
         self.max_gap = self.max_gap.max(self.view.ticks - self.last_tick);
         self.last_tick = self.view.ticks;
         self.snapshots += 1;
+        self.age += g.ticks - self.view.ticks;
         self.view.pending.clear();
         true
     }
 }
 
-fn simulate(ticks: u32, pause_at: u32, restore_at: u32) -> Vec<u8> {
+fn simulate(ticks: u32, pause_at: u32, restore_at: u32, packed: bool, paced: bool) -> Vec<u8> {
     let baseline = LIVE.load(Relaxed);
     let mut g = start();
     let initial = chests(&g);
     let first = g.ticks;
-    let mut host = Host::default();
-    let mut peers: [Peer; SEATS] = core::array::from_fn(|_| Peer::new(first));
+    let mut host = if packed {
+        Host::packed(paced)
+    } else {
+        Host::default()
+    };
+    let mut peers: [Peer; SEATS] = core::array::from_fn(|_| Peer::new(first, packed, paced));
     let mut peak_bodies = 0;
     let mut expelled = false;
     let mut returned = false;
@@ -79,8 +103,7 @@ fn simulate(ticks: u32, pause_at: u32, restore_at: u32) -> Vec<u8> {
                 }
                 // One of every 23 replies per visitor is dropped. A missed
                 // page must not publish a partially reconstructed world.
-                let drop_reply = (tick / 2 + id as u32 * 7) % 23 == 9;
-                let accepted = peer.page(&mut g, &mut host, id, drop_reply);
+                let accepted = peer.page(&mut g, &mut host, id, Some(tick));
                 if id == 2 && tick >= resume_at && accepted {
                     returned = true;
                 }
@@ -100,10 +123,11 @@ fn simulate(ticks: u32, pause_at: u32, restore_at: u32) -> Vec<u8> {
     assert!(expelled && returned && !g.sim.blocked);
     // Finish the in-flight transfer, then request the terminal snapshot
     // without ticking the host again.
+    host.drain();
     let terminal = shared_state(&g);
     for (id, peer) in peers.iter_mut().enumerate() {
         for _ in 0..64 {
-            if peer.page(&mut g, &mut host, id, false) && peer.view.ticks == g.ticks {
+            if peer.page(&mut g, &mut host, id, None) && peer.view.ticks == g.ticks {
                 break;
             }
         }
@@ -111,13 +135,13 @@ fn simulate(ticks: u32, pause_at: u32, restore_at: u32) -> Vec<u8> {
         assert_eq!(peer.view.visitors.len(), SEATS);
         assert!(shared_state(&peer.view) == terminal);
         println!(
-            "guest={} snapshots={} packet_B={} dropped={} max_gap_ticks={} final_tick={}",
+            "guest={} snapshots={} packet_B={} dropped={} max_gap_ticks={} final_tick={} replies={} mean_age_ticks={:.3}",
             id + 1,
             peer.snapshots,
             peer.bytes,
             peer.dropped,
             peer.max_gap,
-            peer.last_tick
+            peer.last_tick,peer.replies,peer.age as f64 / peer.snapshots as f64
         );
     }
     let end = chests(&g);
@@ -127,9 +151,9 @@ fn simulate(ticks: u32, pause_at: u32, restore_at: u32) -> Vec<u8> {
     bytes
 }
 
-pub fn hour() {
+pub fn hour(packed: bool, paced: bool) {
     let solo = run(false);
-    let room = simulate(216000, 72000, 108006);
+    let room = simulate(216000, 72000, 108006, packed, paced);
     assert!(solo == room);
     println!("solo and four-player saves byte-identical after 60 minutes");
 }
@@ -138,5 +162,7 @@ pub fn hour() {
 fn reconnect_during_production() {
     let mut g = start();
     advance(&mut g, 1200);
-    assert!(save::encode(&g, 11) == simulate(1200, 240, 606));
+    for (packed, paced) in [(false, false), (true, false), (true, true)] {
+        assert!(save::encode(&g, 11) == simulate(1200, 240, 606, packed, paced));
+    }
 }

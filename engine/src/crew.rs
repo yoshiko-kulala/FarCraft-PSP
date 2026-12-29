@@ -15,6 +15,7 @@ use core::mem::swap;
 pub const SEATS: usize = 3;
 pub const PAGE: usize = 920;
 const MAGIC: u32 = u32::from_le_bytes(*b"FCN1");
+const PACKED: u32 = u32::from_le_bytes(*b"FCN2");
 const MAX: usize = save::MAX_BYTES + 128;
 pub const TIMEOUT: u32 = 180;
 
@@ -62,6 +63,8 @@ pub struct Host {
     pub frames: u32,
     pub skipped: usize,
     host_view: BuildView,
+    allow_pack: bool,
+    pace_large_updates: bool,
 }
 #[derive(Default)]
 pub struct Seat {
@@ -74,6 +77,8 @@ pub struct Seat {
     sent_view: BuildView,
     confirmed: Option<(u32, BuildView)>,
     pending: Vec<u8>,
+    issued: u32,
+    packed: bool,
 }
 fn share(g: &mut Game, guest: &mut Game) {
     swap(&mut g.sim, &mut guest.sim);
@@ -83,6 +88,18 @@ fn share(g: &mut Game, guest: &mut Game) {
     guest.sun_offset = g.sun_offset;
 }
 impl Host {
+    /// Local experiments only. Existing clients always get FCN1 replies.
+    pub fn packed(paced: bool) -> Self {
+        Self {
+            allow_pack: true,
+            pace_large_updates: paced,
+            ..Self::default()
+        }
+    }
+    /// Let the host send one last revision even if simulation has stopped.
+    pub fn drain(&mut self) {
+        self.pace_large_updates = false;
+    }
     pub fn state(&self, id: usize) -> Option<&[u8]> {
         let s = self.seats.get(id)?;
         s.visitor.as_ref()?;
@@ -233,7 +250,8 @@ impl Host {
         self.seats[i].visitor.as_mut().unwrap().visitors = other;
     }
     pub fn reply(&mut self, g: &mut Game, id: usize, mut r: &[u8]) -> Option<Vec<u8>> {
-        if !g.bag.creative || u32::read(&mut r).ok()? != MAGIC {
+        let version = u32::read(&mut r).ok()?;
+        if !g.bag.creative || !(version == MAGIC || self.allow_pack && version == PACKED) {
             return None;
         }
         let seq = u32::read(&mut r).ok()?;
@@ -285,6 +303,19 @@ impl Host {
         } else if s.confirmed.is_some_and(|(id, _)| id != ack) {
             s.confirmed = None;
         }
+        // Keep accepting input and acknowledgements at their normal rate.
+        // For the optional large-room experiment only, generate at most
+        // six new states per second per seat. Never delay a retry.
+        if self.pace_large_updates
+            && version == PACKED
+            && page == 0
+            && ack != 0
+            && ack == s.revision
+            && self.frames.wrapping_sub(s.issued) < 10
+            && s.sent.len() - table(&s.sent).len() > 2 * PAGE
+        {
+            return None;
+        }
         if page == 0 && (s.pending.is_empty() || ack == s.revision || ack == 0 && s.revision > 1) {
             self.update_visitors(g, id);
             let s = &mut self.seats[id];
@@ -302,17 +333,20 @@ impl Host {
                 x.put(&mut payload);
             }
             let base = if ack == 0 { &[][..] } else { &s.sent };
-            self.skipped += delta(base, &bytes, &mut payload);
+            let (skipped, packed) = delta(base, &bytes, &mut payload, version == PACKED);
+            s.issued = self.frames;
+            s.packed = packed;
+            self.skipped = self.skipped.wrapping_add(skipped);
             s.sent = bytes;
             s.pending = payload;
         }
         let s = &self.seats[id];
         let start = page * PAGE;
-        if start >= s.pending.len() {
+        if start >= s.pending.len() || (s.packed && version != PACKED) {
             return None;
         }
         let mut out = Vec::with_capacity(PAGE + 20);
-        MAGIC.put(&mut out);
+        (if s.packed { PACKED } else { MAGIC }).put(&mut out);
         seq.put(&mut out);
         s.revision.put(&mut out);
         (page as u16).put(&mut out);
@@ -330,7 +364,7 @@ fn table(b: &[u8]) -> &[u8] {
     let n = u32::from_le_bytes(b[64..68].try_into().unwrap()) as usize;
     &b[68..68 + n * 10]
 }
-fn delta(old: &[u8], new: &[u8], p: &mut Vec<u8>) -> usize {
+fn delta(old: &[u8], new: &[u8], p: &mut Vec<u8>, allow_pack: bool) -> (usize, bool) {
     let (a, b) = (table(old), table(new));
     let left = a
         .chunks_exact(10)
@@ -348,8 +382,66 @@ fn delta(old: &[u8], new: &[u8], p: &mut Vec<u8>) -> usize {
     (right as u32).put(p);
     p.extend_from_slice(&new[..68]);
     p.extend_from_slice(&b[left..b.len() - right]);
-    p.extend_from_slice(&new[68 + b.len()..]);
-    left + right
+    let tail = &new[68 + b.len()..];
+    let start = p.len();
+    if allow_pack && !old.is_empty() && pack(&old[68 + a.len()..], tail, p) {
+        return (left + right + tail.len() - (p.len() - start), true);
+    }
+    p.extend_from_slice(tail);
+    (left + right, false)
+}
+
+// Encode equal offsets in the acknowledged save after the edit table.
+// Each little-endian length either copies from the same offset in the
+// base or, with bit 15 set, reads new literal bytes. An unchanged island
+// still has a new header, sequence number and checksum.
+const LITERAL: u16 = 1 << 15;
+const RUN: usize = LITERAL as usize - 1;
+fn pack(base: &[u8], new: &[u8], out: &mut Vec<u8>) -> bool {
+    let start = out.len();
+    let same = |i: usize| i < base.len() && new[i] == base[i];
+    let mut pos = 0;
+    while pos < new.len() {
+        let from = pos;
+        let copy = same(from);
+        let limit = new.len().min(from + RUN);
+        pos += 1;
+        while pos < limit && same(pos) == copy {
+            pos += 1;
+        }
+        let n = (pos - from) as u16;
+        if copy {
+            n.put(out);
+        } else {
+            (n | LITERAL).put(out);
+            out.extend_from_slice(&new[from..pos]);
+        }
+        if out.len() - start >= new.len() {
+            out.truncate(start);
+            return false;
+        }
+    }
+    !new.is_empty()
+}
+
+fn unpack(base: &[u8], mut data: &[u8], full: &mut Vec<u8>) -> Result<(), Error> {
+    let start = full.len();
+    while !data.is_empty() {
+        let tag = u16::read(&mut data)?;
+        let n = (tag & !LITERAL) as usize;
+        let pos = full.len() - start;
+        if n == 0 || full.len() + n > save::MAX_BYTES {
+            return Err(Error::Invalid);
+        }
+        if tag & LITERAL == 0 {
+            full.extend_from_slice(base.get(pos..pos + n).ok_or(Error::Invalid)?);
+        } else {
+            let (bytes, rest) = data.split_at_checked(n).ok_or(Error::Invalid)?;
+            full.extend_from_slice(bytes);
+            data = rest;
+        }
+    }
+    Ok(())
 }
 #[derive(Default)]
 pub struct Client {
@@ -357,14 +449,24 @@ pub struct Client {
     received: u32,
     pub revision: u32,
     assembling: u32,
+    expected: usize,
+    packed: bool,
+    allow_pack: bool,
     partial: Vec<u8>,
     base: Vec<u8>,
 }
 impl Client {
+    /// Both endpoints must opt in before the first page is requested.
+    pub fn packed() -> Self {
+        Self {
+            allow_pack: true,
+            ..Self::default()
+        }
+    }
     pub fn request(&mut self, pad: Input) -> Vec<u8> {
         self.seq = self.seq.wrapping_add(1).max(1);
         let mut b = Vec::new();
-        MAGIC.put(&mut b);
+        (if self.allow_pack { PACKED } else { MAGIC }).put(&mut b);
         self.seq.put(&mut b);
         self.revision.put(&mut b);
         ((self.partial.len() / PAGE) as u16).put(&mut b);
@@ -379,9 +481,11 @@ impl Client {
     }
     pub fn accept(&mut self, g: &mut Game, mut r: &[u8]) -> Result<bool, Error> {
         use Error::Invalid;
-        if u32::read(&mut r)? != MAGIC {
-            return Err(Invalid);
-        }
+        let packed = match u32::read(&mut r)? {
+            MAGIC => false,
+            PACKED if self.allow_pack => true,
+            _ => return Err(Invalid),
+        };
         let seq = u32::read(&mut r)?;
         let revision = u32::read(&mut r)?;
         let offset = u16::read(&mut r)? as usize * PAGE;
@@ -393,13 +497,20 @@ impl Client {
         {
             return Ok(false);
         }
-        if len > MAX || offset >= len || r.len() != PAGE.min(len - offset) || revision == 0 {
+        if (packed && self.base.is_empty())
+            || len > MAX
+            || offset >= len
+            || r.len() != PAGE.min(len - offset)
+            || revision == 0
+        {
             return Err(Invalid);
         }
         if offset == 0 {
             self.assembling = revision;
+            self.expected = len;
+            self.packed = packed;
         }
-        if revision != self.assembling {
+        if revision != self.assembling || self.packed != packed || self.expected != len {
             return Err(Invalid);
         }
         self.received = seq;
@@ -453,7 +564,11 @@ impl Client {
         full.extend_from_slice(&old[..left]);
         full.extend_from_slice(&r[68..cut]);
         full.extend_from_slice(&old[old.len() - right..]);
-        full.extend_from_slice(&r[cut..]);
+        if self.packed {
+            unpack(&self.base[68 + old.len()..], &r[cut..], &mut full)?;
+        } else {
+            full.extend_from_slice(&r[cut..]);
+        }
         let snap = save::decode_for(&full, Some(&visitors))?;
         if snap.sequence != self.assembling || !snap.bag.creative {
             return Err(Invalid);
@@ -631,6 +746,188 @@ mod tests {
         }
         assert_eq!(g.block(wall), 0);
         assert_eq!(h.building_counts(&g), [0, 1, 0, 0]);
+    }
+
+    #[test]
+    fn tail_encoding_covers_insertions_shrinks_and_run_boundaries() {
+        for n in [
+            0,
+            1,
+            2,
+            3,
+            17,
+            919,
+            920,
+            921,
+            RUN - 1,
+            RUN,
+            RUN + 1,
+            2 * RUN + 7,
+        ] {
+            let base: Vec<u8> = (0..n).map(|i| i as u8).collect();
+            for m in [n / 2, n, n + 8] {
+                for step in [1, 2, 9, 251, usize::MAX] {
+                    let mut next = base.clone();
+                    next.resize(m, 57);
+                    for b in next.iter_mut().step_by(step) {
+                        *b ^= 1;
+                    }
+                    let mut data = alloc::vec![13, 23];
+                    if pack(&base, &next, &mut data) {
+                        assert!(data.len() - 2 < next.len());
+                        let mut full = alloc::vec![7];
+                        unpack(&base, &data[2..], &mut full).unwrap();
+                        assert_eq!(full[0], 7);
+                        assert_eq!(&full[1..], next);
+                    } else {
+                        assert_eq!(data, [13, 23]);
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn reject_impossible_runs_and_oversize_output() {
+        for bad in [
+            &[0u8][..],
+            &[0, 0],
+            &[0, 128],
+            &[3, 0],
+            &[2, 128, 1],
+            &[1, 128, 0, 2, 0],
+        ] {
+            assert_eq!(unpack(&[1, 2], bad, &mut Vec::new()), Err(Error::Invalid));
+        }
+        let mut full = alloc::vec![0;save::MAX_BYTES - 1];
+        assert_eq!(unpack(&[1, 2], &[2, 0], &mut full), Err(Error::Invalid));
+        assert_eq!(full.len(), save::MAX_BYTES - 1);
+    }
+    #[test]
+    fn packing_is_per_seat_and_requires_a_valid_base() {
+        let t = Terrain::islands(7);
+        let mut host = Host::packed(false);
+        let mut g = Game::new(t);
+        for i in 0..45 {
+            assert!(g.modify([i, 87, 2], CLOCK));
+        }
+        let mut a = Client::packed();
+        let mut b = Client::default();
+        let mut view = Game::new(t);
+        let mut other = Game::new(t);
+        for (id, client, world) in [(0, &mut a, &mut view), (1, &mut b, &mut other)] {
+            loop {
+                let page = host
+                    .reply(&mut g, id, &client.request(Input::default()))
+                    .unwrap();
+                assert_eq!(&page[..4], b"FCN1");
+                if client.accept(world, &page).unwrap() {
+                    break;
+                }
+            }
+        }
+        host.tick(&mut g, Input::default());
+        let before = save::encode(&view, 0);
+        let mut small = host.reply(&mut g, 0, &a.request(Input::default())).unwrap();
+        let raw = host.reply(&mut g, 1, &b.request(Input::default())).unwrap();
+        assert_eq!(&small[..4], b"FCN2");
+        assert_eq!(&raw[..4], b"FCN1");
+        assert!(small.len() < raw.len());
+        assert_eq!(b.accept(&mut other, &small), Err(Error::Invalid));
+        *small.last_mut().unwrap() ^= 1;
+        assert_eq!(a.accept(&mut view, &small), Err(Error::Invalid));
+        assert_eq!(save::encode(&view, 0), before);
+        assert_eq!(a.revision, 0);
+        loop {
+            let page = host.reply(&mut g, 0, &a.request(Input::default())).unwrap();
+            assert_eq!(&page[..4], b"FCN1");
+            if a.accept(&mut view, &page).unwrap() {
+                break;
+            }
+        }
+        assert_eq!(shared_state(&view), shared_state(&g));
+    }
+
+    #[test]
+    fn large_snapshots_can_wait_without_losing_input_or_retries() {
+        let t = Terrain::islands(7);
+        let mut g = Game::new(t);
+        for i in 0..100 {
+            assert!(g.modify([i, 87, 2], CLOCK));
+        }
+        let mut view = Game::new(t);
+        let mut link = Client::packed();
+        let mut host = Host::default();
+        assert!(host
+            .reply(&mut g, 0, &link.request(Input::default()))
+            .is_none());
+        assert!(!host.active(0));
+        host = Host::packed(true);
+        loop {
+            let page = host
+                .reply(&mut g, 0, &link.request(Input::default()))
+                .unwrap();
+            if link.accept(&mut view, &page).unwrap() {
+                break;
+            }
+        }
+        let key = Input {
+            keys: DOWN,
+            ..Input::default()
+        };
+        assert!(host.reply(&mut g, 0, &link.request(key)).is_none());
+        for _ in 0..10 {
+            host.tick(&mut g, Input::default());
+        }
+        let page = host
+            .reply(&mut g, 0, &link.request(Input::default()))
+            .unwrap();
+        assert_eq!(&page[..4], b"FCN2");
+        let retry = host
+            .reply(&mut g, 0, &link.request(Input::default()))
+            .unwrap();
+        assert_eq!(&page[8..], &retry[8..]);
+        assert!(link.accept(&mut view, &retry).unwrap());
+        assert!(view.building);
+        assert_eq!(view.ticks, 10);
+        assert!(host
+            .reply(&mut g, 0, &link.request(Input::default()))
+            .is_none());
+        link.reconnect();
+        let first = host
+            .reply(&mut g, 0, &link.request(Input::default()))
+            .unwrap();
+        assert_eq!(&first[..4], b"FCN1");
+        assert!(!link.accept(&mut view, &first).unwrap());
+    }
+
+    #[test]
+    fn partial_pages_must_agree_on_format_and_total_size() {
+        let t = Terrain::islands(7);
+        let mut g = Game::new(t);
+        let mut view = Game::new(t);
+        let mut link = Client::packed();
+        let mut host = Host::packed(false);
+        let first = host
+            .reply(&mut g, 0, &link.request(Input::default()))
+            .unwrap();
+        assert!(link.accept(&mut view, &first).unwrap());
+        let before = save::encode(&view, 0);
+        for i in 0..250 {
+            assert!(g.modify([i, 87, 2], 3));
+        }
+        let first = host
+            .reply(&mut g, 0, &link.request(Input::default()))
+            .unwrap();
+        assert!(!link.accept(&mut view, &first).unwrap());
+        let mut next = host
+            .reply(&mut g, 0, &link.request(Input::default()))
+            .unwrap();
+        next[14] ^= 1;
+        assert_eq!(link.accept(&mut view, &next), Err(Error::Invalid));
+        next[14] ^= 1;
+        next[3] ^= 3;
+        assert_eq!(link.accept(&mut view, &next), Err(Error::Invalid));
+        assert_eq!(save::encode(&view, 0), before);
     }
 
     #[test]

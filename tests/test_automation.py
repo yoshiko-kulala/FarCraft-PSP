@@ -130,6 +130,20 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 continuous_window([host, other], 60)
 
+    def test_room_traffic_proves_the_selected_transfer_was_used(self):
+        from check_adhoc import wire_counts
+        for mode, replies, packed in [("classic", 100, 0), ("packed", 100, 75), ("paced", 40, 23)]:
+            good = f"FC WIRE {mode} 100 {replies} {packed} 20000\n"
+            self.assertEqual(wire_counts(good, mode), (100, replies, packed, 20000))
+            for bad in ["", good * 2, good.replace(mode, "unknown"), good.replace("20000", "1000"),
+                        good.replace("20000", "200000"), f"FC WIRE {mode} 100 100 100 20000"]:
+                with self.assertRaises(RuntimeError):
+                    wire_counts(bad, mode)
+        with self.assertRaises(RuntimeError):
+            wire_counts("FC WIRE packed 100 100 0 20000", "packed")
+        with self.assertRaises(RuntimeError):
+            wire_counts("FC WIRE paced 100 100 60 20000", "paced")
+
     def test_cancel_requires_a_join_before_the_first_frame(self):
         from check_adhoc import check_cancellation
         good = "FC ROOM JOINED\nFC FINAL 124 0\nFC ROOM END 7 EDITS 0\n"
@@ -143,6 +157,7 @@ class AutomationTest(unittest.TestCase):
         from check_adhoc import check_initial_load
         good = "FC READY 3050 3150 5\nFC ROOM LIVE 3150 133 3 12\n"
         self.assertEqual(check_initial_load(good), (100, 5))
+        self.assertEqual(check_initial_load(good.replace("3150", "3188"), enforce_limit=False), (138, 5))
         for bad in ["", good + good, good.replace("3150", "3050"), good.replace(" 5", " 0"),
                     good.replace("3150", "3199"), good.splitlines()[0], good.replace("LIVE 3150", "LIVE 3151")]:
             with self.assertRaises(RuntimeError):

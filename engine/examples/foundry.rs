@@ -245,8 +245,11 @@ mod trace;
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     if let Some(path) = args.get(1) {
-        if path == "--room-hour" {
-            room_hour::hour();
+        if matches!(
+            path.as_str(),
+            "--room-hour" | "--packed-hour" | "--paced-hour"
+        ) {
+            room_hour::hour(path != "--room-hour", path == "--paced-hour");
             return;
         }
         let mut g = start();

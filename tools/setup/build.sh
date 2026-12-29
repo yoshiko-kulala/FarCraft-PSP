@@ -70,6 +70,10 @@ export FC_ITEMS=${FC_ITEMS:-parcels}
 export FC_ANIMALS=${FC_ANIMALS:-cached}
 [[ $FC_ANIMALS =~ ^(inline|cached)$ ]] || exit 2
 export FC_ROOM_TRACE=${FC_ROOM_TRACE:-0}
+export FC_ROOM_TRANSFER=${FC_ROOM_TRANSFER:-classic}
+if [[ $FC_ROOM_TRANSFER != classic ]]; then
+    [[ $FC_ROOM_TRACE == 1 && $FC_ROOM_TRANSFER =~ ^(packed|paced)$ ]] || exit 2
+fi
 if [[ $FC_ROOM_TRACE != 0 ]]; then
     [[ $FC_ROOM_TRACE == 1 && $FC_SCENE == play && $target == ppsspp && $language == rust ]] || exit 2
 fi
@@ -115,7 +119,10 @@ else
         cd app
         out=$ROOT/build/farcraft
         if [[ $FC_SCENE == play ]]; then out=$ROOT/build/demo-$target; fi
-        if [[ $FC_ROOM_TRACE == 1 ]]; then out=$ROOT/build/trace-ppsspp; fi
+        if [[ $FC_ROOM_TRACE == 1 ]]; then
+            out=$ROOT/build/trace-ppsspp
+            if [[ $FC_ROOM_TRANSFER != classic ]]; then out=$out-$FC_ROOM_TRANSFER; fi
+        fi
         if [[ $FC_SCENE == movie ]]; then out=$ROOT/build/movie; fi
         if [[ $FC_SCENE == save ]]; then out=$ROOT/build/save; fi
         mkdir -p "$out"

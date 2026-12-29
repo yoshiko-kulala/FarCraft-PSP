@@ -9,6 +9,19 @@ from tempfile import TemporaryDirectory
 from run_benchmark import LOCAL, ROOT
 
 
+def wire_counts(log, mode):
+    rows = [line.split() for line in log.splitlines() if line.startswith("FC WIRE ")]
+    if len(rows) != 1 or len(rows[0]) != 7 or rows[0][2] != mode:
+        raise RuntimeError("missing or wrong transfer build")
+    requests, replies, packed, size = map(int, rows[0][3:])
+    if not (0 < replies <= requests and 0 <= packed < replies
+            and 18 * requests + 19 * replies <= size <= 18 * requests + 938 * replies):
+        raise RuntimeError("inconsistent room traffic")
+    if (mode != "classic") != (packed > 0) or (mode == "paced") != (replies < requests):
+        raise RuntimeError("transfer mode was not exercised")
+    return requests, replies, packed, size
+
+
 def check_cancellation(log):
     entries = [line for line in log.splitlines() if line.startswith("FC ROOM END ")]
     if len(entries) != 1 or log.count("FC ROOM JOINED") != 1 or "FC ROOM LOST" in log or "FC READY " in log:
@@ -18,7 +31,7 @@ def check_cancellation(log):
         raise RuntimeError("missing first snapshot or trace for cancelled guest")
 
 
-def check_initial_load(log):
+def check_initial_load(log, *, enforce_limit=True):
     rows = [list(map(int, line.split()[2:])) for line in log.splitlines() if line.startswith("FC READY ")]
     if len(rows) != 1:
         raise RuntimeError("expected a single completed island load")
@@ -26,7 +39,7 @@ def check_initial_load(log):
     if not (0 < first < last and updates > 0):
         raise RuntimeError("world stalled during initial load")
     samples = [int(line.split()[3]) for line in log.splitlines() if line.startswith("FC ROOM LIVE ")]
-    if not samples or samples[0] != last or last - first > 120:
+    if not samples or samples[0] != last or (enforce_limit and last - first > 120):
         raise RuntimeError("late or missing first equipment sample")
     return last - first, updates
 
@@ -214,10 +227,16 @@ def main():
     parser.add_argument("--loss", type=int, default=0, choices=range(0, 21))
     parser.add_argument("--players", type=int, choices=(2, 3, 4), default=2)
     parser.add_argument("--delay-ms", type=int, choices=range(0, 201), default=0)
+    parser.add_argument("--transfer", choices=("classic", "packed", "paced"),
+                        help="measure snapshot traffic in a local foundry recording")
     parser.add_argument("--minute", action="store_true",
                         help="observe at least 3600 common ticks in the four-player foundry")
     parser.add_argument("--exact", action="store_true", help="compare all edited cells and simulation bytes")
     options = parser.parse_args()
+    if options.transfer:
+        if not options.foundry:
+            parser.error("--transfer requires --foundry")
+        options.exact = True
     if options.minute and (not options.foundry or options.players != 4):
         parser.error("--minute requires --foundry --players 4")
     extra = 60 if options.minute else 0
@@ -234,6 +253,8 @@ def main():
     if options.exact and not fixture:
         parser.error("--exact requires --foundry, --joint, --stock or --ride")
     folder = "trace-ppsspp" if options.exact or options.cancel else "demo-ppsspp"
+    if options.transfer in ("packed", "paced"):
+        folder += "-" + options.transfer
     pbp = ROOT / "build" / folder / "EBOOT.PBP"
     if not pbp.is_file():
         parser.error(f"build {folder} first")
@@ -370,6 +391,13 @@ def main():
                 raise RuntimeError("missing players")
             if role not in ("host","harbor") and "FC ROOM JOINED" not in log:
                 raise RuntimeError(f"{role} never received a world")
+            if options.transfer and role == "host":
+                requests, replies, packed, size = wire_counts(log, options.transfer)
+                print(f"Host processed {requests} requests, {replies} replies ({packed} packed), {size} bytes")
+            if options.transfer and role != "host":
+                span, updates = check_initial_load(log, enforce_limit=False)
+                print(f"{role} initial snapshot to first observation: {span} host ticks, "
+                      f"{updates} updates, 120-tick criterion: {'pass' if span <= 120 else 'fail'}")
             if options.cancel and role == "guest":
                 check_cancellation(log)
             co_build = not fixture and not options.cancel

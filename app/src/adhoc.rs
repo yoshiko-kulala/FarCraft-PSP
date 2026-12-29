@@ -162,8 +162,14 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     } else {
         "FC ROOM SEARCH\n"
     });
-    let mut host = Host::default();
-    let mut client = Client::default();
+    let tracing = option_env!("FC_ROOM_TRACE") == Some("1") && env!("PV_LINK") == "0";
+    let transfer = option_env!("FC_ROOM_TRANSFER").unwrap_or("classic");
+    let packed = tracing && matches!(transfer, "packed" | "paced");
+    let (mut host, mut client) = if packed {
+        (Host::packed(transfer == "paced"), Client::packed())
+    } else {
+        (Host::default(), Client::default())
+    };
     let mut addresses = [None; SEATS];
     let mut lobby = rooms::Lobby::default();
     let number = 1000 + ((clock() / 1000 + g.terrain.seed % 9000) % 9000) as u16;
@@ -189,7 +195,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     let mut count = 0;
     let mut seen = 0;
     let mut meter = 0;
-    let tracing = option_env!("FC_ROOM_TRACE") == Some("1") && env!("PV_LINK") == "0";
+    let (mut requests, mut wire, mut packed_pages) = (0u32, 0u64, 0u32);
     let mut traced = None;
     g.paused = false;
     loop {
@@ -212,7 +218,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                     link.send(addr, &rooms::details(number, 1 + host.poses().count()));
                     continue;
                 }
-                if b.len() != 18 || !b.starts_with(b"FCN1") {
+                if b.len() != 18 || !(b.starts_with(b"FCN1") || packed && b.starts_with(b"FCN2")) {
                     continue;
                 }
                 let Some(id) = addresses
@@ -222,7 +228,15 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                 else {
                     continue;
                 };
+                if tracing {
+                    requests += 1;
+                    wire += b.len() as u64;
+                }
                 if let Some(reply) = host.reply(g, id, b) {
+                    if tracing {
+                        packed_pages += reply.starts_with(b"FCN2") as u32;
+                        wire += reply.len() as u64;
+                    }
                     if addresses[id] != Some(addr) {
                         emit("FC ROOM ARRIVAL\n");
                     }
@@ -494,6 +508,15 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     }
     drop(link);
     if tracing {
+        if hosting {
+            line.clear();
+            writeln!(
+                line,
+                "FC WIRE {transfer} {requests} {count} {packed_pages} {wire}"
+            )
+            .unwrap();
+            emit(line);
+        }
         let world = guest.as_deref().unwrap_or(g);
         if traced != Some(world.ticks) {
             trace_world(world, line);
