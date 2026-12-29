@@ -101,7 +101,11 @@ impl Scene {
     }
     pub unsafe fn extend(&mut self, distance: i32, cull: bool) {
         self.cull = cull;
-        let mut h = Horizon::new(distance);
+        let mut h = if matches!(crate::RENDER, "seams" | "balanced") && cull {
+            Horizon::cached(distance)
+        } else {
+            Horizon::new(distance)
+        };
         h.sync(self.stream.as_ref().unwrap(), |v| ge::writeback(v));
         ge::writeback(&h.strip);
         if crate::VIEW == "fixed" {
@@ -384,6 +388,9 @@ impl Scene {
             ge::matrix(MatrixMode::Model, camera::model(2048., [0.; 3]));
             submit(&self.marks.vertices, false);
             if self.cull {
+                if matches!(crate::RENDER, "seams" | "balanced") {
+                    ge::matrix(MatrixMode::Model, camera::model(2048., h.shift(s.center)));
+                }
                 h.visible_skirts(&frustum, |v| submit(v, false));
             } else {
                 submit(&h.skirts, false);
