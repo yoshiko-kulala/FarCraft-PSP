@@ -42,7 +42,7 @@ if [[ $FC_SCENE != hello ]]; then
         { echo "invalid scene or language" >&2; exit 2; }
     [[ $FC_SEED =~ ^[0-9]{1,10}$ ]] && ((10#$FC_SEED <= 4294967295)) || exit 2
     if [[ $FC_SCENE =~ ^(movie|save)$ && $target != ppsspp ]]; then exit 2; fi
-    if [[ $FC_SCENE == movie && $FC_MODE =~ ^(walk|geology|underground|build)$ ]]; then
+    if [[ $FC_SCENE == movie && $FC_MODE =~ ^(walk|geology|underground|build|rail|railstep)$ ]]; then
         [[ ! $FC_RENDER =~ ^(paced|staged|ahead)$ ]] || exit 2
     elif [[ $FC_SCENE =~ ^(movie|glide)$ ]]; then
         [[ $FC_MODE =~ ^(summit|high|forest|dive|turn|coast|frontier)$ ]] || exit 2

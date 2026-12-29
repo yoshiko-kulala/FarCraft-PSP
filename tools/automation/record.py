@@ -12,7 +12,7 @@ from run_benchmark import FLIGHTS, LOCAL, ROOT, verify
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("route", choices=(*FLIGHTS, "walk", "build", "geology", "underground"))
+    parser.add_argument("route", choices=(*FLIGHTS, "walk", "build", "geology", "underground", "rail", "railstep"))
     parser.add_argument("--duration", type=int, choices=range(1, 16), default=6)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",

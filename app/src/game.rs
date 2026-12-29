@@ -36,7 +36,7 @@ pub unsafe fn upload_carts() {
     ge::writeback(model::CART.indices());
 }
 // Other actors live in this frame's fenced command list. Leave space for UI and debug.
-unsafe fn actors(game: &Game) {
+unsafe fn actors(game: &Game, rider_pos: [f32; 3]) {
     if game.sim.bodies == 0 && game.visitors.is_empty() {
         return;
     }
@@ -73,6 +73,12 @@ unsafe fn actors(game: &Game) {
             } else {
                 &model::LOADED
             };
+            let center =
+                if body.kind == farcraft::rail::RIDE && body.flags & 1 != 0 && !game.visitor {
+                    [rider_pos[0], rider_pos[1] + 0.5, rider_pos[2]]
+                } else {
+                    center
+                };
             ge::matrix(MatrixMode::Model, model::transform(body.face, center));
             sceGuDrawArray(
                 GuPrimitive::Triangles,
@@ -186,7 +192,11 @@ unsafe fn wire(game: &Game, [x, y, z]: [i32; 3], color: u32) {
     );
 }
 pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
-    let p = game.player;
+    let p = if crate::MODE == "railstep" {
+        game.player
+    } else {
+        game.rider_view()
+    };
     let (s, c) = libm::sincosf(p.yaw);
     let speed = libm::sqrtf(p.velocity[0] * p.velocity[0] + p.velocity[2] * p.velocity[2]).max(1.);
     if !game.pending.is_empty() {
@@ -213,7 +223,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     if matches!(crate::VIEW, "nohud" | "sky" | "faronly" | "nearonly") {
         return metrics;
     }
-    actors(game);
+    actors(game, p.pos);
     if game.building {
         outline(game);
     }
@@ -604,6 +614,28 @@ pub fn underground(g: &mut Game) {
     g.player.switch(farcraft::simulation::Mode::Fly);
 }
 
+// Test island for paired camera captures. The passenger and slopes use
+// the same rail and passenger code as normal play.
+fn rail_course(g: &mut Game) {
+    use farcraft::rail::{CART, RAIL};
+    for x in -2..=27 {
+        let y = if (6..15).contains(&x) { 79 } else { 78 };
+        assert!(g.modify([x, y, 8], RAIL));
+        if x % 5 == 3 {
+            for z in [6, 10] {
+                for height in 0..4 {
+                    assert!(g.modify([x, y + height, z], if height == 3 { 10 } else { 6 }));
+                }
+            }
+        }
+    }
+    g.bag.facing = 1;
+    assert!(g.launch_cart([-2, 78, 8], CART) && g.board([-2, 78, 8]));
+    g.player.yaw = core::f32::consts::FRAC_PI_2;
+    g.player.pitch = -0.31;
+    g.pending.clear();
+}
+
 // Headless PPSSPP only. A fixed step per frame keeps file I/O out of timing trials.
 pub unsafe fn movie() {
     let path = c"ms0:/FCFRAMES.RAW";
@@ -616,7 +648,7 @@ pub unsafe fn movie() {
         return;
     }
     let seed = env!("FC_SEED").parse().unwrap();
-    let t = if matches!(crate::MODE, "geology" | "underground") {
+    let t = if matches!(crate::MODE, "geology" | "underground" | "rail" | "railstep") {
         Terrain::islands(seed)
     } else {
         Terrain::classic(seed)
@@ -624,6 +656,7 @@ pub unsafe fn movie() {
     let mut g = Game::new(t);
     match crate::MODE {
         "underground" => underground(&mut g),
+        "rail" | "railstep" => rail_course(&mut g),
         "build" => g.player.pitch = -0.72,
         "walk" | "geology" => {}
         _ => g.route(crate::MODE),
@@ -631,7 +664,7 @@ pub unsafe fn movie() {
     ge::init(false);
     upload_carts();
     let mut scene = Scene::new();
-    scene.preload(t, g.player.base, 6);
+    scene.preload_with(t, g.player.base, 6, &g.edits);
     scene.extend(512, true);
     let mut line = String::with_capacity(128);
     let count = env!("PV_SECONDS").parse::<usize>().unwrap() * 30;

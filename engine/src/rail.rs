@@ -27,7 +27,54 @@ pub(crate) fn seated(mut player: Player, [x, y, z]: Cell) -> Player {
     ];
     player
 }
+/// Presentation only. The simulator, network and save always use the
+/// destination cell. This short path never predicts an unconfirmed move.
+#[derive(Clone, Copy)]
+pub(crate) struct Motion {
+    start: u32,
+    from: Cell,
+    to: Cell,
+    duration: u32,
+}
+
 impl Game {
+    /// Position for the local rider in the destination chunk's coordinates.
+    /// Keep even a negative local position until the interpolation finishes.
+    pub fn rider_view(&mut self) -> Player {
+        let mut view = self.player;
+        let Some(m) = self.ride_motion else {
+            return view;
+        };
+        let elapsed = self.ticks.wrapping_sub(m.start);
+        if elapsed >= m.duration || self.visitor || view.xyz() != m.to {
+            self.ride_motion = None;
+            return view;
+        }
+        let t = elapsed as f32 / m.duration as f32;
+        let y = match m.to[1] - m.from[1] {
+            1 => (t * 5.).min(1.),
+            -1 => (t * 5. - 4.).max(0.),
+            _ => t,
+        };
+        for (axis, progress) in [t, y, t].into_iter().enumerate() {
+            view.pos[axis] += (m.from[axis] - m.to[axis]) as f32 * (1. - progress);
+        }
+        // A gate, guest edit or machine may have filled the previous cell.
+        let map = crate::play::Local {
+            terrain: self.terrain,
+            edits: &self.edits,
+            tile: &self.tile,
+            origin: self.origin,
+        };
+        if view.blocked(&map, view.pos) {
+            // Never move the camera backwards if this cell reopens.
+            self.ride_motion = None;
+            self.player
+        } else {
+            view
+        }
+    }
+
     fn vehicle(&self, p: Cell) -> Option<Body> {
         self.sim
             .regions
@@ -90,6 +137,7 @@ impl Game {
             return false;
         };
         b.flags ^= 1;
+        self.ride_motion = None;
         if here.is_none() {
             self.player = seated(self.player, cart.cell);
             self.building = false;
@@ -141,8 +189,15 @@ impl Game {
                     1
                 };
                 b.face = d;
+                let from = b.cell;
                 b.cell = q;
                 if rider {
+                    self.ride_motion = Some(Motion {
+                        start: self.ticks,
+                        from,
+                        to: q,
+                        duration: if b.wait == 0 { 6 } else { 12 },
+                    });
                     self.player = seated(self.player, q);
                 }
                 return;
@@ -154,6 +209,101 @@ impl Game {
 mod tests {
     use super::*;
     use crate::{pulse::LEVER, save, terrain::Terrain};
+    #[test]
+    fn ride_view_tracks_the_confirmed_step_across_boundaries() {
+        use crate::input::Input;
+        for x in [-17, -1, 15, 99_999_983] {
+            for slope in [-1, 0, 1] {
+                let mut g = Game::new(Terrain::islands(7));
+                let start = [x, 80, 4];
+                let end = [x + 1, 80 + slope, 4];
+                for k in [start, end, [x + 2, 80 + slope, 4]] {
+                    assert!(g.modify(k, RAIL));
+                }
+                g.bag.facing = 1;
+                assert!(g.launch_cart(start, CART) && g.board(start));
+                for _ in 0..6 {
+                    g.tick(Input::default());
+                }
+                let mut last_y = 81.;
+                for i in 0..12 {
+                    let view = g.rider_view();
+                    assert_eq!(g.player.xyz(), above(end));
+                    assert_eq!(g.rider().unwrap().cell, above(end));
+                    assert_eq!(view.base, g.player.base);
+                    assert!((view.pos[0] - (i as f32 / 12. - 0.5)).abs() < 0.0001);
+                    assert!((view.pos[1] - last_y) * slope as f32 >= 0.);
+                    last_y = view.pos[1];
+                    if i == 6 {
+                        let bytes = save::encode(&g, 1);
+                        let mut copy = Game::new(g.terrain);
+                        save::decode(&bytes).unwrap().restore(&mut copy);
+                        assert_eq!(copy.rider_view(), g.player);
+                        assert_eq!(save::encode(&copy, 1), bytes);
+                    }
+                    g.tick(Input::default());
+                }
+                assert_eq!(g.rider_view().pos, [0.5, (81 + slope) as f32, 4.5]);
+                assert!(g.board(start));
+                assert_eq!(g.rider_view(), g.player);
+            }
+        }
+    }
+
+    #[test]
+    fn occupied_previous_cell_and_dismount_cancel_the_view_offset() {
+        let mut g = Game::new(Terrain::islands(7));
+        let start = [15, 80, 4];
+        for k in [start, [16, 80, 4]] {
+            assert!(g.modify(k, RAIL));
+        }
+        g.bag.facing = 1;
+        assert!(g.launch_cart(start, CART) && g.board(start));
+        g.dynamics();
+        assert_ne!(g.rider_view(), g.player);
+        assert!(g.modify(above(above(start)), 3));
+        assert_eq!(g.rider_view(), g.player);
+        assert!(g.modify(above(above(start)), 0));
+        assert_eq!(g.rider_view(), g.player);
+        assert!(g.board(start));
+        assert_eq!(g.rider_view(), g.player);
+    }
+
+    #[test]
+    fn powered_approach_finishes_before_the_next_cell() {
+        use crate::input::Input;
+        let mut g = Game::new(Terrain::islands(7));
+        let start = [4, 80, 0];
+        let rush = [4, 80, -1];
+        let lever = [5, 80, -1];
+        for (p, m) in [
+            (start, RAIL),
+            (rush, RUSH),
+            ([4, 80, -2], RAIL),
+            (lever, LEVER),
+        ] {
+            assert!(g.modify(p, m));
+        }
+        assert!(g.interact(lever));
+        for _ in 0..5 {
+            g.dynamics();
+        }
+        assert!(g.power(rush) > 0);
+        g.bag.facing = 0;
+        assert!(g.launch_cart(start, CART) && g.board(start));
+        for _ in 0..6 {
+            g.tick(Input::default());
+        }
+        for t in 0..6 {
+            let v = g.rider_view();
+            assert_eq!(v.base, [0, -1]);
+            assert!((v.pos[2] - (16.5 - t as f32 / 6.)).abs() < 0.00001);
+            g.tick(Input::default());
+        }
+        assert_eq!(g.player.xyz(), [4, 81, -2]);
+        assert_eq!(g.rider_view().pos[2], 15.5);
+    }
+
     #[test]
     fn carts_wait_for_guests_at_chunk_boundaries() {
         for kind in [CART, CARGO] {

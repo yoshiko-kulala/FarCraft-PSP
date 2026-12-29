@@ -418,6 +418,26 @@ class EditSaveTest(unittest.TestCase):
             parse(text.replace("PV abc RAM 82 3200 1\n", ""), "abc", "build", "head", 1, "build")
 
 class RegressionTest(unittest.TestCase):
+    def test_motion_checks_successive_visible_rgb_without_the_edge_hud(self):
+        from frame_diff import SIZE, static_steps
+        with tempfile.TemporaryDirectory() as tmp:
+            movie = Path(tmp) / "frames.rgba"
+            frame = bytearray(SIZE)
+            pixel = (56 * 512 + 96) * 4
+            with movie.open("wb") as out:
+                out.write(frame)
+                frame[pixel + 3] = frame[4] = frame[pixel - 4] = 1
+                out.write(frame)
+                frame[pixel] = 2
+                out.write(frame)
+                out.write(frame)
+                frame[(219 * 512 + 383) * 4 + 2] = 9
+                out.write(frame)
+            self.assertEqual(static_steps(Path(tmp)), (4, [1, 3]))
+            movie.write_bytes(bytes(SIZE + 1))
+            with self.assertRaises(ValueError):
+                static_steps(Path(tmp))
+
     def test_movie_checks_intermediate_pixels_but_not_alpha_or_padding(self):
         from frame_diff import SIZE, compare
         with tempfile.TemporaryDirectory() as tmp:

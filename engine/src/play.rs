@@ -53,6 +53,7 @@ pub enum Notice {
 }
 const MENU: usize = 7;
 pub struct Game {
+    pub(crate) ride_motion: Option<crate::rail::Motion>,
     pub visitors: Vec<edit::Cell>,
     pub visitor: bool,
     pub sprint: crate::flight::Sprint,
@@ -106,6 +107,7 @@ impl Game {
         Self {
             terrain: t,
             visitors: Vec::new(),
+            ride_motion: None,
             visitor: false,
             sim: Default::default(),
             life: Default::default(),
