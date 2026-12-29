@@ -1,0 +1,123 @@
+use crate::{clock, graphics as ge, scene::Scene, sky};
+use alloc::string::String;
+use core::fmt::Write;
+use farcraft::{input::Input, play::Game, simulation::Mode, terrain::Terrain};
+use psp::sys::*;
+unsafe fn read() -> Input {
+    let mut pad = SceCtrlData::default();
+    if sceCtrlPeekBufferPositive(&mut pad, 1) <= 0 {
+        return Input::default();
+    }
+    Input {
+        keys: pad.buttons.bits() as u16,
+        x: (pad.lx as i16 - 128) as i8,
+        y: (pad.ly as i16 - 128) as i8,
+    }
+}
+pub unsafe fn frame(game: &Game, scene: &mut Scene) -> (usize, usize) {
+    let p = game.player;
+    let (s, c) = libm::sincosf(p.yaw);
+    let speed = libm::sqrtf(p.velocity[0] * p.velocity[0] + p.velocity[2] * p.velocity[2]).max(1.);
+    scene.update(
+        p.base,
+        [s, -c],
+        [p.velocity[0] / speed, p.velocity[2] / speed],
+        true,
+    );
+    let metrics = scene.frame(p.eye(), p.yaw, p.pitch);
+    sceGuDisable(GuState::DepthTest);
+    sceGuDepthMask(1);
+    if game.paused {
+        sky::rect(120, 50, 240, 172, 0xff342319);
+        sky::rect(120, 50, 240, 3, 0xffa2eb65);
+        sky::rect(132, 94 + game.selected as i32 * 20, 216, 18, 0xff674630);
+    } else {
+        sky::rect(12, 12, 110, 18, 0xff322318);
+        sky::rect(12, 12, 4, 18, 0xffa2eb65);
+        sky::rect(235, 135, 11, 3, 0xff382819);
+        sky::rect(239, 131, 3, 11, 0xff382819);
+        sky::rect(236, 136, 9, 1, 0xffffffff);
+        sky::rect(240, 132, 1, 9, 0xffffffff);
+        if game.debug {
+            sky::rect(12, 34, 260, 38, 0xff322318);
+        }
+    }
+    sceGuDepthMask(0);
+    sceGuEnable(GuState::DepthTest);
+    metrics
+}
+unsafe fn label(x: i32, y: i32, s: &str) {
+    sceGuDebugPrint(x, y, 0xffffffff, s.as_ptr());
+    sceGuDebugFlush();
+}
+pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
+    let p = game.player;
+    if game.paused {
+        label(144, 69, "FARCRAFT   /   PAUSED\0");
+        label(144, 99, "RESUME\0");
+        label(
+            144,
+            119,
+            if p.mode == Mode::Walk {
+                "FREE FLIGHT\0"
+            } else {
+                "WALK\0"
+            },
+        );
+        line.clear();
+        write!(line, "LOOK SPEED    < {} >\0", p.sensitivity).unwrap();
+        label(144, 139, line);
+        label(144, 159, "EXIT\0");
+        label(144, 195, "X OK      START BACK\0");
+    } else {
+        label(
+            23,
+            17,
+            if p.mode == Mode::Fly {
+                "FREE FLIGHT\0"
+            } else {
+                "EXPLORE\0"
+            },
+        );
+        if game.debug {
+            let [x, y, z] = p.xyz();
+            line.clear();
+            write!(
+                line,
+                "{x} {y} {z}\n{} FPS  {faces} QUADS\0",
+                1_000_000 / us.max(1)
+            )
+            .unwrap();
+            label(20, 41, line);
+        }
+    }
+    sceGuDebugFlush();
+}
+pub unsafe fn run() {
+    if env!("PV_LINK") == "0" {
+        psp::enable_home_button();
+    }
+    let t = Terrain(env!("FC_SEED").parse().unwrap());
+    let mut game = Game::new(t);
+    let mut scene = Scene::new();
+    sceCtrlSetSamplingMode(CtrlMode::Analog);
+    ge::init(false);
+    scene.preload(t, game.player.base, 6);
+    scene.extend(512, true);
+    let mut line = String::with_capacity(128);
+    let mut previous = clock().wrapping_sub(16667);
+    while !game.quit {
+        let now = clock();
+        let us = now.wrapping_sub(previous);
+        previous = now;
+        let input = read();
+        game.advance(us, |_| input);
+        let (faces, _) = frame(&game, &mut scene);
+        sceGuFinish();
+        ge::wait();
+        hud(&game, us, faces, &mut line);
+        sceDisplayWaitVblankStart();
+        sceGuSwapBuffers();
+    }
+    sceGuTerm();
+}

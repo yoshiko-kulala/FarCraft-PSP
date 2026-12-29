@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 extern crate alloc;
+mod game;
 mod graphics;
 mod scene;
 mod sky;
@@ -78,11 +79,15 @@ unsafe fn benchmark() {
     let mut frames = Vec::with_capacity(4096);
     let duration = env!("PV_SECONDS").parse::<u32>().unwrap() * 1_000_000;
     let build_start = clock();
-    let lod = SCENE == "horizon";
+    let interactive = matches!(SCENE, "walk" | "pause");
+    let lod = SCENE == "horizon" || interactive;
     let stream = SCENE == "stream" || lod;
     let panorama = SCENE == "panorama" || stream;
     let mut landscape = panorama.then(scene::Scene::new);
     let seed = env!("FC_SEED").parse::<u32>().unwrap();
+    let mut session =
+        interactive.then(|| farcraft::play::Game::new(farcraft::terrain::Terrain(seed)));
+    let mut last_us = 0;
     if stream {
         let scene = landscape.as_mut().unwrap();
         scene.preload(
@@ -94,6 +99,7 @@ unsafe fn benchmark() {
             scene.extend(
                 match MODE {
                     "wide" | "far" => 512,
+                    _ if interactive => 512,
                     "km" => 1024,
                     _ => 256,
                 },
@@ -207,7 +213,15 @@ unsafe fn benchmark() {
                 pitch,
             );
         }
-        if stream {
+        if interactive {
+            let g = session.as_mut().unwrap();
+            if SCENE == "pause" {
+                g.paused = true;
+            }
+            g.advance(elapsed - last_us, farcraft::input::Input::demo);
+            last_us = elapsed;
+            submitted = game::frame(g, landscape.as_mut().unwrap());
+        } else if stream {
             let z = 8. - elapsed as f32 * 0.00003;
             let center = farcraft::stream::key(0, (z as i32) - ((z as i32 as f32) > z) as i32);
             let land = landscape.as_mut().unwrap();
@@ -220,7 +234,7 @@ unsafe fn benchmark() {
         } else if panorama {
             let y = farcraft::terrain::Terrain(seed).ground(0, 0).surface() as f32;
             submitted = landscape
-                .as_ref()
+                .as_mut()
                 .unwrap()
                 .frame([0., y + 22., 24.], 0., -0.77);
         } else {
@@ -242,7 +256,14 @@ unsafe fn benchmark() {
         let t = clock();
         ge::wait();
         let u = clock();
-        if MODE != "overlap" {
+        if interactive {
+            game::hud(
+                session.as_ref().unwrap(),
+                frames.last().copied().unwrap_or(16667),
+                submitted.0,
+                &mut line,
+            );
+        } else if MODE != "overlap" {
             cpu_task(id);
         }
         let v = clock();
@@ -317,6 +338,17 @@ unsafe fn benchmark() {
         .unwrap();
         emit(&line);
     }
+    if let Some(g) = session {
+        let [x, y, z] = g.player.xyz();
+        line.clear();
+        writeln!(
+            line,
+            "PV {RUN} PLAYER {} {x} {y} {z} {} {}",
+            g.ticks, g.paused as u8, g.player.impacts
+        )
+        .unwrap();
+        emit(&line);
+    }
     for chunk in frames.chunks(24) {
         line.clear();
         write!(line, "PV {RUN} US").unwrap();
@@ -340,7 +372,11 @@ unsafe fn matrix_setup(b: &Batch) {
 }
 fn psp_main() {
     unsafe {
-        benchmark();
+        if SCENE == "play" {
+            game::run();
+        } else {
+            benchmark();
+        }
         if env!("PV_LINK") == "1" {
             sceKernelSelfStopUnloadModule(1, 0, ptr::null_mut());
         } else {

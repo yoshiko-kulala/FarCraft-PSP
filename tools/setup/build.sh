@@ -19,14 +19,14 @@ fi
 export FC_SEED=${FC_SEED:-7}
 export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
 if [[ $FC_SCENE != hello ]]; then
-    [[ $language == rust && $FC_SCENE =~ ^(horizon|stream|panorama|arch|triangle|islands|grid|flat|ridge|caves|checker)$ ]] ||
+    [[ $language == rust && $FC_SCENE =~ ^(walk|play|pause|horizon|stream|panorama|arch|triangle|islands|grid|flat|ridge|caves|checker)$ ]] ||
         { echo "invalid scene or language" >&2; exit 2; }
     [[ $FC_SEED =~ ^[0-9]{1,10}$ ]] && ((10#$FC_SEED <= 4294967295)) || exit 2
     if [[ $FC_SCENE == horizon ]]; then
         [[ $FC_MODE =~ ^(baseline|unculled|far|wide|km)$ ]] || exit 2
     elif [[ $FC_SCENE == stream ]]; then
         [[ $FC_MODE =~ ^(baseline|sliced)$ ]] || exit 2
-    elif [[ $FC_SCENE == panorama ]]; then
+    elif [[ $FC_SCENE =~ ^(play|walk|pause|panorama)$ ]]; then
         [[ $FC_MODE == baseline ]] || exit 2
     elif [[ $FC_SCENE == arch ]]; then
         [[ $FC_MODE =~ ^(all|visible|greedy|binary)$ ]] || exit 2
@@ -46,10 +46,16 @@ else
     if [[ $FC_SCENE != hello ]]; then
         cd app
         out=$ROOT/build/farcraft
+        if [[ $FC_SCENE == play ]]; then out=$ROOT/build/demo-$target; fi
         mkdir -p "$out"
         cargo psp --release --locked
         cp target/mipsel-sony-psp/release/farcraft-psp.prx "$out/farcraft-psp.prx"
-        cp target/mipsel-sony-psp/release/EBOOT.PBP "$out"
+        if [[ $FC_SCENE == play ]]; then
+            mksfoex -d MEMSIZE=1 "FarCraft PSP" "$out/PARAM.SFO"
+            pack-pbp "$out/EBOOT.PBP" "$out/PARAM.SFO" NULL NULL NULL NULL NULL "$out/farcraft-psp.prx" NULL
+        else
+            cp target/mipsel-sony-psp/release/EBOOT.PBP "$out"
+        fi
         echo "$out | $PV_BUILD | $PV_RUN"
         exit
     fi
