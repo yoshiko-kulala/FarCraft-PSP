@@ -433,6 +433,14 @@ class RegressionTest(unittest.TestCase):
         png = b"\x89PNG\r\n\x1a\nabc"
         reduced = row | dict(sum_faces=196, sum_vertices=784)
         self.assertEqual(culling_issues(row, reduced, png, png), [])
+        full = row | dict(sum_calls=30, matrix_sets=13, texture_sets=2, writeback_bytes=100,
+                          peak_fallback=6, peak_pending=6, tiles=361)
+        self.assertEqual(culling_issues(full, full, png, png, same_draws=True), [])
+        for key in ("sum_faces", "sum_vertices", "sum_calls", "matrix_sets", "texture_sets",
+                    "writeback_bytes", "peak_fallback", "peak_pending", "tiles"):
+            self.assertIn(key, culling_issues(full, full | {key: full[key]-1}, png, png, same_draws=True))
+        empty = full | dict(sum_faces=0, sum_vertices=0, sum_calls=0)
+        self.assertIn("empty draw", culling_issues(empty, empty, png, png, same_draws=True))
         for key in ("ticks", "player_x", "sum_fallback", "sum_faces", "sum_vertices"):
             self.assertIn(key, culling_issues(row, row | {key: row[key]+1}, png, png))
         self.assertIn("final PNG", culling_issues(row, reduced, png, png+b"d"))

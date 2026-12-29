@@ -265,7 +265,7 @@ def main():
     parser.add_argument("--terrain", choices=profiles, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable","buried","guard","occlusion","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable","buried","guard","occlusion","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
     parser.add_argument("--rust-opt", choices=("2", "3", "s", "z"),
                         help="override Cargo release optimization in a PPSSPP Rust build")
     parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)

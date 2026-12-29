@@ -30,7 +30,7 @@
 | 29 | マルチプレイ基盤 | [ホスト権威方式](multiplayer.md)、PC 3 プロセス、再同期と共同建築 | 持ち物は一時的。通信負荷と PPSSPP 実行は 30 で一部確認 |
 | 30 | PSPマルチプレイ | [PBP のアドホック探索と共同建築](multiplayer.md#psp-アドホックと-ppsspp)。PPSSPP 4 台で建築・設備運転と退出、[共有状態を 39 件比較](multiplayer.md#変更セルと設備の全バイト比較)、3 台で部屋選択、2 台で切断後の建築再開 | 実機間と実機での通信復旧、4 人での同時編集と設備の長時間運転、公開ルームは未検証 |
 
-[追加の描画研究](../benchmarks/60fps.md) は Phase 11〜30 と並行する。13×13、512 m の実効 59.94 fps は実機未達。計測と比較研究を実装。PSP go の 11 条件を記録。[個別の実験](../benchmarks/optimization-history.md)で遠景同期 0.836 ms、[地中の判定を省く実験](../benchmarks/optimization-history.md#地中の素材判定の実機追試)で面生成 4.029 ms。異なるビルドで得た値。格子点を再利用した実験では同期 0.770 ms まで短縮したが平均 26.49 fps に低下した。[外周の先読み](../benchmarks/60fps.md#外周の先読み)は同期 0.668 ms、先読みを含めると 0.878 ms、29.48 fps。目標の 0.5 ms と実効 59.94 fps は未達。
+[追加の描画研究](../benchmarks/60fps.md) は Phase 11〜30 と並行する。13×13、512 m の実効 59.94 fps は実機未達。計測と比較研究を実装。PSP go の 11 条件を記録。[個別の実験](../benchmarks/optimization-history.md)で遠景同期 0.836 ms、[地中の判定を省く実験](../benchmarks/optimization-history.md#地中の素材判定の実機追試)で面生成 4.029 ms。異なるビルドで得た値。格子点を再利用した実験では同期 0.770 ms まで短縮したが平均 26.49 fps に低下した。[外周の先読み](../benchmarks/60fps.md#外周の先読み)は同期 0.668 ms、先読みを含めると 0.878 ms、29.48 fps。[外周の境界標本の再利用](../benchmarks/optimization-history.md#公開済みの辺から標高と色を再利用)は PPSSPP の高空で 0.189 → 0.162 ms。実機の目標の 0.5 ms と実効 59.94 fps は未達。
 
 [4 m 区画の遮蔽](../benchmarks/optimization-history.md#視点から通れる区画に絞る遮蔽実験)は PC と PPSSPP の比較用。地下旋回で面数は減ったが、歩行・建築・高空・地下のすべてで動画に画素の差があり、高空の Low も低下した。通常版の設定を維持する。
 

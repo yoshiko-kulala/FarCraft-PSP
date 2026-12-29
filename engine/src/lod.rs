@@ -115,6 +115,8 @@ pub struct Horizon {
     group: usize,
     rolling: bool,
     lattice: bool,
+    border: Option<Terrain>,
+    pub shared_samples: u32,
     incremental: bool,
     segments: Vec<Segment>,
     origin: Key,
@@ -190,6 +192,8 @@ impl Horizon {
             group: 0,
             rolling: false,
             lattice: false,
+            border: None,
+            shared_samples: 0,
             incremental: false,
             segments: Vec::new(),
             origin: [0, 0],
@@ -297,6 +301,62 @@ impl Horizon {
         self.prepared = Some(prep);
         self.predictions += 1;
     }
+    // A patch stores each square in chunk-major order. Recover one copy
+    // of a grid vertex, including the far edges of the last chunk.
+    fn corner<const N: usize>(patch: &[FarVertex], x: usize, z: usize) -> (i16, u16) {
+        let u = x.min(4 * N - 1);
+        let v = z.min(4 * N - 1);
+        let tile = v / N * 4 + u / N;
+        let square = tile * N * N + v % N * N + u % N;
+        let vertex = patch[square * 4 + (x - u) + 2 * (z - v)];
+        (vertex.xyz[1], vertex.color)
+    }
+    // Reuse only already published neighbours with exact world coordinates.
+    // Both height and colour depend solely on the seed, generator and world
+    // sample position. No live vertex or per-patch cache is modified here.
+    fn border_grid<const N: usize>(
+        &self,
+        t: Terrain,
+        [x, z]: Key,
+        nodes: &mut Samples,
+    ) -> ([i16; 2], u32) {
+        let w = 4 * N;
+        let step = 16 / N as i32;
+        for (edge, key) in [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
+            .into_iter()
+            .enumerate()
+        {
+            let i = self.patch_index(key);
+            if self.patches[i].key != Some(key) {
+                continue;
+            }
+            let patch = self.patch(i);
+            for n in 0..=w {
+                let (at, u, v) = match edge {
+                    0 => (n * 9, w, n),
+                    1 => (n * 9 + w, 0, n),
+                    2 => (n, n, w),
+                    _ => (w * 9 + n, n, 0),
+                };
+                nodes[at] = Self::corner::<N>(patch, u, v);
+            }
+        }
+        let (mut low, mut high, mut shared) = (i16::MAX, 0, 0);
+        for v in 0..=w {
+            for u in 0..=w {
+                let node = &mut nodes[v * 9 + u];
+                // Heights include one block and are always positive.
+                if node.0 == 0 {
+                    *node = sample(t, x * 64 + u as i32 * step, z * 64 + v as i32 * step);
+                } else {
+                    shared += 1;
+                }
+                low = low.min(node.0);
+                high = high.max(node.0);
+            }
+        }
+        ([low, high], shared)
+    }
     fn rebuild(&mut self, t: Terrain, k: Key, i: usize) {
         let mut nodes = [(0i16, 0u16); 81];
         let step = self.step;
@@ -311,6 +371,14 @@ impl Horizon {
             self.reused += 1;
             [low, high] = cache.heights;
             nodes.copy_from_slice(&cache.nodes);
+        } else if self.border == Some(t) {
+            let (bounds, shared) = if step == 8 {
+                self.border_grid::<2>(t, k, &mut nodes)
+            } else {
+                self.border_grid::<1>(t, k, &mut nodes)
+            };
+            [low, high] = bounds;
+            self.shared_samples = self.shared_samples.wrapping_add(shared);
         } else if self.lattice {
             t.patch_samples(k, step, |i, a, b| {
                 let node = lit(a, || b.surface());
@@ -434,6 +502,12 @@ impl Horizon {
                 }
                 i += 1;
             }
+        }
+    }
+    pub fn border(distance: i32, terrain: Terrain) -> Self {
+        Self {
+            border: Some(terrain),
+            ..Self::rolling(distance)
         }
     }
     pub fn lattice(distance: i32) -> Self {
@@ -599,6 +673,12 @@ impl Horizon {
         }
     }
     pub fn sync(&mut self, stream: &Stream, mut upload: impl FnMut(&[FarVertex])) {
+        if self.border.is_some_and(|t| t != stream.terrain) {
+            self.border = Some(stream.terrain);
+            self.patches.fill(Patch::default());
+            self.anchor = [i32::MAX; 2];
+            self.last = None;
+        }
         let tag = (stream.center, stream.stats.generated);
         let changed = self.last != Some(tag);
         if !changed && self.deferred == 0 {
@@ -1063,6 +1143,7 @@ fn cached_edges_match_full_scan() {
     check_edges(Horizon::cached(512));
     check_edges(Horizon::rolling(512));
     check_edges(Horizon::lattice(512));
+    check_edges(Horizon::border(512, Terrain::islands(7)));
 }
 #[cfg(test)]
 fn check_edges(mut delta: Horizon) {
@@ -1256,5 +1337,54 @@ fn guard_preparation_cannot_write_to_live_geometry_or_publish_stale_slots() {
         baseline.sync(&s, |_| {});
         assert_eq!(trial.reused, old);
         assert_eq!(trial.geometry, baseline.geometry);
+    }
+}
+
+#[test]
+fn border_cache_matches_each_publication_including_wrap_and_seed_changes() {
+    for distance in [256, 512, 1024] {
+        let mut trial = Horizon::border(distance, Terrain::classic(7));
+        for terrain in [
+            Terrain::classic(7),
+            Terrain::islands(7),
+            Terrain::islands(999),
+        ] {
+            let mut reference = Horizon::rolling(distance);
+            let mut s = Stream::new(terrain, 3, 8 << 20);
+            for center in [
+                [0, 0],
+                [-1, 0],
+                [-1, -1],
+                [0, 0],
+                [4, -4],
+                [117, -302],
+                [-358, 74],
+                [0, 0],
+            ] {
+                s.focus(center, [0., 1.], [0., 1.]);
+                let before = trial.shared_samples;
+                for frame in 0..64 {
+                    s.step();
+                    let mut uploaded = Vec::new();
+                    let mut compared = Vec::new();
+                    reference.sync(&s, |v| uploaded.extend_from_slice(v));
+                    trial.sync(&s, |v| compared.extend_from_slice(v));
+                    assert_eq!(uploaded, compared);
+                    assert!(reference.geometry == trial.geometry);
+                    assert_eq!(reference.guard, trial.guard);
+                    assert_eq!(reference.fallback, trial.fallback);
+                    for (a, b) in reference.patches.iter().zip(&trial.patches) {
+                        assert_eq!((a.key, a.mask, a.heights), (b.key, b.mask, b.heights));
+                    }
+                    // Interrupt the guard, reverse, and also drain it fully.
+                    if trial.deferred == 0 || (center == [-1, 0] && frame == 3) {
+                        break;
+                    }
+                }
+                if reference.anchor == [0, 0] && center == [0, 0] {
+                    assert!(trial.shared_samples > before);
+                }
+            }
+        }
     }
 }

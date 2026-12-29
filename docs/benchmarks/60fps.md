@@ -129,3 +129,20 @@ before と after は result.json のある各試行のディレクトリ。left 
 ## 近接面の比較
 
 `record.py` と `run_benchmark.py` の `--clip standard` が既定。PPSSPP では `--clip ge` または `--clip overlap` で近接面の補正を独立して比較できる。たとえば `python3 tools/automation/record.py build --renderer slabs --clip overlap --duration 3 --keep-source` で建築の 90 枚を保存する。遮蔽の有無を比較する際は両録画を同じ補正にそろえる。補正の変更による画像の差も別に確認する。[判定の根拠](optimization-history.md#手前の補正面での画素差)
+
+## 外周の高さと色の再利用
+
+`rim` と `border` の[設計差](../research/psp-rendering.md#遠景の境界標本)。PC の外周だけを計測する際は詳細メッシュを作らず、同じ移動中に公開したパッチ数と転送バイト数を照合する。PPSSPP は通常の高空と沿岸の滑空を使う。各試行のフォルダを before と after、録画の保存先を left と right に指定する。
+
+```sh
+source tools/setup/env.sh
+cargo run --locked --release --manifest-path engine/Cargo.toml --example horizon -- --border
+for r in rim border; do
+    python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode high --duration 5 --renderer "$r" --repeat 2 --capture
+    python3 tools/automation/record.py high --renderer "$r" --duration 3 --keep-source
+done
+python3 tools/automation/compare.py "$before" "$after" --check-same-draws --out results/reports/border.html
+python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
+```
+
+録画だけ FFmpeg が必要。描画数の比較では終点の PNG に加えフレーム数、tick、終点、補完、待ち行列、地形生成、面、頂点、命令数、行列とテクスチャの変更回数、書き戻し量の差も検出する。CPU と GE 完了待ちは個別の値として記録する。

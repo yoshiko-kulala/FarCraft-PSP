@@ -1,6 +1,69 @@
 use farcraft::{camera, lod::*, stream::Stream, terrain::Terrain};
 use std::{hint::black_box, time::Instant};
+// Isolate the 64 m outer strip. Leave the near stream empty so terrain
+// preparation, culling and drawing cannot dominate the patch measurement.
+fn border_pass(d: i32, reuse: bool) -> (u32, u32, usize, u128) {
+    let terrain = Terrain::classic(7);
+    let mut stream = Stream::new(terrain, 6, 8 << 20);
+    let mut h = if reuse {
+        Horizon::border(d, terrain)
+    } else {
+        Horizon::rolling(d)
+    };
+    stream.focus([0, 0], [0., -1.], [0., -1.]);
+    h.sync(&stream, |_| {});
+    let start = (h.updates, h.shared_samples);
+    let mut bytes = 0;
+    let mut elapsed = 0;
+    for z in 1..=256 {
+        stream.focus([0, -z], [0., -1.], [0., -1.]);
+        let now = Instant::now();
+        loop {
+            h.sync(&stream, |v| bytes += core::mem::size_of_val(black_box(v)));
+            if h.deferred == 0 {
+                break;
+            }
+        }
+        elapsed += now.elapsed().as_nanos();
+    }
+    (
+        h.updates - start.0,
+        h.shared_samples - start.1,
+        bytes,
+        elapsed,
+    )
+}
+
+fn border_benchmark() {
+    for d in [512, 1024] {
+        let mut times = [[0; 7]; 2];
+        let mut totals = [(0, 0, 0); 2];
+        for i in 0..8 {
+            for j in 0..2 {
+                let k = j ^ (i & 1);
+                let (n, shared, bytes, ns) = border_pass(d, k != 0);
+                assert!(n > 0 && (k != 0) == (shared > 0));
+                totals[k] = (n, shared, bytes);
+                if i > 0 {
+                    times[k][i - 1] = ns;
+                }
+            }
+            assert_eq!(totals[0].0, totals[1].0);
+            assert_eq!(totals[0].2, totals[1].2);
+        }
+        for (k, row) in times.iter_mut().enumerate() {
+            row.sort_unstable();
+            let (n, shared, bytes) = totals[k];
+            let samples = n * if d == 512 { 81 } else { 25 };
+            println!("{d}m border={k} patches={n} bytes={bytes} shared={shared}/{samples} median_ns_per_patch={} passes_ns={row:?}", row[3]/n as u128);
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--border") {
+        return border_benchmark();
+    }
     for d in [256, 512, 1024] {
         let mut s = Stream::new(Terrain::classic(7), 6, 8 << 20);
         let mut h = Horizon::new(d);

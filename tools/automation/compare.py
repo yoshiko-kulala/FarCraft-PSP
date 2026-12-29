@@ -46,7 +46,7 @@ def regressions(a, b):
     return issues
 
 
-def culling_issues(a, b, before, after):
+def culling_issues(a, b, before, after, *, same_draws=False):
     """Check matched PPSSPP runs in which only invisible draws may be removed."""
     if any(r["target"] != "ppsspp" or not r["capture"] for r in (a, b)):
         raise ValueError("culling checks require two PPSSPP captures")
@@ -56,7 +56,14 @@ def culling_issues(a, b, before, after):
         raise ValueError("different rendering conditions")
     issues = [k for k in ("frames", "ticks", "player_x", "player_y", "player_z",
                           "sum_pending", "sum_fallback", "generated", "switches") if a[k] != b[k]]
-    issues += [k for k in ("sum_faces", "sum_vertices") if b[k] > a[k] or b[k] <= 0]
+    if same_draws:
+        issues += [k for k in ("sum_faces", "sum_vertices", "sum_calls", "matrix_sets", "texture_sets",
+                               "writeback_bytes", "peak_fallback", "peak_pending", "tiles")
+                   if a[k] != b[k]]
+        if min(b["sum_faces"], b["sum_vertices"], b["sum_calls"]) <= 0:
+            issues.append("empty draw")
+    else:
+        issues += [k for k in ("sum_faces", "sum_vertices") if b[k] > a[k] or b[k] <= 0]
     if a["center_misses"] or a["rejected"]:
         issues.append("invalid terrain reference")
     if not before.startswith(b"\x89PNG\r\n\x1a\n") or before != after:
@@ -69,14 +76,17 @@ def main():
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--check-culling", action="store_true",
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--check-same-draws", action="store_true",
+                        help="require equal PPSSPP draw, state and upload counts as well as final PNG")
+    checks.add_argument("--check-culling", action="store_true",
                         help="also compare PPSSPP simulation, mesh counts and final PNG")
     args = parser.parse_args()
     (a, first), (b, last) = map(read, (args.before, args.after))
     issues = regressions(a, b)
-    if args.check_culling:
+    if args.check_culling or args.check_same_draws:
         issues += culling_issues(a, b, (args.before / "screen.png").read_bytes(),
-                                 (args.after / "screen.png").read_bytes())
+                                 (args.after / "screen.png").read_bytes(), same_draws=args.check_same_draws)
     title = html.escape(f"{a['target']}  /  {a['scenario']}  /  {a['mode']}  /  {a['duration_s']} s")
     report = ['<!doctype html><meta charset="utf-8"><title>FarCraft PSP</title>',
               '<style>body{margin:4% auto;max-width:900px;background:#142634;color:#eff9ff;font:16px system-ui}td,th{padding:6px;text-align:right}svg{width:100%;background:#20394a}</style>',
@@ -108,7 +118,9 @@ def main():
             cells = "".join(f'<td>{round(r[key], 3) if key in r else "—"}</td>' for r in (a, b))
             report.append(f'<tr><th>{key}</th>{cells}</tr>')
     report.append("</table>")
-    if args.check_culling:
+    if args.check_same_draws:
+        report.append("<p>終点の PNG、地形の補完と生成待ち、描画回数、面、頂点、状態変更、書き戻し量の一致を検査。途中の画像は録画から別に比較する。</p>")
+    elif args.check_culling:
         report.append("<p>最終画像とシミュレーション、送信する地形の量を検査。途中の画像は別途比較する。</p>")
     report.append("<p>" + ("要確認　" + html.escape(", ".join(issues)) if issues else "検査合格") + "</p>")
     args.out.parent.mkdir(exist_ok=True, parents=True)

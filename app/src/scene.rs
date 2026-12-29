@@ -189,7 +189,9 @@ impl Scene {
     }
     pub unsafe fn extend(&mut self, distance: i32, cull: bool) {
         self.cull = cull;
-        let mut h = if crate::RENDER == "lattice" && cull {
+        let mut h = if crate::RENDER == "border" && cull {
+            Horizon::border(distance, self.stream.as_ref().unwrap().terrain)
+        } else if crate::RENDER == "lattice" && cull {
             Horizon::lattice(distance)
         } else if matches!(crate::RENDER, "rim" | "guard") && cull {
             Horizon::rolling(distance)
@@ -683,7 +685,7 @@ impl Scene {
             if self.cull {
                 if matches!(
                     crate::RENDER,
-                    "seams" | "rim" | "guard" | "lattice" | "balanced"
+                    "seams" | "rim" | "guard" | "border" | "lattice" | "balanced"
                 ) {
                     ge::matrix(MatrixMode::Model, camera::model(2048., h.shift(s.center)));
                 }
