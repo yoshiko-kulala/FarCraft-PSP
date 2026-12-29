@@ -251,10 +251,10 @@ def main():
     parser.add_argument("--partition-mib", type=int, choices=range(1, 65), metavar="N",
                         help="require this PSP user partition size before launch")
     parser.add_argument("--capture", action="store_true")
-    parser.add_argument("--view", choices=("full","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
+    parser.add_argument("--view", choices=("full","geology","underground","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
     profiles = {"performance": (4, 512), "balanced": (6, 512), "quality": (8, 512), "extreme": (6, 1024)}
     parser.add_argument("--terrain", choices=profiles, default="balanced")
-    parser.add_argument("--renderer", choices=("stable","rim","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable","portals","rim","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
     parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)
     args = parser.parse_args()
     if (args.renderer!="stable" or args.budget_ms!=14) and args.scenario not in ("walk","glide","build"):
@@ -263,6 +263,8 @@ def main():
     radius, far = profiles[args.terrain]
     if args.renderer in ("direct", "buffered", "pipeline") and (args.view != "fixed" or args.target != "ppsspp"):
         parser.error("command list diagnostics require PPSSPP and --view fixed")
+    if args.view in ("geology","underground") and args.target!="ppsspp":
+        parser.error("geology diagnostic requires PPSSPP")
     if args.view != "full" and args.scenario != "walk":
         parser.error("--view is a walk diagnostic")
     if args.terrain != "balanced" and args.scenario not in ("walk","build","glide"):

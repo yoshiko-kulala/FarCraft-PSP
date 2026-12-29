@@ -29,6 +29,7 @@ pub struct Stats {
 pub enum Path {
     #[default]
     Standard,
+    Portals,
     Masked,
     Sliced,
 }
@@ -203,7 +204,7 @@ impl Stream {
         let reuse = slot.key == Some(job.key) && slot.dirty_sections & (1 << (job.y / 16)) == 0;
         let ok = if reuse {
             self.work.mesh.copy_section(&slot.mesh, job.y, LIMIT_QUADS)
-        } else if self.path != Path::Standard {
+        } else if matches!(self.path, Path::Masked | Path::Sliced) {
             let w = &mut self.work;
             let mut ok = true;
             if job.part == 0 {
@@ -249,6 +250,10 @@ impl Stream {
         } else {
             self.work.tile.fill(&mut self.work.section, job.y);
             edits.overlay(&mut self.work.section, job.key, job.y);
+            if self.path == Path::Portals {
+                self.work.mesh.open[job.y as usize / 16] =
+                    crate::portals::openings(&self.work.section);
+            }
             let start = self.work.mesh.vertices.len();
             let ok = self
                 .work

@@ -91,8 +91,29 @@ unsafe fn benchmark() {
     let panorama = SCENE == "panorama" || stream;
     let mut landscape = panorama.then(scene::Scene::new);
     let seed = env!("FC_SEED").parse::<u32>().unwrap();
-    let mut session =
-        interactive.then(|| farcraft::play::Game::new(farcraft::terrain::Terrain::classic(seed)));
+    let world = if matches!(VIEW, "geology" | "underground") {
+        farcraft::terrain::Terrain::islands(seed)
+    } else {
+        farcraft::terrain::Terrain::classic(seed)
+    };
+    let mut session = interactive.then(|| farcraft::play::Game::new(world));
+    if VIEW == "underground" {
+        let g = session.as_mut().unwrap();
+        let [x, y, z] = (-64..64)
+            .flat_map(|x| (-64..64).map(move |z| (x, z)))
+            .find_map(|(x, z)| {
+                let [low, high] = world.column(x, z).cave;
+                (high >= low + 3).then_some([x, low as i32 + 1, z])
+            })
+            .unwrap();
+        g.player.base = farcraft::stream::key(x, z);
+        g.player.pos = [
+            x.rem_euclid(16) as f32 + 0.5,
+            y as f32,
+            z.rem_euclid(16) as f32 + 0.5,
+        ];
+        g.player.switch(farcraft::simulation::Mode::Fly);
+    }
     if SCENE == "build" {
         session.as_mut().unwrap().player.pitch = -0.72;
     }
@@ -108,7 +129,7 @@ unsafe fn benchmark() {
     if stream {
         let scene = landscape.as_mut().unwrap();
         scene.preload(
-            farcraft::terrain::Terrain::classic(seed),
+            world,
             session.as_ref().map_or([0, 0], |g| g.player.base),
             if interactive {
                 env!("FC_RADIUS").parse().unwrap()
@@ -250,13 +271,15 @@ unsafe fn benchmark() {
             g.advance(elapsed - last_us, |tick| {
                 if SCENE == "build" {
                     farcraft::input::Input::build(tick)
-                } else if SCENE == "glide" || matches!(VIEW, "still" | "spin" | "fixed") {
+                } else if SCENE == "glide"
+                    || matches!(VIEW, "still" | "spin" | "underground" | "fixed")
+                {
                     farcraft::input::Input::default()
                 } else {
                     farcraft::input::Input::demo(tick)
                 }
             });
-            if matches!(VIEW, "spin" | "fixed") {
+            if matches!(VIEW, "spin" | "underground" | "fixed") {
                 g.player.yaw = if RENDER == "direct" {
                     frames.len() as f32
                 } else {

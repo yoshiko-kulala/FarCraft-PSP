@@ -28,12 +28,14 @@ pub fn indices() -> Vec<u16> {
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
     counts: [[u16; 6]; 6],
+    pub(crate) open: [u8; 6],
     pub height: u8,
 }
 impl Mesh {
     pub fn clear(&mut self) {
         self.vertices.clear();
         self.counts = [[0; 6]; 6];
+        self.open = [63; 6];
         self.height = 0;
     }
     /// Only faces whose outward half-space contains the eye can be seen.
@@ -157,6 +159,7 @@ impl Mesh {
     pub(crate) fn copy_section(&mut self, old: &Self, y: i32, limit: usize) -> bool {
         let i = y as usize / 16;
         let count = |n: &u16| *n as usize;
+        self.open[i] = old.open[i];
         let n = old.counts[i].iter().map(count).sum::<usize>();
         if self.quads() + n > limit {
             return false;

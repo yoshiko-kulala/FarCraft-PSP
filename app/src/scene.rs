@@ -10,6 +10,7 @@ use farcraft::{
 };
 use psp::sys::*;
 pub struct Scene {
+    portals: farcraft::portals::Visibility,
     order: Vec<Key>,
     pub(crate) near: Vec<farcraft::clip::Near>,
     pub horizon: Option<Horizon>,
@@ -39,6 +40,7 @@ impl Scene {
         const PIXELS: [u8; 2048] = farcraft::voxel::atlas();
         Self {
             chunks: Vec::new(),
+            portals: Default::default(),
             order: Vec::new(),
             near: Vec::with_capacity(farcraft::clip::MAX_VERTICES),
             horizon: None,
@@ -88,6 +90,7 @@ impl Scene {
         self.horizon = None;
         let mut stream = Stream::new(t, r, 8 << 20);
         stream.path = match crate::RENDER {
+            "portals" => farcraft::stream::Path::Portals,
             "masks" => farcraft::stream::Path::Masked,
             "slices" | "adaptive" => farcraft::stream::Path::Sliced,
             _ => farcraft::stream::Path::Standard,
@@ -291,6 +294,9 @@ impl Scene {
             sceGuTexScale(4., 1.);
             sceGuTexFlush();
         }
+        if crate::RENDER == "portals" {
+            self.portals.update(self.stream.as_ref().unwrap(), eye[1]);
+        }
         let mut near = core::mem::take(&mut self.near);
         near.clear();
         let mut calls = 0;
@@ -332,10 +338,18 @@ impl Scene {
             };
             if selective {
                 let local = [eye[0] - x as f32, eye[1], eye[2] - z as f32];
-                if matches!(crate::RENDER, "sections" | "balanced") {
+                if matches!(crate::RENDER, "sections" | "balanced" | "portals") {
+                    let visible = if crate::RENDER == "portals" {
+                        self.portals.sections(self.stream.as_ref().unwrap(), x, z)
+                    } else {
+                        63
+                    };
                     mesh.filtered(
                         local,
-                        |i| frustum.intersects(x, z, 16, [i as u8 * 16, (i as u8 + 1) * 16]),
+                        |i| {
+                            visible & (1 << i) != 0
+                                && frustum.intersects(x, z, 16, [i as u8 * 16, (i as u8 + 1) * 16])
+                        },
                         submit,
                     );
                 } else {
