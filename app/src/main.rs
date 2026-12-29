@@ -4,7 +4,7 @@ extern crate alloc;
 mod graphics;
 use alloc::{string::String, vec::Vec};
 use core::{fmt::Write, ptr};
-use farcraft::{benchmark::*, camera};
+use farcraft::{benchmark::*, camera, meshing::Method};
 use graphics as ge;
 use psp::sys::*;
 psp::module!("FarCraft", 1, 0);
@@ -35,7 +35,7 @@ unsafe fn capture() {
 unsafe fn submit(b: &Batch) {
     let mut fmt = VertexType::COLOR_8888
         | match MODE {
-            "i8" => VertexType::VERTEX_8BIT,
+            "i8" | "greedy" | "binary" | "visible" | "all" => VertexType::VERTEX_8BIT,
             "i16" => VertexType::VERTEX_16BIT,
             _ => VertexType::VERTEX_32BITF,
         };
@@ -76,7 +76,17 @@ unsafe fn benchmark() {
     let mut frames = Vec::with_capacity(4096);
     let duration = env!("PV_SECONDS").parse::<u32>().unwrap() * 1_000_000;
     let build_start = clock();
-    let b = encode(SCENE, MODE);
+    let b = if SCENE == "arch" {
+        sceCtrlSetSamplingMode(CtrlMode::Analog);
+        arch(match MODE {
+            "greedy" => Method::Greedy,
+            "binary" => Method::Binary,
+            "visible" => Method::Visible,
+            _ => Method::All,
+        })
+    } else {
+        encode(SCENE, MODE)
+    };
     let build_us = clock().wrapping_sub(build_start);
     let mut vram = ge::init(MODE == "rgb565");
     let (pal, data) = texture(MODE);
@@ -142,11 +152,30 @@ unsafe fn benchmark() {
     )
     .unwrap();
     emit(&line);
-    let view = camera::view([19., 18., 24.], -0.625, -0.495);
+    let (mut yaw, mut pitch) = (-0.625f32, -0.495f32);
+    let mut view = camera::view([19., 18., 24.], -0.625, -0.495);
     let (mut elapsed, mut cpu_us, mut sync_us, mut blank_us, mut dl) = (0, 0, 0, 0, 0);
     let start = clock();
     while elapsed < duration && frames.len() < 4096 {
         let prev = start.wrapping_add(elapsed);
+        if SCENE == "arch" {
+            let mut pad = SceCtrlData::default();
+            if sceCtrlPeekBufferPositive(&mut pad, 1) > 0 {
+                for (val, axis) in [(pad.lx, &mut yaw), (pad.ly, &mut pitch)] {
+                    let d = val as i32 - 128;
+                    if d.abs() > 26 {
+                        *axis -= d as f32 * 0.00035;
+                    }
+                }
+                pitch = pitch.clamp(-1.52, 1.52);
+            }
+            let f = camera::view([0.; 3], yaw, pitch);
+            view = camera::view(
+                [8. + f[0][2] * 22., 5. + f[1][2] * 22., 8. + f[2][2] * 22.],
+                yaw,
+                pitch,
+            );
+        }
         ge::begin(0xff584028, view);
         if MODE == "flush" {
             sceKernelDcacheWritebackAll();

@@ -225,9 +225,10 @@ def save(batch, rows, planned):
     (batch / "results.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
-SCENES = ("hello", "triangle", "islands", "grid", "flat", "ridge", "caves", "checker")
+SCENES = ("hello", "triangle", "islands", "grid", "flat", "ridge", "caves", "checker", "arch")
 MODES = ("baseline", "rgb565", "i8", "i16", "indexed", "strip", "small", "reuse", "overlap",
          "rgba", "clut4", "clut8", "swizzle", "vram", "flush")
+MESH_MODES = ("all", "visible", "greedy", "binary")
 
 
 def main():
@@ -235,7 +236,7 @@ def main():
     parser.add_argument("--target", choices=["psp", "ppsspp"], required=True)
     parser.add_argument("--language", choices=["cpp", "rust"], default="rust")
     parser.add_argument("--scenario", choices=SCENES, default="hello")
-    parser.add_argument("--mode", choices=MODES, default="baseline")
+    parser.add_argument("--mode", choices=MODES + MESH_MODES, default="baseline")
     parser.add_argument("--duration", type=int, default=10)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--partition-mib", type=int, choices=range(1, 65), metavar="N",
@@ -244,6 +245,8 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.duration <= 60 or args.repeat < 1:
         parser.error("duration 1..60 seconds, repeat >= 1")
+    if (args.scenario == "arch") != (args.mode in MESH_MODES):
+        parser.error("arch requires --mode all, visible, greedy or binary")
     if args.scenario != "hello" and args.language != "rust":
         parser.error("geometry scenarios require Rust")
     if args.scenario == "hello" and args.mode != "baseline":

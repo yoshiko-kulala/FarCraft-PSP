@@ -17,6 +17,15 @@ if [[ $target == standalone ]]; then
     PV_BASELINE=1
 fi
 export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
+if [[ $FC_SCENE != hello ]]; then
+    [[ $language == rust && $FC_SCENE =~ ^(arch|triangle|islands|grid|flat|ridge|caves|checker)$ ]] ||
+        { echo "invalid scene or language" >&2; exit 2; }
+    if [[ $FC_SCENE == arch ]]; then
+        [[ $FC_MODE =~ ^(all|visible|greedy|binary)$ ]] || exit 2
+    else
+        [[ $FC_MODE =~ ^(baseline|rgb565|i8|i16|indexed|strip|small|reuse|overlap|rgba|clut4|clut8|swizzle|vram|flush)$ ]] || exit 2
+    fi
+fi
 out=$ROOT/build/$language
 if [[ $target == standalone ]]; then out=$ROOT/build/standalone; fi
 mkdir -p "$out"
