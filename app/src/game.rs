@@ -82,6 +82,9 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             Some((game.origin, &game.tile)),
         );
     }
+    if env!("FC_SCENE") == "play" {
+        scene.daylight = game.sun();
+    }
     let metrics = scene.frame(p.eye(), p.yaw, p.pitch);
     if matches!(crate::VIEW, "nohud" | "sky" | "faronly" | "nearonly") {
         return metrics;

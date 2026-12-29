@@ -50,6 +50,27 @@ unsafe fn gradient(t: i32, b: i32, c0: u32, c1: u32) {
     }
 }
 pub unsafe fn sky(yaw: f32, pitch: f32, haze: u32) {
+    cycle(yaw, pitch, haze, 0);
+}
+pub unsafe fn dusk(level: u8) {
+    sceGuDisable(GuState::DepthTest);
+    sceGuDepthMask(1);
+    sceGuEnable(GuState::Blend);
+    sceGuBlendFunc(
+        BlendOp::Add,
+        BlendFactor::SrcAlpha,
+        BlendFactor::OneMinusSrcAlpha,
+        0,
+        0,
+    );
+    rect(0, 0, 480, 272, 0x0030170c | ((level as u32 * 12) << 24));
+    sceGuDisable(GuState::Blend);
+    sceGuDepthMask(0);
+    sceGuEnable(GuState::DepthTest);
+}
+pub unsafe fn cycle(yaw: f32, pitch: f32, haze: u32, time: u32) {
+    let phase = ((time % farcraft::light::DAY) / 300) as f32 * (core::f32::consts::TAU / 120.);
+    let moon = farcraft::light::sky(time) < 7;
     sceGuDisable(GuState::DepthTest);
     sceGuDepthMask(1);
     let horizon = (136. + 211. * libm::tanf(pitch)) as i32;
@@ -60,17 +81,30 @@ pub unsafe fn sky(yaw: f32, pitch: f32, haze: u32) {
         0xffda9147,
         if horizon > 300 { 0xffecd98c } else { haze },
     );
+    if moon {
+        for i in 0..32 {
+            let x = (i * 233 + (yaw * 60.) as i32).rem_euclid(480);
+            let y = (i * 67) % 132 + horizon - 144;
+            rect(x, y, 2, 2, 0xfffff8eb);
+        }
+    }
     let delta = libm::sinf(yaw + 0.58);
     if libm::cosf(yaw + 0.58) > 0.35 {
         let x = 240 - (211. * delta / libm::cosf(yaw + 0.58)) as i32;
-        let y = horizon - 67;
+        let y = horizon - 12 - (55. * libm::cosf(phase).abs()) as i32;
         for (dx, dy, color) in [
             (15, 10, 0xffb7e8ff),
             (12, 13, 0xffb7e8ff),
             (12, 8, 0xffe6fbff),
             (9, 11, 0xffe6fbff),
         ] {
-            rect(x - dx, y - dy, dx * 2, dy * 2, color);
+            rect(
+                x - dx,
+                y - dy,
+                dx * 2,
+                dy * 2,
+                if moon { 0xfffff4ce } else { color },
+            );
         }
     }
     for (angle, alt, w) in [
@@ -83,7 +117,7 @@ pub unsafe fn sky(yaw: f32, pitch: f32, haze: u32) {
         (4.2, 29, 105),
         (4.7, 57, 42),
     ] {
-        let d = angle - yaw;
+        let d = angle - yaw + phase;
         let cs = libm::cosf(d);
         if cs < 0.55 {
             continue;

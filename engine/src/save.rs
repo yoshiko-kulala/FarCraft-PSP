@@ -30,6 +30,7 @@ pub struct Snapshot {
     pub terrain: Terrain,
     pub player: Player,
     pub edits: Edits,
+    pub sun_offset: u32,
     pub ticks: u32,
     pub material: usize,
     pub building: bool,
@@ -45,6 +46,7 @@ impl Snapshot {
         g.debug = self.debug;
         g.building = self.building;
         g.ticks = self.ticks;
+        g.sun_offset = self.sun_offset;
         g.origin = g.player.base.map(|x| x * 16);
         g.tile.generate(g.terrain, g.origin[0], g.origin[1]);
         g.paused = true;
@@ -114,6 +116,9 @@ pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
     if g.terrain.islands {
         codec::field(&mut v, 2, &1u8);
     }
+    if g.sun_offset != 0 {
+        codec::field(&mut v, 3, &g.sun_offset);
+    }
     if v.len() != base {
         v[..8].copy_from_slice(EXT);
     }
@@ -146,6 +151,7 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
     }
     let mut bag = Bag::default();
     let mut islands = false;
+    let mut sun_offset = 0;
     let mut last = 0;
     while !extra.is_empty() {
         let (tag, mut data) = codec::next(&mut extra)?;
@@ -161,6 +167,12 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
                 }
             }
             2 if u8::read(&mut data)? == 1 => islands = true,
+            3 => {
+                sun_offset = u32::read(&mut data)?;
+                if sun_offset >= crate::light::DAY {
+                    return Err(Invalid);
+                }
+            }
             _ => return Err(Error::Version),
         }
         if !data.is_empty() {
@@ -238,6 +250,7 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
         player: p,
         edits,
         ticks: word(60),
+        sun_offset,
         material,
         building,
         debug: v[59] & 1 != 0,

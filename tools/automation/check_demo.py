@@ -86,6 +86,13 @@ def main():
         if (dest / "bar.png").read_bytes() != (dest / "restored-bar.png").read_bytes():
             raise ValueError("inventory HUD changed on load")
         print("custom hotbar and rotation restored")
+        run("night", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, R),
+                     (4.0, START), (4.3, DOWN), (4.6, 1), (4.9, 64), (5.2, 32),
+                     (5.5, 32), (5.8, CROSS), (6.1, CROSS, 0.33), (6.6, R),
+                     (7.8, START), (8.1, UP), (8.4, CROSS)],
+            [(4.2, "night"), (5.7, "pearl"), (6.5, "shade"), (7.7, "lamp")], 10)
+        if (dest / "explore.png").read_bytes() == (dest / "night.png").read_bytes():
+            raise ValueError("day and night should differ")
 
 
 if __name__ == "__main__":

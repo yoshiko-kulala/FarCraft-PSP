@@ -38,6 +38,7 @@ pub struct Stream {
     pub stats: Stats,
     pub last_slot: usize,
     queue: Vec<Key>,
+    light: crate::light::Field,
     work: Work,
     job: Option<Job>,
     limit: usize,
@@ -55,6 +56,7 @@ impl Stream {
             stats: Stats::default(),
             last_slot: 0,
             queue: Vec::with_capacity(len),
+            light: Default::default(),
             work: Work::default(),
             job: None,
             limit,
@@ -189,9 +191,22 @@ impl Stream {
         } else {
             self.work.tile.fill(&mut self.work.section, job.y);
             edits.overlay(&mut self.work.section, job.key, job.y);
-            self.work
+            let start = self.work.mesh.vertices.len();
+            let ok = self
+                .work
                 .mesh
-                .append(&self.work.section, job.y, LIMIT_QUADS)
+                .append(&self.work.section, job.y, LIMIT_QUADS);
+            if self.terrain.islands && ok {
+                self.light.shade(
+                    self.terrain,
+                    edits,
+                    job.key,
+                    job.y,
+                    &self.work.tile,
+                    &mut self.work.mesh.vertices[start..],
+                );
+            }
+            ok
         };
         if !ok {
             self.stats.rejected += 1;
