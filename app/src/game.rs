@@ -393,6 +393,8 @@ pub unsafe fn run() {
     {
         let mut pipe = crate::lab::attach(4, false, false);
         pipe.parallel(2, false);
+        // PPSSPP ONLY. Section culling and exact-view reuse at the 512 m preset.
+        scene.flags = 16 | 128;
         scene.lab = Some(pipe);
     }
     sceCtrlSetSamplingMode(CtrlMode::Analog);

@@ -124,7 +124,7 @@ impl Mesh {
     pub fn quads(&self) -> usize {
         self.vertices.len() / 4
     }
-    fn push(&mut self, face: Face, y: i32, section: &Section) {
+    fn push<const FIXED: bool>(&mut self, face: Face, y: i32, section: &Section) -> bool {
         self.counts[y as usize / 16][face.dir as usize] += 1;
         let tint = shade(face.material, face.dir);
         let soil = shade(2, face.dir);
@@ -159,6 +159,11 @@ impl Mesh {
             }
             let color = rgb565(color);
             let tex_v = if v == 0 { span.min(2) * 8 } else { 0 };
+            // This local guard also rules out the allocator branch of Vec::push
+            // in the ME instantiation. Check the optimized call graph after linking.
+            if FIXED && self.vertices.len() >= self.vertices.capacity() {
+                return false;
+            }
             self.vertices.push(Vertex {
                 uv: [u * 8, band * 16 + tex_v],
                 color,
@@ -166,6 +171,7 @@ impl Mesh {
                 pad: face.material,
             });
         }
+        true
     }
     // Append a clean section in the same order as meshing from scratch.
     pub(crate) fn copy_section(&mut self, old: &Self, y: i32, limit: usize) -> bool {
@@ -186,13 +192,24 @@ impl Mesh {
     }
     // A failed replacement is never installed. Keep the old geometry or LOD.
     pub fn append(&mut self, s: &Section, y: i32, limit: usize) -> bool {
+        self.append_impl::<false>(s, y, limit)
+    }
+    // Reserved output only. A failed append must be discarded by the caller.
+    #[cfg(feature = "me-lab")]
+    pub fn append_fixed(&mut self, s: &Section, y: i32, limit: usize) -> bool {
+        if self.vertices.len() % 4 != 0 || !(0..96).contains(&y) || y % 16 != 0 {
+            return false;
+        }
+        self.append_impl::<true>(s, y, limit.min(self.vertices.capacity() / 4))
+    }
+    fn append_impl<const FIXED: bool>(&mut self, s: &Section, y: i32, limit: usize) -> bool {
         let mut ok = true;
         meshing::mesh(s, Method::Binary, |q| {
-            if self.quads() == limit {
+            if self.quads() >= limit {
                 ok = false;
             } else {
                 self.height = self.height.max((y + 16) as u8);
-                self.push(q, y, s);
+                ok &= self.push::<FIXED>(q, y, s);
             }
         });
         ok
@@ -266,4 +283,28 @@ fn facing_matches_per_quad_normals() {
             assert_eq!(actual, expected);
         }
     }
+}
+
+#[cfg(all(test, feature = "me-lab"))]
+#[test]
+fn fixed_output_rejects_capacity_without_growth() {
+    let mut s = Section::default();
+    s.fill(|x, y, z| if (x + y + z) & 1 == 0 { 3 } else { 0 });
+    for n in [0, 3, 4, 517, 8192] {
+        let mut m = Mesh::default();
+        m.vertices.reserve_exact(n);
+        let old = (m.vertices.as_ptr(), m.vertices.capacity());
+        assert!(!m.append_fixed(&s, 0, 2048));
+        assert_eq!((m.vertices.as_ptr(), m.vertices.capacity()), old);
+        assert!(m.vertices.len() <= old.1 && m.vertices.len() % 4 == 0);
+    }
+    s.fill(|x, y, z| if x == 0 && y == 2 && z == 5 { 3 } else { 0 });
+    let mut m = Mesh::default();
+    m.vertices.reserve_exact(24);
+    let mut cpu = Mesh::default();
+    assert!(cpu.append(&s, 16, 6));
+    assert!(m.append_fixed(&s, 16, 6));
+    assert_eq!(cpu.vertices, m.vertices);
+    assert_eq!(cpu.counts, m.counts);
+    assert!(!m.append_fixed(&s, 96, 6));
 }

@@ -89,7 +89,7 @@ impl Fused {
         for y in (0..=self.top).step_by(16) {
             w.tile.fill(&mut w.section, y);
             self.edits.overlay(&mut w.section, k, y);
-            if !w.mesh.append(&w.section, y, QUADS) {
+            if !w.mesh.append_fixed(&w.section, y, QUADS) {
                 w.mesh.clear();
                 return Err(Error::Overflow);
             }
