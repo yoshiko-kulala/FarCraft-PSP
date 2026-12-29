@@ -127,6 +127,22 @@ impl Link {
         Some((addr, b.get(..len as usize)?))
     }
 }
+// Present only in the separately built emulator probe. Keep the transport
+// unchanged; the controller harness reads the trace from each local stdout.
+fn trace_world(g: &Game, line: &mut String) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let raw = shared_state(g);
+    for (index, chunk) in raw.chunks(160).enumerate() {
+        line.clear();
+        write!(line, "FC DATA {} {} {} ", g.ticks, index * 160, raw.len()).unwrap();
+        for &b in chunk {
+            line.push(HEX[(b >> 4) as usize] as char);
+            line.push(HEX[(b & 15) as usize] as char);
+        }
+        line.push('\n');
+        emit(line);
+    }
+}
 pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: bool) {
     let mut link = Link::default();
     crate::ui::loading("AD HOC   START CANCEL\0");
@@ -167,6 +183,8 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     let mut count = 0;
     let mut seen = 0;
     let mut meter = 0;
+    let tracing = option_env!("FC_ROOM_TRACE") == Some("1") && env!("PV_LINK") == "0";
+    let mut traced = None;
     g.paused = false;
     loop {
         let now = clock();
@@ -350,6 +368,10 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                 )
                 .unwrap();
                 emit(line);
+                if tracing {
+                    trace_world(view, line);
+                    traced = Some(view.ticks);
+                }
             }
         }
         line.clear();
@@ -371,6 +393,15 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         sceGuSwapBuffers();
     }
     drop(link);
+    if tracing {
+        let world = guest.as_deref().unwrap_or(g);
+        if traced != Some(world.ticks) {
+            trace_world(world, line);
+        }
+        line.clear();
+        writeln!(line, "FC FINAL {} {}", world.ticks, world.edits.0.len()).unwrap();
+        emit(line);
+    }
     line.clear();
     writeln!(line, "FC ROOM END {count} EDITS {seen}").unwrap();
     emit(line);

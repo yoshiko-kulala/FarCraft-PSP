@@ -18,6 +18,44 @@ const MAGIC: u32 = u32::from_le_bytes(*b"FCN1");
 const MAX: usize = save::MAX_BYTES + 128;
 pub const TIMEOUT: u32 = 180;
 
+/// Diagnostic bytes for a shared world at one logical tick. Personal state
+/// (inventory, pose, UI and life) and transport sequence numbers differ by seat.
+/// Include individual edited cells and the simulator's pending work.
+pub fn shared_state(game: &Game) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(17 + game.edits.0.len() * 10);
+    game.ticks.put(&mut bytes);
+    game.terrain.seed.put(&mut bytes);
+    game.terrain.islands.put(&mut bytes);
+    game.sun_offset.put(&mut bytes);
+    (game.edits.0.len() as u32).put(&mut bytes);
+    for edit in &game.edits.0 {
+        let [x, y, z] = edit.cell;
+        x.put(&mut bytes);
+        z.put(&mut bytes);
+        (y as u8).put(&mut bytes);
+        edit.material.put(&mut bytes);
+    }
+    game.sim.put(&mut bytes);
+    bytes
+}
+
+#[test]
+fn shared_bytes_detect_materials_and_pending_work_but_exclude_private_gear() {
+    let mut g = Game::new(crate::terrain::Terrain::islands(7));
+    assert!(g.modify([-1, 90, 16], 3));
+    let initial = shared_state(&g);
+    g.player.pos[0] += 1.;
+    g.bag.add(6, 1);
+    g.panel = true;
+    assert_eq!(initial, shared_state(&g));
+    g.edits.0[0].material = 4;
+    assert_ne!(initial, shared_state(&g));
+    g.edits.0[0].material = 3;
+    assert_eq!(initial, shared_state(&g));
+    g.sim.sequence += 1;
+    assert_ne!(initial, shared_state(&g));
+}
+
 #[derive(Default)]
 pub struct Host {
     pub seats: [Seat; SEATS],

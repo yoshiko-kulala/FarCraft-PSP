@@ -25,6 +25,33 @@ def sfo(keys):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_shared_world_trace_is_complete_and_checks_payload_not_just_counts(self):
+        from check_adhoc import read_worlds, validate_worlds
+        from contextlib import redirect_stdout
+        from io import StringIO
+        def sample(tick):
+            return struct.pack("<IIBII", tick, 7, 1, 0, 1) + bytes(170)
+        def emit(tick):
+            raw = sample(tick)
+            return "".join(f"FC DATA {tick} {i} {len(raw)} {raw[i:i+160].hex()}\n"
+                           for i in range(0, len(raw), 160))
+        flow = [[3100, 133, 4, 13]]
+        log = emit(3100) + emit(3103) + "FC FINAL 3103 1\n"
+        state = read_worlds(log, flow)
+        for bad in (log.replace(" 160 ", " 159 "), log.replace("FC FINAL", "ignored"),
+                    log.replace("3103 1\n", "3103 2\n"), log + emit(3103),
+                    log.replace(emit(3100), ""), log.replace(log.splitlines()[1], "")):
+            with self.assertRaises(RuntimeError):
+                read_worlds(bad, flow)
+        reference = "".join(f"WORLD {t} {sample(t).hex()}\n" for t in (3100, 3103))
+        with patch("check_adhoc.subprocess.check_output", return_value=reference), redirect_stdout(StringIO()):
+            validate_worlds([state])
+            for i in (26, 160):
+                damaged = read_worlds(log, flow)
+                damaged[3100][i] ^= 1
+                with self.assertRaisesRegex(RuntimeError, f"byte {i}"):
+                    validate_worlds([state, damaged])
+
     def test_facility_observations_must_match_at_their_own_tick(self):
         from check_adhoc import validate_flows
         from contextlib import redirect_stdout

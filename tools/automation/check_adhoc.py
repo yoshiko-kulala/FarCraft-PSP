@@ -32,6 +32,58 @@ def validate_flows(flows):
     print(f"Verified {sum(map(len, flows))} snapshots at {len(ticks)} distinct ticks", flush=True)
 
 
+def read_worlds(log, flow):
+    worlds, totals, final = {}, {}, None
+    for line in log.splitlines():
+        if line.startswith("FC FINAL "):
+            if final is not None:
+                raise RuntimeError("duplicate exit snapshot")
+            tick, count = map(int, line.split()[2:])
+            final = tick, count
+        if not line.startswith("FC DATA "):
+            continue
+        _, _, t, pos, length, chunk = line.split()
+        tick, offset, total = int(t), int(pos), int(length)
+        data = worlds.setdefault(tick, bytearray())
+        if (not 17 <= total <= 2**21 or totals.setdefault(tick, total) != total
+                or offset != len(data) or offset >= total or final is not None):
+            raise RuntimeError("invalid world trace offset or size")
+        raw = bytes.fromhex(chunk)
+        if len(raw) != min(160, total - offset):
+            raise RuntimeError("incomplete world trace chunk")
+        data.extend(raw)
+    if not final or final[0] < flow[-1][0] or set(worlds) != {final[0], *(row[0] for row in flow)}:
+        raise RuntimeError("missing snapshot at sample or exit")
+    for tick, data in worlds.items():
+        if len(data) != totals[tick] or int.from_bytes(data[:4], "little") != tick:
+            raise RuntimeError("world trace truncated or wrong tick")
+    if int.from_bytes(worlds[final[0]][13:17], "little") != final[1]:
+        raise RuntimeError("wrong final cell count")
+    return worlds
+
+
+def validate_worlds(peers):
+    ticks = sorted(set().union(*peers))
+    output = subprocess.check_output(
+        [ROOT / "engine/target/release/examples/foundry", "--world-trace", *map(str, ticks)], text=True)
+    expected = {}
+    for line in output.splitlines():
+        if line.startswith("WORLD "):
+            _, tick, raw = line.split()
+            expected[int(tick)] = bytes.fromhex(raw)
+    if sorted(expected) != ticks:
+        raise RuntimeError("missing reference world")
+    for peer, snapshots in enumerate(peers):
+        for tick, snapshot in snapshots.items():
+            reference = expected[tick]
+            if snapshot != reference:
+                at = next((i for i, (a, b) in enumerate(zip(snapshot, reference)) if a != b),
+                          min(len(snapshot), len(reference)))
+                raise RuntimeError(f"peer {peer} differs from PC at tick {tick}, byte {at}")
+    print(f"Verified {sum(map(len, peers))} shared worlds at {len(ticks)} ticks including exits",
+          flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     layouts = parser.add_mutually_exclusive_group()
@@ -41,7 +93,14 @@ def main():
     parser.add_argument("--loss", type=int, default=0, choices=range(0, 21))
     parser.add_argument("--players", type=int, choices=(2, 3, 4), default=2)
     parser.add_argument("--delay-ms", type=int, choices=range(0, 201), default=0)
+    parser.add_argument("--exact", action="store_true", help="compare all edited cells and simulation bytes")
     options = parser.parse_args()
+    if options.exact and not options.foundry:
+        parser.error("--exact requires --foundry")
+    folder = "trace-ppsspp" if options.exact else "demo-ppsspp"
+    pbp = ROOT / "build" / folder / "EBOOT.PBP"
+    if not pbp.is_file():
+        parser.error(f"build {folder} first")
     roles = ("host", "guest", "scout", "pilot")[:options.players]
     if (options.choose or options.rejoin) and options.players != 2:
         parser.error("--choose and --rejoin have fixed player counts")
@@ -109,7 +168,7 @@ def main():
                         f"--screenshot-at={screens}", f"--timeout-emulated={duration}",f"--adhoc-loss={options.loss}", f"--adhoc-delay={options.delay_ms}", f"--timeout-wall={limit}"]
                 if i == 1:
                     args.append("--adhoc-server")
-                args.append(ROOT / "build/demo-ppsspp/EBOOT.PBP")
+                args.append(pbp)
                 with (dest / f"{role}.log").open("wb") as log:
                     processes.append(subprocess.Popen(args, cwd=mem, env=dict(os.environ, HOME=str(mem)),
                                                    stdout=log, stderr=subprocess.STDOUT))
@@ -119,13 +178,13 @@ def main():
                 if process.poll() is None:
                     process.terminate()
                     process.wait(timeout=10)
-        flows = []
+        flows, worlds = [], []
         for role in roles:
             log = (dest / f"{role}.log").read_text(errors="replace")
             if "TIMEOUT" in log.splitlines():
                 raise TimeoutError(f"{role} exceeded the PPSSPP wall time limit")
             print(role, [s for s in log.splitlines()
-                         if s.startswith("FC ") and not (options.foundry and s.startswith("FC ROOM EDITS "))],
+                         if s.startswith("FC ") and not s.startswith("FC DATA ") and not (options.foundry and s.startswith("FC ROOM EDITS "))],
                   flush=True)
             if options.rejoin:
                 if role == "host":
@@ -153,8 +212,12 @@ def main():
                 raise RuntimeError("room or co-build not confirmed")
             if options.foundry:
                 flows.append([list(map(int,line.split()[3:])) for line in log.splitlines() if line.startswith("FC ROOM LIVE ")])
+                if options.exact:
+                    worlds.append(read_worlds(log, flows[-1]))
         if options.foundry:
             validate_flows(flows)
+            if options.exact:
+                validate_worlds(worlds)
         if any(codes):
             raise RuntimeError(codes)
 

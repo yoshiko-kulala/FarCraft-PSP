@@ -245,7 +245,7 @@ fn main() {
         let mut g = start();
         g.player.pos = [8.5, 83., 14.5];
         g.player.pitch = -0.24;
-        if path == "--trace" {
+        if matches!(path.as_str(), "--trace" | "--world-trace") {
             // Guests observe this fixture without modifying the equipment.
             // Recreate the host simulation at each reported tick, including
             // the ticks falling between the normal one-second log samples.
@@ -254,6 +254,15 @@ fn main() {
                 assert!((g.ticks..=5400).contains(&tick));
                 let elapsed = tick - g.ticks;
                 advance(&mut g, elapsed);
+                if path == "--world-trace" {
+                    let bytes = farcraft::crew::shared_state(&g);
+                    let mut line = String::with_capacity(bytes.len() * 2);
+                    use std::fmt::Write;
+                    for b in bytes {
+                        write!(line, "{b:02x}").unwrap();
+                    }
+                    println!("WORLD {tick} {line}");
+                }
                 println!(
                     "LIVE {} {} {} {}",
                     g.ticks,

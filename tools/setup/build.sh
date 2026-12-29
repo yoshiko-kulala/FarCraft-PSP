@@ -31,6 +31,10 @@ if [[ $FC_RENDER =~ ^(paced|staged|ahead)$ ]]; then
 fi
 export FC_SEED=${FC_SEED:-7}
 export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
+export FC_ROOM_TRACE=${FC_ROOM_TRACE:-0}
+if [[ $FC_ROOM_TRACE != 0 ]]; then
+    [[ $FC_ROOM_TRACE == 1 && $FC_SCENE == play && $target == ppsspp && $language == rust ]] || exit 2
+fi
 if [[ $FC_SCENE != hello ]]; then
     [[ $language == rust && $FC_SCENE =~ ^(save|movie|glide|build|walk|play|pause|horizon|stream|panorama|arch|triangle|islands|grid|flat|ridge|caves|checker)$ ]] ||
         { echo "invalid scene or language" >&2; exit 2; }
@@ -71,6 +75,7 @@ else
         cd app
         out=$ROOT/build/farcraft
         if [[ $FC_SCENE == play ]]; then out=$ROOT/build/demo-$target; fi
+        if [[ $FC_ROOM_TRACE == 1 ]]; then out=$ROOT/build/trace-ppsspp; fi
         if [[ $FC_SCENE == movie ]]; then out=$ROOT/build/movie; fi
         if [[ $FC_SCENE == save ]]; then out=$ROOT/build/save; fi
         mkdir -p "$out"
