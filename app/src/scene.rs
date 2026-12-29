@@ -3,12 +3,16 @@ use alloc::vec::Vec;
 use farcraft::{
     benchmark::texture,
     camera,
+    lod::{visible, FarVertex, Horizon},
     render::{self, Mesh, Vertex, Work, BATCH},
     stream::{Key, Stream},
     terrain::Terrain,
 };
 use psp::sys::*;
 pub struct Scene {
+    pub horizon: Option<Horizon>,
+    pub cull: bool,
+    pub peak_fallback: usize,
     pub stream: Option<Stream>,
     pub late: u32,
     pub gaps: u32,
@@ -29,6 +33,9 @@ impl Scene {
         pixels.copy_from_slice(&tex);
         Self {
             chunks: Vec::new(),
+            horizon: None,
+            cull: true,
+            peak_fallback: 0,
             stream: None,
             late: 0,
             gaps: 0,
@@ -66,6 +73,12 @@ impl Scene {
         self.stream = Some(stream);
         self.upload();
     }
+    pub unsafe fn extend(&mut self, distance: i32, cull: bool) {
+        self.cull = cull;
+        let mut h = Horizon::new(distance);
+        h.sync(self.stream.as_ref().unwrap(), |v| ge::writeback(v));
+        self.horizon = Some(h);
+    }
     pub unsafe fn update(
         &mut self,
         center: Key,
@@ -86,6 +99,10 @@ impl Scene {
                 break;
             }
         }
+        if let Some(h) = &mut self.horizon {
+            h.sync(stream, |v| ge::writeback(v));
+            self.peak_fallback = self.peak_fallback.max(h.fallback);
+        }
         self.worst_step = self.worst_step.max(crate::clock().wrapping_sub(t));
         if stream.pending() > 0 {
             self.late += 1;
@@ -105,9 +122,22 @@ impl Scene {
     }
     pub unsafe fn frame(&self, eye: [f32; 3], yaw: f32, pitch: f32) -> (usize, usize) {
         let sky = 0xffe8d8b3;
-        ge::begin(sky, camera::view(eye, yaw, pitch));
+        let view = camera::view(eye, yaw, pitch);
+        ge::begin(sky, view);
+        if self.horizon.is_some() {
+            crate::sky::sky(yaw, pitch, sky);
+        }
         sceGuEnable(GuState::Fog);
-        sceGuFog(35., 95., sky);
+        let far = self.horizon.as_ref().map_or(95., |h| h.distance as f32);
+        if self.horizon.is_some() {
+            ge::matrix(
+                MatrixMode::Projection,
+                camera::perspective(0.30, far + 100.),
+            );
+            sceGuFog(far * 0.34, far, sky);
+        } else {
+            sceGuFog(35., 95., sky);
+        }
         ge::texture(
             TexturePixelFormat::PsmT4,
             false,
@@ -118,6 +148,9 @@ impl Scene {
         let mut calls = 0;
         let mut faces = 0;
         for (x, z, mesh) in self.meshes() {
+            if self.horizon.is_some() && self.cull && !visible(&view, x, z, 16, far) {
+                continue;
+            }
             ge::matrix(
                 MatrixMode::Model,
                 camera::model(128., [x as f32, 0., z as f32]),
@@ -138,6 +171,45 @@ impl Scene {
             }
         }
         sceGuDisable(GuState::Texture2D);
+        if let Some(h) = &self.horizon {
+            let s = self.stream.as_ref().unwrap();
+            let mut submit = |v: &[FarVertex]| {
+                for part in v.chunks(BATCH * 4) {
+                    sceGuDrawArray(
+                        GuPrimitive::Triangles,
+                        VertexType::COLOR_5650 | VertexType::VERTEX_16BIT | VertexType::INDEX_16BIT,
+                        (part.len() / 4 * 6) as i32,
+                        self.indices.as_ptr().cast(),
+                        part.as_ptr().cast(),
+                    );
+                    faces += part.len() / 4;
+                    calls += 1;
+                }
+            };
+            for (i, p) in h.patches.iter().enumerate() {
+                if p.mask == u16::MAX {
+                    continue;
+                }
+                let [a, b] = p.key.unwrap();
+                let (x, z) = (a * 64 - s.center[0] * 16, b * 64 - s.center[1] * 16);
+                if self.cull && !visible(&view, x, z, 64, far) {
+                    continue;
+                }
+                ge::matrix(
+                    MatrixMode::Model,
+                    camera::model(2048., [x as f32, 0., z as f32]),
+                );
+                let mut bits = !p.mask;
+                while bits != 0 {
+                    let begin = bits.trailing_zeros() as usize;
+                    let len = (bits >> begin).trailing_ones() as usize;
+                    submit(&h.patch(i)[begin * h.count..(begin + len) * h.count]);
+                    bits &= !((((1u32 << len) - 1) << begin) as u16);
+                }
+            }
+            ge::matrix(MatrixMode::Model, camera::model(2048., [0.; 3]));
+            submit(&h.skirts);
+        }
         sceGuDisable(GuState::Fog);
         (faces, calls)
     }
@@ -147,6 +219,9 @@ impl Scene {
     pub fn vertex_bytes(&self) -> usize {
         self.meshes()
             .map(|(_, _, m)| m.vertices.len() * size_of::<Vertex>())
-            .sum()
+            .sum::<usize>()
+            + self.horizon.as_ref().map_or(0, |h| {
+                (h.geometry.len() + h.skirts.len()) * size_of::<FarVertex>()
+            })
     }
 }

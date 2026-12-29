@@ -14,6 +14,7 @@ pub struct Slot {
     pub key: Option<Key>,
     pub mesh: Mesh,
     pub dirty: bool,
+    pub rim: [[(u8, u8); 16]; 4],
 }
 #[derive(Default)]
 pub struct Stats {
@@ -170,6 +171,20 @@ impl Stream {
         }
         let slot = &mut self.slots[i];
         core::mem::swap(&mut self.work.mesh, &mut slot.mesh);
+        // Preserve surface samples for stitching. No terrain evaluation in the seam loop.
+        for i in 0..16 {
+            for (side, (x, z)) in [(0, i), (15, i), (i, 0), (i, 15)].into_iter().enumerate() {
+                let col = self.work.tile.col(x, z);
+                slot.rim[side][i as usize] = (
+                    (col.surface() + 1) as u8,
+                    if (col.ground as i32) < crate::terrain::SEA {
+                        5
+                    } else {
+                        col.top
+                    },
+                );
+            }
+        }
         slot.key = Some(job.key);
         slot.dirty = false;
         self.stats.generated += 1;

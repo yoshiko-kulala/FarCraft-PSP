@@ -8,3 +8,4 @@ license = "MIT"
 [dependencies]
 psp = { path = "../.local/src/overdrivenpotato-rust-psp/psp" }
 farcraft = { path = "../engine" }
+libm = "=0.2.16"

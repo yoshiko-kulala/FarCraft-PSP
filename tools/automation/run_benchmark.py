@@ -225,9 +225,10 @@ def save(batch, rows, planned):
     (batch / "results.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
-SCENES = ("hello", "triangle", "islands", "grid", "flat", "ridge", "caves", "checker", "arch", "panorama", "stream")
+SCENES = ("hello", "triangle", "islands", "grid", "flat", "ridge", "caves", "checker", "arch", "panorama", "stream", "horizon")
 MODES = ("baseline", "rgb565", "i8", "i16", "indexed", "strip", "small", "reuse", "overlap",
          "rgba", "clut4", "clut8", "swizzle", "vram", "flush")
+LOD_MODES = ("unculled", "far", "wide", "km")
 MESH_MODES = ("all", "visible", "greedy", "binary")
 
 
@@ -236,7 +237,7 @@ def main():
     parser.add_argument("--target", choices=["psp", "ppsspp"], required=True)
     parser.add_argument("--language", choices=["cpp", "rust"], default="rust")
     parser.add_argument("--scenario", choices=SCENES, default="hello")
-    parser.add_argument("--mode", choices=MODES + MESH_MODES + ("sliced",), default="baseline")
+    parser.add_argument("--mode", choices=MODES + MESH_MODES + LOD_MODES + ("sliced",), default="baseline")
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--duration", type=int, default=10)
     parser.add_argument("--repeat", type=int, default=1)
@@ -248,6 +249,9 @@ def main():
         parser.error("duration 1..60 seconds, repeat >= 1")
     if not 0 <= args.seed < 2**32:
         parser.error("seed must be an unsigned 32-bit integer")
+    if ((args.scenario == "horizon" and args.mode not in LOD_MODES + ("baseline",))
+            or (args.mode in LOD_MODES and args.scenario != "horizon")):
+        parser.error("horizon supports baseline, unculled, far, wide and km")
     if ((args.scenario == "stream" and args.mode not in ("baseline", "sliced"))
             or (args.mode == "sliced" and args.scenario != "stream")):
         parser.error("stream supports baseline and sliced")
