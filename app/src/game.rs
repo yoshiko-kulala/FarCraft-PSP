@@ -43,6 +43,40 @@ unsafe fn actors(game: &Game) {
             y as f32 + 0.5,
             (z - b * 16) as f32 + 0.5,
         ];
+        if farcraft::wild::creature(body) {
+            let [x, y, z] = center;
+            let keel = body.kind == farcraft::wild::KEEL;
+            let shell = if keel { 12 } else { 11 };
+            let face = farcraft::inventory::DIRECTIONS[body.face as usize];
+            let [dx, dz] = [face[0] as f32, face[2] as f32];
+            cuboid([x, y - 0.07, z], [0.39, 0.36, 0.39], shell);
+            cuboid(
+                [x + dx * 0.18, y + 0.33, z + dz * 0.18],
+                [0.27, 0.24, 0.27],
+                if keel { 3 } else { 8 },
+            );
+            for side in [-0.17, 0.17] {
+                cuboid(
+                    [
+                        x + dx * 0.46 + dz * side,
+                        y + 0.35,
+                        z + dz * 0.46 + dx * side,
+                    ],
+                    [0.053; 3],
+                    if keel { 17 } else { 12 },
+                );
+                cuboid(
+                    [
+                        x - dx * 0.02 + dz * side,
+                        y + 0.63,
+                        z - dz * 0.02 + dx * side,
+                    ],
+                    [0.06, if keel { 0.12 } else { 0.2 }, 0.06],
+                    shell,
+                );
+            }
+            continue;
+        }
         let (scale, id) = match body.kind {
             farcraft::depot::DROP => ([0.19; 3], body.item),
             farcraft::rail::RIDE => ([0.48, 0.33, 0.48], 12),

@@ -28,4 +28,5 @@ pub mod stream;
 pub mod terrain;
 pub mod trial;
 pub mod voxel;
+pub mod wild;
 pub mod world;

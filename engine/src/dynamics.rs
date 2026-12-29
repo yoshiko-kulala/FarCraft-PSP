@@ -54,7 +54,7 @@ pub fn dynamic(id: u8) -> bool {
         || crate::motion::machine(id)
         || crate::rail::track(id)
         || crate::depot::container(id)
-        || id == crate::life::KILN
+        || matches!(id, crate::life::KILN | crate::life::DEN)
 }
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Default)]
 pub struct Node {
@@ -264,6 +264,9 @@ impl Game {
         debug_assert!(ok);
     }
     fn step_body(&mut self, b: &mut Body) -> bool {
+        if crate::wild::creature(b) {
+            return self.animal(b);
+        }
         if b.kind == crate::depot::DROP {
             return self.dropped(b);
         }
@@ -293,6 +296,7 @@ impl Game {
         !self.replace(b.cell, b.item, 0)
     }
     pub fn dynamics(&mut self) {
+        self.wildlife();
         let center = self.player.base;
         if self.sim.regions.is_empty() {
             return;
@@ -303,7 +307,9 @@ impl Game {
             let Some(n) = self.sim.node(p) else {
                 continue;
             };
-            if n.kind == crate::life::KILN {
+            if n.kind == crate::life::DEN {
+                self.den(p);
+            } else if n.kind == crate::life::KILN {
                 self.cook(p, n);
             } else if crate::depot::container(n.kind) {
                 self.transport(p, n);
@@ -459,6 +465,9 @@ impl Sim {
                     || b.count > 999
                     || match b.kind {
                         crate::depot::DROP => b.item == 0 || b.count == 0,
+                        crate::wild::TUFT | crate::wild::KEEL => {
+                            b.hp > 10 || b.item != 0 || b.count != 0
+                        }
                         FALL => !matches!(b.item, 4 | GRAVEL),
                         crate::rail::RIDE => b.flags > 1 || b.item != 0 || b.count != 0,
                         crate::rail::HAUL => (b.count == 0) != (b.item == 0),

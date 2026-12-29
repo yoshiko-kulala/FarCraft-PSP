@@ -7,7 +7,14 @@ fn main() {
         let bytes = std::fs::read(path).unwrap();
         save::decode(&bytes).unwrap().restore(&mut g);
         assert_eq!(bytes, save::encode(&g, 2));
-        assert_eq!(g.sim.bodies, 1);
+        assert_eq!(g.sim.bodies, 3);
+        assert_eq!(
+            g.sim
+                .active(g.player.base)
+                .filter(|b| farcraft::wild::creature(b))
+                .count(),
+            2
+        );
         let vehicle = g.sim.active(g.player.base).next().unwrap();
         assert_eq!(vehicle.kind, farcraft::rail::HAUL);
         assert!(vehicle.cell[0] > 2 && vehicle.cell[0] <= 14);
@@ -79,5 +86,16 @@ fn main() {
         assert!(g.modify([x, 81, 0], id));
     }
     assert!(g.drop_stack([6, 85, 0], 6, 3));
+    for x in [6, 10] {
+        assert!(g.modify([x, 82, 7], 3));
+        assert!(g.wild(
+            [x, 83, 7],
+            if x == 6 {
+                farcraft::wild::TUFT
+            } else {
+                farcraft::wild::KEEL
+            }
+        ));
+    }
     std::fs::write(&args[1], save::encode(&g, 1)).unwrap();
 }

@@ -366,6 +366,9 @@ impl Game {
             }
             return;
         }
+        if !self.building && pressed & LEFT != 0 {
+            self.swing();
+        }
         let falling_speed = -self.player.velocity[1];
         let key = self.player.base.map(|v| v * 16);
         if key != self.origin && self.player.pos[1] < (crate::terrain::HEIGHT + 10) as f32 {

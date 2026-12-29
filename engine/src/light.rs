@@ -108,7 +108,7 @@ impl Field {
     }
     pub fn amount(&mut self, t: Terrain, e: &Edits, cell: Cell, tick: u32) -> u8 {
         let [x, y, z] = cell;
-        let direct = if y > cover(t, e, x, z) { sky(tick) } else { 0 };
+        let direct = if y >= cover(t, e, x, z) { sky(tick) } else { 0 };
         if direct == 15 {
             return 15;
         }
