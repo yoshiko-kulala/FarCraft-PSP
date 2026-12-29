@@ -52,6 +52,8 @@ pub enum Notice {
 }
 const MENU: usize = 7;
 pub struct Game {
+    pub visitors: Vec<edit::Cell>,
+    pub visitor: bool,
     pub sprint: crate::flight::Sprint,
     pub life: crate::life::Life,
     pub mining: Option<(edit::Cell, u8)>,
@@ -100,6 +102,8 @@ impl Game {
         );
         Self {
             terrain: t,
+            visitors: Vec::new(),
+            visitor: false,
             sim: Default::default(),
             life: Default::default(),
             sprint: Default::default(),
@@ -166,7 +170,7 @@ impl Game {
         {
             return false;
         }
-        if self.player.overlaps(cell) {
+        if self.player.overlaps(cell) || self.other_at(cell) {
             return false;
         }
         if self.sim.active(self.player.base).any(|b| b.cell == cell) {
@@ -520,6 +524,9 @@ impl Game {
             && !crate::fluid::liquid(self.block(self.player.xyz()))
         {
             self.hurt((falling_speed - 13.) as u8);
+        }
+        if self.visitor {
+            return;
         }
         self.ticks = self.ticks.wrapping_add(1);
         if self.ticks % 6 == 0 {

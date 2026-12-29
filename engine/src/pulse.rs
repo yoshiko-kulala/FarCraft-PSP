@@ -71,8 +71,12 @@ impl Game {
             .max()
             .unwrap_or(0)
     }
+    pub fn other_at(&self, p: Cell) -> bool {
+        self.visitors.iter().any(|&v| p == v || p == above(v))
+    }
     pub fn occupied(&self, p: Cell) -> bool {
         self.player.overlaps(p)
+            || self.other_at(p)
             || self
                 .sim
                 .regions

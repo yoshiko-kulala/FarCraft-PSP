@@ -37,7 +37,7 @@ impl Game {
         })
     }
     pub fn rider(&self) -> Option<Body> {
-        if self.sim.bodies == 0 {
+        if self.visitor || self.sim.bodies == 0 {
             return None;
         }
         self.sim
@@ -59,6 +59,9 @@ impl Game {
         ];
     }
     pub fn board(&mut self, p: Cell) -> bool {
+        if self.visitor {
+            return false;
+        }
         let here = self.rider();
         let Some(cart) = here.or_else(|| self.vehicle(above(p))) else {
             return false;
