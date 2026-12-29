@@ -99,8 +99,12 @@ pub unsafe fn text(g: &Game, line: &mut String) {
     line.clear();
     write!(line, "LOOK SPEED   < {} >\0", g.player.sensitivity).unwrap();
     label(48, 105, line);
-    label(48, 125, "SAVE WORLD\0");
-    label(48, 145, "LOAD WORLD\0");
+    line.clear();
+    write!(line, "SAVE WORLD     {}\0", g.world + 1).unwrap();
+    label(48, 125, line);
+    line.clear();
+    write!(line, "WORLD      < {} >\0", g.target + 1).unwrap();
+    label(48, 145, line);
     label(48, 165, "FLIGHT TEST    5 S\0");
     label(48, 185, "EXIT\0");
     if let Some(Notice::Trial(t)) = g.notice {
@@ -112,7 +116,8 @@ pub unsafe fn text(g: &Game, line: &mut String) {
     } else {
         let (title,body)=match g.selected{
             2=>("CAMERA\0", if g.bag.invert {"TRIANGLE  INVERT Y\n\nY INVERTED\n\nR  DAY / NIGHT\0"}else{"TRIANGLE  INVERT Y\n\nY NORMAL\n\nR  DAY / NIGHT\0"}),
-            3|4=>("WORLD  /  MANUAL SAVE\0","TWO SAVE GENERATIONS\n\nLOAD REPLACES YOUR\nUNSAVED CHANGES.\n\nKEEP POWER ON WHILE\nSAVING.\0"),
+            4=>("CHOOSE WORLD\0","LEFT / RIGHT   SLOT\nX    LOAD\n\nTRIANGLE    NEW SEED\nSQUARE   CREATE NEW\nEMPTY SLOT ONLY\nUNSAVED WORK IS LOST\0"),
+            3=>("WORLD  /  MANUAL SAVE\0","TWO SAVE GENERATIONS\n\nLOAD REPLACES YOUR\nUNSAVED CHANGES.\n\nKEEP POWER ON WHILE\nSAVING.\0"),
             5=>("FLIGHT TEST  /  5 S\0","ALTITUDE    200 M\nSPEED      30 M/S\nHORIZON     512 M\n\nUSE EXTERNAL POWER\nSTAY WITH THE DEVICE\nSTART TO CANCEL\0"),
             6=>("LEAVE WORLD\0","NO AUTOMATIC SAVE.\n\nUSE SAVE WORLD FIRST\nTO KEEP YOUR CHANGES.\0"),
             _ if g.building=>("BUILD\0","LEFT RIGHT  MATERIAL\nL           REMOVE\nR           PLACE\nHOLD        REPEAT\nDOWN        EXPLORE\n\nSELECT      BAG\0"),
@@ -131,7 +136,13 @@ pub unsafe fn text(g: &Game, line: &mut String) {
         write!(
             line,
             "SEED  {}\0",
-            if g.selected == 5 { 7 } else { g.terrain.seed }
+            if g.selected == 4 {
+                g.seed()
+            } else if g.selected == 5 {
+                7
+            } else {
+                g.terrain.seed
+            }
         )
         .unwrap();
         label(252, 181, line);
@@ -140,6 +151,8 @@ pub unsafe fn text(g: &Game, line: &mut String) {
         36,
         226,
         match g.notice {
+            Some(Notice::ConfirmCreate) => "SQUARE AGAIN TO START NEW\0",
+            Some(Notice::Created) => "NEW WORLD. SAVE TO KEEP IT\0",
             Some(Notice::Saved) => "SAVED AND VERIFIED\0",
             Some(Notice::Loaded) => "WORLD LOADED\0",
             Some(Notice::Recovered) => "USED VALID BACKUP\0",

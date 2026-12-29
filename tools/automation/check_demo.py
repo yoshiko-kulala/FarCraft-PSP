@@ -1,5 +1,6 @@
 """Replay the normal seed-7 PBP. Use only an isolated emulated memory stick."""
 import hashlib
+import argparse
 import os
 from pathlib import Path
 import secrets
@@ -14,6 +15,9 @@ START, UP, DOWN, CROSS, R = 8, 16, 64, 16384, 512
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--group", choices=("all","worlds","controls","night"), default="all")
+    group = parser.parse_args().group
     os.umask(0o077)
     dest = ROOT / "results/screenshots" / f"demo-{secrets.token_hex(4)}"
     dest.mkdir(parents=True)
@@ -44,55 +48,73 @@ def main():
                 raise ValueError(f"no clean exit in {name}")
             print(name, "ok", flush=True)
 
-        run("save", [(2.8, DOWN), (3.1, CROSS, 0.33), (3.6, R), (4, START), (4.3, DOWN),
-                     (4.6, DOWN), (4.9, DOWN), (5.2, CROSS), (5.7, START), (6, START),
-                     (6.3, UP), (6.6, CROSS)],
-            [(1.1, "title"), (2.6, "explore"), (3.9, "built"), (5.5, "saved"), (6.5, "exit")], 8)
-        slot = root / "FARCRAFT_DEV/A.FCS"
-        data = slot.read_bytes()
-        if (len(data) < 88 or struct.unpack_from("<III", data, 4) != (2, 1, 7)
-                or data[77] != 10 or struct.unpack_from("<I", data, 64)[0] != 1 or zlib.crc32(data[:-4]) != int.from_bytes(data[-4:], "little")):
-            raise ValueError("expected one ember block")
-        run("load", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
-                     (4.3, CROSS), (4.6, CROSS), (7.2, START), (7.8, START), (8.1, UP), (8.4, CROSS)],
-            [(4.5, "confirm"), (7, "loaded"), (7.6, "restored")], 10)
-        if slot.read_bytes() != data or (dest / "built.png").read_bytes() != (dest / "restored.png").read_bytes():
-            raise ValueError("reloaded scene or slot differs")
-        print("reload matches", flush=True)
-        run("test", [(2.8, START), (3.1, UP), (3.4, UP), (3.8, CROSS),
-                     (12, START), (12.4, 1), (12.7, UP), (13, R, 0.6),
-                     (13.9, START), (14.2, UP), (14.5, CROSS)],
-            [(3, "guide"), (3.7, "trial"), (8, "auto"), (11.7, "report"),
-             (12.6, "debug"), (13.8, "glide")], 16)
-        reports = [l for l in (dest / "test.log").read_text().splitlines() if l.startswith("FC TRIAL ")]
-        if len(reports) != 1 or slot.read_bytes() != data:
-            raise ValueError("trial did not finish or changed a save")
-        n, us, avg, low, tail, gaps, fallback, peak = map(int, reports[0].split()[2:])
-        if us < 5000000 or avg != 10000000*n//us or gaps or min(low, tail, peak) <= 0:
-            raise ValueError("inconsistent trial")
-        print(reports[0])
-        run("bag", [(2.8, DOWN), (3.1, 1), (3.4, 32), (3.7, 4096), (4, CROSS),
-                    (4.4, START), (4.7, DOWN), (5, DOWN), (5.3, DOWN), (5.6, CROSS),
-                    (6, START), (6.3, START), (6.6, UP), (6.9, CROSS)],
-            [(3.9, "pack"), (4.3, "bar")], 8)
-        new = (slot.parent / "B.FCS").read_bytes()
-        if (struct.unpack_from("<III", new, 4) != (2, 2, 7)
-                or zlib.crc32(new[:-4]) != int.from_bytes(new[-4:], "little")
-                or slot.read_bytes() != data):
-            raise ValueError("new inventory or previous generation damaged")
-        run("reload-bag", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
-                     (4.3, CROSS), (4.6, CROSS), (7.2, START), (7.8, START), (8.1, UP), (8.4, CROSS)],
-            [(7.6, "restored-bar")], 10)
-        if (dest / "bar.png").read_bytes() != (dest / "restored-bar.png").read_bytes():
-            raise ValueError("inventory HUD changed on load")
-        print("custom hotbar and rotation restored")
-        run("night", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, R),
-                     (4.0, START), (4.3, DOWN), (4.6, 1), (4.9, 64), (5.2, 32),
-                     (5.5, 32), (5.8, CROSS), (6.1, CROSS, 0.33), (6.6, R),
-                     (7.8, START), (8.1, UP), (8.4, CROSS)],
-            [(4.2, "night"), (5.7, "pearl"), (6.5, "shade"), (7.7, "lamp")], 10)
-        if (dest / "explore.png").read_bytes() == (dest / "night.png").read_bytes():
-            raise ValueError("day and night should differ")
+        if group in ("all", "worlds"):
+            worlds = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN), (4.3, 32)]
+            run("create", worlds + [(4.6, 4096), (4.9, 32768), (5.2, 32768), (8.7, CROSS),
+                                    (9.2, START), (9.8, START), (10.1, UP), (10.4, CROSS)],
+                [(5.1, "worlds"), (9, "island-saved"), (9.6, "island")], 12)
+            base = root / "FARCRAFT_DEV"
+            island = (base / "C.FCS").read_bytes()
+            if struct.unpack_from("<III", island, 4) != (2, 1, 73) or (base / "A.FCS").exists():
+                raise ValueError("new island in wrong slot")
+            run("island-load", worlds + [(4.6, 32768), (4.9, 32768), (5.4, CROSS), (5.7, CROSS),
+                                         (9.2, START), (9.8, START), (10.1, UP), (10.4, CROSS)],
+                [(5.2, "protected"), (9.6, "island-back")], 12)
+            if ((base / "C.FCS").read_bytes() != island or (base / "D.FCS").exists()
+                    or (dest / "island.png").read_bytes() != (dest / "island-back.png").read_bytes()):
+                raise ValueError("island restore failed")
+            print("second world restored, first remains empty", flush=True)
+        if group in ("all", "controls"):
+            run("save", [(2.8, DOWN), (3.1, CROSS, 0.33), (3.6, R), (4, START), (4.3, DOWN),
+                         (4.6, DOWN), (4.9, DOWN), (5.2, CROSS), (5.7, START), (6, START),
+                         (6.3, UP), (6.6, CROSS)],
+                [(1.1, "title"), (2.6, "explore"), (3.9, "built"), (5.5, "saved"), (6.5, "exit")], 8)
+            slot = root / "FARCRAFT_DEV/A.FCS"
+            data = slot.read_bytes()
+            if (len(data) < 88 or struct.unpack_from("<III", data, 4) != (2, 1, 7)
+                    or data[77] != 10 or struct.unpack_from("<I", data, 64)[0] != 1 or zlib.crc32(data[:-4]) != int.from_bytes(data[-4:], "little")):
+                raise ValueError("expected one ember block")
+            run("load", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                         (4.3, CROSS), (4.6, CROSS), (7.2, START), (7.8, START), (8.1, UP), (8.4, CROSS)],
+                [(4.5, "confirm"), (7, "loaded"), (7.6, "restored")], 10)
+            if slot.read_bytes() != data or (dest / "built.png").read_bytes() != (dest / "restored.png").read_bytes():
+                raise ValueError("reloaded scene or slot differs")
+            print("reload matches", flush=True)
+            run("test", [(2.8, START), (3.1, UP), (3.4, UP), (3.8, CROSS),
+                         (12, START), (12.4, 1), (12.7, UP), (13, R, 0.6),
+                         (13.9, START), (14.2, UP), (14.5, CROSS)],
+                [(3, "guide"), (3.7, "trial"), (8, "auto"), (11.7, "report"),
+                 (12.6, "debug"), (13.8, "glide")], 16)
+            reports = [l for l in (dest / "test.log").read_text().splitlines() if l.startswith("FC TRIAL ")]
+            if len(reports) != 1 or slot.read_bytes() != data:
+                raise ValueError("trial did not finish or changed a save")
+            n, us, avg, low, tail, gaps, fallback, peak = map(int, reports[0].split()[2:])
+            if us < 5000000 or avg != 10000000*n//us or gaps or min(low, tail, peak) <= 0:
+                raise ValueError("inconsistent trial")
+            print(reports[0])
+            run("bag", [(2.8, DOWN), (3.1, 1), (3.4, 32), (3.7, 4096), (4, CROSS),
+                        (4.4, START), (4.7, DOWN), (5, DOWN), (5.3, DOWN), (5.6, CROSS),
+                        (6, START), (6.3, START), (6.6, UP), (6.9, CROSS)],
+                [(3.9, "pack"), (4.3, "bar")], 8)
+            new = (slot.parent / "B.FCS").read_bytes()
+            if (struct.unpack_from("<III", new, 4) != (2, 2, 7)
+                    or zlib.crc32(new[:-4]) != int.from_bytes(new[-4:], "little")
+                    or slot.read_bytes() != data):
+                raise ValueError("new inventory or previous generation damaged")
+            run("reload-bag", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                         (4.3, CROSS), (4.6, CROSS), (7.2, START), (7.8, START), (8.1, UP), (8.4, CROSS)],
+                [(7.6, "restored-bar")], 10)
+            if (dest / "bar.png").read_bytes() != (dest / "restored-bar.png").read_bytes():
+                raise ValueError("inventory HUD changed on load")
+            print("custom hotbar and rotation restored")
+        if group in ("all", "night"):
+            run("night", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, R),
+                         (4.0, START), (4.3, DOWN), (4.6, 1), (4.9, 64), (5.2, 32),
+                         (5.5, 32), (5.8, CROSS), (6.1, CROSS, 0.33), (6.6, R),
+                         (7.8, START), (8.1, UP), (8.4, CROSS)],
+                [(2.6, "day"), (4.2, "night"), (5.7, "pearl"), (6.5, "shade"), (7.7, "lamp")], 10)
+            if (dest / "day.png").read_bytes() == (dest / "night.png").read_bytes():
+                raise ValueError("day and night should differ")
 
 
 if __name__ == "__main__":
