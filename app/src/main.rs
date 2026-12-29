@@ -273,6 +273,9 @@ unsafe fn benchmark() {
             }
         }
         dl = dl.max(sceGuFinish());
+        if let Some(g) = &session {
+            landscape.as_mut().unwrap().prepare_next(g);
+        }
         let id = frames.len() as u32;
         if MODE == "overlap" {
             cpu_task(id);

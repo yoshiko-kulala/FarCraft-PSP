@@ -52,6 +52,7 @@ pub unsafe fn run(line: &mut String) -> Notice {
         g.advance(us, |_| Input::default());
         let (faces, _) = game::frame(&mut g, &mut scene);
         sceGuFinish();
+        scene.prepare_next(&g);
         ge::wait();
         game::hud(&g, us, faces, line);
         game::label(263, 17, "TEST  /  START TO STOP\0");

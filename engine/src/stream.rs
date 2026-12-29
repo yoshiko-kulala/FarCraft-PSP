@@ -136,8 +136,21 @@ impl Stream {
         self.step_cached(edits, None)
     }
     pub fn step_cached(&mut self, edits: &Edits, cache: Option<(Key, &Tile)>) -> Option<usize> {
+        self.prepare(edits, cache);
+        self.publish(edits)
+    }
+    pub fn ready(&self) -> bool {
+        self.job.as_ref().is_some_and(|j| j.y > j.top)
+    }
+    /// Writes only the work buffer. Resident slots may still be in use by the GE.
+    pub fn prepare(&mut self, edits: &Edits, cache: Option<(Key, &Tile)>) {
+        if self.ready() {
+            return;
+        }
         let Some(mut job) = self.job.take() else {
-            let k = self.queue.pop()?;
+            let Some(k) = self.queue.pop() else {
+                return;
+            };
             if let Some((_, columns)) =
                 cache.filter(|(origin, _)| *origin == [k[0] * 16, k[1] * 16])
             {
@@ -155,7 +168,7 @@ impl Stream {
                     .max_height()
                     .max(edits.region(k).last().map_or(0, |v| v.cell[1])),
             });
-            return None;
+            return;
         };
         self.work.tile.fill(&mut self.work.section, job.y);
         edits.overlay(&mut self.work.section, job.key, job.y);
@@ -165,13 +178,17 @@ impl Stream {
             .append(&self.work.section, job.y, LIMIT_QUADS)
         {
             self.stats.rejected += 1;
-            return None;
+            return;
         }
         job.y += 16;
-        if job.y <= job.top {
-            self.job = Some(job);
+        self.job = Some(job);
+    }
+    /// Call only after the previous draw has finished using resident meshes.
+    pub fn publish(&mut self, edits: &Edits) -> Option<usize> {
+        if !self.ready() {
             return None;
         }
+        let job = self.job.take()?;
         let i = self.index(job.key);
         if self.bytes() > self.limit {
             // Reclaim oversized capacities before rejecting the candidate.
@@ -325,4 +342,38 @@ fn edits_cross_seams_survive_eviction_and_restore_original_mesh() {
     settle(&mut s, &edits, [0, 0]);
     assert_eq!(count(&s), base);
     assert!(edits.0.is_empty());
+}
+
+#[test]
+fn prepare_never_recycles_resident_mesh_before_publish() {
+    let e = Edits::default();
+    let mut s = Stream::new(Terrain(7), 1, 8 << 20);
+    s.focus([0, 0], [0., -1.], [0.; 2]);
+    while s.pending() > 0 {
+        s.step();
+    }
+    let before = s.slots[0].mesh.vertices.clone();
+    let ptr = s.slots[0].mesh.vertices.as_ptr();
+    let mut edited = Edits::default();
+    edited.set(s.terrain, [8, 95, 8], 10);
+    s.dirty([0, 0]);
+    s.focus([0, 0], [0., -1.], [0.; 2]);
+    for _ in 0..10 {
+        s.prepare(&edited, None);
+        assert_eq!(s.slots[0].mesh.vertices.as_ptr(), ptr);
+        assert_eq!(s.slots[0].mesh.vertices, before);
+        assert_eq!(s.stats.generated, 9);
+    }
+    assert!(s.ready());
+    assert_eq!(s.publish(&edited), Some(0));
+    assert_eq!(s.slots[0].mesh.vertices.len(), before.len() + 24);
+    s.dirty([0, 0]);
+    s.focus([0, 0], [0., -1.], [0.; 2]);
+    for _ in 0..10 {
+        s.prepare(&e, None);
+    }
+    assert!(s.ready());
+    s.dirty([0, 0]);
+    assert!(!s.ready());
+    assert_eq!(s.publish(&edited), None);
 }
