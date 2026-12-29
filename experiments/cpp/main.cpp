@@ -75,6 +75,8 @@ int main() {
     const int cpu = scePowerGetCpuClockFrequencyInt(), bus = scePowerGetBusClockFrequencyInt();
     const int battery = scePowerGetBatteryLifePercent(), ac = scePowerIsPowerOnline();
     const int charging = scePowerIsBatteryCharging(), temp = scePowerGetBatteryTemp();
+    char temp_text[20] = "N/A";
+    if (temp >= 0) std::snprintf(temp_text, sizeof temp_text, "%d C", temp);
     const unsigned available = sceKernelTotalFreeMemSize(), largest = sceKernelMaxFreeMemSize();
     emit("PV " PV_RUN " START " PV_BUILD " " PV_GIT "\n");
     const auto start = sceKernelGetSystemTimeWide();
@@ -87,9 +89,9 @@ int main() {
             "  BUILD  " PV_BUILD "\n  GIT    " PV_GIT "\n  RUN    " PV_RUN "\n\n"
             "  TIME   %u ms\n  FRAME  %u\n  FPS    %u\n  LAST   %u us\n\n"
             "  FREE   %u B\n  MAX    %u B\n  CPU    %d MHz\n  BUS    %d MHz\n\n"
-            "  POWER  %d%%   AC %d   CHG %d\n  TEMP   %d C",
+            "  POWER  %d%%   AC %d   CHG %d\n  TEMP   %s",
             elapsed / 1000, frames, elapsed ? frames * 1000000u / elapsed : 0,
-            frames ? times[frames - 1] : 0, available, largest, cpu, bus, battery, ac, charging, temp);
+            frames ? times[frames - 1] : 0, available, largest, cpu, bus, battery, ac, charging, temp_text);
         sceDisplayWaitVblankStart();
         offset = reinterpret_cast<unsigned>(sceGuSwapBuffers());
         const unsigned now = sceKernelGetSystemTimeWide() - start;
