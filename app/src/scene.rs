@@ -1,7 +1,6 @@
 use crate::graphics as ge;
 use alloc::vec::Vec;
 use farcraft::{
-    benchmark::texture,
     camera,
     edit::Edits,
     lod::{FarVertex, Frustum, Horizon},
@@ -15,6 +14,7 @@ pub struct Scene {
     pub horizon: Option<Horizon>,
     pub cull: bool,
     pub peak_fallback: usize,
+    marks: farcraft::landmarks::Landmarks,
     pub stream: Option<Stream>,
     pub late: u32,
     pub gaps: u32,
@@ -26,24 +26,20 @@ pub struct Scene {
     pub edit_batches: u32,
     pub chunks: Vec<(i32, i32, Mesh)>,
     indices: Vec<u16>,
-    pixels: psp::Align16<[u8; 512]>,
+    pixels: psp::Align16<[u8; 2048]>,
     palette: psp::Align16<[u32; 16]>,
 }
 impl Scene {
     pub fn new() -> Self {
-        let (mut palette, tex) = texture("clut4");
-        // Low-contrast grain avoids shimmering on distant columns.
-        for (i, c) in palette.iter_mut().enumerate() {
-            *c = 0xff000000 | (225 + i as u32 * 2) * 0x010101;
-        }
-        let mut pixels = [0; 512];
-        pixels.copy_from_slice(&tex);
+        let palette = core::array::from_fn(|i| 0xff000000 | (150 + i as u32 * 7) * 0x010101);
+        const PIXELS: [u8; 2048] = farcraft::voxel::atlas();
         Self {
             chunks: Vec::new(),
             near: Vec::with_capacity(farcraft::clip::MAX_VERTICES),
             horizon: None,
             cull: true,
             peak_fallback: 0,
+            marks: Default::default(),
             stream: None,
             late: 0,
             gaps: 0,
@@ -54,7 +50,7 @@ impl Scene {
             edit_worst: 0,
             edit_batches: 0,
             indices: render::indices(),
-            pixels: psp::Align16(pixels),
+            pixels: psp::Align16(PIXELS),
             palette: psp::Align16(palette),
         }
     }
@@ -80,6 +76,7 @@ impl Scene {
     }
     pub unsafe fn preload_with(&mut self, t: Terrain, center: Key, r: i32, edits: &Edits) {
         self.stream = None;
+        self.marks = Default::default();
         self.horizon = None;
         let mut stream = Stream::new(t, r, 8 << 20);
         stream.focus(center, [0., -1.], [0.; 2]);
@@ -139,6 +136,9 @@ impl Scene {
         if let Some(h) = &mut self.horizon {
             let t0 = crate::clock();
             h.sync(stream, |v| ge::writeback(v));
+            if self.marks.update(stream, edits, editing) {
+                ge::writeback(&self.marks.vertices);
+            }
             self.profile[2] = self.profile[2].wrapping_add(crate::clock().wrapping_sub(t0));
             self.peak_fallback = self.peak_fallback.max(h.fallback);
         }
@@ -216,7 +216,15 @@ impl Scene {
             self.pixels.0.as_ptr().cast(),
             self.palette.0.as_ptr().cast(),
         );
-        sceGuTexScale(4., 4.);
+        sceGuTexImage(
+            MipmapLevel::None,
+            32,
+            128,
+            32,
+            self.pixels.0.as_ptr().cast(),
+        );
+        sceGuTexScale(4., 1.);
+        sceGuTexFlush();
         let mut near = core::mem::take(&mut self.near);
         near.clear();
         let mut calls = 0;
@@ -328,6 +336,7 @@ impl Scene {
                 }
             }
             ge::matrix(MatrixMode::Model, camera::model(2048., [0.; 3]));
+            submit(&self.marks.vertices, false);
             if self.cull {
                 h.visible_skirts(&frustum, |v| submit(v, false));
             } else {
@@ -346,7 +355,8 @@ impl Scene {
             .map(|(_, _, m)| m.vertices.len() * size_of::<Vertex>())
             .sum::<usize>()
             + self.horizon.as_ref().map_or(0, |h| {
-                (h.geometry.len() + h.skirts.len()) * size_of::<FarVertex>()
+                (h.geometry.len() + h.skirts.len() + self.marks.vertices.len())
+                    * size_of::<FarVertex>()
             })
     }
 }

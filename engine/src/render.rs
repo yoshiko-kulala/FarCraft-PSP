@@ -98,20 +98,46 @@ impl Mesh {
     pub fn quads(&self) -> usize {
         self.vertices.len() / 4
     }
-    fn push(&mut self, face: Face, y: i32) {
+    fn push(&mut self, face: Face, y: i32, section: &Section) {
         self.counts[y as usize / 16][face.dir as usize] += 1;
-        let color = rgb565(shade(face.material, face.dir));
+        let tint = shade(face.material, face.dir);
+        let soil = shade(2, face.dir);
+        let band = crate::voxel::band(face.material, face.dir);
+        let side = matches!(face.material, 1 | 8) && face.dir != 3;
+        let vertical = matches!(face.dir, 1 | 4);
         let (w, h) = if face.dir & 1 == 0 {
             (face.height, face.width)
         } else {
             (face.width, face.height)
         };
         for (i, [x, dy, z]) in face.corners().iter().copied().enumerate() {
+            let mut u = (i as u8 & 1) * w;
+            let mut v = (i as u8 >> 1) * h;
+            let mut span = h;
+            if vertical || (matches!(face.dir, 2 | 3) && h > w) {
+                core::mem::swap(&mut u, &mut v);
+                span = w;
+            }
+            let mut color = if side && v == 0 { soil } else { tint };
+            // Sample the two side cells and diagonal above each exposed corner.
+            // The one-cell apron makes the shading continuous across sections.
+            if face.dir == 3 && face.material != 5 {
+                let b = (x as usize + 1) + (z as usize + 1) * 18 + (dy as usize + 1) * 324;
+                let blocked = (section.0[b] != 0) as u32
+                    + (section.0[b - 1] != 0) as u32
+                    + (section.0[b - 18] != 0) as u32
+                    + (section.0[b - 19] != 0) as u32;
+                let k = 255 - 15 * blocked;
+                color = (((color & 0xff00ff) * k >> 8) & 0xff00ff)
+                    | (((color & 0xff00) * k >> 8) & 0xff00);
+            }
+            let color = rgb565(color);
+            let tex_v = if v == 0 { span.min(2) * 8 } else { 0 };
             self.vertices.push(Vertex {
-                uv: [(i as u8 & 1) * w * 8, (i as u8 >> 1) * h * 8],
+                uv: [u * 8, band * 16 + tex_v],
                 color,
                 xyz: [x as i8, (y + dy as i32) as i8, z as i8],
-                pad: 0,
+                pad: face.material,
             });
         }
     }
@@ -140,7 +166,7 @@ impl Mesh {
                 ok = false;
             } else {
                 self.height = self.height.max((y + 16) as u8);
-                self.push(q, y);
+                self.push(q, y, s);
             }
         });
         ok

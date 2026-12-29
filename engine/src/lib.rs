@@ -7,6 +7,7 @@ pub mod clip;
 pub mod edit;
 pub mod flight;
 pub mod input;
+pub mod landmarks;
 pub mod lod;
 pub mod meshing;
 pub mod play;

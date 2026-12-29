@@ -325,7 +325,7 @@ unsafe fn benchmark() {
             faces * 4,
             landscape.as_ref().unwrap().vertex_bytes(),
             landscape.as_ref().unwrap().index_bytes(),
-            512,
+            2048,
         )
     } else {
         (
