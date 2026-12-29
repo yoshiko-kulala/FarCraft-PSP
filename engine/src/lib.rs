@@ -5,6 +5,7 @@ pub mod camera;
 pub mod chunk;
 pub mod meshing;
 pub mod render;
+pub mod stream;
 pub mod terrain;
 pub mod voxel;
 pub mod world;

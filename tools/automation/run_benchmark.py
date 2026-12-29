@@ -176,7 +176,7 @@ def emulate(row, folder, output):
     with (folder / "stdout.log").open("wb") as log:
         subprocess.run(cmd, env=dict(os.environ, HOME=str(home)), cwd=output,
                        stdout=log, stderr=subprocess.STDOUT, check=True,
-                       timeout=row["duration_s"] * 4 + 15)
+                       timeout=row["duration_s"] * 15 + 30)
 
 
 def run_one(row, folder, history):
@@ -207,7 +207,7 @@ def run_one(row, folder, history):
         if header[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", header[16:]) != size:
             raise ValueError("invalid screenshot format or size")
     row.update(parse((folder / "stdout.log").read_text(), row["run_id"], row["build_id"],
-                     row["git"][:12], row["duration_s"], row["scenario"], row["mode"]))
+                     row["git"][:12], row["duration_s"], row["scenario"], row["mode"], row["seed"]))
     row.update(phase="done", result="ok")
 
 
@@ -225,7 +225,7 @@ def save(batch, rows, planned):
     (batch / "results.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
-SCENES = ("hello", "triangle", "islands", "grid", "flat", "ridge", "caves", "checker", "arch", "panorama")
+SCENES = ("hello", "triangle", "islands", "grid", "flat", "ridge", "caves", "checker", "arch", "panorama", "stream")
 MODES = ("baseline", "rgb565", "i8", "i16", "indexed", "strip", "small", "reuse", "overlap",
          "rgba", "clut4", "clut8", "swizzle", "vram", "flush")
 MESH_MODES = ("all", "visible", "greedy", "binary")
@@ -236,7 +236,7 @@ def main():
     parser.add_argument("--target", choices=["psp", "ppsspp"], required=True)
     parser.add_argument("--language", choices=["cpp", "rust"], default="rust")
     parser.add_argument("--scenario", choices=SCENES, default="hello")
-    parser.add_argument("--mode", choices=MODES + MESH_MODES, default="baseline")
+    parser.add_argument("--mode", choices=MODES + MESH_MODES + ("sliced",), default="baseline")
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--duration", type=int, default=10)
     parser.add_argument("--repeat", type=int, default=1)
@@ -248,6 +248,9 @@ def main():
         parser.error("duration 1..60 seconds, repeat >= 1")
     if not 0 <= args.seed < 2**32:
         parser.error("seed must be an unsigned 32-bit integer")
+    if ((args.scenario == "stream" and args.mode not in ("baseline", "sliced"))
+            or (args.mode == "sliced" and args.scenario != "stream")):
+        parser.error("stream supports baseline and sliced")
     if args.scenario == "panorama" and args.mode != "baseline":
         parser.error("panorama requires baseline")
     if (args.scenario == "arch") != (args.mode in MESH_MODES):

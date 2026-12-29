@@ -11,7 +11,7 @@ GE_FIELDS = ("vertices", "triangles", "faces", "draw_calls", "display_list_bytes
              "texture_bytes", "mesh_us", "cpu_us", "ge_wait_us", "vblank_us")
 
 
-def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"):
+def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7):
     prefix = f"PV {run} "
     rows = [s[len(prefix):].split() for s in text.splitlines() if s.startswith(prefix)]
     if not rows or rows[0] != ["START", build, revision]:
@@ -29,6 +29,15 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 or sum(geom[k] for k in GE_FIELDS[-3:]) > result["elapsed_us"]):
             raise ValueError("inconsistent geometry counters")
         result.update(geom)
+    if scenario == "stream":
+        if rows[1][:2] != ["STREAM", str(seed)]:
+            raise ValueError("missing or wrong stream seed")
+        stats = dict(zip(("generated", "discarded", "rejected", "mesh_peak_bytes", "center_misses",
+                          "pending_frames", "max_update_us"), map(int, rows.pop(1)[2:]), strict=True))
+        if (min(stats.values()) < 0 or stats["center_misses"] > result["frames"]
+                or stats["pending_frames"] > result["frames"]):
+            raise ValueError("invalid streaming counters")
+        result.update(stats)
     samples = []
     for row in rows[1:-1]:
         if row[:1] != ["US"] or len(row) < 2:

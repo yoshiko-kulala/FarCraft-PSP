@@ -77,10 +77,16 @@ unsafe fn benchmark() {
     let mut frames = Vec::with_capacity(4096);
     let duration = env!("PV_SECONDS").parse::<u32>().unwrap() * 1_000_000;
     let build_start = clock();
-    let panorama = SCENE == "panorama";
+    let stream = SCENE == "stream";
+    let panorama = SCENE == "panorama" || stream;
     let mut landscape = panorama.then(scene::Scene::new);
     let seed = env!("FC_SEED").parse::<u32>().unwrap();
-    if panorama {
+    if stream {
+        landscape
+            .as_mut()
+            .unwrap()
+            .preload(farcraft::terrain::Terrain(seed), [0, 0], 6);
+    } else if panorama {
         landscape
             .as_mut()
             .unwrap()
@@ -187,7 +193,13 @@ unsafe fn benchmark() {
                 pitch,
             );
         }
-        if panorama {
+        if stream {
+            let z = 8. - elapsed as f32 * 0.00003;
+            let center = farcraft::stream::key(0, (z as i32) - ((z as i32 as f32) > z) as i32);
+            let land = landscape.as_mut().unwrap();
+            land.update(center, [0., -1.], [0., -1.], MODE == "sliced");
+            submitted = land.frame([8., 65., z - (center[1] * 16) as f32], 0., -0.5);
+        } else if panorama {
             let y = farcraft::terrain::Terrain(seed).ground(0, 0).surface() as f32;
             submitted = landscape
                 .as_ref()
@@ -252,6 +264,24 @@ unsafe fn benchmark() {
     };
     writeln!(line,"PV {RUN} GE {SCENE} {MODE} {vertices} {triangles} {faces} {calls} {dl} {recorded} {bytes} {index} {vram} {tex} {build_us} {cpu_us} {sync_us} {blank_us}").unwrap();
     emit(&line);
+    if stream {
+        let land = landscape.as_ref().unwrap();
+        let stats = &land.stream.as_ref().unwrap().stats;
+        line.clear();
+        writeln!(
+            line,
+            "PV {RUN} STREAM {seed} {} {} {} {} {} {} {}",
+            stats.generated,
+            stats.discarded,
+            stats.rejected,
+            stats.peak,
+            land.gaps,
+            land.late,
+            land.worst_step
+        )
+        .unwrap();
+        emit(&line);
+    }
     for chunk in frames.chunks(24) {
         line.clear();
         write!(line, "PV {RUN} US").unwrap();

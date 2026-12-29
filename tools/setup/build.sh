@@ -19,10 +19,12 @@ fi
 export FC_SEED=${FC_SEED:-7}
 export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
 if [[ $FC_SCENE != hello ]]; then
-    [[ $language == rust && $FC_SCENE =~ ^(panorama|arch|triangle|islands|grid|flat|ridge|caves|checker)$ ]] ||
+    [[ $language == rust && $FC_SCENE =~ ^(stream|panorama|arch|triangle|islands|grid|flat|ridge|caves|checker)$ ]] ||
         { echo "invalid scene or language" >&2; exit 2; }
     [[ $FC_SEED =~ ^[0-9]{1,10}$ ]] && ((10#$FC_SEED <= 4294967295)) || exit 2
-    if [[ $FC_SCENE == panorama ]]; then
+    if [[ $FC_SCENE == stream ]]; then
+        [[ $FC_MODE =~ ^(baseline|sliced)$ ]] || exit 2
+    elif [[ $FC_SCENE == panorama ]]; then
         [[ $FC_MODE == baseline ]] || exit 2
     elif [[ $FC_SCENE == arch ]]; then
         [[ $FC_MODE =~ ^(all|visible|greedy|binary)$ ]] || exit 2

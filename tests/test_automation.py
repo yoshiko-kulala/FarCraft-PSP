@@ -140,3 +140,15 @@ class GeometryTest(unittest.TestCase):
                         text.replace(ge, ge+ge), text.replace("40 60 100", "40 60 1000000")):
             with self.assertRaises(ValueError):
                 parse(invalid, "abc", "build", "head", 1, "flat")
+
+
+class StreamTest(unittest.TestCase):
+    def test_seed_and_backlog(self):
+        header = ("PV abc GE stream sliced 24 12 6 1 140 0 192 192 1392640 512 3000 40 60 100\n"
+                  "PV abc STREAM 73 169 0 0 2500000 1 2 3500\n")
+        text = LOG.replace("PV abc US", header+"PV abc US")
+        row = parse(text, "abc", "build", "head", 1, "stream", "sliced", 73)
+        self.assertEqual(row["center_misses"], 1)
+        for corrupt in (text.replace("73", "99"), text.replace("1 2 3500", "1 5 3500"), LOG):
+            with self.assertRaises(ValueError):
+                parse(corrupt, "abc", "build", "head", 1, "stream", "sliced", 73)
