@@ -17,7 +17,9 @@ def main():
     parser.add_argument("--delay-ms", type=int, choices=range(0, 201), default=0)
     options = parser.parse_args()
     roles = ("host", "guest", "scout", "pilot")[:options.players]
-    limit = 80 * len(roles)
+    # The same 30 emulated seconds can cost several minutes with software
+    # rendering and simultaneous host builds. Keep the in-game duration fixed.
+    limit = (180 if options.foundry else 90) * len(roles)
     if {line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]} != {"lo"}:
         raise RuntimeError("use unshare --user --map-root-user --net with a private loopback")
     os.umask(0o077)
@@ -68,7 +70,11 @@ def main():
         flows = []
         for role in roles:
             log = (dest / f"{role}.log").read_text(errors="replace")
-            print(role, [s for s in log.splitlines() if s.startswith("FC ")], flush=True)
+            if "TIMEOUT" in log.splitlines():
+                raise TimeoutError(f"{role} exceeded the PPSSPP wall time limit")
+            print(role, [s for s in log.splitlines()
+                         if s.startswith("FC ") and not (options.foundry and s.startswith("FC ROOM EDITS "))],
+                  flush=True)
             if role == "host" and log.count("FC ROOM ARRIVAL") < len(roles) - 1:
                 raise RuntimeError("missing players")
             if role != "host" and "FC ROOM JOINED" not in log:
