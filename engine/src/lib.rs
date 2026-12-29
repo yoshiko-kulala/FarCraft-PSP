@@ -10,6 +10,7 @@ pub mod flight;
 pub mod input;
 pub mod inventory;
 pub mod landmarks;
+pub mod light;
 pub mod lod;
 pub mod meshing;
 pub mod play;

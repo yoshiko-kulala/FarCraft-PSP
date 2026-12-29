@@ -56,6 +56,7 @@ pub struct Game {
     pub paused: bool,
     pub debug: bool,
     pub quit: bool,
+    pub sun_offset: u32,
     pub ticks: u32,
     pub selected: usize,
     pub route_name: Option<&'static str>,
@@ -95,6 +96,7 @@ impl Game {
             paused: false,
             debug: false,
             quit: false,
+            sun_offset: 0,
             ticks: 0,
             selected: 0,
             route_name: None,
@@ -113,6 +115,54 @@ impl Game {
             edit_count: 0,
             repeat: 0,
         }
+    }
+    pub fn sun(&self) -> u32 {
+        self.ticks.wrapping_add(self.sun_offset)
+    }
+    pub fn block(&self, [x, y, z]: edit::Cell) -> u8 {
+        self.edits
+            .get([x, y, z])
+            .unwrap_or_else(|| self.terrain.block(x, y, z))
+    }
+    fn dirty(&mut self, key: Key, mask: u8) {
+        if let Some((_, v)) = self.pending.iter_mut().find(|(k, _)| *k == key) {
+            *v |= mask;
+        } else {
+            self.pending.push((key, mask));
+        }
+    }
+    pub fn modify(&mut self, cell: edit::Cell, m: u8) -> bool {
+        if self.player.overlaps(cell) {
+            return false;
+        }
+        let old = self.edits.get(cell);
+        if !self.edits.set(self.terrain, cell, m) {
+            return false;
+        }
+        self.changed(cell, old);
+        true
+    }
+    pub fn changed(&mut self, cell: edit::Cell, old: Option<u8>) {
+        let [x, y, z] = cell;
+        let mut mask = edit::sections(y);
+        if self.terrain.islands {
+            mask |= (1 << (y / 16)) - 1;
+            let mut near = old == Some(crate::light::PEARL);
+            crate::light::lamps(&self.edits, crate::stream::key(x, z), |p| {
+                near |= (0..3).map(|i| (cell[i] - p[i]).abs()).sum::<i32>() <= 7;
+            });
+            if near {
+                for h in y - 8..=y + 8 {
+                    mask |= edit::sections(h);
+                }
+                for a in (x - 8).div_euclid(16)..=(x + 8).div_euclid(16) {
+                    for b in (z - 8).div_euclid(16)..=(z + 8).div_euclid(16) {
+                        self.dirty([a, b], mask);
+                    }
+                }
+            }
+        }
+        edit::affected(cell, |k| self.dirty(k, mask));
     }
     pub fn route(&mut self, route: &'static str) {
         self.route_name = Some(route);
@@ -168,6 +218,9 @@ impl Game {
             }
             if pressed & DOWN != 0 {
                 self.selected = (self.selected + 1) % MENU;
+            }
+            if self.selected == 2 && pressed & R != 0 && self.bag.creative {
+                self.sun_offset = (self.sun_offset + crate::light::DAY / 2) % crate::light::DAY;
             }
             if self.selected == 2 {
                 if pressed & TRIANGLE != 0 {
@@ -274,18 +327,8 @@ impl Game {
                         } else {
                             (hit.adjacent, self.bag.bar[self.material])
                         };
-                        if !self.player.overlaps(cell) && self.edits.set(self.terrain, cell, m) {
+                        if self.modify(cell, m) {
                             self.edit_count += 1;
-                            edit::affected(cell, |k| {
-                                let mask = edit::sections(cell[1]);
-                                if let Some((_, dirty)) =
-                                    self.pending.iter_mut().find(|(key, _)| *key == k)
-                                {
-                                    *dirty |= mask;
-                                } else {
-                                    self.pending.push((k, mask));
-                                }
-                            });
                             self.hit = edit::ray(
                                 &Local {
                                     terrain: self.terrain,

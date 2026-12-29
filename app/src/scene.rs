@@ -13,6 +13,7 @@ pub struct Scene {
     order: Vec<Key>,
     near: Vec<farcraft::clip::Near>,
     pub horizon: Option<Horizon>,
+    pub daylight: u32,
     pub cull: bool,
     pub peak_fallback: usize,
     marks: farcraft::landmarks::Landmarks,
@@ -40,6 +41,7 @@ impl Scene {
             order: Vec::new(),
             near: Vec::with_capacity(farcraft::clip::MAX_VERTICES),
             horizon: None,
+            daylight: 0,
             cull: true,
             peak_fallback: 0,
             marks: Default::default(),
@@ -221,11 +223,12 @@ impl Scene {
     }
     pub unsafe fn frame(&mut self, eye: [f32; 3], yaw: f32, pitch: f32) -> (usize, usize) {
         let submission = crate::clock();
-        let sky = 0xffe8d8b3;
+        let night = 15 - farcraft::light::sky(self.daylight);
+        let sky = if night > 8 { 0xffaa8069 } else { 0xffe8d8b3 };
         let view = camera::view(eye, yaw, pitch);
         ge::begin(sky, view);
         if self.horizon.is_some() {
-            crate::sky::sky(yaw, pitch, sky);
+            crate::sky::cycle(yaw, pitch, sky, self.daylight);
         }
         self.vertex_count = 0;
         if crate::VIEW == "sky" {
@@ -398,6 +401,9 @@ impl Scene {
         }
         self.vertex_count += faces * 4;
         sceGuDisable(GuState::Fog);
+        if night > 0 {
+            crate::sky::dusk(night);
+        }
         self.profile[3] = self.profile[3].wrapping_add(crate::clock().wrapping_sub(submission));
         (faces, calls)
     }
