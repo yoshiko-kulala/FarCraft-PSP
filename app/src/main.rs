@@ -2,6 +2,7 @@
 #![no_main]
 extern crate alloc;
 mod graphics;
+mod scene;
 use alloc::{string::String, vec::Vec};
 use core::{fmt::Write, ptr};
 use farcraft::{benchmark::*, camera, meshing::Method};
@@ -76,6 +77,15 @@ unsafe fn benchmark() {
     let mut frames = Vec::with_capacity(4096);
     let duration = env!("PV_SECONDS").parse::<u32>().unwrap() * 1_000_000;
     let build_start = clock();
+    let panorama = SCENE == "panorama";
+    let mut landscape = panorama.then(scene::Scene::new);
+    let seed = env!("FC_SEED").parse::<u32>().unwrap();
+    if panorama {
+        landscape
+            .as_mut()
+            .unwrap()
+            .load(farcraft::terrain::Terrain(seed));
+    }
     let b = if SCENE == "arch" {
         sceCtrlSetSamplingMode(CtrlMode::Analog);
         arch(match MODE {
@@ -87,6 +97,7 @@ unsafe fn benchmark() {
     } else {
         encode(SCENE, MODE)
     };
+    let mut submitted = (b.faces, b.calls(MODE));
     let build_us = clock().wrapping_sub(build_start);
     let mut vram = ge::init(MODE == "rgb565");
     let (pal, data) = texture(MODE);
@@ -176,14 +187,22 @@ unsafe fn benchmark() {
                 pitch,
             );
         }
-        ge::begin(0xff584028, view);
-        if MODE == "flush" {
-            sceKernelDcacheWritebackAll();
-        }
-        if MODE == "reuse" {
-            ge::replay()
+        if panorama {
+            let y = farcraft::terrain::Terrain(seed).ground(0, 0).surface() as f32;
+            submitted = landscape
+                .as_ref()
+                .unwrap()
+                .frame([0., y + 22., 24.], 0., -0.77);
         } else {
-            submit(&b)
+            ge::begin(0xff584028, view);
+            if MODE == "flush" {
+                sceKernelDcacheWritebackAll();
+            }
+            if MODE == "reuse" {
+                ge::replay()
+            } else {
+                submit(&b)
+            }
         }
         dl = dl.max(sceGuFinish());
         let id = frames.len() as u32;
@@ -210,9 +229,28 @@ unsafe fn benchmark() {
     capture();
     sceGuTerm();
     line.clear();
-    let triangles = if SCENE == "triangle" { 1 } else { b.faces * 2 };
-    let tex = if textured(MODE) { data.len() } else { 0 };
-    writeln!(line,"PV {RUN} GE {SCENE} {MODE} {} {triangles} {} {} {dl} {recorded} {} {} {vram} {tex} {build_us} {cpu_us} {sync_us} {blank_us}",b.vertices(),b.faces,b.calls(MODE),b.words.len()*4,b.indices.len()*2).unwrap();
+    let triangles = if SCENE == "triangle" {
+        1
+    } else {
+        submitted.0 * 2
+    };
+    let (faces, calls) = submitted;
+    let (vertices, bytes, index, tex) = if panorama {
+        (
+            faces * 4,
+            landscape.as_ref().unwrap().vertex_bytes(),
+            landscape.as_ref().unwrap().index_bytes(),
+            512,
+        )
+    } else {
+        (
+            b.vertices(),
+            b.words.len() * 4,
+            b.indices.len() * 2,
+            if textured(MODE) { data.len() } else { 0 },
+        )
+    };
+    writeln!(line,"PV {RUN} GE {SCENE} {MODE} {vertices} {triangles} {faces} {calls} {dl} {recorded} {bytes} {index} {vram} {tex} {build_us} {cpu_us} {sync_us} {blank_us}").unwrap();
     emit(&line);
     for chunk in frames.chunks(24) {
         line.clear();
