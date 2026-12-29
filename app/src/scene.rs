@@ -41,6 +41,17 @@ pub struct Scene {
     palette: psp::Align16<[u32; 16]>,
 }
 impl Scene {
+    #[inline(always)]
+    fn options(&self) -> u8 {
+        #[cfg(feature = "lab")]
+        {
+            self.flags
+        }
+        #[cfg(not(feature = "lab"))]
+        {
+            0
+        }
+    }
     pub fn new() -> Self {
         let palette = core::array::from_fn(|i| 0xff000000 | (150 + i as u32 * 7) * 0x010101);
         const PIXELS: [u8; 2048] = farcraft::voxel::atlas();
@@ -130,7 +141,9 @@ impl Scene {
     }
     pub unsafe fn extend(&mut self, distance: i32, cull: bool) {
         self.cull = cull;
-        let mut h = if matches!(crate::RENDER, "seams" | "balanced") && cull {
+        let mut h = if (matches!(crate::RENDER, "seams" | "balanced") || self.options() & 64 != 0)
+            && cull
+        {
             Horizon::cached(distance)
         } else {
             Horizon::new(distance)
@@ -241,7 +254,10 @@ impl Scene {
     /// One private mesh at most, between GU submission and the finish fence.
     pub fn prepare_next(&mut self, g: &farcraft::play::Game) {
         #[cfg(feature = "lab")]
-        if self.lab.is_some() {
+        if let Some(l) = self.lab.as_mut() {
+            if let (Some(s), Some(h)) = (&self.stream, &self.horizon) {
+                l.ahead(s, h, &g.edits, self.view);
+            }
             return;
         }
         self.prepare_step(&g.edits, Some((g.origin, &g.tile)));
@@ -271,7 +287,7 @@ impl Scene {
         fixed.chain(self.stream.iter().flat_map(move |s| {
             let n = 2 * s.radius + 1;
             s.slots.iter().enumerate().filter_map(move |(i, slot)| {
-                let slot = if crate::RENDER == "order" {
+                let slot = if crate::RENDER == "order" || self.options() & 8 != 0 {
                     let [x, z] = self.order[i];
                     &s.slots[((z + s.center[1]).rem_euclid(n) * n + (x + s.center[0]).rem_euclid(n))
                         as usize]
@@ -413,7 +429,7 @@ impl Scene {
             };
             if selective {
                 let local = [eye[0] - x as f32, eye[1], eye[2] - z as f32];
-                if matches!(crate::RENDER, "sections" | "balanced") {
+                if matches!(crate::RENDER, "sections" | "balanced") || self.options() & 16 != 0 {
                     mesh.filtered(
                         local,
                         |i| frustum.intersects(x, z, 16, [i as u8 * 16, (i as u8 + 1) * 16]),
@@ -503,7 +519,7 @@ impl Scene {
             ge::matrix(MatrixMode::Model, camera::model(2048., [0.; 3]));
             submit(&self.marks.vertices, false);
             if self.cull {
-                if matches!(crate::RENDER, "seams" | "balanced") {
+                if matches!(crate::RENDER, "seams" | "balanced") || self.options() & 64 != 0 {
                     ge::matrix(MatrixMode::Model, camera::model(2048., h.shift(s.center)));
                 }
                 h.visible_skirts(&frustum, |v| submit(v, false));

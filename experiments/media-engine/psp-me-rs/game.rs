@@ -1,4 +1,6 @@
 //! PPSSPP ONLY. Normal game kernels, independent of the generic diagnostic buffers.
+#[path = "window.rs"]
+mod window;
 use crate::{Backend, Error, Job, Ticket};
 use alloc::{boxed::Box, vec::Vec};
 use farcraft::{
@@ -203,6 +205,9 @@ pub struct Pipeline<B> {
     avg_us: u64,
     pub stats: Stats,
     pub meter: Counters,
+    pub local: [f32; 2],
+    pub optimized: bool,
+    window: Option<Box<window::Window>>,
     pub mode: Mode,
     pub batch: usize,
     pub lockstep: bool,
@@ -243,6 +248,9 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
             avg_us: 5000,
             stats: Stats::default(),
             meter: Counters::default(),
+            local: [8.; 2],
+            optimized: false,
+            window: None,
             mode,
             batch,
             lockstep: false,
@@ -253,13 +261,14 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
         }
     }
     pub fn pending(&self) -> usize {
-        self.active.is_some() as usize
+        self.active.is_some() as usize + self.window.as_ref().map_or(0, |w| w.outstanding())
     }
     pub fn inflight_chunk(&self) -> Option<Key> {
         self.active.filter(|a| !a.far).map(|a| a.key)
     }
     pub fn buffer_bytes(&self) -> usize {
-        self.batch * size_of::<Far>()
+        self.window.as_ref().map_or(0, |w| w.memory())
+            + self.batch * size_of::<Far>()
             + size_of::<Packet>()
             + self.keys.capacity() * size_of::<Key>()
             + match self.mode {
@@ -345,6 +354,13 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
     }
     pub fn reset_world(&mut self) -> bool {
         self.epoch += 1;
+        if let Some(mut w) = self.window.take() {
+            let safe = w.drain(self);
+            self.window = Some(w);
+            if !safe {
+                return false;
+            }
+        }
         if let Some(a) = self.active.as_mut() {
             a.cancel = true;
         }
@@ -439,7 +455,7 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
         let look = dot(v.forward);
         let eta = (range * 16) as f32 / v.speed.max(1.);
         // A/B replays must not change publication order with measured latency.
-        let pressure = if self.lockstep {
+        let pressure = if self.lockstep || self.optimized {
             0.
         } else {
             self.pending() as f32 + self.avg_us as f32 / 16667.
@@ -608,6 +624,11 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
         mut upload_near: impl FnMut(&[farcraft::render::Vertex]),
         mut upload_far: impl FnMut(&[FarVertex]),
     ) {
+        if let Some(mut w) = self.window.take() {
+            w.advance(self, s, h, e, v, upload_near, upload_far);
+            self.window = Some(w);
+            return;
+        }
         let critical = s
             .candidates()
             .iter()

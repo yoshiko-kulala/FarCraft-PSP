@@ -159,6 +159,9 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     }
     #[cfg(feature = "lab")]
     {
+        if let Some(l) = scene.lab.as_mut() {
+            l.local = [p.pos[0], p.pos[2]];
+        }
         scene.view.speed = p.airspeed();
         scene.view.height = p.pos[1];
     }
@@ -388,7 +391,9 @@ pub unsafe fn run() {
     let mut scene = Scene::new();
     #[cfg(feature = "lab")]
     {
-        scene.lab = Some(crate::lab::attach(4, false, false));
+        let mut pipe = crate::lab::attach(4, false, false);
+        pipe.parallel(2, false);
+        scene.lab = Some(pipe);
     }
     sceCtrlSetSamplingMode(CtrlMode::Analog);
     ge::init(false);

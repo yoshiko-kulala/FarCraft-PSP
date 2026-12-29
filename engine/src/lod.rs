@@ -33,6 +33,8 @@ struct Segment {
 }
 pub struct Horizon {
     incremental: bool,
+    #[cfg(feature = "me-lab")]
+    pub async_guard: bool,
     segments: Vec<Segment>,
     origin: Key,
     guard: Vec<Key>,
@@ -100,6 +102,8 @@ impl Horizon {
         let count = ((16 / step) * (16 / step) * 4) as usize;
         Self {
             incremental: false,
+            #[cfg(feature = "me-lab")]
+            async_guard: false,
             segments: Vec::new(),
             origin: [0, 0],
             guard: Vec::new(),
@@ -194,6 +198,14 @@ impl Horizon {
             heights: [(low / 16) as u8, (high / 16) as u8],
             mask: 0,
         }
+    }
+    #[cfg(feature = "me-lab")]
+    pub fn resident(&self, k: Key) -> bool {
+        self.patches[self.patch_index(k)].key == Some(k)
+    }
+    #[cfg(feature = "me-lab")]
+    pub fn inside(&self, center: Key, k: Key) -> bool {
+        (0..2).all(|j| k[j].abs_diff(center[j].div_euclid(4)) <= self.radius as u32)
     }
     #[cfg(feature = "me-lab")]
     pub fn spacing(&self) -> i32 {
@@ -361,7 +373,11 @@ impl Horizon {
         let center = stream.center;
         let anchor = center.map(|c| c.div_euclid(4));
         let r = self.radius;
-        if self.incremental && anchor == self.anchor && self.deferred != 0 {
+        #[cfg(feature = "me-lab")]
+        let external = self.async_guard;
+        #[cfg(not(feature = "me-lab"))]
+        let external = false;
+        if !external && self.incremental && anchor == self.anchor && self.deferred != 0 {
             if let Some(k) = self.guard.pop() {
                 let i = self.patch_index(k);
                 self.rebuild(stream.terrain, k, i);
@@ -381,10 +397,10 @@ impl Horizon {
                     let i = (z.rem_euclid(side) * side + x.rem_euclid(side)) as usize;
                     if self.patches[i].key != Some([x, z]) {
                         if !cold
-                            && budget <= 0
+                            && (external || budget <= 0)
                             && (x - anchor[0]).abs().max((z - anchor[1]).abs()) == r
                         {
-                            if self.incremental {
+                            if self.incremental && !external {
                                 self.guard.push([x, z]);
                             }
                             self.deferred += 1;

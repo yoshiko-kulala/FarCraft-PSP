@@ -1,0 +1,155 @@
+#![cfg(feature = "game")]
+use farcraft::{edit::Edits, lod::Horizon, stream::Stream, terrain::Terrain};
+use farcraft_me::{game::*, host::Fifo, Backend, Job, Reply, Ticket};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+fn timer() -> Timer {
+    static NOW: AtomicU64 = AtomicU64::new(0);
+    Timer {
+        now: || NOW.fetch_add(1, Ordering::Relaxed),
+        idle: || {},
+    }
+}
+#[derive(Default)]
+struct Serial(VecDeque<Reply<Box<Packet>>>);
+impl Backend<Box<Packet>> for Serial {
+    fn start(&mut self, ticket: Ticket, mut buffer: Box<Packet>) -> Result<(), Box<Packet>> {
+        if self.0.len() == 8 {
+            return Err(buffer);
+        }
+        let status = buffer.execute();
+        self.0.push_back(Reply {
+            ticket,
+            buffer,
+            status,
+        });
+        Ok(())
+    }
+    fn poll(&mut self) -> Option<Reply<Box<Packet>>> {
+        self.0.pop_front()
+    }
+    fn stop(&mut self) -> bool {
+        self.0.is_empty()
+    }
+}
+fn focus(s: &mut Stream, k: [i32; 2]) {
+    s.focus(k, [1., 0.], [1., 0.]);
+}
+#[test]
+fn all_depths_turn_edit_and_return() {
+    for n in [1, 2, 3, 4, 8] {
+        let terrain = Terrain::islands(7);
+        let mut p = Pipeline::new(Some(Serial::default()), Mode::Full, 4, timer());
+        p.parallel(n, false);
+        let mut s = Stream::new(terrain, 2, 8 << 20);
+        let mut h = Horizon::new(256);
+        let mut e = Edits::default();
+        let v = View {
+            speed: 60.,
+            height: 180.,
+            forward: [1., 0.],
+            motion: [1., 0.],
+        };
+        focus(&mut s, [0, 0]);
+        while s.pending() > 0 {
+            p.near(&mut s, &e, v, true).unwrap();
+        }
+        p.horizon(&s, &mut h, |_| {});
+        h.sync(&s, |_| {});
+        let wait = p.stats.wait_us;
+        let mut peak = 0;
+        for (i, k) in [
+            [3, 0],
+            [4, 0],
+            [4, 0],
+            [5, 0],
+            [4, 0],
+            [3, 0],
+            [0, 0],
+            [-1, 0],
+            [-40, 40],
+            [0, 0],
+        ]
+        .into_iter()
+        .chain(std::iter::repeat_n([0, 0], 90))
+        .enumerate()
+        {
+            if i == 1 || i == 12 {
+                let cell = if i == 1 { [48, 78, 3] } else { [16, 79, -16] };
+                e.set(terrain, cell, 15);
+                farcraft::edit::affected(cell, |k| s.dirty(k));
+            }
+            focus(&mut s, k);
+            p.frame(&mut s, &mut h, &e, v, |_| {}, |_| {});
+            p.ahead(&s, &h, &e, v);
+            p.presented();
+            peak = peak.max(p.pending());
+            assert!(p.pending() <= 8);
+            assert!(s.has(k));
+        }
+        assert!(peak >= n);
+        assert_eq!(p.stats.wait_us, wait);
+        assert_eq!(p.meter.rejected, 0);
+        assert_eq!(s.pending(), 0);
+        let mut cpu = Stream::new(terrain, 2, 8 << 20);
+        focus(&mut cpu, [0, 0]);
+        while cpu.pending() > 0 {
+            cpu.step_with(&e);
+        }
+        for (a, b) in s.slots.iter().zip(&cpu.slots) {
+            assert_eq!(a.key, b.key);
+            assert_eq!(a.rim, b.rim);
+            assert_eq!(a.mesh.vertices, b.mesh.vertices);
+        }
+        let mut reference = Horizon::new(256);
+        reference.sync(&cpu, |_| {});
+        assert_eq!(reference.geometry, h.geometry);
+        assert_eq!(reference.skirts, h.skirts);
+        assert!(p.stop());
+        assert_eq!(p.stats.sent, p.stats.done);
+    }
+}
+#[test]
+fn local_revision_matches_neighbors_only() {
+    let mut s = Stream::new(Terrain::islands(7), 3, 8 << 20);
+    let old = s.stamp([0, 0]);
+    s.dirty([7, 8]);
+    assert_eq!(s.stamp([0, 0]), old);
+    farcraft::edit::affected([16, 40, 0], |k| s.dirty(k));
+    assert_ne!(s.stamp([0, 0]), old);
+    assert_ne!(s.stamp([1, -1]), old);
+    assert_eq!(s.stamp([-1, -1]), old);
+}
+#[test]
+fn real_fifo_fills_drains_and_stops() {
+    let mut fifo = Fifo::new(Duration::from_micros(100));
+    fn task(i: u32) -> Box<Packet> {
+        Box::new(Packet {
+            terrain: Terrain::islands(7),
+            key: [i as i32, 1],
+            revision: 0,
+            data: Payload::Columns(Box::default()),
+        })
+    }
+    for id in 0..9 {
+        assert_eq!(
+            fifo.start(Ticket { id, generation: 1 }, task(id)).is_ok(),
+            id != 8
+        );
+    }
+    assert!(!fifo.stop());
+    let start = Instant::now();
+    for i in 0..8 {
+        loop {
+            if let Some(r) = fifo.poll() {
+                assert_eq!(r.ticket.id, i);
+                assert!(r.status.is_ok());
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::yield_now();
+        }
+    }
+    assert!(fifo.stop());
+}

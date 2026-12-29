@@ -22,3 +22,8 @@ game = ["farcraft/me-lab"]
 name = "continuous"
 path = "benchmarks/continuous.rs"
 required-features = ["game"]
+
+[[bin]]
+name = "parallel"
+path = "benchmarks/parallel.rs"
+required-features = ["game"]

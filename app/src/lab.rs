@@ -408,6 +408,13 @@ pub unsafe fn run(p: [u8; 10]) {
     let mut scene = Scene::new();
     scene.flags = p[9];
     scene.lab = Some(attach(p[3] as usize, p[4] != 0, p[5] != 0));
+    if p[8] != 0 {
+        scene
+            .lab
+            .as_mut()
+            .unwrap()
+            .parallel(p[8] as usize, p[9] & 32 != 0);
+    }
     if let Err(reason) = replay(p, &mut scene, fd) {
         emit(&format!("LAB FAIL {reason}\n"));
     }

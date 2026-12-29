@@ -45,6 +45,9 @@ pub struct Stream {
     direction: [i32; 2],
     #[cfg(feature = "me-lab")]
     pub revision: u64,
+    // Aliasing only causes a conservative retry, never a false hit.
+    #[cfg(feature = "me-lab")]
+    stamps: Vec<u64>,
 }
 impl Stream {
     pub fn new(t: Terrain, radius: i32, limit: usize) -> Self {
@@ -65,6 +68,8 @@ impl Stream {
             direction: [99, 99],
             #[cfg(feature = "me-lab")]
             revision: 0,
+            #[cfg(feature = "me-lab")]
+            stamps: alloc::vec![0;1024],
         }
     }
     pub(crate) fn index(&self, [x, z]: Key) -> usize {
@@ -87,6 +92,7 @@ impl Stream {
         #[cfg(feature = "me-lab")]
         {
             self.revision += 1;
+            self.stamps[Self::stamp_index(key)] = self.revision;
         }
         if self.job.as_ref().is_some_and(|j| j.key == key) {
             self.job = None;
@@ -225,6 +231,10 @@ impl Stream {
     }
     /// Call only after the previous draw has finished using resident meshes.
     pub fn publish(&mut self, edits: &Edits) -> Option<usize> {
+        self.publish_with(edits, None)
+    }
+    fn publish_with(&mut self, edits: &Edits, provided: Option<&Tile>) -> Option<usize> {
+        let tile = provided.unwrap_or(&self.work.tile);
         if !self.ready() {
             return None;
         }
@@ -249,7 +259,7 @@ impl Stream {
         // Preserve surface samples for stitching. No terrain evaluation in the seam loop.
         for i in 0..16 {
             for (side, (x, z)) in [(0, i), (15, i), (i, 0), (i, 15)].into_iter().enumerate() {
-                let col = self.work.tile.col(x, z);
+                let col = tile.col(x, z);
                 slot.rim[side][i as usize] = (
                     (col.surface() + 1) as u8,
                     if (col.ground as i32) < crate::terrain::SEA {
@@ -272,7 +282,7 @@ impl Stream {
                 continue;
             }
             sampled[z as usize] |= 1 << x;
-            let col = self.work.tile.col(x, z);
+            let col = tile.col(x, z);
             for y in (0..=job.top).rev() {
                 let m = edits.get([a, y, b]).unwrap_or_else(|| col.block(y));
                 if m != 0 {
@@ -298,6 +308,70 @@ impl Stream {
 
 #[cfg(feature = "me-lab")]
 impl Stream {
+    fn stamp_index([a, b]: Key) -> usize {
+        (a.rem_euclid(32) + 32 * b.rem_euclid(32)) as usize
+    }
+    pub fn stamp(&self, k: Key) -> u64 {
+        self.stamps[Self::stamp_index(k)]
+    }
+    /// Only the SC calls this after the previous finish fence. A moved mesh
+    /// must leave a full-capacity allocation for the next worker invocation.
+    pub fn accept_owned(
+        &mut self,
+        k: Key,
+        stamp: u64,
+        tile: &Tile,
+        source: &mut Mesh,
+        top: i32,
+        edits: &Edits,
+        spares: &mut Vec<Mesh>,
+        now: fn() -> u64,
+    ) -> Option<(usize, usize, u32)> {
+        if self.job.is_some() || stamp != self.stamp(k) || !self.queue.contains(&k) {
+            return None;
+        }
+        let begin = now();
+        let dst = &mut self.work.mesh;
+        let capacity = source.vertices.capacity();
+        if dst.vertices.capacity() < capacity
+            && !spares.is_empty()
+            && capacity == 8192
+            && self.slots.iter().map(|v| v.mesh.bytes()).sum::<usize>() + 65536 <= self.limit
+        {
+            *dst = spares.pop().unwrap();
+        }
+        let copied = if dst.vertices.capacity() == capacity {
+            core::mem::swap(dst, source);
+            0
+        } else {
+            dst.copy_all(source);
+            source.vertices.len() * 8
+        };
+        let us = (now() - begin) as u32;
+        if self.terrain.islands {
+            let mut start = 0;
+            for y in (0..=top).step_by(16) {
+                let len = dst.section_length(y);
+                self.light.shade(
+                    self.terrain,
+                    edits,
+                    k,
+                    y,
+                    tile,
+                    &mut dst.vertices[start..start + len],
+                );
+                start += len;
+            }
+        }
+        self.job = Some(Job {
+            key: k,
+            y: top + 1,
+            top,
+        });
+        let i = self.publish_with(edits, Some(tile))?;
+        self.queue.retain(|p| *p != k);
+        Some((i, copied, us))
+    }
     pub fn candidates(&self) -> &[Key] {
         &self.queue
     }

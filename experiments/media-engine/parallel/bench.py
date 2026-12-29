@@ -18,7 +18,7 @@ grid=[(r,f) for r in [13,9,17] for f in (512,1024,2048,256)]
 def run(name,v="me",s=13,d=512,kind=0,n=0,slots=2,flags=0,repeat=False):
     old=v.startswith("old")
     me=v.endswith("me")
-    exe=(build/"base" if old else build)/("PPSSPP_ONLY-"+("me" if me else "cpu"))/"EBOOT.PBP"
+    exe=(build/"base" if old else build/os.getenv("ME_IMAGE","."))/("PPSSPP_ONLY-"+("me" if me else "cpu"))/"EBOOT.PBP"
     plan=bytes([kind,s//2,distances.index(d),4,0,int(old and not me),0,n])
     if not old:
         plan+=bytes([slots,flags])

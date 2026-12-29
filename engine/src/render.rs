@@ -31,6 +31,20 @@ pub struct Mesh {
     pub height: u8,
 }
 impl Mesh {
+    #[cfg(feature = "me-lab")]
+    pub(crate) fn section_length(&self, y: i32) -> usize {
+        self.counts[y as usize / 16]
+            .iter()
+            .map(|n| *n as usize * 4)
+            .sum()
+    }
+    #[cfg(feature = "me-lab")]
+    pub(crate) fn copy_all(&mut self, src: &Mesh) {
+        self.vertices.clear();
+        self.vertices.extend_from_slice(&src.vertices);
+        self.counts = src.counts;
+        self.height = src.height;
+    }
     pub fn clear(&mut self) {
         self.vertices.clear();
         self.counts = [[0; 6]; 6];

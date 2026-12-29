@@ -15,8 +15,21 @@ const MAIL: *mut u32 = 0xbfc00100 as *mut u32;
 const CORE: usize = 3;
 const REQUEST: usize = 4;
 const DONE: usize = 5;
-const PTR: usize = 6;
-const STATUS: usize = 7;
+// Single producer / single consumer. Monotonic sequence numbers are
+// independent of user tickets. A descriptor cannot wrap over an unpolled job.
+const DEPTH: usize = 8;
+#[repr(C, align(64))]
+#[derive(Copy, Clone)]
+struct Descriptor {
+    ptr: u32,
+    status: u32,
+}
+static mut RING: [Descriptor; DEPTH] = [Descriptor { ptr: 0, status: 0 }; DEPTH];
+unsafe fn descriptor(index: u32) -> *mut Descriptor {
+    addr_of_mut!(RING)
+        .cast::<Descriptor>()
+        .add(index as usize % DEPTH)
+}
 const STOP: u32 = u32::MAX;
 const STUB: &[u8] = include_bytes!(env!("ME_STUB"));
 const _: () = assert!(STUB.len() <= 0xc0 && STUB.len() % 4 == 0);
@@ -55,29 +68,32 @@ unsafe extern "C" fn me_entry(core: u32) -> ! {
         }
         sync();
         if id == STOP {
-            set(DONE, id);
+            set(DONE, STOP);
             asm!(".word 0x70000000", options(nostack));
             loop {
                 core::hint::spin_loop()
             }
         }
         // The SC no longer has a live reference and cannot reclaim until DONE.
-        let p = get(PTR) as *mut Task;
+        let cell = descriptor(last);
+        let p = read_volatile(addr_of_mut!((*cell).ptr)) as *mut Task;
         let code = match (*p).execute() {
             Ok(()) => 1,
             Err(Error::Overflow) => 2,
             Err(Error::Invalid) => 3,
             _ => 4,
         };
-        set(STATUS, code);
-        last = id;
+        write_volatile(addr_of_mut!((*cell).status), code);
+        last = last.wrapping_add(1);
         sync();
-        set(DONE, id);
+        set(DONE, last);
     }
 }
 
 pub struct Me {
-    outstanding: Option<(Ticket, *mut Task)>,
+    outstanding: [Option<(Ticket, *mut Task)>; DEPTH],
+    head: u32,
+    tail: u32,
     stopped: bool,
 }
 impl Me {
@@ -113,35 +129,46 @@ impl Me {
         sync();
         write_volatile(RESET, 0);
         wait(CORE, 1).then_some(Self {
-            outstanding: None,
+            outstanding: [None; DEPTH],
+            head: 0,
+            tail: 0,
             stopped: false,
         })
     }
 }
 impl Backend<Box<Task>> for Me {
     fn start(&mut self, ticket: Ticket, buffer: Box<Task>) -> Result<(), Box<Task>> {
-        if self.stopped || self.outstanding.is_some() || ticket.id == STOP {
+        if self.stopped
+            || self.head - self.tail >= DEPTH as u32
+            || self.head >= STOP - 1
+            || ticket.id == STOP
+        {
             return Err(buffer);
         }
         let ptr = Box::into_raw(buffer);
-        self.outstanding = Some((ticket, ptr));
+        self.outstanding[self.head as usize % DEPTH] = Some((ticket, ptr));
         unsafe {
-            set(PTR, ptr as u32);
-            set(STATUS, 0);
+            let cell = descriptor(self.head);
+            write_volatile(addr_of_mut!((*cell).ptr), ptr as u32);
+            write_volatile(addr_of_mut!((*cell).status), 0);
+            self.head += 1;
             sync();
-            set(REQUEST, ticket.id);
+            set(REQUEST, self.head);
         }
         Ok(())
     }
     fn poll(&mut self) -> Option<Reply<Box<Task>>> {
-        let (ticket, ptr) = self.outstanding?;
+        let i = self.tail as usize % DEPTH;
+        let (ticket, ptr) = self.outstanding[i]?;
         unsafe {
-            if get(DONE) != ticket.id {
+            if get(DONE) <= self.tail {
                 return None;
             }
             sync();
-            self.outstanding = None;
-            let status = match get(STATUS) {
+            self.outstanding[i] = None;
+            let cell = descriptor(self.tail);
+            self.tail += 1;
+            let status = match read_volatile(addr_of_mut!((*cell).status)) {
                 1 => Ok(()),
                 2 => Err(Error::Overflow),
                 3 => Err(Error::Invalid),
@@ -158,7 +185,7 @@ impl Backend<Box<Task>> for Me {
         if self.stopped {
             return true;
         }
-        if self.outstanding.is_some() {
+        if self.head != self.tail {
             return false;
         }
         unsafe {

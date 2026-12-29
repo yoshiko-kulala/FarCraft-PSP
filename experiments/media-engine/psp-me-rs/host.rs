@@ -81,3 +81,67 @@ impl<T> Backend<T> for Threads<T> {
         true
     }
 }
+
+/// Fixed-capacity FIFO to model one worker with several reservations.
+pub struct Fifo<T> {
+    tx: Option<mpsc::SyncSender<(Ticket, T)>>,
+    rx: mpsc::Receiver<Reply<T>>,
+    pending: usize,
+    handle: Option<thread::JoinHandle<()>>,
+}
+impl<T: Job + Send + 'static> Fifo<T> {
+    pub fn new(delay: Duration) -> Self {
+        let (tx, input) = mpsc::sync_channel::<(Ticket, T)>(8);
+        let (results, rx) = mpsc::sync_channel(8);
+        let handle = thread::spawn(move || {
+            while let Ok((ticket, mut buffer)) = input.recv() {
+                if !delay.is_zero() {
+                    thread::sleep(delay);
+                }
+                let status = catch_unwind(AssertUnwindSafe(|| buffer.execute()))
+                    .unwrap_or(Err(Error::Fault));
+                if results
+                    .send(Reply {
+                        ticket,
+                        buffer,
+                        status,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        Self {
+            tx: Some(tx),
+            rx,
+            handle: Some(handle),
+            pending: 0,
+        }
+    }
+}
+impl<T: Job + Send + 'static> Backend<T> for Fifo<T> {
+    fn start(&mut self, ticket: Ticket, buffer: T) -> Result<(), T> {
+        let Some(tx) = &self.tx else {
+            return Err(buffer);
+        };
+        if self.pending == 8 {
+            return Err(buffer);
+        }
+        tx.send((ticket, buffer)).map_err(|e| e.0 .1)?;
+        self.pending += 1;
+        Ok(())
+    }
+    fn poll(&mut self) -> Option<Reply<T>> {
+        let reply = self.rx.try_recv().ok()?;
+        self.pending -= 1;
+        Some(reply)
+    }
+    fn stop(&mut self) -> bool {
+        if self.pending != 0 {
+            return false;
+        }
+        self.tx.take();
+        self.handle.take().is_none_or(|t| t.join().is_ok())
+    }
+}
