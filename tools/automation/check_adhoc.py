@@ -11,12 +11,16 @@ from run_benchmark import LOCAL, ROOT
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--foundry", action="store_true")
+    layouts = parser.add_mutually_exclusive_group()
+    layouts.add_argument("--foundry", action="store_true")
+    layouts.add_argument("--choose", action="store_true", help="second host joins discovery later")
     parser.add_argument("--loss", type=int, default=0, choices=range(0, 21))
     parser.add_argument("--players", type=int, choices=(2, 3, 4), default=2)
     parser.add_argument("--delay-ms", type=int, choices=range(0, 201), default=0)
     options = parser.parse_args()
     roles = ("host", "guest", "scout", "pilot")[:options.players]
+    if options.choose:
+        roles=("host","guest","harbor")
     # The same 30 emulated seconds can cost several minutes with software
     # rendering and simultaneous host builds. Keep the in-game duration fixed.
     limit = (180 if options.foundry else 90) * len(roles)
@@ -40,7 +44,17 @@ def main():
                     "2.8:8:0.1,3.2:4096:0.1,7.5:16384:0.15,11.4:64:0.15,11.8:16384:0.49,12.5:32:0.15,12.9:512:0.16")
                 if i > 2:
                     keys = "2.8:8:0.1,3.2:4096:0.1,7.5:16384:0.15,12:4096:0.22"
-                keys += ",16.4:8:0.12,20:16:0.1,20.4:16384:0.1"
+                if options.choose:
+                    if role == "host":
+                        keys = "2.8:8:0.1,3.2:32768:0.1"
+                    elif role == "harbor":
+                        keys = "4.3:8:0.1,4.8:32768:0.1,12.8:64:0.15,13.2:16384:0.35,13.8:512:0.15"
+                    else:
+                        keys = ("2.8:8:0.1,3.2:4096:0.1,9.6:64:0.15,10.5:16384:0.15,"
+                                "14.4:64:0.15,14.8:16384:0.49,15.5:32:0.15,15.9:512:0.16")
+                    keys += ",19.4:8:0.12,23:16:0.1,23.4:16384:0.1"
+                else:
+                    keys += ",16.4:8:0.12,20:16:0.1,20.4:16384:0.1"
                 if options.foundry:
                     if i==1:
                         path=mem / "PSP/FARCRAFT_DEV"
@@ -51,10 +65,11 @@ def main():
                         keys="8.8:8:0.1,9.2:4096:0.1,14:16384:0.15,18:256:0.3"
                     keys+=",24:8:0.1,28:16:0.1,28.4:16384:0.1"
                     screens=",".join(f"{t}:{dest}/{role}-{t}.png" for t in [13, 15, 19, 23])
+                duration = 30 if options.foundry else 25 if options.choose else 22
                 args = [LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software",
                         f"--instance={i}", f"--sync-file={sync}", f"--sync-count={len(roles)}",
                         "--port-offset=14000", f"--memstick={mem}", f"--press={keys}",
-                        f"--screenshot-at={screens}", f"--timeout-emulated={30 if options.foundry else 22}",f"--adhoc-loss={options.loss}", f"--adhoc-delay={options.delay_ms}", f"--timeout-wall={limit}"]
+                        f"--screenshot-at={screens}", f"--timeout-emulated={duration}",f"--adhoc-loss={options.loss}", f"--adhoc-delay={options.delay_ms}", f"--timeout-wall={limit}"]
                 if i == 1:
                     args.append("--adhoc-server")
                 args.append(ROOT / "build/demo-ppsspp/EBOOT.PBP")
@@ -75,9 +90,16 @@ def main():
             print(role, [s for s in log.splitlines()
                          if s.startswith("FC ") and not (options.foundry and s.startswith("FC ROOM EDITS "))],
                   flush=True)
-            if role == "host" and log.count("FC ROOM ARRIVAL") < len(roles) - 1:
+            if options.choose and role == "host":
+                if "FC ROOM ARRIVAL" in log or "FC ROOM END 0 EDITS 0" not in log or "FC EXIT" not in log:
+                    raise RuntimeError("unselected host received a guest or failed to close")
+                continue
+            if options.choose and role == "guest" and "FC ROOM PICK 2 OF 2" not in log:
+                raise RuntimeError("guest did not select the second host")
+            arrivals = 1 if options.choose else len(roles) - 1
+            if role in ("host", "harbor") and log.count("FC ROOM ARRIVAL") < arrivals:
                 raise RuntimeError("missing players")
-            if role != "host" and "FC ROOM JOINED" not in log:
+            if role not in ("host","harbor") and "FC ROOM JOINED" not in log:
                 raise RuntimeError(f"{role} never received a world")
             if "FC EXIT" not in log or "FC ROOM END" not in log or (not options.foundry and "FC ROOM EDITS 2" not in log):
                 raise RuntimeError("room or co-build not confirmed")

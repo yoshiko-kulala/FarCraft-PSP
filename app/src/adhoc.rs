@@ -4,8 +4,9 @@ use alloc::{boxed::Box, string::String};
 use core::fmt::Write;
 use farcraft::{
     crew::*,
-    input::{CROSS, START},
+    input::{CROSS, DOWN, START, UP},
     play::Game,
+    rooms::{self, Address, BEACON, QUERY, TIMEOUT_US},
 };
 use psp::sys::*;
 // The pinned Rust bindings declare these three imports without their ABI mappers.
@@ -20,8 +21,6 @@ extern "C" {
         -> i32;
 }
 const PORT: u16 = 27841;
-const BEACON: &[u8] = b"FCN1 ISLE";
-type Address = [u8; 6];
 
 #[derive(Default)]
 struct Link {
@@ -147,6 +146,8 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     let mut host = Host::default();
     let mut client = Client::default();
     let mut addresses = [None; SEATS];
+    let mut lobby = rooms::Lobby::default();
+    let number = 1000 + ((clock() / 1000 + g.terrain.seed % 9000) % 9000) as u16;
     let mut found = None;
     let mut joined = false;
     let mut preferred = None;
@@ -176,11 +177,16 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         if pressed & START != 0 {
             break;
         }
+        let expired = !hosting && !joined && lobby.expire(now);
         for _ in 0..12 {
             let Some((addr, b)) = link.receive(&mut packet) else {
                 break;
             };
             if hosting {
+                if b == QUERY {
+                    link.send(addr, &rooms::details(number, 1 + host.poses().count()));
+                    continue;
+                }
                 if b.len() != 18 || !b.starts_with(b"FCN1") {
                     continue;
                 }
@@ -199,17 +205,19 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                     link.send(addr, &reply);
                     count += 1;
                 }
-            } else if b == BEACON && preferred.is_none_or(|a| a == addr) {
-                if found.is_none() {
+            } else if !joined {
+                let n = lobby.entries().len();
+                if lobby.observe(now, addr, b) && lobby.entries().len() > n {
                     emit("FC ROOM FOUND\n");
                 }
-                if found.is_none() || found == Some(addr) {
-                    if found.is_none() || !joined {
-                        last_seen = now;
-                    }
+            } else if b.starts_with(BEACON) {
+                // Never let a beacon from another island change the destination,
+                // or make a host that stopped answering appear responsive.
+                if b == BEACON && found.is_none() && preferred == Some(addr) {
                     found = Some(addr);
+                    last_seen = now;
                 }
-            } else if joined && found == Some(addr) {
+            } else if found == Some(addr) {
                 if let Some(view) = guest.as_mut() {
                     match client.accept(view, b) {
                         Ok(true) => {
@@ -245,19 +253,51 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                     *v = None;
                 }
             }
-        } else if let Some(addr) = found {
-            if pressed & CROSS != 0 && !joined {
-                preferred = Some(addr);
-                joined = true;
-                client.reconnect();
+        } else {
+            if !joined {
+                if now.wrapping_sub(last_send) >= 300000 {
+                    link.send([255; 6], QUERY);
+                    last_send = now;
+                }
+                if pressed & (DOWN | UP) != 0 {
+                    lobby.cycle(pressed & DOWN != 0);
+                } else if !expired && pressed & CROSS != 0 {
+                    if let Some(room) = lobby.current().filter(|r| !r.full()) {
+                        found = Some(room.address);
+                        preferred = found;
+                        joined = true;
+                        client.reconnect();
+                        last_seen = now;
+                        last_send = now.wrapping_sub(30000);
+                        line.clear();
+                        writeln!(
+                            line,
+                            "FC ROOM PICK {} OF {}",
+                            lobby.index() + 1,
+                            lobby.entries().len()
+                        )
+                        .unwrap();
+                        emit(line);
+                    }
+                }
+                if !joined {
+                    crate::ui::islands(&lobby, line);
+                    continue;
+                }
             }
-            if now.wrapping_sub(last_seen) > 3_000_000 {
-                found = None;
-                client.reconnect();
-                emit("FC ROOM LOST\n");
-            } else if joined && now.wrapping_sub(last_send) >= 30000 {
-                link.send(addr, &client.request(input));
-                last_send = now;
+            if let Some(addr) = found {
+                if now.wrapping_sub(last_seen) > TIMEOUT_US {
+                    found = None;
+                    client.reconnect();
+                    emit("FC ROOM LOST\n");
+                } else if now.wrapping_sub(last_send) >= 30000 {
+                    let mut pad = input;
+                    if count == 0 {
+                        pad.keys &= !CROSS;
+                    }
+                    link.send(addr, &client.request(pad));
+                    last_send = now;
+                }
             }
         }
         let view = guest.as_deref_mut().unwrap_or(g);
@@ -270,8 +310,6 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         } else {
             crate::ui::loading(if found.is_none() {
                 "SEARCHING ISLE   START CANCEL\0"
-            } else if !joined {
-                "ISLE FOUND    X JOIN    START CANCEL\0"
             } else {
                 "JOINING ISLE...\0"
             });
@@ -308,7 +346,11 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         } else {
             "RECONNECT"
         };
-        write!(line, "ISLE {name}  {players}/4   START LEAVE\0").unwrap();
+        if hosting {
+            write!(line, "ISLE {number}  {players}/4   START LEAVE\0").unwrap();
+        } else {
+            write!(line, "ISLE {name}  {players}/4   START LEAVE\0").unwrap();
+        }
         game::label(232, 17, line);
         sceGuDebugFlush();
         sceDisplayWaitVblankStart();

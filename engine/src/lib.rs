@@ -27,6 +27,7 @@ pub mod portals;
 pub mod pulse;
 pub mod rail;
 pub mod render;
+pub mod rooms;
 pub mod save;
 pub mod simulation;
 pub mod stream;

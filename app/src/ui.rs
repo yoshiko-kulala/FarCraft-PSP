@@ -66,6 +66,55 @@ pub unsafe fn loading(status: &str) {
     sceGuSwapBuffers();
 }
 
+pub unsafe fn islands(lobby: &farcraft::rooms::Lobby, line: &mut String) {
+    ge::begin(0xffecd6ac, camera::model(1., [0.; 3]));
+    sky::sky(0.24, 0.12, 0xffecd6ac);
+    sceGuDisable(GuState::DepthTest);
+    sceGuDepthMask(1);
+    rect(45, 28, 390, 214, INK);
+    rect(45, 28, 390, 3, MINT);
+    rect(65, 70, 350, 115, PANEL);
+    if lobby.current().is_some() {
+        let top = 74 + lobby.index() as i32 * 27;
+        rect(69, top, 342, 26, 0xff664630);
+        rect(69, top, 4, 26, SUN);
+    }
+    rect(65, 198, 350, 1, 0xff5d4532);
+    sceGuDepthMask(0);
+    sceGuEnable(GuState::DepthTest);
+    sceGuFinish();
+    ge::wait();
+    label(69, 47, "NEARBY ISLANDS\0");
+    label(313, 47, "PLAYERS\0");
+    for (i, r) in lobby.entries().iter().enumerate() {
+        line.clear();
+        let y = 83 + i as i32 * 27;
+        if r.number == 0 {
+            label(88, y, "ISLE    CLASSIC\0");
+        } else {
+            write!(line, "ISLE    {}\0", r.number).unwrap();
+            label(88, y, line);
+            line.clear();
+            write!(
+                line,
+                "{}/4  {}\0",
+                r.players,
+                if r.full() { "FULL" } else { "" }
+            )
+            .unwrap();
+            label(316, y, line);
+        }
+    }
+    if lobby.current().is_none() {
+        label(88, 83, "SEARCHING...\0");
+    } else {
+        label(68, 213, "UP/DOWN    X JOIN\0");
+    }
+    label(313, 213, "START BACK\0");
+    sceDisplayWaitVblankStart();
+    sceGuSwapBuffers();
+}
+
 pub unsafe fn menu(g: &Game) {
     rect(20, 20, 440, 232, INK);
     rect(20, 20, 440, 3, MINT);
