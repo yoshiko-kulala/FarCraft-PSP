@@ -16,6 +16,8 @@ if [[ $target == standalone ]]; then
     [[ $language == cpp ]] || { echo "standalone requires cpp" >&2; exit 2; }
     PV_BASELINE=1
 fi
+export FC_CLIP=${FC_CLIP:-standard}
+[[ $FC_CLIP == standard || ( $FC_CLIP =~ ^(ge|overlap)$ && $target == ppsspp && $language == rust ) ]] || exit 2
 export FC_RENDER=${FC_RENDER:-stable} FC_BUDGET=${FC_BUDGET:-14}
 [[ $FC_RENDER =~ ^(stable|buried|guard|occlusion|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
 export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}

@@ -33,7 +33,44 @@ impl Near {
         }
     }
 }
-fn clip(mut points: [Near; 10], out: &mut Vec<Near>) {
+/// Move each clipped corner along the average of its two outward screen
+/// normals. Clamp the miter near parallel edges and leave depth untouched.
+/// Only used in a separate image comparison, never on the default path.
+fn overlap(points: &mut [Near]) {
+    const LIMIT: f32 = 0.125 / (136. * 1.55);
+    let n = points.len();
+    if n < 3 {
+        return;
+    }
+    let mut normals = [[0.; 2]; 10];
+    let mut area = 0.;
+    let project = |[x, y, z]: [f32; 3]| [x / -z, y / -z];
+    let mut prev = project(points[n - 1].xyz);
+    for (k, point) in points.iter().enumerate() {
+        let at = project(point.xyz);
+        let dx = at[0] - prev[0];
+        let dy = at[1] - prev[1];
+        let norm = dx.abs().max(dy.abs());
+        if norm > 1e-6 {
+            normals[k] = [dy / norm, -dx / norm];
+        }
+        area += prev[0] * at[1] - prev[1] * at[0];
+        prev = at;
+    }
+    if area.abs() < 1e-7 {
+        return;
+    }
+    for (k, point) in points.iter_mut().enumerate() {
+        let a = normals[k];
+        let b = normals[if k + 1 == n { 0 } else { k + 1 }];
+        let v = [a[0] + b[0], a[1] + b[1]];
+        let scale = (-point.xyz[2] * LIMIT * area.signum()) / v[0].abs().max(v[1].abs()).max(1.);
+        point.xyz[0] += v[0] * scale;
+        point.xyz[1] += v[1] * scale;
+    }
+}
+
+fn clip<const OVERLAP: bool>(mut points: [Near; 10], out: &mut Vec<Near>) {
     let mut n = 4;
     for plane in 0..5 {
         if n < 3 {
@@ -59,6 +96,9 @@ fn clip(mut points: [Near; 10], out: &mut Vec<Near>) {
         points = temp;
         n = m;
     }
+    if OVERLAP {
+        overlap(&mut points[..n]);
+    }
     for i in 2..n {
         if out.len() + 3 > MAX_VERTICES {
             return;
@@ -67,6 +107,17 @@ fn clip(mut points: [Near; 10], out: &mut Vec<Near>) {
     }
 }
 pub fn repair(out: &mut Vec<Near>, v: &[Vertex], x: i32, z: i32, eye: [f32; 3], m: &Mat) {
+    repair_with::<false>(out, v, x, z, eye, m);
+}
+
+pub fn repair_with<const OVERLAP: bool>(
+    out: &mut Vec<Near>,
+    v: &[Vertex],
+    x: i32,
+    z: i32,
+    eye: [f32; 3],
+    m: &Mat,
+) {
     // Only the local 3x3 neighborhood can touch the camera.
     if eye[1] > crate::terrain::HEIGHT as f32 + 18. || x.abs() > 16 || z.abs() > 16 {
         return;
@@ -114,7 +165,7 @@ pub fn repair(out: &mut Vec<Near>, v: &[Vertex], x: i32, z: i32, eye: [f32; 3], 
             all &= flags;
         }
         if clipped && all == 0 {
-            clip(points, out);
+            clip::<OVERLAP>(points, out);
         }
     }
 }
@@ -130,9 +181,73 @@ fn straddling_plane_has_finite_clipped_vertices() {
         p.xyz = xyz;
     }
     let mut out = Vec::new();
-    clip(q, &mut out);
+    clip::<false>(q, &mut out);
     assert!(!out.is_empty() && out.len() % 3 == 0);
     for p in out {
         assert!(p.distances().iter().all(|&d| d >= -0.001));
     }
+}
+
+#[test]
+fn near_repair_preserves_shared_edge_in_ge_view_space() {
+    use crate::camera::{ge_view, view};
+    // Seed 7, first two build ticks. Two visible walls share this corner.
+    // Only the wall crossing behind the camera needs CPU clipping.
+    let eye = [8.5, 36.59, 8.5];
+    let matrix = view(eye, 0., -0.72);
+    let sent = ge_view(matrix);
+    assert_eq!(ge_view(sent), sent);
+    let quad = |pts: [[i8; 3]; 4]| {
+        pts.map(|xyz| Vertex {
+            uv: [0, 0],
+            color: 0xffff,
+            xyz,
+            pad: 3,
+        })
+    };
+    let wall = quad([[5, 35, 5], [5, 35, 10], [5, 36, 5], [5, 36, 10]]);
+    let intact = quad([[5, 35, 5], [9, 35, 5], [5, 36, 5], [9, 36, 5]]);
+    let mut fixed = Vec::new();
+    repair(&mut fixed, &intact, 0, 0, eye, &sent);
+    assert!(fixed.is_empty());
+    repair(&mut fixed, &wall, 0, 0, eye, &sent);
+    let mut original = Vec::new();
+    repair(&mut original, &wall, 0, 0, eye, &matrix);
+    for y in [35., 36.] {
+        let expected = core::array::from_fn(|j| {
+            let component = |i: usize| f32::from_bits((matrix[i][j].to_bits() >> 8) << 8);
+            5. * component(0) + y * component(1) + 5. * component(2) + component(3)
+        });
+        assert!(fixed.iter().any(|v| v.xyz == expected));
+        assert!(!original.iter().any(|v| v.xyz == expected));
+    }
+}
+
+#[test]
+fn overlap_expands_both_windings_with_a_bounded_screen_margin() {
+    let mut v = [
+        [-1., -1., -2.],
+        [2., -2., -4.],
+        [1., 1., -2.],
+        [-2., 2., -4.],
+    ]
+    .map(|xyz| Near {
+        xyz,
+        ..Default::default()
+    });
+    for _ in 0..2 {
+        let mut test = v;
+        overlap(&mut test);
+        for (p, q) in v.iter().zip(test) {
+            for d in 0..2 {
+                let pixels = (q.xyz[d].abs() - p.xyz[d].abs()) / -p.xyz[2] * 136. * 1.55;
+                assert!((0.124..0.126).contains(&pixels));
+            }
+            assert_eq!(q.xyz[2], p.xyz[2]);
+        }
+        v.reverse();
+    }
+    let mut flat = [v[0]; 4];
+    overlap(&mut flat);
+    assert!(flat.iter().all(|p| p.xyz == v[0].xyz));
 }

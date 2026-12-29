@@ -125,3 +125,7 @@ python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
 ```
 
 before と after は result.json のある各試行のディレクトリ。left と right は各録画のディレクトリ。録画は滑空経路に加えて walk、build、geology、underground に対応。比較は異なる設定や視点のずれ、空の描画、送信量の増加、画像の不一致を検出する。録画の検査は RGB が 1 画素でも異なると失敗する。上の地下の組では両方の不一致を再現できる。
+
+## 近接面の比較
+
+`record.py` と `run_benchmark.py` の `--clip standard` が既定。PPSSPP では `--clip ge` または `--clip overlap` で近接面の補正を独立して比較できる。たとえば `python3 tools/automation/record.py build --renderer slabs --clip overlap --duration 3 --keep-source` で建築の 90 枚を保存する。遮蔽の有無を比較する際は両録画を同じ補正にそろえる。補正の変更による画像の差も別に確認する。[判定の根拠](optimization-history.md#手前の補正面での画素差)

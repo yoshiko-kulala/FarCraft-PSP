@@ -421,7 +421,7 @@ class RegressionTest(unittest.TestCase):
         for key in ("ticks", "player_x", "sum_fallback", "sum_faces", "sum_vertices"):
             self.assertIn(key, culling_issues(row, row | {key: row[key]+1}, png, png))
         self.assertIn("final PNG", culling_issues(row, reduced, png, png+b"d"))
-        for change in (dict(capture=False), dict(budget_ms=2), dict(target="psp")):
+        for change in (dict(capture=False), dict(budget_ms=2), dict(target="psp"), dict(clip="ge")):
             with self.assertRaises(ValueError):
                 culling_issues(row, row | change, png, png)
 

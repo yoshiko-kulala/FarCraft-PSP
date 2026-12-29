@@ -50,6 +50,8 @@ def culling_issues(a, b, before, after):
     """Check matched PPSSPP runs in which only invisible draws may be removed."""
     if any(r["target"] != "ppsspp" or not r["capture"] for r in (a, b)):
         raise ValueError("culling checks require two PPSSPP captures")
+    if a.get("clip","standard") != b.get("clip","standard"):
+        raise ValueError("different clipping precision")
     if any(a[k] != b[k] for k in ("terrain", "budget_ms", "rust_opt")):
         raise ValueError("different rendering conditions")
     issues = [k for k in ("frames", "ticks", "player_x", "player_y", "player_z",
@@ -81,6 +83,8 @@ def main():
               f"<h1>FarCraft PSP</h1><h2>{title}</h2>"]
     for row, times, label, color in [(a, first, "変更前", "#ffe19a"), (b, last, "変更後", "#86e5d3")]:
         renderer = html.escape(str(row.get("renderer", "stable")))
+        if row.get("clip","standard") != "standard":
+            renderer += " / clip " + html.escape(row["clip"])
         report.append(f'<h3>{label}　{renderer}　{row["fps"]:.2f} fps　1% Low {row["low_1pct_fps"]:.2f}　'
                       f'50 ms 以上 {row["slow_fraction"]:.2%}</h3>')
         t = 0

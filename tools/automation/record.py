@@ -15,6 +15,8 @@ def main():
     parser.add_argument("route", choices=(*FLIGHTS, "walk", "build", "geology", "underground"))
     parser.add_argument("--duration", type=int, choices=range(1, 16), default=6)
     parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
+                        help="PPSSPP experiment for the near clipping correction")
     parser.add_argument("--renderer", choices=("stable", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     args = parser.parse_args()
@@ -25,13 +27,14 @@ def main():
     if not ffmpeg:
         parser.error("add FFmpeg to PATH to record a video")
     os.umask(0o077)
-    dest = ROOT / "results/videos" / f"{args.route}-{args.renderer}-{secrets.token_hex(4)}"
+    clip = "" if args.clip == "standard" else f"-{args.clip}"
+    dest = ROOT / "results/videos" / f"{args.route}-{args.renderer}{clip}-{secrets.token_hex(4)}"
     dest.mkdir(parents=True)
     print(dest, flush=True)
     folder = ROOT / "build/movie"
     with (dest / "build.log").open("wb") as log:
         subprocess.run([ROOT / "tools/setup/build.sh", "rust", "ppsspp", str(args.duration)],
-                       env=dict(os.environ, FC_MODE=args.route, FC_RENDER=args.renderer, FC_SCENE="movie", FC_SEED=str(args.seed)),
+                       env=dict(os.environ, FC_MODE=args.route, FC_CLIP=args.clip, FC_RENDER=args.renderer, FC_SCENE="movie", FC_SEED=str(args.seed)),
                        stdout=log, stderr=subprocess.STDOUT, check=True)
     verify(folder, "farcraft-psp.prx")
     with TemporaryDirectory(dir=LOCAL) as tmp, (dest / "run.log").open("wb") as log:

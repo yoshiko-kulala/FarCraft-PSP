@@ -400,6 +400,11 @@ impl Scene {
         let sky = if night > 8 { 0xffaa8069 } else { 0xffe8d8b3 };
         let view = camera::view(eye, yaw, pitch);
         ge::begin(sky, view);
+        let clip_view = if env!("FC_CLIP") == "ge" {
+            camera::ge_view(view)
+        } else {
+            view
+        };
         if self.horizon.is_some() {
             crate::sky::cycle(yaw, pitch, sky, self.daylight);
         }
@@ -486,7 +491,11 @@ impl Scene {
             let selective = self.horizon.is_some() && self.cull && calls < 800;
             let mut submit = |v: &[Vertex]| {
                 if self.horizon.is_some() {
-                    farcraft::clip::repair(&mut near, v, x, z, eye, &view);
+                    if env!("FC_CLIP") == "overlap" {
+                        farcraft::clip::repair_with::<true>(&mut near, v, x, z, eye, &clip_view);
+                    } else {
+                        farcraft::clip::repair(&mut near, v, x, z, eye, &clip_view);
+                    }
                 }
                 let v = if crate::replay::COPIED {
                     let c = self.copies.as_ref().unwrap();

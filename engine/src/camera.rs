@@ -8,6 +8,12 @@ pub fn model(scale: f32, [x, y, z]: [f32; 3]) -> Mat {
         [x, y, z, 1.],
     ]
 }
+/// The GE's matrix data commands transmit the high 24 bits of each float.
+/// Match that input precision for camera-space near clipping.
+pub fn ge_view(view: Mat) -> Mat {
+    view.map(|column| column.map(|x| f32::from_bits(x.to_bits() & !0xff)))
+}
+
 pub fn perspective(near: f32, far: f32) -> Mat {
     let f = 1.55;
     let d = 1. / (near - far);
