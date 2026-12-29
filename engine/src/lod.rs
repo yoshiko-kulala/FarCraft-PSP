@@ -931,33 +931,80 @@ impl Frustum {
     /// sections. Each plane can remove only a prefix or a suffix of the stack.
     /// Preserve the multiply/add order and margin of intersects at each cut.
     pub fn sections(&self, x: i32, z: i32, height: u8) -> u8 {
+        self.section_mask::<false>(x, z, height).0
+    }
+    /// Return visible sections and the subset of planes that can clip them.
+    pub fn window(&self, x: i32, z: i32, height: u8) -> (u8, u8) {
+        self.section_mask::<true>(x, z, height)
+    }
+    fn section_mask<const CUT: bool>(&self, x: i32, z: i32, height: u8) -> (u8, u8) {
+        let mut cuts = 0;
         debug_assert!(height <= 96 && height % 16 == 0);
         if height == 0 {
-            return 0;
+            return (0, 0);
         }
         let mut first = 0u8;
         let mut end = height / 16;
-        for &[a, b, c, d, k] in &self.0 {
+        for (plane, &[a, b, c, d, k]) in self.0.iter().enumerate() {
             let x = a * x as f32;
             let z = c * z as f32;
             let outside = |i: u8| x + b * (16 * i) as f32 + z + d + k * 16. < -0.1;
             if b < 0. {
                 if outside(first) {
-                    return 0;
+                    return (0, 0);
                 }
                 while end > first + 1 && outside(end - 1) {
                     end -= 1;
                 }
             } else {
                 if outside(end) {
-                    return 0;
+                    return (0, 0);
                 }
                 while end > first + 1 && outside(first + 1) {
                     first += 1;
                 }
             }
+            if CUT {
+                // Lowest possible support among remaining sections.
+                // If even subtracting a full section on the steepest
+                // axis cannot clip, this plane cannot shorten any run.
+                let section = if b < 0. { end - 1 } else { first };
+                let min = x + b * (16 * section) as f32 + z + d + (b.max(0.) + k) * 16. + 0.25;
+                if min < 16. * a.abs().max(b.abs()).max(c.abs()) {
+                    cuts |= 1 << plane;
+                }
+            }
         }
-        (1u8 << end) - (1u8 << first)
+        ((1u8 << end) - (1u8 << first), cuts)
+    }
+    /// Local plane coordinates that could still touch the frustum in
+    /// this section. For each axis maximize the other two independently.
+    /// One extra quarter metre protects near-tangencies and GE rounding.
+    pub fn plane_limits(&self, x: i32, z: i32, section: usize) -> [[f32; 2]; 3] {
+        self.limits::<false>(x, z, section, 63)
+    }
+    pub fn window_limits(&self, x: i32, z: i32, section: usize, mask: u8) -> [[f32; 2]; 3] {
+        self.limits::<true>(x, z, section, mask)
+    }
+    fn limits<const SKIP: bool>(&self, x: i32, z: i32, section: usize, mask: u8) -> [[f32; 2]; 3] {
+        let y = (section * 16) as f32;
+        let mut limits = [[0f32, 16.]; 3];
+        for (plane, &[a, b, c, d, k]) in self.0.iter().enumerate() {
+            if SKIP && mask & (1 << plane) == 0 {
+                continue;
+            }
+            let max = a * x as f32 + b * y + c * z as f32 + d + (b.max(0.) + k) * 16. + 0.25;
+            for (l, coeff) in limits.iter_mut().zip([a, b, c]) {
+                if coeff > 0. && 16. * coeff > max {
+                    l[0] = l[0].max(16. - max / coeff);
+                } else if coeff < 0. && -16. * coeff > max {
+                    l[1] = l[1].min(-max / coeff);
+                }
+            }
+        }
+        limits[1][0] += y;
+        limits[1][1] += y;
+        limits
     }
     pub fn intersects(&self, x: i32, z: i32, size: i32, heights: [u8; 2]) -> bool {
         let [lo, hi] = heights.map(|h| h as f32);
@@ -1387,4 +1434,116 @@ fn border_cache_matches_each_publication_including_wrap_and_seed_changes() {
             }
         }
     }
+}
+
+#[test]
+fn cropped_groups_keep_every_quad_not_separated_by_a_frustum_plane() {
+    use crate::{camera, render::Work};
+    let mut w = Work::default();
+    let mut before = 0;
+    let mut after = 0;
+    let mut old_calls = 0;
+    let mut new_calls = 0;
+    for (i, terrain) in [
+        Terrain::classic(7),
+        Terrain::islands(7),
+        Terrain::islands(42),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for [ox, oz] in [[0, 0], [-16, 16], [208, -112]] {
+            assert!(w.generate(terrain, ox, oz));
+            for eye in [
+                [0., 0.1, 0.],
+                [15.99, 34., 8.],
+                [8., 78.5, 8.],
+                [7.5, 200., 11.],
+                [4., 16., 16.],
+            ] {
+                for (yaw, pitch) in [
+                    (0., 0.),
+                    (1.57079, 0.125),
+                    (-2.98, -0.51),
+                    (1.4, -1.23),
+                    (0.6, 0.57),
+                ] {
+                    let view = camera::view(eye, yaw, pitch);
+                    let frustum = Frustum::new(&view, 512.);
+                    let alt = Frustum::new(&camera::ge_view(view), 512.);
+                    for x in (-6..=6).map(|x| 16 * x) {
+                        for z in (-6..=6).map(|z| 16 * z) {
+                            let mask = frustum.sections(x, z, w.mesh.height);
+                            let (visible, cuts) = frustum.window(x, z, w.mesh.height);
+                            assert_eq!(visible, mask);
+                            if mask == 0 {
+                                continue;
+                            }
+                            for i in 0..6 {
+                                if mask & (1 << i) != 0 {
+                                    assert_eq!(
+                                        frustum.plane_limits(x, z, i),
+                                        frustum.window_limits(x, z, i, cuts)
+                                    );
+                                }
+                            }
+                            let local = [eye[0] - x as f32, eye[1], eye[2] - z as f32];
+                            let mut keep = Vec::new();
+                            let mut old = Vec::new();
+                            let index = |v: &[crate::render::Vertex]| {
+                                (v.as_ptr() as usize - w.mesh.vertices.as_ptr() as usize)
+                                    / size_of::<crate::render::Vertex>()
+                                    / 4
+                            };
+                            w.mesh.filtered(
+                                local,
+                                |j| mask & (1 << j) != 0,
+                                |v| {
+                                    let start = index(v);
+                                    old.extend(start..start + v.len() / 4);
+                                    old_calls += 1;
+                                },
+                            );
+                            w.mesh.cropped(
+                                local,
+                                mask,
+                                |s| frustum.plane_limits(x, z, s),
+                                |v| {
+                                    let start = index(v);
+                                    keep.extend(start..start + v.len() / 4);
+                                    new_calls += 1;
+                                },
+                            );
+                            before += old.len();
+                            after += keep.len();
+                            let mut visible = keep.into_iter().peekable();
+                            for q in old {
+                                if visible.peek() == Some(&q) {
+                                    visible.next();
+                                    continue;
+                                }
+                                let vertices = &w.mesh.vertices[q * 4..q * 4 + 4];
+                                for camera in [&frustum, &alt] {
+                                    assert!(
+                                        camera.0.iter().any(|&[a, b, c, d, _]| vertices
+                                            .iter()
+                                            .all(|v| {
+                                                let [u, h, w] = v.xyz.map(|t| t as f32);
+                                                a * (u + x as f32) + b * h + c * (w + z as f32) + d
+                                                    < -0.1
+                                            })),
+                                        "{i} {x} {z} {yaw} {pitch} {vertices:?}"
+                                    );
+                                }
+                            }
+                            assert!(visible.next().is_none());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(after > 0 && before > after && old_calls > 0 && new_calls > 0);
+    extern crate std;
+    std::println!("submitted quads {before} -> {after}, draws {old_calls} -> {new_calls}");
 }

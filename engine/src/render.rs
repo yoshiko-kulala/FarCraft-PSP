@@ -65,7 +65,25 @@ impl Mesh {
     pub fn filtered<'a>(
         &'a self,
         eye: [f32; 3],
+        visible: impl FnMut(usize) -> bool,
+        draw: impl FnMut(&'a [Vertex]),
+    ) {
+        self.ranges::<false>(eye, visible, |_| [[0.; 2]; 3], draw)
+    }
+    pub fn cropped<'a>(
+        &'a self,
+        eye: [f32; 3],
+        mask: u8,
+        limits: impl FnMut(usize) -> [[f32; 2]; 3],
+        draw: impl FnMut(&'a [Vertex]),
+    ) {
+        self.ranges::<true>(eye, |i| mask & (1 << i) != 0, limits, draw)
+    }
+    fn ranges<'a, const CROP: bool>(
+        &'a self,
+        eye: [f32; 3],
         mut visible: impl FnMut(usize) -> bool,
+        mut limits: impl FnMut(usize) -> [[f32; 2]; 3],
         mut draw: impl FnMut(&'a [Vertex]),
     ) {
         let mut base = 0usize;
@@ -78,6 +96,10 @@ impl Mesh {
                 base += 4 * counts.iter().map(|v| *v as usize).sum::<usize>();
                 continue;
             }
+            if CROP && counts.iter().all(|&v| v == 0) {
+                continue;
+            }
+            let bounds = limits(section);
             for (dir, &count) in counts.iter().enumerate() {
                 if count == 0 {
                     continue;
@@ -88,7 +110,28 @@ impl Mesh {
                 let end = base + 4 * count as usize;
                 let mut lo = base;
                 let mut hi = end;
-                if dir % 2 == 0 {
+                if CROP {
+                    // Faces of one direction are sorted by plane coordinate.
+                    // Only a contiguous slice can pass both the eye and
+                    // frustum tests. Preserve its original triangle order.
+                    let [mut a, mut b] = bounds[axis];
+                    if dir % 2 == 0 {
+                        a = a.max(e);
+                    } else {
+                        b = b.min(e);
+                    }
+                    if a > b {
+                        lo = hi;
+                    } else {
+                        let faces = self.vertices[base..end].as_chunks::<4>().0;
+                        if a > min {
+                            lo += 4 * faces.partition_point(|q| (q[0].xyz[axis] as f32) < a);
+                        }
+                        if b < min + 16. {
+                            hi = base + 4 * faces.partition_point(|q| (q[0].xyz[axis] as f32) <= b);
+                        }
+                    }
+                } else if dir % 2 == 0 {
                     if e > min + 16.0 {
                         lo = hi;
                     } else if e > min {

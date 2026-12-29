@@ -252,3 +252,21 @@ done
 ```
 
 各記録ディレクトリを指定して `compare.py --check-building`、録画は `frame_diff.py --transitions` で検査する。作業場の床 2 マスの条件は `--view workshop`。14 ms 設定で litmask、retain、stride、strata、late、relight を各 2 秒。relight のみ追加で 2 / 4 / 6 / 8 ms を検査する。試験に使う 8 ms はメッシュの工程間で確認する目安。単一工程の実行時間を制限しない。実機には展開していない。
+
+## 方向ごとの面の絞り込み
+
+[判定の導出](../research/psp-rendering.md#視野外になる平面の区間)と[比較結果](optimization-history.md#面の座標で描画範囲を絞る)。PPSSPP 専用。歩行は `--scenario walk`、地下はこれに `--view underground`、建築は `--scenario build`、高空と沿岸は `--scenario glide --mode high` と `--scenario glide --mode coast` を使う。
+
+```sh
+source tools/setup/env.sh
+for renderer in slabs crop window
+do
+  python3 tools/automation/run_benchmark.py --target ppsspp --language rust --scenario walk --renderer "$renderer" --duration 2 --capture
+  python3 tools/automation/record.py walk --renderer "$renderer" --duration 3 --keep-source
+done
+python3 tools/automation/compare.py "$slabs" "$crop" --check-culling --out results/reports/frustum-walk.html
+python3 tools/automation/compare.py "$crop" "$window" --check-same-draws --out results/reports/cutplanes-walk.html
+python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
+```
+
+slabs、crop、window には各 result.json のあるディレクトリ、left、right には隣り合う 2 方式の録画先を指定する。距離と霧は共通で、録画は速度測定に含めない。
