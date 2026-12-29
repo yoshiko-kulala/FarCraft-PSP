@@ -6,6 +6,8 @@ pub const PALETTE: [u32; 16] = [
 pub fn shade(material: u8, dir: u8) -> u32 {
     let color = if material == 48 {
         0xff72cbde
+    } else if material == 47 {
+        0xff65c479
     } else if material == 32 {
         0xff74aeae
     } else if matches!(material, 17 | 63) {

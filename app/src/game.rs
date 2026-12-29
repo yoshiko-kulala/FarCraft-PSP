@@ -293,7 +293,15 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
                 )
                 .unwrap();
                 label(185, 17, line);
-                if n.count > 0 {
+                if matches!(n.kind, farcraft::life::FIELD | farcraft::life::SEED) {
+                    line.clear();
+                    if n.kind == farcraft::life::FIELD {
+                        write!(line, "MOISTURE {}/7\0", n.level).unwrap();
+                    } else {
+                        write!(line, "GROWTH {}/5\0", n.level).unwrap();
+                    }
+                    label(260, 29, line);
+                } else if n.count > 0 {
                     line.clear();
                     write!(line, "{} X {}\0", name(n.item), n.count).unwrap();
                     label(260, 29, line);

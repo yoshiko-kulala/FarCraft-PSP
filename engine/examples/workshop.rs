@@ -7,6 +7,7 @@ fn main() {
         let bytes = std::fs::read(path).unwrap();
         save::decode(&bytes).unwrap().restore(&mut g);
         assert_eq!(bytes, save::encode(&g, 2));
+        assert!(g.sim.node([8, 82, 7]).unwrap().level > 0);
         assert_eq!(g.sim.bodies, 3);
         assert_eq!(
             g.sim
@@ -97,5 +98,11 @@ fn main() {
             }
         ));
     }
+    for p in [[7, 81, 8], [9, 81, 8], [8, 81, 9], [8, 80, 8]] {
+        assert!(g.modify(p, 3));
+    }
+    assert!(g.modify([8, 81, 7], farcraft::life::FIELD));
+    assert!(g.modify([8, 81, 8], 5));
+    assert!(g.modify([8, 82, 7], farcraft::life::SEED));
     std::fs::write(&args[1], save::encode(&g, 1)).unwrap();
 }

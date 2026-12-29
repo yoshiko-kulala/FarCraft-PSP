@@ -54,6 +54,7 @@ pub fn dynamic(id: u8) -> bool {
         || crate::motion::machine(id)
         || crate::rail::track(id)
         || crate::depot::container(id)
+        || crate::farm::farm(id)
         || matches!(id, crate::life::KILN | crate::life::DEN)
 }
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Default)]
@@ -307,7 +308,9 @@ impl Game {
             let Some(n) = self.sim.node(p) else {
                 continue;
             };
-            if n.kind == crate::life::DEN {
+            if crate::farm::farm(n.kind) {
+                self.cultivate(p, n);
+            } else if n.kind == crate::life::DEN {
                 self.den(p);
             } else if n.kind == crate::life::KILN {
                 self.cook(p, n);

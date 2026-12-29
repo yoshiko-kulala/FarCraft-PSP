@@ -144,12 +144,18 @@ impl Game {
             if !self.bag.creative && recovered != 0 && self.bag.count(recovered) >= MAX_STACK {
                 return false;
             }
+            if !self.bag.creative && m == GRAIN && self.bag.count(SEED) >= MAX_STACK {
+                return false;
+            }
             if !self.modify(cell, 0) {
                 return false;
             }
             if !self.bag.creative {
                 if recovered != 0 {
                     self.bag.add(recovered, 1);
+                    if m == GRAIN {
+                        self.bag.add(SEED, 1);
+                    }
                 }
                 self.life.wear = self.life.wear.saturating_sub(1);
             }
@@ -160,7 +166,12 @@ impl Game {
         }
         let ok = match id {
             PICK | GUARD | RATION => return self.use_item(id),
-            BOOST | SAIL | PLUME | ALLOY => false,
+            BOOST | SAIL | PLUME | ALLOY | GRAIN => false,
+            SEED => {
+                self.block(crate::dynamics::below(cell)) == FIELD
+                    && self.block(cell) == 0
+                    && self.modify(cell, id)
+            }
             crate::rail::CART | crate::rail::CARGO => self.launch_cart(hit.cell, id),
             _ => self.block(cell) == 0 && self.modify(cell, id),
         };
