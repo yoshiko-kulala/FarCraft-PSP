@@ -131,7 +131,7 @@ pub unsafe fn text(g: &Game, line: &mut String) {
         write!(
             line,
             "SEED  {}\0",
-            if g.selected == 5 { 7 } else { g.terrain.0 }
+            if g.selected == 5 { 7 } else { g.terrain.seed }
         )
         .unwrap();
         label(252, 181, line);

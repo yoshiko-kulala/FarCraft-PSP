@@ -89,7 +89,7 @@ unsafe fn benchmark() {
     let mut landscape = panorama.then(scene::Scene::new);
     let seed = env!("FC_SEED").parse::<u32>().unwrap();
     let mut session =
-        interactive.then(|| farcraft::play::Game::new(farcraft::terrain::Terrain(seed)));
+        interactive.then(|| farcraft::play::Game::new(farcraft::terrain::Terrain::classic(seed)));
     if SCENE == "build" {
         session.as_mut().unwrap().player.pitch = -0.72;
     }
@@ -101,7 +101,7 @@ unsafe fn benchmark() {
     if stream {
         let scene = landscape.as_mut().unwrap();
         scene.preload(
-            farcraft::terrain::Terrain(seed),
+            farcraft::terrain::Terrain::classic(seed),
             session.as_ref().map_or([0, 0], |g| g.player.base),
             if MODE == "wide" { 8 } else { 6 },
         );
@@ -120,7 +120,7 @@ unsafe fn benchmark() {
         landscape
             .as_mut()
             .unwrap()
-            .load(farcraft::terrain::Terrain(seed));
+            .load(farcraft::terrain::Terrain::classic(seed));
     }
     let b = if SCENE == "arch" {
         sceCtrlSetSamplingMode(CtrlMode::Analog);
@@ -258,7 +258,9 @@ unsafe fn benchmark() {
                 if lod { -0.27 } else { -0.5 },
             );
         } else if panorama {
-            let y = farcraft::terrain::Terrain(seed).ground(0, 0).surface() as f32;
+            let y = farcraft::terrain::Terrain::classic(seed)
+                .ground(0, 0)
+                .surface() as f32;
             submitted = landscape
                 .as_mut()
                 .unwrap()

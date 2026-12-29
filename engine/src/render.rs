@@ -203,7 +203,7 @@ fn bounds_and_index_order() {
     assert!(!work.mesh.append(&work.section, 0, 128));
     assert_eq!(work.mesh.quads(), 128);
     for seed in [7, 73, 971] {
-        assert!(work.generate(Terrain(seed), -16, 16));
+        assert!(work.generate(Terrain::classic(seed), -16, 16));
         assert!(work
             .mesh
             .vertices
@@ -216,7 +216,7 @@ fn bounds_and_index_order() {
 fn facing_matches_per_quad_normals() {
     let mut w = Work::default();
     for seed in [7, 73, 971] {
-        assert!(w.generate(Terrain(seed), 0, 0));
+        assert!(w.generate(Terrain::classic(seed), 0, 0));
         for eye in [
             [0., 0., 0.],
             [8.5, 35.5, 8.5],

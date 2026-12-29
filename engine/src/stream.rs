@@ -283,7 +283,7 @@ mod tests {
     }
     #[test]
     fn eviction_and_revisit() {
-        let mut s = Stream::new(Terrain(7), 2, 4 << 20);
+        let mut s = Stream::new(Terrain::classic(7), 2, 4 << 20);
         for point in [
             [0, 0],
             [1, 0],
@@ -310,7 +310,7 @@ mod tests {
     }
     #[test]
     fn cancellation_priority_and_limits() {
-        let mut s = Stream::new(Terrain(7), 1, 1 << 20);
+        let mut s = Stream::new(Terrain::classic(7), 1, 1 << 20);
         s.focus([0, 0], [1., 0.], [0., 1.]);
         assert_eq!(s.queue.last(), Some(&[0, 0]));
         assert_eq!(s.queue[7], [0, 1]);
@@ -326,7 +326,7 @@ mod tests {
 
 #[test]
 fn edits_cross_seams_survive_eviction_and_restore_original_mesh() {
-    let t = Terrain(7);
+    let t = Terrain::classic(7);
     let mut s = Stream::new(t, 1, 8 << 20);
     let mut edits = Edits::default();
     let settle = |s: &mut Stream, e: &Edits, k| {
@@ -362,7 +362,7 @@ fn edits_cross_seams_survive_eviction_and_restore_original_mesh() {
 #[test]
 fn prepare_never_recycles_resident_mesh_before_publish() {
     let e = Edits::default();
-    let mut s = Stream::new(Terrain(7), 1, 8 << 20);
+    let mut s = Stream::new(Terrain::classic(7), 1, 8 << 20);
     s.focus([0, 0], [0., -1.], [0.; 2]);
     while s.pending() > 0 {
         s.step();
@@ -396,7 +396,7 @@ fn prepare_never_recycles_resident_mesh_before_publish() {
 #[test]
 fn edits_match_full_rebuild_across_three_axes() {
     use crate::edit::{affected, sections};
-    let t = Terrain(7);
+    let t = Terrain::classic(7);
     let mut e = Edits::default();
     let mut s = Stream::new(t, 1, 8 << 20);
     let settle = |s: &mut Stream, e: &Edits| {

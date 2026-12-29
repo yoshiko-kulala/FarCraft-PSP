@@ -4,7 +4,7 @@ fn main() {
     for route in [
         "straight", "reverse", "turn", "diagonal", "revisit", "long", "remote",
     ] {
-        let mut stream = Stream::new(Terrain(7), 6, 8 << 20);
+        let mut stream = Stream::new(Terrain::classic(7), 6, 8 << 20);
         let n = if route == "long" { 7200 } else { 600 };
         let mut times = Vec::new();
         let mut missing = 0;
@@ -59,7 +59,7 @@ fn main() {
                     s.spawn(move || {
                         let mut w = Work::default();
                         for x in (id..128).step_by(workers as usize) {
-                            assert!(w.generate(Terrain(7), x * 16, 0));
+                            assert!(w.generate(Terrain::classic(7), x * 16, 0));
                             black_box(&w.mesh);
                         }
                     });

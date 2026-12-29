@@ -308,8 +308,8 @@ impl Game {
 }
 #[test]
 fn replay_at_multiple_frame_rates_and_pause() {
-    let mut a = Game::new(Terrain(73));
-    let mut b = Game::new(Terrain(73));
+    let mut a = Game::new(Terrain::classic(73));
+    let mut b = Game::new(Terrain::classic(73));
     for _ in 0..200 {
         a.advance(20_000, Input::demo);
     }
@@ -343,7 +343,7 @@ fn replay_at_multiple_frame_rates_and_pause() {
 #[test]
 fn editing_replays_and_respects_player() {
     for seed in [7, 73, 971] {
-        let mut g = Game::new(Terrain(seed));
+        let mut g = Game::new(Terrain::classic(seed));
         g.player.pitch = -0.72;
         for i in 0..120 {
             g.tick(Input::build(i));
@@ -369,7 +369,7 @@ fn editing_replays_and_respects_player() {
 
 #[test]
 fn load_needs_a_second_press_and_navigation_cancels_it() {
-    let mut g = Game::new(Terrain(7));
+    let mut g = Game::new(Terrain::classic(7));
     for k in [START, UP, UP, UP, CROSS, UP, CROSS] {
         g.tick(Input {
             keys: k,
@@ -391,7 +391,7 @@ fn load_needs_a_second_press_and_navigation_cancels_it() {
 
 #[test]
 fn assign_hotbar_with_buttons() {
-    let mut g = Game::new(Terrain(7));
+    let mut g = Game::new(Terrain::classic(7));
     for keys in [DOWN, SELECT, LEFT, TRIANGLE, CROSS] {
         g.tick(Input {
             keys,

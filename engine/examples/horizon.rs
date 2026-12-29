@@ -2,7 +2,7 @@ use farcraft::{camera, lod::*, stream::Stream, terrain::Terrain};
 use std::{hint::black_box, time::Instant};
 fn main() {
     for d in [256, 512, 1024] {
-        let mut s = Stream::new(Terrain(7), 6, 8 << 20);
+        let mut s = Stream::new(Terrain::classic(7), 6, 8 << 20);
         let mut h = Horizon::new(d);
         let mut us = Vec::new();
         let mut counts = [0; 2];

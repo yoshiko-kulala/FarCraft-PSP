@@ -26,7 +26,7 @@ pub unsafe fn run(line: &mut String) -> Notice {
         return Notice::Memory;
     }
     crate::ui::loading("PREPARING FLIGHT\0");
-    let mut g = Game::new(Terrain(7));
+    let mut g = Game::new(Terrain::classic(7));
     g.route("high");
     let mut scene = Scene::new();
     scene.preload(g.terrain, g.player.base, 6);

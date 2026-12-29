@@ -4,7 +4,7 @@ use farcraft::{
 use std::time::Instant;
 fn main() {
     for name in ROUTES {
-        let t = Terrain(7);
+        let t = Terrain::classic(7);
         let mut g = Game::new(t);
         g.route(name);
         let mut s = Stream::new(t, 6, 8 << 20);

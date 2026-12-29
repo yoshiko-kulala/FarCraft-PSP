@@ -3,7 +3,11 @@ use farcraft::{input::Input, lod::Horizon, play::Game, save, stream::Stream, ter
 use std::time::Instant;
 fn main() {
     for seed in [7, 73, 971] {
-        let mut g = Game::new(Terrain(seed));
+        let mut g = Game::new(if std::env::args().any(|a| a == "--islands") {
+            Terrain::islands(seed)
+        } else {
+            Terrain::classic(seed)
+        });
         g.player.pitch = -0.72;
         for i in 0..120 {
             g.tick(Input::build(i));
@@ -52,7 +56,7 @@ fn main() {
                     }
                 }
                 let v = save::encode(&g, 2);
-                let mut restored = Game::new(Terrain(0));
+                let mut restored = Game::new(Terrain::classic(0));
                 save::decode(&v).unwrap().restore(&mut restored);
                 assert_eq!(v, save::encode(&restored, 2));
             }

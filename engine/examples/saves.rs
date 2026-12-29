@@ -6,7 +6,7 @@ use farcraft::{
 };
 use std::time::Instant;
 fn main() {
-    let mut g = Game::new(Terrain(7));
+    let mut g = Game::new(Terrain::classic(7));
     for n in [0, 512, MAX_EDITS] {
         for x in g.edits.0.len()..n {
             assert!(g.edits.set(g.terrain, [x as i32, 94, 0], 10));

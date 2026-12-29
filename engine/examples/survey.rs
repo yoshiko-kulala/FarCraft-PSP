@@ -8,7 +8,7 @@ use std::{
 fn main() {
     std::fs::create_dir_all("results").unwrap();
     for seed in [7, 73, 971] {
-        let t = Terrain(seed);
+        let t = Terrain::classic(seed);
         let mut img = BufWriter::new(File::create(format!("results/seed-{seed}.ppm")).unwrap());
         write!(img, "P6\n768 768\n255\n").unwrap();
         let (mut water, mut trees, mut cave, mut river, mut peaks, mut slope, mut steep, mut peak) =

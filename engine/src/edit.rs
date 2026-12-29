@@ -169,7 +169,7 @@ pub fn ray(w: &impl Blocks, p: Player) -> Option<Hit> {
 }
 #[test]
 fn horizontal_vertical_and_boundary_changes() {
-    let t = Terrain(7);
+    let t = Terrain::classic(7);
     let mut e = Edits::default();
     assert!(e.set(t, [-1, 80, 16], 4));
     assert!(e.set(t, [0, 80, 16], 6));
