@@ -5,6 +5,7 @@ mod game;
 mod graphics;
 mod scene;
 mod sky;
+mod storage;
 use alloc::{string::String, vec::Vec};
 use core::{fmt::Write, ptr};
 use farcraft::{benchmark::*, camera, meshing::Method};
@@ -418,7 +419,9 @@ unsafe fn matrix_setup(b: &Batch) {
 }
 fn psp_main() {
     unsafe {
-        if SCENE == "movie" && env!("PV_LINK") == "0" {
+        if SCENE == "save" && env!("PV_LINK") == "0" {
+            storage::probe();
+        } else if SCENE == "movie" && env!("PV_LINK") == "0" {
             game::movie();
         } else if SCENE == "play" {
             game::run();

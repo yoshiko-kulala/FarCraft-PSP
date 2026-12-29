@@ -26,7 +26,23 @@ impl Blocks for Local<'_> {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Save,
+    Load,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    ConfirmLoad,
+    Saved,
+    Loaded,
+    Recovered,
+    Failed(crate::save::Error),
+}
+const MENU: usize = 6;
 pub struct Game {
+    pub action: Option<Action>,
+    pub notice: Option<Notice>,
     pub terrain: Terrain,
     pub player: Player,
     pub paused: bool,
@@ -62,6 +78,8 @@ impl Game {
         );
         Self {
             terrain: t,
+            action: None,
+            notice: None,
             player,
             paused: false,
             debug: false,
@@ -101,14 +119,18 @@ impl Game {
         if pressed & START != 0 {
             self.paused = !self.paused;
             self.selected = 0;
+            self.notice = None;
             return;
         }
         if self.paused {
+            if pressed & (UP | DOWN | LEFT | RIGHT) != 0 {
+                self.notice = None;
+            }
             if pressed & UP != 0 {
-                self.selected = (self.selected + 3) % 4;
+                self.selected = (self.selected + MENU - 1) % MENU;
             }
             if pressed & DOWN != 0 {
-                self.selected = (self.selected + 1) % 4;
+                self.selected = (self.selected + 1) % MENU;
             }
             if self.selected == 2 {
                 if pressed & LEFT != 0 {
@@ -130,6 +152,14 @@ impl Game {
                         self.paused = false;
                     }
                     2 => self.player.sensitivity = self.player.sensitivity % 6 + 1,
+                    3 => self.action = Some(Action::Save),
+                    4 => {
+                        if self.notice == Some(Notice::ConfirmLoad) {
+                            self.action = Some(Action::Load)
+                        } else {
+                            self.notice = Some(Notice::ConfirmLoad);
+                        }
+                    }
                     _ => self.quit = true,
                 }
             }
@@ -278,4 +308,26 @@ fn editing_replays_and_respects_player() {
         });
         assert!(!g.building && g.hit.is_none());
     }
+}
+
+#[test]
+fn load_needs_a_second_press_and_navigation_cancels_it() {
+    let mut g = Game::new(Terrain(7));
+    for k in [START, UP, UP, CROSS, UP, CROSS] {
+        g.tick(Input {
+            keys: k,
+            ..Input::default()
+        });
+        g.tick(Input::default());
+    }
+    assert_eq!(g.action.take(), Some(Action::Save));
+    assert_eq!(g.notice, None);
+    for k in [DOWN, CROSS, CROSS] {
+        g.tick(Input {
+            keys: k,
+            ..Input::default()
+        });
+        g.tick(Input::default());
+    }
+    assert_eq!(g.action, Some(Action::Load));
 }
