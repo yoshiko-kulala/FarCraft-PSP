@@ -56,6 +56,7 @@ In survival, use a CAMP to set your return point. If it becomes blocked, the gam
 | Equip PICK or GUARD, eat a RATION | Select the slot in build mode and tap R. No target needed |
 | Operate a machine or board a cart | Face the machine or rail in build mode and press up |
 | Ride a cart | Look around with the face buttons. Press up or select LEAVE CART in the pause menu to get off |
+| Unload or collect a cart | In build mode, aim at the rail. Press up to unload the entire stack, L to collect an empty cart, or R to place the selected cart. Only the host can unload or collect |
 | Attack | Left while exploring |
 | Race 100 m | Highlight FLIGHT TEST and press △. Survival requires a SAIL and consumes one BOOST per burst |
 | Local co-op in PPSSPP | In creative mode pause on RESUME. □ hosts, △ searches, up/down selects an island, × joins, START leaves |

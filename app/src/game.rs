@@ -392,6 +392,14 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             );
         }
         if game.building {
+            if game
+                .hit
+                .and_then(|h| game.sim.node(h.cell))
+                .is_some_and(|n| farcraft::rail::track(n.kind))
+            {
+                sky::rect(174, 12, 294, 18, 0xff322318);
+                sky::rect(174, 12, 4, 18, 0xff80dcff);
+            }
             sky::rect(16, 231, 448, 29, 0xff322318);
             for (i, &id) in game.bag.bar.iter().enumerate() {
                 let x = 21 + i as i32 * 24;
@@ -512,11 +520,64 @@ pub(crate) unsafe fn overlay(
             .unwrap();
         }
         label(248, 241, line);
-        if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)) {
+        if let Some(wagon) = game.hit.and_then(|h| game.cart_on(h.cell)) {
+            use farcraft::inventory::MAX_STACK;
+            use farcraft::rail::{CARGO, CART, HAUL};
+            let id = if wagon.kind == HAUL { CARGO } else { CART };
+            let action = if game.visitor {
+                "HOST ONLY"
+            } else if wagon.flags & 1 != 0 {
+                "OCCUPIED"
+            } else if wagon.count != 0 {
+                if game.bag.count(wagon.item) > MAX_STACK - wagon.count {
+                    "BAG FULL"
+                } else {
+                    "UP UNLOAD"
+                }
+            } else if !game.bag.creative && game.bag.count(id) == MAX_STACK {
+                if id == CART {
+                    "UP RIDE   BAG FULL"
+                } else {
+                    "BAG FULL"
+                }
+            } else if id == CART {
+                "UP RIDE   L PICK UP"
+            } else {
+                "L PICK UP"
+            };
             line.clear();
+            if wagon.count > 0 {
+                write!(
+                    line,
+                    "{}  {} X{}  {}\0",
+                    name(id),
+                    name(wagon.item),
+                    wagon.count,
+                    action
+                )
+                .unwrap();
+            } else {
+                write!(line, "{}  {}\0", name(id), action).unwrap();
+            }
+            label(185, 17, line);
+        } else if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)) {
+            line.clear();
+            let tip = if farcraft::rail::track(n.kind) {
+                match m {
+                    farcraft::rail::CART if game.bag.creative || game.bag.count(m) > 0 => {
+                        "R PLACE CART"
+                    }
+                    farcraft::rail::CARGO if game.bag.creative || game.bag.count(m) > 0 => {
+                        "R PLACE CARGO"
+                    }
+                    _ => "",
+                }
+            } else {
+                "UP USE"
+            };
             write!(
                 line,
-                "{} {}  SIGNAL {}   UP USE\0",
+                "{} {}  SIGNAL {}   {tip}\0",
                 name(n.kind),
                 COMPASS[n.face as usize],
                 n.signal

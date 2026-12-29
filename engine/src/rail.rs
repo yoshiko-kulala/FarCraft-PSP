@@ -84,6 +84,57 @@ impl Game {
             .find(|b| b.cell == p && matches!(b.kind, RIDE | HAUL))
             .copied()
     }
+    pub fn cart_on(&self, rail: Cell) -> Option<Body> {
+        if self.sim.bodies == 0 || !track(self.block(rail)) {
+            return None;
+        }
+        self.vehicle(above(rail))
+    }
+
+    // Guests have transient inventories. Only the owner may take cargo or
+    // collect a vehicle, and a failed transfer must leave the world intact.
+    pub(crate) fn unload_cart(&mut self, rail: Cell) -> bool {
+        let Some(cart) = self.cart_on(rail) else {
+            return false;
+        };
+        if self.visitor || cart.kind != HAUL || cart.count == 0 {
+            return false;
+        }
+        let body = self
+            .sim
+            .regions
+            .get_mut(&chunk(cart.cell))
+            .unwrap()
+            .bodies
+            .get_mut(&cart.id)
+            .unwrap();
+        if !self.bag.add(body.item, body.count) {
+            return false;
+        }
+        body.item = 0;
+        body.count = 0;
+        true
+    }
+    pub(crate) fn take_cart(&mut self, rail: Cell) -> bool {
+        let Some(cart) = self.cart_on(rail) else {
+            return false;
+        };
+        if self.visitor || cart.count != 0 || cart.flags & 1 != 0 {
+            return false;
+        }
+        let item = if cart.kind == RIDE { CART } else { CARGO };
+        if !self.bag.creative && !self.bag.add(item, 1) {
+            return false;
+        }
+        self.sim
+            .regions
+            .get_mut(&chunk(cart.cell))
+            .unwrap()
+            .bodies
+            .remove(&cart.id);
+        self.sim.bodies -= 1;
+        true
+    }
     pub fn launch_cart(&mut self, rail: Cell, kind: u8) -> bool {
         let p = above(rail);
         if !track(self.block(rail))
@@ -209,6 +260,38 @@ impl Game {
 mod tests {
     use super::*;
     use crate::{pulse::LEVER, save, terrain::Terrain};
+    #[test]
+    fn only_an_empty_seat_returns_a_cart_and_releases_the_detector() {
+        let rail = [-1, 80, 4];
+        let mut g = Game::new(Terrain::islands(7));
+        g.player.base = [-1, 0];
+        g.player.pos = [15.5, 81., 6.5];
+        g.bag.creative = false;
+        assert!(g.modify(rail, DETECT));
+        assert!(g.launch_cart(rail, CART));
+        g.dynamics();
+        assert_eq!(g.sim.node(rail).unwrap().signal, 15);
+        assert!(g.board(rail));
+        assert!(!g.take_cart(rail));
+        assert_eq!(g.bag.count(CART), 0);
+        assert_eq!(g.sim.bodies, 1);
+        assert!(g.board(rail));
+        g.player.pos[2] = 6.5;
+        assert!(g.take_cart(rail));
+        assert!(!g.take_cart(rail));
+        assert_eq!(g.bag.count(CART), 1);
+        assert_eq!(g.sim.bodies, 0);
+        assert_eq!(g.block(rail), DETECT);
+        g.dynamics();
+        assert_eq!(g.sim.node(rail).unwrap().signal, 0);
+        assert!(save::decode(&save::encode(&g, 1)).is_ok());
+
+        g.bag.creative = true;
+        assert!(g.launch_cart(rail, CART));
+        assert!(g.take_cart(rail));
+        assert_eq!(g.bag.count(CART), 1);
+    }
+
     #[test]
     fn ride_view_tracks_the_confirmed_step_across_boundaries() {
         use crate::input::Input;

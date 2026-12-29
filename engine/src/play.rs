@@ -57,11 +57,22 @@ pub enum Notice {
 pub(crate) enum BuildView {
     #[default]
     Local,
-    Remote(Option<(Hit, u8)>),
+    Remote(Option<(Hit, u8, Option<u32>)>),
 }
 impl BuildView {
     pub(crate) fn at(game: &Game, hit: Option<Hit>) -> Self {
-        Self::Remote(hit.map(|h| (h, game.block(h.cell))))
+        Self::Remote(hit.map(|h| {
+            let m = game.block(h.cell);
+            let id = if crate::rail::track(m) {
+                game.cart_on(h.cell).map(|cart| cart.id)
+            } else {
+                None
+            };
+            (h, m, id)
+        }))
+    }
+    fn matches(self, g: &Game) -> bool {
+        self == Self::Local || self == Self::at(g, g.hit)
     }
 }
 const MENU: usize = 7;
@@ -100,7 +111,7 @@ pub struct Game {
     pub cursor: usize,
     pub pending: Vec<(Key, u8)>,
     pub edit_count: u32,
-    menu_buttons: u16,
+    consumed_buttons: u16,
     repeat: u8,
     acc: u32,
 }
@@ -153,7 +164,7 @@ impl Game {
             cursor: 0,
             pending: Vec::new(),
             edit_count: 0,
-            menu_buttons: 0,
+            consumed_buttons: 0,
             repeat: 0,
         }
     }
@@ -257,9 +268,9 @@ impl Game {
         // A press that closes the pack or pause menu belongs to that UI
         // until released. Keep unrelated controls responsive meanwhile.
         if self.panel || self.paused {
-            self.menu_buttons = pad.keys;
+            self.consumed_buttons = pad.keys;
         } else {
-            self.menu_buttons &= pad.keys;
+            self.consumed_buttons &= pad.keys;
         }
         if self.panel {
             if pressed & START != 0 {
@@ -428,7 +439,7 @@ impl Game {
             self.debug = !self.debug;
         }
         let mut pad = pad;
-        pad.keys &= !self.menu_buttons;
+        pad.keys &= !self.consumed_buttons;
         if self.bag.invert {
             pad.keys = (pad.keys & !(TRIANGLE | CROSS))
                 | ((pad.keys & TRIANGLE) << 2)
@@ -509,14 +520,24 @@ impl Game {
                     pressed & mask,
                 );
                 self.hit = edit::ray(&blocks, self.player);
-                if pressed & UP != 0 {
+                if pressed & UP != 0 && view.matches(self) {
                     if let Some(h) = self.hit {
                         self.interact(h.cell);
                     }
                 }
                 self.repeat = self.repeat.saturating_sub(1);
                 let keys = pad.keys & (L | R);
-                let ready = if keys == L && !self.bag.creative {
+                let cart = keys == L && self.hit.is_some_and(|h| self.cart_on(h.cell).is_some());
+                let ready = if cart {
+                    // The same L press must not mine the rail when the cart
+                    // leaves, is collected, or is currently full.
+                    self.consumed_buttons |= L;
+                    self.mining = None;
+                    if pressed & (L | UP) == L && view.matches(self) {
+                        self.take_cart(self.hit.unwrap().cell);
+                    }
+                    false
+                } else if keys == L && !self.bag.creative {
                     if let Some(hit) = self.hit {
                         let needed = self.mining_time(self.block(hit.cell));
                         let n = self
@@ -547,9 +568,7 @@ impl Game {
                     self.repeat = 11;
                     // Consume the press even when another builder has
                     // changed the target. Never retarget it through the wall.
-                    if let Some(hit) = self.hit.filter(|_| {
-                        view == BuildView::Local || view == BuildView::at(self, self.hit)
-                    }) {
+                    if let Some(hit) = self.hit.filter(|_| view.matches(self)) {
                         let m = if keys == L { 0 } else { selected };
                         if self.build_action(hit, m) {
                             self.edit_count += 1;

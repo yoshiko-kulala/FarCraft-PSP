@@ -11,13 +11,13 @@ import zlib
 
 from run_benchmark import LOCAL, ROOT, verify
 
-START, UP, DOWN, CROSS, R = 8, 16, 64, 16384, 512
+START, UP, DOWN, CROSS, L, R = 8, 16, 64, 16384, 256, 512
 
 
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "race",
-               "foundry", "fauna", "yard", "rescue", "flooded_camp", "kit", "copies", "ride")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     groups = set(parser.parse_args().group or ["all"])
@@ -144,6 +144,7 @@ def main():
         for fixture, labels in (
             ("flooded_camp", ("flood-load", "lava-fall", "safe-bank", "flood-save")),
             ("rescue", ("rescue-load", "descent", "respawn", "rescue-save")),
+            ("wagon", ("wagon-load", "wagon-full", "wagon-replaced", "wagon-saved")),
             ("yard", ("yard-load", "yard-falling", "yard-settled", "yard-saved")),
             ("fauna", ("herd-load", "herd-start", "herd-running", "herd-saved")),
             ("foundry", ("works-load", "tower", "works", "works-save")),
@@ -160,11 +161,23 @@ def main():
             shots = [(8.2, labels[0]), (8.7 if fixture == "yard" else 9, labels[1]), (end - .2, labels[2]), (end + 1.6, labels[3])]
             if flooded:
                 shots.append((13.3, "camp-covered"))
+            actions = []
+            if fixture == "wagon":
+                # A loaded cart cannot be picked up. Unload it first, hold
+                # L beyond the mining threshold, then replace it with R.
+                actions = [(9.1, L), (9.7, UP), (10.4, L, .82), (11.8, R)]
+                shots += [(9.5, "wagon-protected"), (10.2, "wagon-empty"), (11.5, "wagon-track")]
             run(fixture, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                           (4.3, 32), (4.6, CROSS), (4.9, CROSS), (8.4, START),
-                          (end, START), (end + .3, DOWN), (end + .6, DOWN), (end + .9, DOWN),
+                          *actions, (end, START), (end + .3, DOWN), (end + .6, DOWN), (end + .9, DOWN),
                           (end + 1.2, CROSS), (end + 1.8, START), (end + 2.1, START),
                           (end + 2.4, UP), (end + 2.7, CROSS)], sorted(shots), int(end)+4)
+            if fixture == "wagon":
+                full, protected, empty, track, replaced = [
+                    (dest / f"wagon-{tag}.png").read_bytes()
+                    for tag in ("full", "protected", "empty", "track", "replaced")]
+                if full != protected or empty != replaced or len({full, empty, track}) != 3:
+                    raise ValueError("cargo protection, empty wagon or track image differs")
             subprocess.run(probe + [str(path / "D.FCS")], cwd=ROOT, check=True)
             for name in ("C.FCS", "D.FCS"):
                 (path / name).unlink()

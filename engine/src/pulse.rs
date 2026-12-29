@@ -40,7 +40,7 @@ impl Game {
             return self.stow(p);
         }
         if crate::rail::track(self.block(p)) {
-            return self.board(p);
+            return self.unload_cart(p) || self.board(p);
         }
         let Some(n) = self.sim.node(p) else {
             return false;

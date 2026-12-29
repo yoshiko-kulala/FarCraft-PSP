@@ -522,3 +522,7 @@ PPSSPP の通常版も一時保存から再開し、落下中と着地後を撮�
 ## 地形のモデル行列
 
 [部分更新](optimization-history.md#地形の平行移動だけを送信)では PPSSPP の 7 組で地形の描画と同期待ちを比較した。終点に加えて 4 経路の録画で 360 枚を比較し、圧縮前の差は 0 画素。GE の同期時間を実行時間と区別する。
+
+## 空車の回収
+
+`cargo test --release --locked --manifest-path engine/Cargo.toml --example wagon` と `python3 tools/automation/check_demo.py --group wagon --group ride`。隣の箱から積み込んだ CEDAR 8 個が残る間は L で車両を取り除けない。上で引き取り、L を 0.82 秒保持してから R で置き直す。PPSSPP で積載車と回収を拒否した直後、荷下ろし後と再配置後の各画像が一致すること、積載車・空車・線路だけの 3 枚がそれぞれ異なることを検査する。PC では乗員、満杯の持ち物、来訪者、無限資源、検知レールの信号も検査する。
