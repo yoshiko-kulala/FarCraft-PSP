@@ -6,6 +6,8 @@ mod graphics;
 mod scene;
 mod sky;
 mod storage;
+mod trial;
+mod ui;
 use alloc::{string::String, vec::Vec};
 use core::{fmt::Write, ptr};
 use farcraft::{benchmark::*, camera, meshing::Method};

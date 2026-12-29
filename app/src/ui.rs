@@ -1,0 +1,153 @@
+use crate::{
+    game::label,
+    graphics as ge,
+    sky::{self, rect},
+};
+use alloc::string::String;
+use core::fmt::Write;
+use farcraft::{
+    camera,
+    play::{Game, Notice},
+    simulation::Mode,
+};
+use psp::sys::*;
+const INK: u32 = 0xff302116;
+const MINT: u32 = 0xffafea67;
+const SUN: u32 = 0xff80dcff;
+const PANEL: u32 = 0xff453222;
+
+pub unsafe fn loading(status: &str) {
+    ge::begin(0xffecd6ac, camera::model(1., [0.; 3]));
+    sky::sky(0.24, 0.12, 0xffecd6ac);
+    sceGuDisable(GuState::DepthTest);
+    sceGuDepthMask(1);
+    for i in 0..60i32 {
+        let h = 18 + (16 - (i - 12).abs()).max(0) * 4 + (11 - (i - 46).abs()).max(0) * 5;
+        rect(8 * i, 192 - h, 8, h, 0xffad9881);
+        let h = 8 + (14 - (i - 3).abs()).max(0) * 5 + (16 - (i - 51).abs()).max(0) * 4;
+        rect(8 * i, 192 - h, 8, h, 0xff85633b);
+    }
+    rect(0, 192, 480, 80, INK);
+    rect(0, 192, 480, 3, MINT);
+    // Hand-drawn five-row wordmark.
+    let letters = [
+        [31, 16, 30, 16, 16],
+        [14, 17, 31, 17, 17],
+        [30, 17, 30, 20, 18],
+        [15, 16, 16, 16, 15],
+        [30, 17, 30, 20, 18],
+        [14, 17, 31, 17, 17],
+        [31, 16, 30, 16, 16],
+        [31, 4, 4, 4, 4],
+    ];
+    for (dx, dy, color) in [(2, 3, INK), (0, 0, 0xfff2fcff)] {
+        for (i, glyph) in letters.iter().enumerate() {
+            for (j, bits) in glyph.iter().enumerate() {
+                for k in 0..5 {
+                    if bits & (16 >> k) != 0 {
+                        let x = 99 + 36 * i as i32 + 6 * k;
+                        let y = 69 + j as i32 * 6;
+                        rect(x + dx, y + dy, 6, 6, color);
+                    }
+                }
+            }
+        }
+    }
+    rect(162, 115, 156, 18, INK);
+    sceGuDepthMask(0);
+    sceGuEnable(GuState::DepthTest);
+    sceGuFinish();
+    ge::wait();
+    label(176, 120, "TIDEGLASS  / PSP\0");
+    label(24, 226, status);
+    label(352, 226, "FARCRAFT PSP\0");
+    sceDisplayWaitVblankStart();
+    sceGuSwapBuffers();
+}
+
+pub unsafe fn menu(g: &Game) {
+    rect(20, 20, 440, 232, INK);
+    rect(20, 20, 440, 3, MINT);
+    rect(32, 60 + g.selected as i32 * 20, 192, 18, 0xff664630);
+    rect(32, 60 + g.selected as i32 * 20, 4, 18, SUN);
+    rect(236, 34, 212, 166, PANEL);
+    rect(236, 34, 3, 25, if g.selected == 5 { SUN } else { MINT });
+    rect(32, 210, 416, 1, 0xff5d4532);
+    for (i, h) in [6, 11, 16, 9].into_iter().enumerate() {
+        rect(
+            36 + 5 * i as i32,
+            50 - h,
+            4,
+            h,
+            if i == 2 { SUN } else { MINT },
+        );
+    }
+}
+pub unsafe fn text(g: &Game, line: &mut String) {
+    label(66, 39, "FARCRAFT PSP\0");
+    label(48, 65, "RESUME\0");
+    label(
+        48,
+        85,
+        if g.player.mode == Mode::Walk {
+            "FREE FLIGHT\0"
+        } else {
+            "WALK\0"
+        },
+    );
+    line.clear();
+    write!(line, "LOOK SPEED   < {} >\0", g.player.sensitivity).unwrap();
+    label(48, 105, line);
+    label(48, 125, "SAVE WORLD\0");
+    label(48, 145, "LOAD WORLD\0");
+    label(48, 165, "FLIGHT TEST    5 S\0");
+    label(48, 185, "EXIT\0");
+    if let Some(Notice::Trial(t)) = g.notice {
+        label(252, 43, "FLIGHT REPORT\0");
+        line.clear();
+        write!(line,"AVG  {}.{} FPS\n\n1%   {}.{} FPS\n\nP99  {}.{} MS\n\nGAPS {}    LOD {}\n\nMESH {} KIB\0",
+            t.tenths/10,t.tenths%10,t.low_tenths/10,t.low_tenths%10,t.p99_us/1000,t.p99_us/100%10,t.missing,t.fallback,t.mesh_kib).unwrap();
+        label(252, 72, line);
+    } else {
+        let (title,body)=match g.selected{
+            3|4=>("WORLD  /  MANUAL SAVE\0","TWO SAVE GENERATIONS\n\nLOAD REPLACES YOUR\nUNSAVED CHANGES.\n\nKEEP POWER ON WHILE\nSAVING.\0"),
+            5=>("FLIGHT TEST  /  5 S\0","ALTITUDE    200 M\nSPEED      30 M/S\nHORIZON     512 M\n\nUSE EXTERNAL POWER\nSTAY WITH THE DEVICE\nSTART TO CANCEL\0"),
+            6=>("LEAVE WORLD\0","NO AUTOMATIC SAVE.\n\nUSE SAVE WORLD FIRST\nTO KEEP YOUR CHANGES.\0"),
+            _ if g.building=>("BUILD\0","LEFT RIGHT  MATERIAL\nL           REMOVE\nR           PLACE\nHOLD        REPEAT\nDOWN        EXPLORE\n\nSELECT      STATS\0"),
+            _ if g.player.mode==Mode::Glide=>("GLIDE\0","STICK       STEER\nR           BOOST\nL           BRAKE\nUP          LAND\n\nSELECT      STATS\0"),
+            _=>("CONTROLS\0",if g.player.mode==Mode::Walk{"STICK       MOVE\nFACE KEYS   LOOK\nL  RUN      R  JUMP\nUP          GLIDE\nDOWN        BUILD\nSELECT      STATS\0"}else{"STICK       MOVE\nFACE KEYS   LOOK\nL  DOWN     R  UP\nUP          GLIDE\nDOWN        BUILD\nSELECT      STATS\0"}),
+        };
+        label(252, 43, title);
+        for (i, row) in body.trim_end_matches('\0').split('\n').enumerate() {
+            if !row.is_empty() {
+                line.clear();
+                write!(line, "{row}\0").unwrap();
+                label(252, 67 + 15 * i as i32, line);
+            }
+        }
+        line.clear();
+        write!(
+            line,
+            "SEED  {}\0",
+            if g.selected == 5 { 7 } else { g.terrain.0 }
+        )
+        .unwrap();
+        label(252, 181, line);
+    }
+    label(
+        36,
+        226,
+        match g.notice {
+            Some(Notice::Saved) => "SAVED AND VERIFIED\0",
+            Some(Notice::Loaded) => "WORLD LOADED\0",
+            Some(Notice::Recovered) => "USED VALID BACKUP\0",
+            Some(Notice::ConfirmLoad) => "X AGAIN TO REPLACE WORLD\0",
+            Some(Notice::Failed(e)) => crate::storage::message(e),
+            Some(Notice::Stopped) => "TEST CANCELLED\0",
+            Some(Notice::Power) => "CHECK POWER AND TEMPERATURE\0",
+            Some(Notice::Memory) => "NOT ENOUGH FREE MEMORY\0",
+            _ => "UP / DOWN   CHOOSE     X   OK\0",
+        },
+    );
+    label(348, 226, "START  BACK\0");
+}

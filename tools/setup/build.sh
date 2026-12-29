@@ -56,7 +56,7 @@ else
         cargo psp --release --locked
         cp target/mipsel-sony-psp/release/farcraft-psp.prx "$out/farcraft-psp.prx"
         if [[ $FC_SCENE == play ]]; then
-            mksfoex -d MEMSIZE=1 "FarCraft PSP" "$out/PARAM.SFO"
+            mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00001 "FarCraft PSP" "$out/PARAM.SFO"
             pack-pbp "$out/EBOOT.PBP" "$out/PARAM.SFO" NULL NULL NULL NULL NULL "$out/farcraft-psp.prx" NULL
         else
             cp target/mipsel-sony-psp/release/EBOOT.PBP "$out"

@@ -47,7 +47,7 @@ def main():
         run("save", [(2.8, DOWN), (3.1, CROSS, 0.33), (3.6, R), (4, START), (4.3, DOWN),
                      (4.6, DOWN), (4.9, DOWN), (5.2, CROSS), (5.7, START), (6, START),
                      (6.3, UP), (6.6, CROSS)],
-            [(2.6, "explore"), (3.9, "built"), (5.5, "saved"), (6.5, "exit")], 8)
+            [(1.1, "title"), (2.6, "explore"), (3.9, "built"), (5.5, "saved"), (6.5, "exit")], 8)
         slot = root / "FARCRAFT_DEV/A.FCS"
         data = slot.read_bytes()
         if (len(data) != 82 or struct.unpack_from("<III", data, 4) != (1, 1, 7)
@@ -59,6 +59,18 @@ def main():
         if slot.read_bytes() != data or (dest / "built.png").read_bytes() != (dest / "restored.png").read_bytes():
             raise ValueError("reloaded scene or slot differs")
         print("reload matches", flush=True)
+        run("test", [(2.8, START), (3.1, UP), (3.4, UP), (3.8, CROSS),
+                     (12, START), (12.4, 1), (12.7, UP), (13, R, 0.6),
+                     (13.9, START), (14.2, UP), (14.5, CROSS)],
+            [(3, "guide"), (3.7, "trial"), (8, "auto"), (11.7, "report"),
+             (12.6, "debug"), (13.8, "glide")], 16)
+        reports = [l for l in (dest / "test.log").read_text().splitlines() if l.startswith("FC TRIAL ")]
+        if len(reports) != 1 or slot.read_bytes() != data:
+            raise ValueError("trial did not finish or changed a save")
+        n, us, avg, low, tail, gaps, fallback, peak = map(int, reports[0].split()[2:])
+        if us < 5000000 or avg != 10000000*n//us or gaps or min(low, tail, peak) <= 0:
+            raise ValueError("inconsistent trial")
+        print(reports[0])
 
 
 if __name__ == "__main__":

@@ -15,5 +15,6 @@ pub mod save;
 pub mod simulation;
 pub mod stream;
 pub mod terrain;
+pub mod trial;
 pub mod voxel;
 pub mod world;

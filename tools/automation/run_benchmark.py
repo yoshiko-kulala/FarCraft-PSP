@@ -63,13 +63,15 @@ def verify(folder, binary="pvhello.prx"):
     return prx
 
 
-def stage(prx):
+def stage(prx, *, demo=False):
     host = LOCAL / "hostfs"
     host.mkdir(exist_ok=True, mode=0o700)
     if host.is_symlink() or host.stat().st_mode & 0o077:
         raise RuntimeError("HostFS must be a private directory")
-    manifest = b'{"builds":[{"id":"hello","path":"hello.prx"}]}\n'
-    for dest, data in ((host / "hello.prx", prx), (LOCAL / "launch.json", manifest)):
+    name = "demo" if demo else "hello"
+    filename = f"{name}.prx"
+    manifest = json.dumps({"builds": [{"id": name, "path": filename}]}).encode()
+    for dest, data in ((host / filename, prx), (LOCAL / "launch.json", manifest)):
         with tempfile.NamedTemporaryFile(dir=LOCAL, delete=False) as tmp:
             tmp.write(data)
         os.replace(tmp.name, dest)

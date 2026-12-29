@@ -30,16 +30,21 @@ impl Blocks for Local<'_> {
 pub enum Action {
     Save,
     Load,
+    Benchmark,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notice {
     ConfirmLoad,
+    Trial(crate::trial::Result),
+    Stopped,
+    Power,
+    Memory,
     Saved,
     Loaded,
     Recovered,
     Failed(crate::save::Error),
 }
-const MENU: usize = 6;
+const MENU: usize = 7;
 pub struct Game {
     pub action: Option<Action>,
     pub notice: Option<Notice>,
@@ -160,6 +165,7 @@ impl Game {
                             self.notice = Some(Notice::ConfirmLoad);
                         }
                     }
+                    5 => self.action = Some(Action::Benchmark),
                     _ => self.quit = true,
                 }
             }
@@ -313,7 +319,7 @@ fn editing_replays_and_respects_player() {
 #[test]
 fn load_needs_a_second_press_and_navigation_cancels_it() {
     let mut g = Game::new(Terrain(7));
-    for k in [START, UP, UP, CROSS, UP, CROSS] {
+    for k in [START, UP, UP, UP, CROSS, UP, CROSS] {
         g.tick(Input {
             keys: k,
             ..Input::default()
