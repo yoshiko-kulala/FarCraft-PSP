@@ -22,6 +22,8 @@ Open **`build/demo/EBOOT.PBP`** in PPSSPP, or copy it into a new `PSP/GAME/FARCR
 
 The PBP adds 15 original patterns to distinguish rails, crates and machinery. Run `FC_EQUIPMENT=classic ./tools/setup/demo.sh 7` to build it with the earlier textures. The short PSPLink build always uses the earlier textures.
 
+When building on large islands, the PBP shifts long runs of edits one record at a time. Use `FC_EDIT_SHIFT=bytes ./tools/setup/demo.sh 7` to compare the earlier implementation.
+
 The PBP smooths cart movement in single player and for the room host. Build mode and guests see the exact occupied cell. Use `FC_CARTS=step ./tools/setup/demo.sh 7` for the previous exterior view.
 
 On a PSP go in USB storage mode, identify the internal **SS** volume with `lsblk -o NAME,MODEL,SIZE,FSTYPE,MOUNTPOINT`. Set `MOUNT` to its mount point and run `python3 tools/device/install_link.py "$MOUNT" --demo`. The installer verifies the device and files, and stops if the folder exists. Safely eject the volume, leave USB storage mode, then open **Game → System Storage → FarCraft PSP**. PSPLink is optional for normal play.

@@ -96,12 +96,12 @@ def main():
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable", "carts", "ranges", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable", "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     args = parser.parse_args()
-    if args.route == "archive" and args.renderer not in ("stable", "ranges"):
-        parser.error("use stable or ranges to replay the archive build")
-    if args.renderer == "ranges" and args.route != "archive":
+    if args.route == "archive" and args.renderer not in ("stable", "ranges", "words"):
+        parser.error("use stable, ranges or words to replay the archive build")
+    if args.renderer in ("ranges", "words") and args.route != "archive":
         parser.error("select the archive build for the range comparison")
     if args.renderer == "carts" and args.route not in DEPOTS:
         parser.error("select the depot for the cart comparison")

@@ -17,6 +17,20 @@ pub struct Change {
 pub fn order([x, y, z]: Cell) -> (Key, i32, i32, i32) {
     (key(x, z), y, z, x)
 }
+// PSP's generic memmove copies a byte at a time. Carry a whole record
+// through long tails, forward on insert and backward on deletion.
+#[inline(never)]
+fn shift_words<'a>(entries: impl Iterator<Item = &'a mut Change>, carry: &mut Change) {
+    // Swapping the struct as a whole produced unaligned loads and stores
+    // on MIPS. Let the compiler see the alignment of each coordinate.
+    for Change { cell, material } in entries {
+        for axis in 0..3 {
+            core::mem::swap(&mut cell[axis], &mut carry.cell[axis]);
+        }
+        core::mem::swap(material, &mut carry.material);
+    }
+}
+
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct Edits(pub Vec<Change>);
 impl Edits {
@@ -42,7 +56,12 @@ impl Edits {
                     return false;
                 }
                 if original == material {
-                    self.0.remove(i);
+                    if cfg!(feature = "edit-words") && self.0.len() - i > 64 {
+                        let mut carry = self.0.pop().unwrap();
+                        shift_words(self.0[i..].iter_mut().rev(), &mut carry);
+                    } else {
+                        self.0.remove(i);
+                    }
                 } else {
                     self.0[i].material = material
                 }
@@ -51,7 +70,13 @@ impl Edits {
                 if original == material || self.0.len() >= MAX_EDITS {
                     return false;
                 }
-                self.0.insert(i, Change { cell, material });
+                let mut entry = Change { cell, material };
+                if cfg!(feature = "edit-words") && self.0.len() - i >= 64 {
+                    shift_words(self.0[i..].iter_mut(), &mut entry);
+                    self.0.push(entry);
+                } else {
+                    self.0.insert(i, entry);
+                }
             }
         }
         true
@@ -220,4 +245,60 @@ fn horizontal_vertical_and_boundary_changes() {
     p.pitch = -1.5;
     assert_eq!(ray(&BoxRoom, p).unwrap().cell, [0, 0, 2]);
     assert!(p.overlaps([0, 1, 2]));
+}
+
+#[test]
+fn edits_match_sorted_inserts_removals_and_replacements() {
+    let t = Terrain::classic(7);
+    let mut actual = Edits::default();
+    let mut expected = Vec::<Change>::new();
+    let mut apply = |cell: Cell, material| {
+        assert_eq!(t.block(cell[0], cell[1], cell[2]), 0);
+        let changed = match expected.binary_search_by_key(&order(cell), |e| order(e.cell)) {
+            Ok(i) if material == 0 => {
+                expected.remove(i);
+                true
+            }
+            Ok(i) => core::mem::replace(&mut expected[i].material, material) != material,
+            Err(i) if material != 0 => {
+                expected.insert(i, Change { cell, material });
+                true
+            }
+            _ => false,
+        };
+        assert_eq!(actual.set(t, cell, material), changed);
+        assert_eq!(actual.0, expected);
+    };
+    for x in (-80..80).rev() {
+        apply([x, 94, 1], 6);
+    }
+    for tail in [0, 1, 63, 64, 65, 128, 159] {
+        let p = [79 - tail, 94, 1];
+        for material in [0, 0, 10, 10, 3, 6] {
+            apply(p, material);
+        }
+    }
+    for i in 0..1024 {
+        apply(
+            [(i * 31) % 193 - 96, 94, i % 3 - 1],
+            [1, 10, 0, 0][i as usize % 4],
+        );
+    }
+}
+
+#[test]
+fn edits_keep_the_whole_large_world_and_respect_the_limit() {
+    let t = Terrain::classic(7);
+    let mut edits = crate::benchmark::archive();
+    let before = edits.clone();
+    for x in 0..512 {
+        assert!(edits.set(t, [x, 94, 1], 3));
+    }
+    assert_eq!(edits.0.len(), MAX_EDITS);
+    assert!(!edits.set(t, [-2, 94, 1], 10));
+    for x in (0..512).rev() {
+        assert_eq!(edits.get([x, 94, 1]), Some(3));
+        assert!(edits.set(t, [x, 94, 1], 0));
+    }
+    assert_eq!(edits, before);
 }

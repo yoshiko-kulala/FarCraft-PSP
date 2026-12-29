@@ -216,3 +216,5 @@ python3 tools/automation/check_demo.py --group archive
 ```
 
 left と right は 2 本の録画先。時間固定試験はフレーム数が変わるため、同じ入力を進めたフレーム単位での画像比較は固定刻みの録画で行う。[結果](optimization-history.md#大規模な建築と遠景の略画)。
+
+上と同じ手順で `for mode in ranges words` とすると遠景の探索方法を共通にして編集記録の移動だけを比べられる。時間測定は 2 秒に加え 10 秒、録画は 3 秒。大規模建築に限り PPSSPP の 1% Low が 29.97 から 59.94 fps になった。[測定値](optimization-history.md#編集記録の移動)。実機では未検証。

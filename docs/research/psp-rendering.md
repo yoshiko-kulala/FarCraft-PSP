@@ -74,3 +74,9 @@ PC では全体走査と差分更新を比較した。別途 256 / 512 / 1024 m�
 [PSPSDK の送信処理](https://github.com/pspdev/pspsdk/blob/master/src/gu/sceGuDrawArray.c#L18-L34)とプロジェクトでビルドしている [rust-psp の実装](https://github.com/overdrivenpotato/rust-psp/blob/dced052df3a85cdd2de18f15d8bfbf809129c766/psp/src/sys/gu.rs#L1969-L1991)を確認した。形式を空にすると頂点形式を指定する命令が 1 語省かれる。頂点と索引は引き続き毎回指定する。
 
 `formats` では 1 枚の中で同じ形式を使い続ける範囲を 2 つに分ける。詳細地形はテクスチャ付き 8 ビット座標、遠景はテクスチャなし 16 ビット座標。最初の描画で必ず形式を送る。手前の補正面は独自の浮動小数点形式を送るため範囲外。空、HUD、生物、次のフレームと形式を共有しない。平行移動を部分更新する実験とは分離した。
+
+## 編集記録の移動で生成される命令
+
+ビルド直後の `app/target/mipsel-sony-psp/release/farcraft-psp` を `psp-objdump -Cd` で調べた。リンクされた memmove の重複領域のループは両方向とも lbu と sb で 1 バイトずつ進む。島の中央に 1 件差し込む例では、約 32,500 件 × 16 B を移す。
+
+Rust の安全な反復で手前から 1 件ずつ交換し、削除時は逆順にした。構造体ごとに交換する最初の試作は lwl と lwr、swl と swr を組み合わせた列になった。3 座標と素材それぞれの交換に分けると、挿入も削除も 3 組の lw と sw、1 組の lbu と sb になった。パディングを読まず、将来フィールドが増えたときは分解パターンの更新が必要になる。SDK や共通のメモリ処理は変更していない。[速度比較](../benchmarks/optimization-history.md#編集記録の移動)。

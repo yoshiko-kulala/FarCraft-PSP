@@ -265,12 +265,12 @@ def main():
     parser.add_argument("--terrain", choices=profiles, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable","ranges","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable","ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
     parser.add_argument("--rust-opt", choices=("2", "3", "s", "z"),
                         help="override Cargo release optimization in a PPSSPP Rust build")
     parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)
     args = parser.parse_args()
-    if args.renderer in ("ranges", "offsets", "formats", "equipment", "colors", "inlays") and args.target != "ppsspp":
+    if args.renderer in ("ranges", "words", "offsets", "formats", "equipment", "colors", "inlays") and args.target != "ppsspp":
         parser.error("these rendering experiments require PPSSPP")
     if args.rust_opt and (args.target != "ppsspp" or args.language != "rust"):
         parser.error("--rust-opt requires Rust and PPSSPP")
@@ -288,8 +288,8 @@ def main():
     if args.view in ("geology","underground") and args.target!="ppsspp":
         parser.error("geology diagnostic requires PPSSPP")
     if args.view == "archive":
-        if args.target != "ppsspp" or args.scenario != "build" or args.renderer not in ("stable", "ranges"):
-            parser.error("archive requires PPSSPP build with stable or ranges")
+        if args.target != "ppsspp" or args.scenario != "build" or args.renderer not in ("stable", "ranges", "words"):
+            parser.error("archive requires PPSSPP build with stable, ranges or words")
     elif args.view != "full" and args.scenario != "walk":
         parser.error("--view is a walk diagnostic")
     if args.terrain != "balanced" and args.scenario not in ("walk","build","glide"):

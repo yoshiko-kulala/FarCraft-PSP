@@ -29,6 +29,8 @@ cd FarCraft-PSP
 
 通常版は線路、収納箱、機械を見分けやすくするため、独自の模様を 15 種追加しています。`FC_EQUIPMENT=classic ./tools/setup/demo.sh 7` で従来の模様に戻せます。短時間の PSPLink 版は常に従来の表示です。
 
+通常版では大きな島での建築時に、長く連なる編集記録を 1 件ずつまとめて移動します。`FC_EDIT_SHIFT=bytes ./tools/setup/demo.sh 7` で以前の処理と比較できます。
+
 通常版では 1 人プレイと部屋のホストで、外から見る車両の移動を滑らかにしました。建築中とゲストには判定に使うマスをそのまま表示します。`FC_CARTS=step ./tools/setup/demo.sh 7` で以前の車外表示に戻せます。
 
 PSP go は USB 接続中に `lsblk -o NAME,MODEL,SIZE,FSTYPE,MOUNTPOINT` で内蔵 **SS** を確認します。

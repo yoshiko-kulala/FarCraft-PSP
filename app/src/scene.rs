@@ -291,7 +291,7 @@ impl Scene {
         if let Some(h) = &mut self.horizon {
             let t0 = crate::clock();
             sync(h, stream, &mut self.copies);
-            let changed = if crate::RENDER == "ranges"
+            let changed = if matches!(crate::RENDER, "ranges" | "words")
                 || (crate::SCENE == "play" && env!("PV_LINK") == "0")
             {
                 self.marks.indexed(stream, edits, editing)
