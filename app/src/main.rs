@@ -370,7 +370,7 @@ unsafe fn benchmark() {
         .unwrap();
         emit(&line);
     }
-    if let Some(g) = session {
+    if let Some(mut g) = session {
         let [x, y, z] = g.player.xyz();
         line.clear();
         writeln!(
@@ -392,6 +392,26 @@ unsafe fn benchmark() {
                 land.edit_worst
             )
             .unwrap();
+            emit(&line);
+
+            // After timing, simulate a torn second generation entirely in RAM.
+            // Never open either storage device from a benchmark.
+            let start = clock();
+            let bytes = farcraft::save::encode(&g, 1);
+            let mut torn = farcraft::save::encode(&g, 2);
+            torn.pop();
+            g.edits.0.clear();
+            g.ticks = 0;
+            let matched = match farcraft::save::newest([Some(&bytes), Some(&torn)]) {
+                Ok((0, snapshot, true)) if snapshot.sequence == 1 => {
+                    snapshot.restore(&mut g);
+                    farcraft::save::encode(&g, 1) == bytes
+                }
+                _ => false,
+            };
+            let us = clock().wrapping_sub(start);
+            line.clear();
+            writeln!(line, "PV {RUN} RAM {} {us} {}", bytes.len(), matched as u8).unwrap();
             emit(&line);
         }
         if SCENE == "glide" {
