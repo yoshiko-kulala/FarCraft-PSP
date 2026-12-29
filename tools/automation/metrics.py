@@ -39,11 +39,21 @@ def parse(text, run, build, revision, seconds):
 def check_power(power, history):
     pct = power.get("batteryPercent")
     temp = power.get("batteryCelsius")
-    if not power.get("externalPower") or pct is None or pct < 10:
+    if (power.get("externalPower") is not True or type(pct) is not int or not 10 <= pct <= 100
+            or power.get("batteryPresent", True) is not True):
         raise RuntimeError("external power absent or insufficient battery")
-    if temp is not None and temp >= 45:
+    if temp is not None and (type(temp) is not int or not 0 <= temp < 45):
         raise RuntimeError("temperature threshold reached")
     if not history or history[-1] != pct:
         history.append(pct)
     if len(history) >= 3 and history[-3] > history[-2] > history[-1]:
         raise RuntimeError("battery continues to discharge")
+
+
+def memory_snapshot(data, expected=None):
+    size, free, largest = (data[k] for k in ("sizeBytes", "totalFreeBytes", "maxFreeBlockBytes"))
+    if any(type(x) is not int for x in (size, free, largest)) or not 0 < largest <= free <= size:
+        raise RuntimeError("inconsistent partition counters")
+    if expected is not None and size != expected:
+        raise RuntimeError("partition size changed or differs from requested profile")
+    return size, free, largest
