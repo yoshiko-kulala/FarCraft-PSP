@@ -3,7 +3,7 @@
 mod trace;
 use farcraft::{
     crew::{Client, Host, SEATS},
-    input::{Input, DOWN, L, R, RIGHT},
+    input::{Input, CIRCLE, DOWN, L, R, RIGHT},
     play::Game,
     save,
     simulation::Mode,
@@ -25,10 +25,23 @@ fn wall() -> Game {
     g
 }
 
+// The first tick of a right turn crosses a column boundary. The next
+// press, still turning, keeps the newly acknowledged face in sight.
+fn edge() -> Game {
+    let mut g = wall();
+    g.player.pos[0] = 6.97;
+    g.player.sensitivity = 1;
+    g
+}
+
 const UNISON: [[u32; 3]; 4] = [[15, 40, 60]; 4];
 
-fn controls(t: u32, [place, take, replace]: [u32; 3]) -> Input {
-    let keys = if t == 6 {
+fn controls(t: u32, [place, take, replace]: [u32; 3], cross: Option<u32>) -> Input {
+    let keys = if cross
+        .is_some_and(|first| (first..first + 6).contains(&t) || (place..place + 4).contains(&t))
+    {
+        CIRCLE | R
+    } else if t == 6 {
         DOWN
     } else if t == place || t == replace {
         R
@@ -45,10 +58,11 @@ fn controls(t: u32, [place, take, replace]: [u32; 3]) -> Input {
     }
 }
 
-fn check(g: &Game, applied: [u32; 4]) {
+fn check(g: &Game, applied: [u32; 4], offset: i32) {
     let cells = [[6, 81, 5], [8, 83, 5], [10, 83, 5], [12, 83, 5]];
     let mut edited = 45;
-    for (p, count) in cells.into_iter().zip(applied) {
+    for (mut p, count) in cells.into_iter().zip(applied) {
+        p[0] += offset;
         let material = match count {
             1 => 10,
             3 => 1,
@@ -63,10 +77,16 @@ fn check(g: &Game, applied: [u32; 4]) {
 // Only the press timings come from the host trace. In the contested
 // fixture all four controllers act on a common confirmed view. Keep
 // that view until the last request of the group arrives.
-fn build(g: &mut Game, plan: [[u32; 3]; 4], samples: &[u32], same: bool) {
+fn build(g: &mut Game, plan: [[u32; 3]; 4], samples: &[u32], same: bool, cross: Option<[u32; 4]>) {
     let mut host = Host::default();
     let mut clients: [Client; SEATS] = Default::default();
     let mut views: Vec<_> = (0..SEATS).map(|_| Game::new(g.terrain)).collect();
+    if let Some(times) = cross {
+        assert!(!same);
+        for (t, row) in times.into_iter().zip(plan) {
+            assert!(t > 8 && t + 18 < row[0]);
+        }
+    }
     for [first, take, last] in plan {
         assert!(first > 8 && first + 12 < take && take + 12 < last && last < 5400);
     }
@@ -80,7 +100,7 @@ fn build(g: &mut Game, plan: [[u32; 3]; 4], samples: &[u32], same: bool) {
             if same && (0..3).any(|i| tick >= stage[i] && tick < row[i]) {
                 continue;
             }
-            let pad = controls(tick, row);
+            let pad = controls(tick, row, cross.map(|r| r[id + 1]));
             let b = host.reply(g, id, &c.request(pad)).unwrap();
             assert!(c.accept(&mut views[id], &b).unwrap());
         }
@@ -88,12 +108,20 @@ fn build(g: &mut Game, plan: [[u32; 3]; 4], samples: &[u32], same: bool) {
             assert!(views.iter().all(|v| v.hit == g.hit));
             assert_eq!(g.hit.unwrap().cell, [6, 81, 4]);
         }
-        let input = controls(tick, plan[0]);
+        let input = controls(tick, plan[0], cross.map(|r| r[0]));
         let expected = plan.iter().enumerate().fold(0, |mask, (seat, row)| {
-            mask | (u8::from(row.contains(&tick)) << seat)
+            mask | (u8::from(row.contains(&tick) || cross.is_some_and(|r| r[seat] == tick)) << seat)
         });
         assert_eq!(host.building_presses(g, input), expected);
+        let yaw = host.building_yaws(g);
         host.tick(g, input);
+        if cross.is_some() && expected != 0 {
+            for (i, after) in host.building_yaws(g).into_iter().enumerate() {
+                if expected & (1 << i) != 0 {
+                    assert_eq!(after > yaw[i], tick <= plan[i][0]);
+                }
+            }
+        }
         let applied = plan.map(|row| row.iter().filter(|&&t| t <= tick).count() as u32);
         if same {
             assert_eq!(stage, plan[0]);
@@ -111,7 +139,7 @@ fn build(g: &mut Game, plan: [[u32; 3]; 4], samples: &[u32], same: bool) {
             assert_eq!(g.block([6, 81, 4]), 3);
         } else {
             assert_eq!(host.building_counts(g), applied, "tick {tick}");
-            check(g, applied);
+            check(g, applied, i32::from(cross.is_some()));
         }
         if samples.binary_search(&tick).is_ok() {
             trace::print_world(g);
@@ -129,33 +157,51 @@ fn build(g: &mut Game, plan: [[u32; 3]; 4], samples: &[u32], same: bool) {
 fn main() {
     let mut args: Vec<_> = std::env::args().collect();
     let same = args.get(1).is_some_and(|s| s == "--same");
-    if same {
+    let turn = args.get(1).is_some_and(|s| s == "--turn");
+    if same || turn {
         args.remove(1);
     }
-    let mut g = if same { crowded() } else { wall() };
+    let mut g = if same {
+        crowded()
+    } else if turn {
+        edge()
+    } else {
+        wall()
+    };
     match args.get(1).map(String::as_str) {
         Some("--world-trace") => {
             let mut plan = UNISON;
-            for (row, raw) in plan.iter_mut().zip(&args[2..6]) {
-                let fields: Vec<u32> = raw.split(',').map(|n| n.parse().unwrap()).collect();
+            let mut turns = [0; 4];
+            for (id, (row, raw)) in plan.iter_mut().zip(&args[2..6]).enumerate() {
+                let mut fields: Vec<u32> = raw.split(',').map(|n| n.parse().unwrap()).collect();
+                if turn {
+                    turns[id] = fields.remove(0);
+                }
                 *row = fields.try_into().unwrap();
             }
             let samples: Vec<u32> = args[6..].iter().map(|t| t.parse().unwrap()).collect();
-            build(&mut g, plan, &samples, same);
+            build(&mut g, plan, &samples, same, turn.then_some(turns));
         }
         Some(file) => std::fs::write(file, save::encode(&g, 1)).unwrap(),
-        None => build(&mut g, UNISON, &[], same),
+        None => build(
+            &mut g,
+            if turn { [[40, 60, 80]; 4] } else { UNISON },
+            &[],
+            same,
+            turn.then_some([15; 4]),
+        ),
     }
 }
 
 #[test]
 fn simultaneous_build_remove_and_replace() {
-    build(&mut wall(), UNISON, &[], false);
+    build(&mut wall(), UNISON, &[], false, None);
     build(
         &mut wall(),
         [[15, 40, 60], [16, 44, 63], [17, 44, 62], [17, 41, 61]],
         &[],
         false,
+        None,
     );
 }
 
@@ -173,11 +219,24 @@ fn crowded() -> Game {
 
 #[test]
 fn one_wall_face_is_edited_once_per_shared_view() {
-    build(&mut crowded(), UNISON, &[], true);
+    build(&mut crowded(), UNISON, &[], true, None);
     build(
         &mut crowded(),
         [[15, 40, 60], [15, 42, 61], [17, 43, 62], [21, 45, 64]],
         &[],
         true,
+        None,
+    );
+}
+
+#[test]
+fn moving_aim_requires_the_new_face_before_building() {
+    build(&mut edge(), [[40, 60, 80]; 4], &[], false, Some([15; 4]));
+    build(
+        &mut edge(),
+        [[40, 60, 80], [41, 61, 81], [44, 62, 82], [42, 60, 83]],
+        &[],
+        false,
+        Some([15, 16, 16, 18]),
     );
 }

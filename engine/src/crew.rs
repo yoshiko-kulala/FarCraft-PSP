@@ -138,6 +138,19 @@ impl Host {
         }
         mask
     }
+    /// Camera angles in seat order for the local emulator trace.
+    pub fn building_yaws(&self, g: &Game) -> [f32; SEATS + 1] {
+        core::array::from_fn(|i| {
+            if i == 0 {
+                g.player.yaw
+            } else {
+                self.seats[i - 1]
+                    .visitor
+                    .as_ref()
+                    .map_or(0., |v| v.player.yaw)
+            }
+        })
+    }
     /// Applied player actions only. Automatic machine edits do not count.
     pub fn building_counts(&self, g: &Game) -> [u32; SEATS + 1] {
         core::array::from_fn(|i| {

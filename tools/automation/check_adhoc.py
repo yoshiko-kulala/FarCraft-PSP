@@ -62,11 +62,11 @@ def read_worlds(log, flow):
     return worlds
 
 
-def validate_worlds(peers, example="foundry", plan=(), same=False):
+def validate_worlds(peers, example="foundry", plan=(), same=False, turn=False):
     ticks = sorted(set().union(*peers))
     steps = [",".join(map(str, row)) for row in plan]
     output = subprocess.check_output(
-        [ROOT / "engine/target/release/examples" / example, *(["--same"] if same else []),
+        [ROOT / "engine/target/release/examples" / example, *(["--same"] if same else ["--turn"] if turn else []),
          "--world-trace", *steps, *map(str, ticks)], text=True)
     expected, seats = {}, {}
     for line in output.splitlines():
@@ -116,7 +116,22 @@ def check_stock_presses(log, guests):
     return seen
 
 
-def joint_strokes(log, host, same=False):
+def seat_events(log, tag):
+    events = [[] for _ in range(4)]
+    previous = 0
+    for line in log.splitlines():
+        if line.startswith(f"FC {tag} "):
+            tick, mask = map(int, line.split()[2:])
+            if tick <= previous or not 0 < mask < 16:
+                raise RuntimeError(f"invalid {tag} event")
+            previous = tick
+            for seat in range(4):
+                if mask & (1 << seat):
+                    events[seat].append(tick)
+    return events
+
+
+def joint_strokes(log, host, same=False, turn=False):
     # Accepted actions at host ticks distinguish concurrent input from a
     # single player producing the same number of edits over time.
     counts = [int(line.split()[3]) for line in log.splitlines() if line.startswith("FC ROOM EDITS ")]
@@ -127,29 +142,21 @@ def joint_strokes(log, host, same=False):
         raise RuntimeError(f"missing wall stage {counts}")
     if not host:
         return []
-    ticks = [[] for _ in range(4)]
-    previous = 0
-    events = []
-    key = "FC PRESS " if same else "FC STROKE "
-    for line in log.splitlines():
-        if same and line.startswith("FC STROKE "):
-            tick, mask = map(int, line.split()[2:])
-            events.append((tick, mask))
-        if line.startswith(key):
-            tick, mask = map(int, line.split()[2:])
-            if tick <= previous or not 0 < mask < 16:
-                raise RuntimeError("invalid edit event")
-            previous = tick
-            for seat in range(4):
-                if mask & (1 << seat):
-                    ticks[seat].append(tick)
-    if any(len(accepted) != 3 for accepted in ticks):
+    strokes = seat_events(log, "STROKE")
+    ticks = seat_events(log, "PRESS") if same or turn else strokes
+    required = 4 if turn else 3
+    if any(len(row) != required for row in ticks):
         raise RuntimeError(f"missing participant edits {ticks}")
+    if turn:
+        if seat_events(log, "TURN") != [row[:2] for row in ticks]:
+            raise RuntimeError("both placement presses must be made while turning")
+        if strokes != [row[1:] for row in ticks]:
+            raise RuntimeError("only the first press across the face boundary must be rejected")
     spans = [max(group) - min(group) for group in zip(*ticks)]
     if max(spans) > 6:
         raise RuntimeError(f"joint actions too far apart {ticks}")
-    if same and (events != [(t, 1) for t in ticks[0]] or ticks[0] != list(map(min, zip(*ticks)))):
-        raise RuntimeError(f"wrong contested actions {events} for {ticks}")
+    if same and (strokes != [ticks[0], [], [], []] or ticks[0] != list(map(min, zip(*ticks)))):
+        raise RuntimeError(f"wrong contested actions {strokes} for {ticks}")
     return ticks
 
 
@@ -158,6 +165,7 @@ def main():
     layouts = parser.add_mutually_exclusive_group()
     layouts.add_argument("--foundry", action="store_true")
     layouts.add_argument("--joint", action="store_true", help="four builders work on the same wall")
+    layouts.add_argument("--turn", action="store_true", help="four builders turn across a face boundary")
     layouts.add_argument("--same", action="store_true", help="four builders target the same face")
     layouts.add_argument("--stock", action="store_true", help="guests try to empty and mine stocked chests")
     layouts.add_argument("--ride", action="store_true", help="join a moving passenger cart and verify all world bytes")
@@ -168,11 +176,11 @@ def main():
     parser.add_argument("--delay-ms", type=int, choices=range(0, 201), default=0)
     parser.add_argument("--exact", action="store_true", help="compare all edited cells and simulation bytes")
     options = parser.parse_args()
-    options.joint |= options.same
+    options.joint |= options.same or options.turn
     fixture = "ride" if options.ride else "foundry" if options.foundry else None
     if options.joint:
         if options.players != 4:
-            parser.error("--joint and --same require --players 4")
+            parser.error("--joint, --turn and --same require --players 4")
         fixture = "joint"
     if options.stock:
         fixture = "stock"
@@ -227,7 +235,7 @@ def main():
                     if i==1:
                         path=mem / "PSP/FARCRAFT_DEV"
                         path.mkdir()
-                        args = ["--seated"] if options.ride else ["--same"] if options.same else []
+                        args = ["--seated"] if options.ride else ["--same"] if options.same else ["--turn"] if options.turn else []
                         subprocess.run([ROOT / "engine/target/release/examples" / fixture, *args,
                                         path / "C.FCS"], check=True)
                         keys="2.8:8:0.1,3.1:64:0.1,3.4:64:0.1,3.7:64:0.1,4:64:0.1,4.3:32:0.1,4.6:16384:0.1,4.9:16384:0.1,8.4:8:0.1,8.8:8:0.1,9.2:32768:0.1"
@@ -239,9 +247,17 @@ def main():
                     if options.joint:
                         if role != "host":
                             keys = "8.8:8:0.1,9.2:4096:0.1,14:16384:0.15"
-                        keys += ",17.3:64:0.12,18.3:512:0.11,19.5:256:0.11,20.5:32:0.12,21.5:512:0.11"
+                        if options.turn:
+                            # CIRCLE + R crosses the boundary on the first press.
+                            # The second press turns within the confirmed column.
+                            keys += (",17.3:64:0.12,18.3:8704:0.10,19.4:8704:0.07,"
+                                     "20.4:256:0.11,21.2:32:0.12,22.0:512:0.11")
+                        else:
+                            keys += ",17.3:64:0.12,18.3:512:0.11,19.5:256:0.11,20.5:32:0.12,21.5:512:0.11"
                     keys+=",24:8:0.1,28:16:0.1,28.4:16384:0.1"
                     moments = [16, 19, 20, 23] if options.joint else [13, 15, 19, 23]
+                    if options.turn:
+                        moments = [18, 19, 20, 21, 23]
                     screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
                 if options.rejoin:
                     # Host leaves after the first edit and returns after the guest
@@ -311,7 +327,7 @@ def main():
                     attempts = check_stock_presses(log, len(roles) - 1)
                     print(f"Stocked chests, guest attempts {attempts}", flush=True)
                 if options.joint:
-                    rows = joint_strokes(log, role == "host", options.same)
+                    rows = joint_strokes(log, role == "host", options.same, options.turn)
                     if rows:
                         plan = rows
                         spans = [max(group) - min(group) for group in zip(*plan)]
@@ -331,7 +347,7 @@ def main():
         if options.foundry:
             validate_flows(flows)
         if options.exact:
-            validate_worlds(worlds, fixture, plan, options.same)
+            validate_worlds(worlds, fixture, plan, options.same, options.turn)
         if any(codes):
             raise RuntimeError(codes)
 

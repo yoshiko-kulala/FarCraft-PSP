@@ -280,6 +280,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                     let before = host.building_counts(g);
                     let presses = host.building_presses(g, input);
                     let stock = host.stock_presses(g);
+                    let yaw = (presses != 0).then(|| host.building_yaws(g));
                     host.tick(g, input);
                     let after = host.building_counts(g);
                     let mut applied = 0u8;
@@ -293,7 +294,18 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                         writeln!(line, "FC STOCK {} {}", g.ticks, stock).unwrap();
                         emit(line);
                     }
-                    if presses != 0 {
+                    if let Some(before) = yaw {
+                        let mut moving = 0u8;
+                        for (i, angle) in host.building_yaws(g).into_iter().enumerate() {
+                            if angle != before[i] {
+                                moving |= presses & (1 << i);
+                            }
+                        }
+                        if moving != 0 {
+                            line.clear();
+                            writeln!(line, "FC TURN {} {}", g.ticks, moving).unwrap();
+                            emit(line);
+                        }
                         line.clear();
                         writeln!(line, "FC PRESS {} {}", g.ticks, presses).unwrap();
                         emit(line);

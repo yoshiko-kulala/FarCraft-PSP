@@ -89,6 +89,21 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 joint_strokes(bad, True, True)
 
+    def test_turning_across_a_face_waits_for_confirmation(self):
+        from check_adhoc import joint_strokes
+        wall = "".join(f"FC ROOM EDITS {n} BODIES 0\n" for n in (45, 49, 45, 49))
+        log = (wall + "FC TURN 10 1\nFC PRESS 10 1\nFC TURN 12 14\nFC PRESS 12 14\n"
+               "FC TURN 50 15\nFC PRESS 50 15\nFC STROKE 50 15\n"
+               "FC PRESS 80 15\nFC STROKE 80 15\nFC PRESS 120 15\nFC STROKE 120 15\n")
+        self.assertEqual(joint_strokes(log, True, turn=True),
+                         [[10, 50, 80, 120]] + [[12, 50, 80, 120]] * 3)
+        self.assertEqual(joint_strokes(wall, False, turn=True), [])
+        for invalid in ("FC STROKE 10 1\n" + log, log.replace("TURN 12 14", "TURN 12 6"),
+                        log.replace("PRESS 50", "PRESS 51"), log.replace("STROKE 120", "STROKE 121"),
+                        log + "FC TURN 120 15\n", log.replace("TURN 50", "TURN 49")):
+            with self.assertRaises(RuntimeError):
+                joint_strokes(invalid, True, turn=True)
+
     def test_ride_requires_cross_chunk_travel_for_each_guest(self):
         from check_adhoc import validate_worlds
         from contextlib import redirect_stdout
