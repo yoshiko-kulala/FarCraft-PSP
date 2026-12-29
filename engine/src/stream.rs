@@ -52,6 +52,7 @@ pub struct Stream {
     queue: Vec<Key>,
     light: crate::light::Field,
     work: Work,
+    preview: bool,
     job: Option<Job>,
     limit: usize,
     direction: [i32; 2],
@@ -72,6 +73,7 @@ impl Stream {
             queue: Vec::with_capacity(len),
             light: Default::default(),
             work: Work::default(),
+            preview: false,
             job: None,
             limit,
             direction: [99, 99],
@@ -84,8 +86,46 @@ impl Stream {
     pub fn has(&self, k: Key) -> bool {
         self.slots[self.index(k)].key == Some(k)
     }
+    /// Use idle preparation time for the first cell on the next leading edge.
+    /// A candidate outside the resident square can never be published.
+    pub fn predict(&mut self, pos: [f32; 3], velocity: [f32; 3], e: &Edits) {
+        if self.pending() != 0 || self.job.is_some() {
+            return;
+        }
+        let mut time = 0.8;
+        let mut k = None;
+        for (d, i) in [(0, 0), (2, 1)] {
+            let speed = velocity[d];
+            if speed.abs() < 1. {
+                continue;
+            }
+            let t = if speed < 0. {
+                -pos[d] / speed
+            } else {
+                (16. - pos[d]) / speed
+            };
+            if t >= 0. && t < time {
+                time = t;
+                let mut edge = self.center;
+                edge[i] += if speed < 0. {
+                    -self.radius - 1
+                } else {
+                    self.radius + 1
+                };
+                k = Some(edge);
+            }
+        }
+        if let Some(k) = k {
+            self.queue.push(k);
+            self.prepare(e, None);
+            self.preview = true;
+        }
+    }
+    pub fn preparing(&self) -> bool {
+        self.pending() != 0 || self.preview && !self.ready()
+    }
     pub fn pending(&self) -> usize {
-        self.queue.len() + self.job.is_some() as usize
+        self.queue.len() + (self.job.is_some() && !self.preview) as usize
     }
     pub fn bytes(&self) -> usize {
         self.slots.iter().map(|s| s.mesh.bytes()).sum::<usize>() + self.work.mesh.bytes()
@@ -95,6 +135,7 @@ impl Stream {
     }
     pub fn dirty_sections(&mut self, key: Key, mask: u8) {
         if self.job.as_ref().is_some_and(|j| j.key == key) {
+            self.preview = false;
             self.job = None;
         }
         let i = self.index(key);
@@ -110,6 +151,7 @@ impl Stream {
         if center == self.center && direction == self.direction {
             return;
         }
+        self.preview = false;
         self.center = center;
         self.direction = direction;
         let r = self.radius;
@@ -117,6 +159,7 @@ impl Stream {
         self.stats.discarded += self.queue.iter().filter(|&&k| !inside(k)).count() as u32;
         self.queue.clear();
         if self.job.as_ref().is_some_and(|j| !inside(j.key)) {
+            self.preview = false;
             self.job = None;
             self.stats.discarded += 1;
         }
@@ -272,6 +315,7 @@ impl Stream {
             ok
         };
         if !ok {
+            self.preview = false;
             self.stats.rejected += 1;
             return;
         }
@@ -280,7 +324,7 @@ impl Stream {
     }
     /// Call only after the previous draw has finished using resident meshes.
     pub fn publish(&mut self, edits: &Edits) -> Option<usize> {
-        if !self.ready() {
+        if self.preview || !self.ready() {
             return None;
         }
         let job = self.job.take()?;
@@ -552,4 +596,34 @@ fn suspend_directional_runs_and_cancel_on_edit() {
             assert_eq!(left.key, right.key);
         }
     }
+}
+
+#[test]
+fn prediction_is_private_and_invalidated_by_edits() {
+    let mut s = Stream::new(Terrain::classic(7), 1, 8 << 20);
+    let mut edits = Edits::default();
+    s.focus([0; 2], [0., -1.], [0., -1.]);
+    while s.pending() > 0 {
+        s.step();
+    }
+    let key = [0, -2];
+    for round in 0..2 {
+        s.predict([8., 50., 7.], [0., 0., -30.], &edits);
+        assert_eq!(s.pending(), 0);
+        while s.preparing() {
+            s.prepare(&edits, None);
+        }
+        assert!(s.publish(&edits).is_none());
+        assert!(s.has([0, 1]) && !s.has(key));
+        if round == 0 {
+            assert!(edits.set(s.terrain, [5, 90, -28], 10));
+            s.dirty(key);
+            s.focus([0; 2], [0., -1.], [0., -1.]);
+        }
+    }
+    s.focus([0, -1], [0., -1.], [0., -1.]);
+    let i = s.publish(&edits).unwrap();
+    assert_eq!(s.slots[i].key, Some(key));
+    assert!(s.slots[i].mesh.vertices.iter().any(|v| v.xyz[1] == 91));
+    assert_eq!(s.pending(), 2);
 }

@@ -198,11 +198,21 @@ impl Scene {
     }
     /// One private mesh at most, between GU submission and the finish fence.
     pub fn prepare_next(&mut self, g: &farcraft::play::Game) {
+        if crate::RENDER == "predict" && self.edit_started.is_none() {
+            let s = self.stream.as_mut().unwrap();
+            if !s.preparing() && !s.ready() {
+                let start = crate::clock();
+                s.predict(g.player.pos, g.player.velocity, &g.edits);
+                self.profile[0] += crate::clock().wrapping_sub(start);
+                // Count the survey against this frame by resuming next frame.
+                return;
+            }
+        }
         self.prepare_step(&g.edits, Some((g.origin, &g.tile)));
     }
     pub fn prepare_step(&mut self, edits: &Edits, cache: Option<(Key, &farcraft::terrain::Tile)>) {
         let s = self.stream.as_mut().unwrap();
-        if self.edit_started.is_some() || s.pending() == 0 {
+        if self.edit_started.is_some() || !s.preparing() {
             return;
         }
         let start = crate::clock();
