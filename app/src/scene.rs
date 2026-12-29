@@ -129,7 +129,7 @@ impl Scene {
         if matches!(crate::RENDER, "origin" | "batch") {
             h.group(crate::RENDER == "batch");
         }
-        if crate::RENDER == "water" {
+        if matches!(crate::RENDER, "water" | "projected") {
             h.simplify_water();
             ge::writeback(&h.fan);
         }
@@ -511,7 +511,8 @@ impl Scene {
                         submit(
                             &h.patch(i)[begin * h.count..(begin + len) * h.count],
                             usize::from(p.mask == 0),
-                            crate::RENDER == "water" && h.flat_water(i),
+                            crate::RENDER == "water" && h.flat_water(i)
+                                || crate::RENDER == "projected" && p.small_relief(&view, x, z),
                         );
                         bits &= !((((1u32 << len) - 1) << begin) as u16);
                     }

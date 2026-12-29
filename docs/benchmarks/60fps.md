@@ -88,4 +88,4 @@ python3 tools/automation/check_lists.py
 python3 tools/automation/record.py high --duration 3 --renderer water --keep-source
 ```
 
-描画の既定は stable。order / sections / portals は描画順・上下の範囲・連結、atlas は状態設定、origin / batch / water は遠景の発行、seams / rim / lattice は同期、masks / slices / adaptive / predict は詳細生成の比較。direct / buffered / pipeline / linear は PPSSPP の固定地形限定。複合実験の --renderer balanced と範囲を決める --terrain balanced は異なる。通常の性能比較は --renderer stable から変更を 1 つずつ加える。
+描画の既定は stable。order / sections / portals / sphere は描画順・上下の範囲・連結・距離、atlas は状態設定、origin / batch / water / projected は遠景の発行、seams / rim / lattice は同期、masks / slices / adaptive / predict / materials / patchbits は詳細生成の比較。direct / buffered / pipeline / linear は PPSSPP の固定地形限定。複合実験の --renderer balanced と範囲を決める --terrain balanced は異なる。通常の性能比較は --renderer stable から変更を 1 つずつ加える。

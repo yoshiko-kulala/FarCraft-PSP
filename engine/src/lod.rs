@@ -20,6 +20,63 @@ pub struct Patch {
     pub key: Option<Key>,
     pub mask: u16,
 }
+impl Patch {
+    /// Bound displacement between two height interpolants of the same patch.
+    /// For the current 480x272 projection f=210.8px. A point in the visible
+    /// cone has transverse/depth <= 1.31, so f*(1+1.31) < 512. Colour and
+    /// fog interpolation have no such bound. Only for the LOD experiment.
+    pub fn small_relief(&self, view: &Mat, x: i32, z: i32) -> bool {
+        if self.mask != 0 {
+            return false;
+        }
+        let [lo, hi] = self.heights.map(|h| h as f32);
+        let nearest = -view[3][2]
+            - view[0][2] * (x as f32 + if view[0][2] > 0. { 64. } else { 0. })
+            - view[2][2] * (z as f32 + if view[2][2] > 0. { 64. } else { 0. })
+            - view[1][2] * if view[1][2] > 0. { hi } else { lo };
+        nearest >= 128. && 512. * (hi - lo) <= 2. * nearest
+    }
+}
+#[test]
+fn relief_limit_uses_nearest_depth_and_preserves_holes() {
+    let mut p = Patch {
+        heights: [21, 22],
+        ..Default::default()
+    };
+    let m = crate::camera::view([0., 200., 0.], 0., 0.);
+    assert!(!p.small_relief(&m, 0, -319));
+    assert!(p.small_relief(&m, 0, -320));
+    p.heights = [21, 23];
+    assert!(!p.small_relief(&m, 0, -320));
+    p.mask = 1;
+    assert!(!p.small_relief(&m, 0, -1000));
+    p.mask = 0;
+    p.heights = [22, 22];
+    assert!(!p.small_relief(&m, 0, -191));
+    for pitch in [-1.45, -0.44, 0.72] {
+        for yaw in [-2., 0., 1., 3.12] {
+            let m = crate::camera::view([4., 200., 9.], yaw, pitch);
+            p.heights = [24, 25];
+            for x in (-576..576).step_by(64) {
+                for z in (-576..576).step_by(64) {
+                    if p.small_relief(&m, x, z) {
+                        for u in [x, x + 64] {
+                            for v in [z, z + 64] {
+                                for y in [24., 25.] {
+                                    let depth = -(m[0][2] * u as f32
+                                        + m[1][2] * y
+                                        + m[2][2] * v as f32
+                                        + m[3][2]);
+                                    assert!(depth >= 255.99);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 struct Edge {
     x: i16,
     z: i16,
