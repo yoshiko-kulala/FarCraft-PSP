@@ -67,8 +67,8 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     if !game.pending.is_empty() {
         scene.edit_started.get_or_insert(clock());
         let stream = scene.stream.as_mut().unwrap();
-        for k in game.pending.drain(..) {
-            stream.dirty(k);
+        for (k, mask) in game.pending.drain(..) {
+            stream.dirty_sections(k, mask);
         }
     }
     scene.update(

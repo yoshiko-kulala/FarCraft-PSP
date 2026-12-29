@@ -115,6 +115,23 @@ impl Mesh {
             });
         }
     }
+    // Append a clean section in the same order as meshing from scratch.
+    pub(crate) fn copy_section(&mut self, old: &Self, y: i32, limit: usize) -> bool {
+        let i = y as usize / 16;
+        let count = |n: &u16| *n as usize;
+        let n = old.counts[i].iter().map(count).sum::<usize>();
+        if self.quads() + n > limit {
+            return false;
+        }
+        if n != 0 {
+            let start = old.counts[..i].iter().flatten().map(count).sum::<usize>();
+            self.vertices
+                .extend_from_slice(&old.vertices[4 * start..4 * (start + n)]);
+            self.counts[i] = old.counts[i];
+            self.height = self.height.max((y + 16) as u8);
+        }
+        true
+    }
     // A failed replacement is never installed. Keep the old geometry or LOD.
     pub fn append(&mut self, s: &Section, y: i32, limit: usize) -> bool {
         let mut ok = true;

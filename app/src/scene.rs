@@ -135,7 +135,7 @@ impl Scene {
             self.peak_fallback = self.peak_fallback.max(h.fallback);
         }
         if let Some(start) = self.edit_started {
-            if !stream.slots.iter().any(|s| s.dirty) {
+            if !stream.slots.iter().any(|s| s.dirty_sections != 0) {
                 self.edit_started = None;
                 self.edit_batches += 1;
                 self.edit_worst = self.edit_worst.max(crate::clock().wrapping_sub(start));

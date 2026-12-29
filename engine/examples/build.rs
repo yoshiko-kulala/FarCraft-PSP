@@ -2,7 +2,7 @@ use farcraft::{input::Input, play::Game, stream::Stream, terrain::Terrain};
 use std::time::Instant;
 fn main() {
     let mut reference = None;
-    for cache in [false, true] {
+    for (cache, partial) in [(false, false), (true, false), (true, true)] {
         let mut times = Vec::new();
         for _ in 0..9 {
             let t = Terrain(7);
@@ -19,8 +19,12 @@ fn main() {
                     continue;
                 }
                 let start = Instant::now();
-                for k in g.pending.drain(..) {
-                    s.dirty(k);
+                for (k, mask) in g.pending.drain(..) {
+                    if partial {
+                        s.dirty_sections(k, mask);
+                    } else {
+                        s.dirty(k);
+                    }
                 }
                 s.focus([0, 0], [0., -1.], [0.; 2]);
                 while s.pending() != 0 {
@@ -35,7 +39,7 @@ fn main() {
         }
         times.sort();
         println!(
-            "cache={cache} n={} median_ns={} p95_ns={}",
+            "cache={cache} partial={partial} n={} median_ns={} p95_ns={}",
             times.len(),
             times[times.len() / 2],
             times[times.len() * 95 / 100]

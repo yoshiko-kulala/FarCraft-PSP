@@ -14,7 +14,7 @@ pub fn key(x: i32, z: i32) -> Key {
 pub struct Slot {
     pub key: Option<Key>,
     pub mesh: Mesh,
-    pub dirty: bool,
+    pub dirty_sections: u8,
     pub rim: [[(u8, u8); 16]; 4],
 }
 #[derive(Default)]
@@ -73,12 +73,15 @@ impl Stream {
         self.slots.iter().map(|s| s.mesh.bytes()).sum::<usize>() + self.work.mesh.bytes()
     }
     pub fn dirty(&mut self, key: Key) {
+        self.dirty_sections(key, 0b111111);
+    }
+    pub fn dirty_sections(&mut self, key: Key, mask: u8) {
         if self.job.as_ref().is_some_and(|j| j.key == key) {
             self.job = None;
         }
         let i = self.index(key);
         if self.has(key) {
-            self.slots[i].dirty = true;
+            self.slots[i].dirty_sections |= mask;
         }
         self.direction = [99, 99];
     }
@@ -109,9 +112,9 @@ impl Stream {
                         self.stats.replaced += 1;
                     }
                     slot.mesh.clear();
-                    slot.dirty = false;
+                    slot.dirty_sections = 0;
                 }
-                if (slot.key.is_none() || slot.dirty)
+                if (slot.key.is_none() || slot.dirty_sections != 0)
                     && !self.job.as_ref().is_some_and(|j| j.key == k)
                 {
                     self.queue.push(k);
@@ -124,7 +127,11 @@ impl Stream {
         };
         self.queue.sort_unstable_by_key(|&k| {
             let (x, z) = (k[0] - center[0], k[1] - center[1]);
-            let penalty = if self.slots[index(k)].dirty { 20000 } else { 0 };
+            let penalty = if self.slots[index(k)].dirty_sections != 0 {
+                20000
+            } else {
+                0
+            };
             penalty + direction[0] * x + direction[1] * z - 16 * (x * x + z * z)
         });
     }
@@ -170,13 +177,18 @@ impl Stream {
             });
             return;
         };
-        self.work.tile.fill(&mut self.work.section, job.y);
-        edits.overlay(&mut self.work.section, job.key, job.y);
-        if !self
-            .work
-            .mesh
-            .append(&self.work.section, job.y, LIMIT_QUADS)
-        {
+        let slot = &self.slots[self.index(job.key)];
+        let reuse = slot.key == Some(job.key) && slot.dirty_sections & (1 << (job.y / 16)) == 0;
+        let ok = if reuse {
+            self.work.mesh.copy_section(&slot.mesh, job.y, LIMIT_QUADS)
+        } else {
+            self.work.tile.fill(&mut self.work.section, job.y);
+            edits.overlay(&mut self.work.section, job.key, job.y);
+            self.work
+                .mesh
+                .append(&self.work.section, job.y, LIMIT_QUADS)
+        };
+        if !ok {
             self.stats.rejected += 1;
             return;
         }
@@ -248,7 +260,7 @@ impl Stream {
             }
         }
         slot.key = Some(job.key);
-        slot.dirty = false;
+        slot.dirty_sections = 0;
         self.stats.generated += 1;
         self.stats.peak = self.stats.peak.max(self.bytes());
         Some(i)
@@ -376,4 +388,54 @@ fn prepare_never_recycles_resident_mesh_before_publish() {
     s.dirty([0, 0]);
     assert!(!s.ready());
     assert_eq!(s.publish(&edited), None);
+}
+
+#[test]
+fn edits_match_full_rebuild_across_three_axes() {
+    use crate::edit::{affected, sections};
+    let t = Terrain(7);
+    let mut e = Edits::default();
+    let mut s = Stream::new(t, 1, 8 << 20);
+    let settle = |s: &mut Stream, e: &Edits| {
+        s.focus([0, 0], [0., -1.], [0.; 2]);
+        while s.pending() != 0 {
+            s.step_with(e);
+        }
+    };
+    settle(&mut s, &e);
+    for pass in 0..8 {
+        for y in [1, 15, 16, 31, 32, 47, 48, 63, 64, 79, 80, 95] {
+            if (y / 16) % 4 != pass % 4 {
+                continue;
+            }
+            for (x, z) in [(-1, 0), (0, -1), (0, 0), (15, 15), (16, 15)] {
+                let cell = [x, y, z];
+                let old = t.block(x, y, z);
+                let material = if pass >= 4 {
+                    old
+                } else if old == 0 {
+                    10
+                } else {
+                    0
+                };
+                assert!(e.set(t, cell, material));
+                affected(cell, |k| s.dirty_sections(k, sections(y)));
+            }
+        }
+        settle(&mut s, &e);
+        let mut reference = Stream::new(t, 1, 8 << 20);
+        settle(&mut reference, &e);
+        for (partial, full) in s.slots.iter().zip(reference.slots) {
+            assert_eq!(partial.mesh.vertices, full.mesh.vertices);
+            assert_eq!(partial.mesh.height, full.mesh.height);
+            assert_eq!(partial.rim, full.rim);
+            let ranges = |m: &Mesh| {
+                let mut v = Vec::new();
+                m.facing([8., 35., 7.], |p| v.extend_from_slice(p));
+                v
+            };
+            assert_eq!(ranges(&partial.mesh), ranges(&full.mesh));
+        }
+    }
+    assert!(e.0.is_empty());
 }
