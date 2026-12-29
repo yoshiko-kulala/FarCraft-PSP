@@ -1,13 +1,14 @@
 """PPSSPP ONLY. Inspect switch tables in our own linked unrelocated worker."""
 from bench import root, out
-from pathlib import Path
+import sys
 import re
 import struct
 import bisect
 
-folder=root/"build/fixed/PPSSPP_ONLY-me"
+series=sys.argv[1] if len(sys.argv)>1 else "fixed"
+folder=root/"build"/series/"PPSSPP_ONLY-me"
 code=(folder/"disassembly.txt").read_text()
-graph=(out/"fixed-audit.txt").read_text()
+graph=(out/(series+"-audit.txt")).read_text()
 assert 'grow_one' not in graph
 elf=(folder/"PPSSPP_ONLY.prx").read_bytes()
 assert elf[:6]==b"\x7fELF\x01\x01"
@@ -48,5 +49,5 @@ for address,func in re.findall(r"^([0-9a-f]{8}) +\d+ (.+)$",graph,re.M):
         assert all(start<=a<end and a%4==0 for a in targets)
         evidence.append(f"{func} range=[{start:x},{end:x}) table={va:x} count={length} internal={len(set(targets))}")
 assert len(evidence)==int(re.search(r'indirect=(\d+)',graph)[1])
-(out/'tables.txt').write_text('PPSSPP ONLY   before relocation\n'+'\n'.join(evidence)+'\n')
+(out/('tables.txt' if series=='fixed' else series+'-tables.txt')).write_text('PPSSPP ONLY   before relocation\n'+'\n'.join(evidence)+'\n')
 print(*evidence,sep='\n')

@@ -624,11 +624,25 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
         h: &mut Horizon,
         e: &Edits,
         v: View,
+        upload_near: impl FnMut(&[farcraft::render::Vertex]),
+        upload_far: impl FnMut(&[FarVertex]),
+    ) {
+        self.frame_cached(s, h, e, v, None, upload_near, upload_far)
+    }
+    /// An optional immutable tile from the current game world. The worker
+    /// never observes the tile. Only urgent local rebuilding can borrow it.
+    pub fn frame_cached(
+        &mut self,
+        s: &mut Stream,
+        h: &mut Horizon,
+        e: &Edits,
+        v: View,
+        cache: Option<(Key, &Tile)>,
         mut upload_near: impl FnMut(&[farcraft::render::Vertex]),
         mut upload_far: impl FnMut(&[FarVertex]),
     ) {
         if let Some(mut w) = self.window.take() {
-            w.advance(self, s, h, e, v, upload_near, upload_far);
+            w.advance(self, s, h, e, v, cache, upload_near, upload_far);
             self.window = Some(w);
             return;
         }

@@ -18,16 +18,16 @@ def repeat():
     for v in ["cpu","me"]:
         run("repeat-quiet-"+v,v,flags=145)
 
-def interactive():
+def interactive(series="fixed"):
     sys.path.insert(0,str(root/'experiments/media-engine/integration'))
     import buttons
-    buttons.build=root/'build/fixed'
-    buttons.out=out/'interactive'
+    buttons.build=root/'build'/series
+    buttons.out=out/('interactive' if series=='fixed' else 'columns-input')
     buttons.out.mkdir(exist_ok=True)
-    for v in ['me','cpu']:
+    for v in (['me','cpu'] if series=='fixed' else ['me']):
         buttons.exercise(v)
         buttons.exercise(v,True)
 
 if __name__=="__main__":
     for stage in sys.argv[1:]:
-        {"standard":standard,"interactive":interactive,"repeat":repeat}[stage]()
+        {"standard":standard,"interactive":interactive,"repeat":repeat,"columns":lambda:interactive("columns")}[stage]()

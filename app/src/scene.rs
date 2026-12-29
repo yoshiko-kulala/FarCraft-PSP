@@ -199,11 +199,12 @@ impl Scene {
         if let (Some(l), Some(h)) = (&mut self.lab, &mut self.horizon) {
             self.view.forward = forward;
             self.view.motion = motion;
-            l.frame(
+            l.frame_cached(
                 stream,
                 h,
                 edits,
                 self.view,
+                cache,
                 |v| ge::writeback(v),
                 |v| ge::writeback(v),
             );

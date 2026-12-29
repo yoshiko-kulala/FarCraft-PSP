@@ -330,6 +330,7 @@ impl Window {
         h: &mut Horizon,
         e: &Edits,
         v: View,
+        cache: Option<(Key, &Tile)>,
         mut near: impl FnMut(&[farcraft::render::Vertex]),
         mut far: impl FnMut(&[FarVertex]),
     ) {
@@ -474,7 +475,10 @@ impl Window {
                 self.late += 1;
                 let urgent = p.priority(s, k, v).0 <= 1;
                 if urgent || p.blocked || self.late >= 3 {
-                    result = p.inline(s, k, e, None, true);
+                    let tile = cache
+                        .filter(|(origin, _)| *origin == k.map(|v| v * 16))
+                        .map(|(_, tile)| tile);
+                    result = p.inline(s, k, e, tile, true);
                 }
             }
         }
