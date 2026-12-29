@@ -52,6 +52,21 @@ class AutomationTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, f"byte {i}"):
                     validate_worlds([state, damaged])
 
+    def test_ride_requires_cross_chunk_travel_for_each_guest(self):
+        from check_adhoc import validate_worlds
+        from contextlib import redirect_stdout
+        from io import StringIO
+        states = {t: bytes([t]) for t in range(6)}
+        worlds = "".join(f"WORLD {t} {b.hex()}\n" for t, b in states.items())
+        seats = "".join(f"SEAT {t} {x}\n" for t, x in enumerate([14, 15, 19, 21, 24, 30]))
+        with patch("check_adhoc.subprocess.check_output", return_value=worlds + seats), redirect_stdout(StringIO()):
+            validate_worlds([states, states], "ride")
+            with self.assertRaisesRegex(RuntimeError, "boundary"):
+                validate_worlds([states, {t: states[t] for t in range(2, 6)}], "ride")
+        with patch("check_adhoc.subprocess.check_output", return_value=worlds):
+            with self.assertRaisesRegex(RuntimeError, "missing reference"):
+                validate_worlds([states], "ride")
+
     def test_facility_observations_must_match_at_their_own_tick(self):
         from check_adhoc import validate_flows
         from contextlib import redirect_stdout

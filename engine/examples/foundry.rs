@@ -239,6 +239,7 @@ fn run(restore: bool) -> Vec<u8> {
     }
     out
 }
+mod trace;
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     if let Some(path) = args.get(1) {
@@ -255,13 +256,7 @@ fn main() {
                 let elapsed = tick - g.ticks;
                 advance(&mut g, elapsed);
                 if path == "--world-trace" {
-                    let bytes = farcraft::crew::shared_state(&g);
-                    let mut line = String::with_capacity(bytes.len() * 2);
-                    use std::fmt::Write;
-                    for b in bytes {
-                        write!(line, "{b:02x}").unwrap();
-                    }
-                    println!("WORLD {tick} {line}");
+                    trace::print_world(&g);
                 }
                 println!(
                     "LIVE {} {} {} {}",

@@ -143,6 +143,12 @@ pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
     v
 }
 pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
+    decode_for(v, None)
+}
+
+// A visitor receives their own camera and the host's world. Only the host
+// may occupy a car. A disk save always belongs to the local player.
+pub(crate) fn decode_for(v: &[u8], peers: Option<&[crate::edit::Cell]>) -> Result<Snapshot, Error> {
     use Error::Invalid;
     if v.len() < 8 || &v[..4] != b"FCPS" {
         return Err(Invalid);
@@ -268,7 +274,20 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
                 .unwrap_or_else(|| self.0.block(x, y, z))
         }
     }
+    let mut occupied = false;
     for r in sim.regions.values() {
+        for b in r.bodies.values() {
+            if b.kind == crate::rail::RIDE && b.flags & 1 != 0 {
+                let matches = match peers {
+                    None => !building && p == crate::rail::seated(p, b.cell),
+                    Some(others) => others.first() == Some(&b.cell),
+                };
+                if occupied || !matches {
+                    return Err(Invalid);
+                }
+                occupied = true;
+            }
+        }
         for (&cell, n) in &r.nodes {
             let [x, y, z] = cell;
             if edits.get(cell).unwrap_or_else(|| terrain.block(x, y, z)) != n.kind {
@@ -465,6 +484,34 @@ mod tests {
         g.player.sensitivity = 6;
         g
     }
+    #[test]
+    fn seated_saves_reject_detached_or_duplicate_passengers() {
+        use crate::rail::{CART, RAIL};
+        let mut g = Game::new(Terrain::islands(7));
+        let first = [-1, 80, 3];
+        let second = [100, 80, 3];
+        for track in [first, second] {
+            assert!(g.modify(track, RAIL));
+            assert!(g.launch_cart(track, CART));
+        }
+        assert!(g.board(first));
+        let valid = encode(&g, 1);
+        assert!(decode(&valid).is_ok());
+        let seated = g.player;
+        g.player.pos[0] -= 1.;
+        let bad = encode(&g, 2);
+        assert!(matches!(decode(&bad), Err(Error::Invalid)));
+        let (slot, recovered, warning) = newest([Some(&valid), Some(&bad)]).unwrap();
+        assert_eq!((slot, recovered.sequence, warning), (0, 1, true));
+        g.player = seated;
+        g.player.switch(Mode::Fly);
+        assert!(matches!(decode(&encode(&g, 2)), Err(Error::Invalid)));
+        g.player = seated;
+        let region = g.sim.regions.get_mut(&[6, 0]).unwrap();
+        region.bodies.values_mut().next().unwrap().flags = 1;
+        assert!(matches!(decode(&encode(&g, 2)), Err(Error::Invalid)));
+    }
+
     #[test]
     fn restore_and_resume() {
         assert_eq!(crc(b"123456789"), 0xcbf43926);

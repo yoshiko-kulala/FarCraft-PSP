@@ -38,6 +38,11 @@ impl Game {
         }
         let mut moved = self.player;
         if self.player.overlaps(p) {
+            // A stroke against the head could otherwise leave the cart
+            // behind in a different chunk with its occupant flag set.
+            if self.rider().is_some() {
+                return false;
+            }
             let d = DIRECTIONS[face as usize];
             moved.pos[0] += d[0] as f32;
             moved.pos[2] += d[2] as f32;
@@ -202,6 +207,30 @@ mod tests {
         assert_eq!(g.block([17, 90, 0]), 0);
         assert_eq!((16..26).filter(|&x| g.block([x, 90, 0]) == 3).count(), 8);
     }
+    #[test]
+    fn seated_player_and_cart_block_a_stroke_together() {
+        use crate::rail::{CART, RAIL};
+        for y in [81, 82] {
+            let mut g = Game::new(Terrain::islands(7));
+            let track = [15, 80, 3];
+            let ram = [14, y, 3];
+            g.bag.facing = 1;
+            assert!(g.modify(track, RAIL));
+            assert!(g.launch_cart(track, CART));
+            assert!(g.board(track));
+            assert!(g.modify(ram, RAM));
+            let before = crate::save::encode(&g, 1);
+            assert!(!g.extend(ram, 1));
+            assert_eq!(crate::save::encode(&g, 1), before);
+            assert_eq!(g.player.xyz(), g.rider().unwrap().cell);
+            assert!(g.board(track));
+            if y == 82 {
+                assert!(g.extend(ram, 1));
+                assert_eq!(g.player.xyz(), [16, 81, 3]);
+            }
+        }
+    }
+
     #[test]
     fn player_shove_checks_room_and_rebases() {
         let mut g = Game::new(Terrain::islands(7));

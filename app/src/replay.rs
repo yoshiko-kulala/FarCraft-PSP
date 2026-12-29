@@ -81,7 +81,7 @@ impl Replay {
         assert!(!g.panel && !g.paused);
         self.labels.clear();
         self.text.clear();
-        game::overlay(g, 16667 * steps as u32, faces, line, |x, y, s| {
+        game::overlay(g, 16667 * steps as u32, faces, line, false, |x, y, s| {
             self.labels.push((x, y, self.text.len()));
             self.text.push_str(s);
         });

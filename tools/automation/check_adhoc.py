@@ -62,18 +62,26 @@ def read_worlds(log, flow):
     return worlds
 
 
-def validate_worlds(peers):
+def validate_worlds(peers, example='foundry'):
     ticks = sorted(set().union(*peers))
     output = subprocess.check_output(
-        [ROOT / "engine/target/release/examples/foundry", "--world-trace", *map(str, ticks)], text=True)
-    expected = {}
+        [ROOT / "engine/target/release/examples" / example, "--world-trace", *map(str, ticks)], text=True)
+    expected, seats = {}, {}
     for line in output.splitlines():
+        if line.startswith("SEAT "):
+            _, tick, x = line.split()
+            seats[int(tick)] = int(x)
         if line.startswith("WORLD "):
             _, tick, raw = line.split()
             expected[int(tick)] = bytes.fromhex(raw)
-    if sorted(expected) != ticks:
+    if sorted(expected) != ticks or (example == "ride" and sorted(seats) != ticks):
         raise RuntimeError("missing reference world")
     for peer, snapshots in enumerate(peers):
+        if example == "ride":
+            xs = [seats[t] for t in sorted(snapshots)]
+            if len(xs) < 4 or len(set(xs)) < 4 or min(xs) // 16 == max(xs) // 16:
+                raise RuntimeError("no ride across the chunk boundary")
+            print(f"Seat {peer} observed host cart at x={xs}", flush=True)
         for tick, snapshot in snapshots.items():
             reference = expected[tick]
             if snapshot != reference:
@@ -88,6 +96,7 @@ def main():
     parser = argparse.ArgumentParser()
     layouts = parser.add_mutually_exclusive_group()
     layouts.add_argument("--foundry", action="store_true")
+    layouts.add_argument("--ride", action="store_true", help="join a moving passenger cart and verify all world bytes")
     layouts.add_argument("--rejoin", action="store_true", help="host leaves and opens the same island again")
     layouts.add_argument("--choose", action="store_true", help="second host joins discovery later")
     parser.add_argument("--loss", type=int, default=0, choices=range(0, 21))
@@ -95,8 +104,11 @@ def main():
     parser.add_argument("--delay-ms", type=int, choices=range(0, 201), default=0)
     parser.add_argument("--exact", action="store_true", help="compare all edited cells and simulation bytes")
     options = parser.parse_args()
-    if options.exact and not options.foundry:
-        parser.error("--exact requires --foundry")
+    fixture = "ride" if options.ride else "foundry" if options.foundry else None
+    if options.ride:
+        options.exact = True
+    if options.exact and not fixture:
+        parser.error("--exact requires --foundry or --ride")
     folder = "trace-ppsspp" if options.exact else "demo-ppsspp"
     pbp = ROOT / "build" / folder / "EBOOT.PBP"
     if not pbp.is_file():
@@ -108,7 +120,7 @@ def main():
         roles=("host","guest","harbor")
     # The same 30 emulated seconds can cost several minutes with software
     # rendering and simultaneous host builds. Keep the in-game duration fixed.
-    limit = (180 if options.foundry or options.rejoin else 90) * len(roles)
+    limit = (180 if fixture or options.rejoin else 90) * len(roles)
     if {line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]} != {"lo"}:
         raise RuntimeError("use unshare --user --map-root-user --net with a private loopback")
     os.umask(0o077)
@@ -140,11 +152,13 @@ def main():
                     keys += ",19.4:8:0.12,23:16:0.1,23.4:16384:0.1"
                 else:
                     keys += ",16.4:8:0.12,20:16:0.1,20.4:16384:0.1"
-                if options.foundry:
+                if fixture:
                     if i==1:
                         path=mem / "PSP/FARCRAFT_DEV"
                         path.mkdir()
-                        subprocess.run([ROOT / "engine/target/release/examples/foundry", path/"C.FCS"],check=True)
+                        args = ["--seated"] if options.ride else []
+                        subprocess.run([ROOT / "engine/target/release/examples" / fixture, *args,
+                                        path / "C.FCS"], check=True)
                         keys="2.8:8:0.1,3.1:64:0.1,3.4:64:0.1,3.7:64:0.1,4:64:0.1,4.3:32:0.1,4.6:16384:0.1,4.9:16384:0.1,8.4:8:0.1,8.8:8:0.1,9.2:32768:0.1"
                     else:
                         keys="8.8:8:0.1,9.2:4096:0.1,14:16384:0.15,18:256:0.3"
@@ -161,7 +175,7 @@ def main():
                               "23.1:32:0.15,23.5:512:0.16")
                     keys+=",25.4:8:0.12,29:16:0.1,29.4:16384:0.1"
                     screens=",".join(f"{t}:{dest}/{role}-{t}.png" for t in [11,16,21,25])
-                duration = 31 if options.rejoin else 30 if options.foundry else 25 if options.choose else 22
+                duration = 31 if options.rejoin else 30 if fixture else 25 if options.choose else 22
                 args = [LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software",
                         f"--instance={i}", f"--sync-file={sync}", f"--sync-count={len(roles)}",
                         "--port-offset=14000", f"--memstick={mem}", f"--press={keys}",
@@ -184,7 +198,7 @@ def main():
             if "TIMEOUT" in log.splitlines():
                 raise TimeoutError(f"{role} exceeded the PPSSPP wall time limit")
             print(role, [s for s in log.splitlines()
-                         if s.startswith("FC ") and not s.startswith("FC DATA ") and not (options.foundry and s.startswith("FC ROOM EDITS "))],
+                         if s.startswith("FC ") and not s.startswith("FC DATA ") and not (fixture and s.startswith("FC ROOM EDITS "))],
                   flush=True)
             if options.rejoin:
                 if role == "host":
@@ -208,16 +222,20 @@ def main():
                 raise RuntimeError("missing players")
             if role not in ("host","harbor") and "FC ROOM JOINED" not in log:
                 raise RuntimeError(f"{role} never received a world")
-            if "FC EXIT" not in log or "FC ROOM END" not in log or (not options.foundry and "FC ROOM EDITS 2" not in log):
+            if "FC EXIT" not in log or "FC ROOM END" not in log or (not fixture and "FC ROOM EDITS 2" not in log):
                 raise RuntimeError("room or co-build not confirmed")
-            if options.foundry:
+            if fixture:
                 flows.append([list(map(int,line.split()[3:])) for line in log.splitlines() if line.startswith("FC ROOM LIVE ")])
+                # LIVE counts wildlife too. Verify the cars by comparing the
+                # complete simulation with the replay at the same tick.
+                if not flows[-1]:
+                    raise RuntimeError("incomplete world updates")
                 if options.exact:
                     worlds.append(read_worlds(log, flows[-1]))
         if options.foundry:
             validate_flows(flows)
-            if options.exact:
-                validate_worlds(worlds)
+        if options.exact:
+            validate_worlds(worlds, fixture)
         if any(codes):
             raise RuntimeError(codes)
 

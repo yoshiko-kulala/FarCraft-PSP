@@ -278,12 +278,15 @@ pub unsafe fn label(x: i32, y: i32, s: &str) {
     sceGuDebugFlush();
 }
 pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
+    draw_hud(game, us, faces, line, false);
+}
+pub unsafe fn draw_hud(game: &Game, us: u32, faces: usize, line: &mut String, in_room: bool) {
     if game.panel {
         crate::ui::bag_text(game, line);
     } else if game.paused {
         crate::ui::text(game, line);
     } else {
-        overlay(game, us, faces, line, |x, y, s| label(x, y, s));
+        overlay(game, us, faces, line, in_room, |x, y, s| label(x, y, s));
     }
     sceGuDebugFlush();
 }
@@ -292,6 +295,7 @@ pub(crate) unsafe fn overlay(
     us: u32,
     faces: usize,
     line: &mut String,
+    in_room: bool,
     mut label: impl FnMut(i32, i32, &str),
 ) {
     let p = game.player;
@@ -428,11 +432,13 @@ pub(crate) unsafe fn overlay(
         .unwrap();
         label(20, 38, line);
     } else if !game.building && p.mode != Mode::Glide && game.ticks < 480 {
-        if game.rider().is_some() {
-            label(22, 246, "FACE KEYS LOOK   UP GET OUT   START PAUSE\0");
-        } else {
-            label(22, 246, "UP GLIDE    DOWN BUILD    START GUIDE / PAUSE\0");
-        }
+        let hint = match (game.rider().is_some(), in_room) {
+            (true, true) => "FACE KEYS LOOK   UP GET OUT   START LEAVE\0",
+            (false, true) => "UP GLIDE    DOWN BUILD    START LEAVE\0",
+            (true, false) => "FACE KEYS LOOK   UP GET OUT   START PAUSE\0",
+            (false, false) => "UP GLIDE    DOWN BUILD    START GUIDE / PAUSE\0",
+        };
+        label(22, 246, hint);
     }
 }
 pub unsafe fn run() {

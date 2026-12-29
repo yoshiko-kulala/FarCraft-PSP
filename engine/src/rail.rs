@@ -1,5 +1,11 @@
 pub mod model;
-use crate::{dynamics::*, edit::Cell, play::Game, pulse::ahead, simulation::Mode};
+use crate::{
+    dynamics::*,
+    edit::Cell,
+    play::Game,
+    pulse::ahead,
+    simulation::{Mode, Player},
+};
 pub const RAIL: u8 = 34;
 pub const RUSH: u8 = 35;
 pub const DETECT: u8 = 36;
@@ -10,6 +16,16 @@ pub const RIDE: u8 = 2;
 pub const HAUL: u8 = 3;
 pub fn track(m: u8) -> bool {
     matches!(m, RAIL..=SWITCH)
+}
+pub(crate) fn seated(mut player: Player, [x, y, z]: Cell) -> Player {
+    player.switch(Mode::Walk);
+    player.base = chunk([x, y, z]);
+    player.pos = [
+        x.rem_euclid(16) as f32 + 0.5,
+        y as f32,
+        z.rem_euclid(16) as f32 + 0.5,
+    ];
+    player
 }
 impl Game {
     fn vehicle(&self, p: Cell) -> Option<Body> {
@@ -49,16 +65,6 @@ impl Game {
             .find(|b| b.kind == RIDE && b.flags & 1 != 0)
             .copied()
     }
-    fn seat(&mut self, [x, y, z]: Cell) {
-        self.player.switch(Mode::Walk);
-        self.player.velocity = [0.; 3];
-        self.player.base = chunk([x, y, z]);
-        self.player.pos = [
-            x.rem_euclid(16) as f32 + 0.5,
-            y as f32,
-            z.rem_euclid(16) as f32 + 0.5,
-        ];
-    }
     pub fn board(&mut self, p: Cell) -> bool {
         if self.visitor {
             return false;
@@ -85,7 +91,7 @@ impl Game {
         };
         b.flags ^= 1;
         if here.is_none() {
-            self.seat(cart.cell);
+            self.player = seated(self.player, cart.cell);
             self.building = false;
             self.hit = None;
         }
@@ -137,7 +143,7 @@ impl Game {
                 b.face = d;
                 b.cell = q;
                 if rider {
-                    self.seat(q);
+                    self.player = seated(self.player, q);
                 }
                 return;
             }

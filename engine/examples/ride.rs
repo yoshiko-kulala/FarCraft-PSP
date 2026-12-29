@@ -1,5 +1,6 @@
 //! Ordinary island save. Board at the platform, look around on a moving
 //! cart, then verify the saved seat and the camera after reloading.
+mod trace;
 use farcraft::{
     input::{Input, CIRCLE, TRIANGLE, UP},
     play::Game,
@@ -23,7 +24,10 @@ fn check_freight(g: &Game) {
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let mut g = Game::new(Terrain::islands(7));
-    if let Some(file) = args.get(2) {
+    let trace = args[1] == "--world-trace";
+    let departure = args[1] == "--seated";
+    if !trace && !departure && args.len() > 2 {
+        let file = &args[2];
         let data = std::fs::read(file).unwrap();
         save::decode(&data).unwrap().restore(&mut g);
         check_freight(&g);
@@ -95,6 +99,33 @@ fn main() {
             b.count = count;
             b.item = 6;
         }
+    }
+    if trace || departure {
+        assert!(g.board([14, 80, 4]));
+        g.player.yaw = core::f32::consts::FRAC_PI_2;
+        g.player.pitch = -0.12;
+        if departure {
+            std::fs::write(&args[2], save::encode(&g, 1)).unwrap();
+            return;
+        }
+        for tick in &args[2..] {
+            let tick: u32 = tick.parse().unwrap();
+            assert!((g.ticks..=5400).contains(&tick));
+            while g.ticks < tick {
+                g.tick(Input::default());
+            }
+            check_freight(&g);
+            let bodies = g.sim.active(g.player.base);
+            let cars = bodies
+                .filter(|b| matches!(b.kind, farcraft::rail::RIDE | farcraft::rail::HAUL))
+                .count();
+            assert_eq!(cars, 3);
+            let seat = g.rider().unwrap();
+            assert_eq!(seat.cell, g.player.xyz());
+            println!("SEAT {tick} {}", seat.cell[0]);
+            trace::print_world(&g);
+        }
+        return;
     }
     let data = save::encode(&g, 1);
     for tick in 0..190 {

@@ -79,6 +79,25 @@ def main():
             subprocess.run(probe + [str(b), str(a)], cwd=ROOT, check=True)
             if b.read_bytes() != seated:
                 raise ValueError("seated save was overwritten")
+            # Give an isolated copy a newer, checksummed generation whose
+            # camera is one metre away from its occupied seat.
+            root = Path(tmp) / "ride-recovery/PSP"
+            backup = root / "FARCRAFT_DEV"
+            backup.mkdir(parents=True)
+            detached = bytearray(seated)
+            struct.pack_into("<I", detached, 8, 3)
+            x, = struct.unpack_from("<f", detached, 24)
+            struct.pack_into("<f", detached, 24, x + 1 if x < 15 else x - 1)
+            struct.pack_into("<I", detached, len(detached) - 4, zlib.crc32(detached[:-4]))
+            newer, older = backup / "A.FCS", backup / "B.FCS"
+            newer.write_bytes(detached)
+            older.write_bytes(seated)
+            run("ride-recovery", load + [(9.6, START), (9.9, UP), (10.2, CROSS)],
+                [(8.1, "ride-warning"), (8.7, "ride-recovered")], 12)
+            if newer.read_bytes() != detached or older.read_bytes() != seated:
+                raise ValueError("recovery changed an input generation")
+            if (dest / "ride-recovered.png").read_bytes() != (dest / "ride-resumed.png").read_bytes():
+                raise ValueError("recovered seat differs from clean reload")
             root = Path(tmp) / "PSP"
         if "copies" in groups:
             root = Path(tmp) / "copies/PSP"

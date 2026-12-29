@@ -116,21 +116,9 @@ impl Host {
                 self.leave(i);
                 continue;
             }
-            let mut other = core::mem::take(&mut self.seats[i].visitor.as_mut().unwrap().visitors);
-            other.clear();
-            let others = core::iter::once(g.player.xyz()).chain(
-                self.seats.iter().enumerate().filter_map(|(j, s)| {
-                    if j != i {
-                        s.visitor.as_ref().map(|v| v.player.xyz())
-                    } else {
-                        None
-                    }
-                }),
-            );
-            other.extend(others);
+            self.update_visitors(g, i);
             let s = &mut self.seats[i];
             if let Some(v) = s.visitor.as_mut() {
-                v.visitors = other;
                 let old = v.player;
                 share(g, v);
                 v.tick(if age > 15 { Input::default() } else { s.input });
@@ -146,6 +134,21 @@ impl Host {
         }
         g.visitors.clear();
         g.visitors.extend(self.poses().map(|p| p.xyz()));
+    }
+    fn update_visitors(&mut self, g: &Game, i: usize) {
+        let mut other = core::mem::take(&mut self.seats[i].visitor.as_mut().unwrap().visitors);
+        other.clear();
+        let others = core::iter::once(g.player.xyz()).chain(
+            self.seats.iter().enumerate().filter_map(|(j, s)| {
+                if j != i {
+                    s.visitor.as_ref().map(|v| v.player.xyz())
+                } else {
+                    None
+                }
+            }),
+        );
+        other.extend(others);
+        self.seats[i].visitor.as_mut().unwrap().visitors = other;
     }
     pub fn reply(&mut self, g: &mut Game, id: usize, mut r: &[u8]) -> Option<Vec<u8>> {
         if !g.bag.creative || u32::read(&mut r).ok()? != MAGIC {
@@ -194,6 +197,8 @@ impl Host {
         s.last = self.frames;
         s.input = pad;
         if page == 0 && (s.pending.is_empty() || ack == s.revision || ack == 0 && s.revision > 1) {
+            self.update_visitors(g, id);
+            let s = &mut self.seats[id];
             let v = s.visitor.as_mut()?;
             s.revision = s.revision.wrapping_add(1).max(1);
             share(g, v);
@@ -211,6 +216,7 @@ impl Host {
             s.sent = bytes;
             s.pending = payload;
         }
+        let s = &self.seats[id];
         let start = page * PAGE;
         if start >= s.pending.len() {
             return None;
@@ -358,7 +364,7 @@ impl Client {
         full.extend_from_slice(&r[68..cut]);
         full.extend_from_slice(&old[old.len() - right..]);
         full.extend_from_slice(&r[cut..]);
-        let snap = save::decode(&full)?;
+        let snap = save::decode_for(&full, Some(&visitors))?;
         if snap.sequence != self.assembling || !snap.bag.creative {
             return Err(Invalid);
         }
@@ -422,6 +428,39 @@ impl Client {
 mod tests {
     use super::*;
     use crate::{input::*, pulse::CLOCK, terrain::Terrain};
+    #[test]
+    fn seated_host_is_visible_even_on_first_guest_snapshot() {
+        use crate::rail::{CART, RAIL};
+        let mut g = Game::new(Terrain::islands(7));
+        for x in 15..=21 {
+            assert!(g.modify([x, 80, 4], RAIL));
+        }
+        g.bag.facing = 1;
+        assert!(g.launch_cart([15, 80, 4], CART));
+        assert!(g.board([15, 80, 4]));
+        let mut other = Game::new(Terrain::classic(3));
+        let mut host = Host::default();
+        let mut link = Client::default();
+        for frame in 0..20 {
+            if frame == 12 {
+                link.reconnect();
+            }
+            let req = link.request(Input::default());
+            let reply = host.reply(&mut g, 0, &req).unwrap();
+            assert_eq!(link.accept(&mut other, &reply), Ok(true));
+            assert!(other.rider().is_none());
+            assert_eq!(other.visitors.first(), Some(&g.player.xyz()));
+            assert_eq!(shared_state(&g), shared_state(&other));
+            assert!(save::decode(&save::encode(&g, 1)).is_ok());
+            let guest_record = host.state(0).unwrap();
+            assert!(save::decode(guest_record).is_err());
+            assert!(save::decode_for(guest_record, Some(&[])).is_err());
+            assert!(save::decode_for(guest_record, Some(&[other.player.xyz()])).is_err());
+            host.tick(&mut g, Input::default());
+        }
+        assert_eq!(g.player.base, [1, 0]);
+    }
+
     #[test]
     fn reconnect_and_repair_missing_pages() {
         let mut g = Game::new(Terrain::islands(7));
