@@ -92,3 +92,38 @@ class AutomationTest(unittest.TestCase):
                 runner.device({"run_id": "abc"}, Path(tmp), b"test", [])
             self.assertEqual(calls.count("psp_launch"), 1)
             self.assertNotIn("psp_reset", calls)
+
+
+class PreflightTest(unittest.TestCase):
+    def test_memory_interlocks(self):
+        from metrics import memory_snapshot
+        info = dict(sizeBytes=55 << 20, totalFreeBytes=53 << 20, maxFreeBlockBytes=51 << 20)
+        self.assertEqual(memory_snapshot(info, 55 << 20)[2], 51 << 20)
+        for changed in (dict(maxFreeBlockBytes=0), dict(maxFreeBlockBytes=54 << 20),
+                        dict(totalFreeBytes=56 << 20), dict(sizeBytes=None)):
+            with self.assertRaises(RuntimeError):
+                memory_snapshot(info | changed)
+        with self.assertRaises(RuntimeError):
+            memory_snapshot(info, 24 << 20)
+
+    def test_unreliable_power(self):
+        power = dict(externalPower=True, batteryPercent=12, batteryCelsius=None)
+        for change in (dict(batteryPercent=101), dict(batteryPresent=False),
+                       dict(batteryCelsius=-1), dict(batteryCelsius=45), dict(externalPower=None)):
+            with self.assertRaises(RuntimeError):
+                check_power(power | change, [])
+
+    def test_preflight_only_reads(self):
+        from preflight import observe
+        from unittest.mock import Mock
+        link = Mock()
+        link.call.side_effect = lambda name: {
+            "psp_list_modules": dict(partial=False, modules=[]),
+            "psp_get_exceptions": dict(exceptions=[]),
+            "psp_device_info": dict(cpuMHz=222, busMHz=111, externalPower=True, charging=True,
+                                    batteryPercent=12, batteryMillivolts=3600, batteryCelsius=None),
+            "psp_memory_info": dict(sizeBytes=24 << 20, totalFreeBytes=128, maxFreeBlockBytes=64),
+        }[name]
+        self.assertIsNone(observe(link, [], None)["batteryCelsius"])
+        with self.assertRaises(RuntimeError):
+            observe(link, [], 51 << 20)

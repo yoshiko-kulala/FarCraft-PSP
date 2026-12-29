@@ -16,7 +16,7 @@ import sys
 import tempfile
 from time import monotonic, sleep
 
-from metrics import check_power, parse
+from metrics import check_power, parse, memory_snapshot
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / ".local"
@@ -108,12 +108,13 @@ def device(row, folder, prx, history):
         row["firmware"] = link.call("psp_info")["firmware"]
         power = link.call("psp_device_info")
         row.update(model_id=power["modelId"], battery_before=power["batteryPercent"],
-                   voltage_before_mv=power["batteryMillivolts"])
+                   voltage_before_mv=power["batteryMillivolts"], power_before=power["externalPower"],
+                   charging_before=power.get("charging"), temperature_before_c=power.get("batteryCelsius"))
         check_power(power, history)
         check_idle(link)
         before = link.call("psp_memory_info")
-        row.update(partition_bytes=before["sizeBytes"], free_before=before["totalFreeBytes"],
-                   largest_before=before["maxFreeBlockBytes"])
+        row["partition_bytes"], row["free_before"], row["largest_before"] = memory_snapshot(before)
+        memory_snapshot(before, row.get("expected_partition"))
         cursor = link.call("psp_get_logs", stream="stdout")["nextCursor"]
         started = monotonic()
         row["phase"] = "launch"
@@ -149,7 +150,7 @@ def device(row, folder, prx, history):
         deadline = monotonic() + 6
         while True:
             after = link.call("psp_memory_info")
-            row.update(free_after=after["totalFreeBytes"], largest_after=after["maxFreeBlockBytes"])
+            _, row["free_after"], row["largest_after"] = memory_snapshot(after, row["partition_bytes"])
             if (row["uid"] not in modules(link) and row["free_after"] >= row["free_before"]
                     and row["largest_after"] >= row["largest_before"]):
                 break
@@ -229,10 +230,15 @@ def main():
     parser.add_argument("--scenario", choices=["hello"], default="hello")
     parser.add_argument("--duration", type=int, default=10)
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--partition-mib", type=int, choices=range(1, 65), metavar="N",
+                        help="require this PSP user partition size before launch")
     parser.add_argument("--capture", action="store_true")
     args = parser.parse_args()
     if not 1 <= args.duration <= 60 or args.repeat < 1:
         parser.error("duration 1..60 seconds, repeat >= 1")
+    if args.partition_mib and args.target != "psp":
+        parser.error("--partition-mib requires --target psp")
+    expected = args.partition_mib * 1048576 if args.partition_mib else None
     os.umask(0o077)
     LOCAL.mkdir(exist_ok=True)
     lock = (LOCAL / "batch.lock").open("a")
@@ -249,7 +255,7 @@ def main():
         folder = batch / run
         folder.mkdir()
         row = dict(utc=datetime.now(timezone.utc).isoformat(), run_id=run, git=revision,
-                   dirty=dirty, target=args.target, language=args.language, scenario=args.scenario,
+                   dirty=dirty, expected_partition=expected, target=args.target, language=args.language, scenario=args.scenario,
                    build_id=f"{args.language}-{run[:12]}", profile="release", capture=args.capture,
                    duration_s=args.duration, result="failed", reason="", phase="preflight",
                    sdk="pspdev-v20261203" if args.language == "cpp" else
@@ -259,6 +265,8 @@ def main():
             if git("rev-parse", "HEAD") != revision:
                 raise RuntimeError("HEAD changed during batch")
             run_one(row, folder, history)
+            if args.target == "psp":
+                expected = row["partition_bytes"]
         except (Exception, KeyboardInterrupt) as error:
             row["reason"] = f"{type(error).__name__} {error}"
             if args.target == "psp" and row["phase"] in ("launch", "startup", "measurement", "shutdown"):
