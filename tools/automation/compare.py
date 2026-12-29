@@ -18,6 +18,10 @@ def read(folder):
             sum(samples) != r["elapsed_us"] or min(samples) <= 0):
         raise ValueError("invalid samples")
     r["slow_fraction"] = sum(v >= 50000 for v in samples) / len(samples)
+    if "lod_us" in r:
+        for key in ("lod_us", "guard_us"):
+            r[key + "_per_frame"] = r.get(key, 0) / r["frames"]
+        r["total_lod_us_per_frame"] = r["lod_us_per_frame"] + r["guard_us_per_frame"]
     return r, samples
 
 
@@ -55,7 +59,8 @@ def main():
               '<style>body{margin:4% auto;max-width:900px;background:#142634;color:#eff9ff;font:16px system-ui}td,th{padding:6px;text-align:right}svg{width:100%;background:#20394a}</style>',
               f"<h1>FarCraft PSP</h1><h2>{title}</h2>"]
     for row, times, label, color in [(a, first, "変更前", "#ffe19a"), (b, last, "変更後", "#86e5d3")]:
-        report.append(f'<h3>{label}　{row["fps"]:.2f} fps　1% Low {row["low_1pct_fps"]:.2f}　'
+        renderer = html.escape(str(row.get("renderer", "stable")))
+        report.append(f'<h3>{label}　{renderer}　{row["fps"]:.2f} fps　1% Low {row["low_1pct_fps"]:.2f}　'
                       f'50 ms 以上 {row["slow_fraction"]:.2%}</h3>')
         t = 0
         points = []
@@ -69,9 +74,12 @@ def main():
     report.append("<p>各フレームの時間（ms、64 ms で上限表示）を経過時間順に表示。</p><table>")
     for key in ("frames", "p95_ms", "p99_ms", "max_ms", "mesh_peak_bytes", "free_bytes",
                 "cpu_us_per_frame", "ge_wait_us_per_frame", "vblank_us_per_frame", "peak_fallback",
-                "center_misses", "rejected", "sim_us", "survey_us", "meshing_us", "lod_us", "submit_us"):
-        if key in b:
-            report.append(f'<tr><th>{key}</th><td>{round(a[key],3) if key in a else "—"}</td><td>{round(b[key],3)}</td></tr>')
+                "center_misses", "rejected", "sim_us", "survey_us", "meshing_us", "lod_us", "submit_us",
+                "lod_us_per_frame", "guard_us_per_frame", "total_lod_us_per_frame",
+                "guard_prepared", "guard_used"):
+        if key in a or key in b:
+            cells = "".join(f'<td>{round(r[key], 3) if key in r else "—"}</td>' for r in (a, b))
+            report.append(f'<tr><th>{key}</th>{cells}</tr>')
     report.append("</table>")
     args.out.parent.mkdir(exist_ok=True, parents=True)
     args.out.write_text("\n".join(report))

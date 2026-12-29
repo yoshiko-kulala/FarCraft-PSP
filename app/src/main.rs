@@ -499,6 +499,18 @@ unsafe fn benchmark() {
         .unwrap();
         emit(&line);
     }
+    if RENDER == "guard" {
+        let land = landscape.as_ref().unwrap();
+        let h = land.horizon.as_ref().unwrap();
+        line.clear();
+        writeln!(
+            line,
+            "PV {RUN} GUARD {} {} {}",
+            land.guard_us, h.predictions, h.reused
+        )
+        .unwrap();
+        emit(&line);
+    }
     if let Some(mut g) = session {
         let [x, y, z] = g.player.xyz();
         line.clear();

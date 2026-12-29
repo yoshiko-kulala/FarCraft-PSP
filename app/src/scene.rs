@@ -74,6 +74,7 @@ pub struct Scene {
     frame_start: u32,
     front_us: u32,
     pub profile: [u32; 4],
+    pub guard_us: u32,
     pub edit_started: Option<u32>,
     pub edit_worst: u32,
     pub edit_batches: u32,
@@ -106,6 +107,7 @@ impl Scene {
             frame_start: 0,
             front_us: 0,
             profile: [0; 4],
+            guard_us: 0,
             edit_started: None,
             edit_worst: 0,
             edit_batches: 0,
@@ -185,7 +187,7 @@ impl Scene {
         self.cull = cull;
         let mut h = if crate::RENDER == "lattice" && cull {
             Horizon::lattice(distance)
-        } else if crate::RENDER == "rim" && cull {
+        } else if matches!(crate::RENDER, "rim" | "guard") && cull {
             Horizon::rolling(distance)
         } else if matches!(crate::RENDER, "seams" | "balanced") && cull {
             Horizon::cached(distance)
@@ -316,7 +318,22 @@ impl Scene {
                 return;
             }
         }
+        let guard = crate::RENDER == "guard";
+        let begin = if guard { crate::clock() } else { 0 };
         self.prepare_step(&g.edits, Some((g.origin, &g.tile)));
+        if guard && self.edit_started.is_none() {
+            if let Some(h) = self.horizon.as_mut().filter(|h| h.deferred > 0) {
+                let t = crate::clock();
+                let budget = env!("FC_BUDGET").parse::<u32>().unwrap() * 1000;
+                if t.wrapping_sub(begin) + 3000 <= budget {
+                    h.prepare_guard(g.terrain);
+                    self.guard_us += crate::clock().wrapping_sub(t);
+                    self.worst_step = self
+                        .worst_step
+                        .max(self.front_us + crate::clock().wrapping_sub(begin));
+                }
+            }
+        }
     }
     pub fn prepare_step(&mut self, edits: &Edits, cache: Option<(Key, &farcraft::terrain::Tile)>) {
         let s = self.stream.as_mut().unwrap();
@@ -634,7 +651,10 @@ impl Scene {
             };
             submit(marks, 0, false);
             if self.cull {
-                if matches!(crate::RENDER, "seams" | "rim" | "lattice" | "balanced") {
+                if matches!(
+                    crate::RENDER,
+                    "seams" | "rim" | "guard" | "lattice" | "balanced"
+                ) {
                     ge::matrix(MatrixMode::Model, camera::model(2048., h.shift(s.center)));
                 }
                 h.visible_skirts(&frustum, |v| {

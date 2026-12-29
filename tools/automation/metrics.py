@@ -65,6 +65,13 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 or lod["distance_m"] != {"far": 512, "wide": 512, "km": 1024}.get(mode, 256 if scenario=="horizon" else far)):
             raise ValueError("wrong LOD profile")
         result.update(lod)
+    if renderer == "guard":
+        if rows[1][:1] != ["GUARD"]:
+            raise ValueError("missing guard sample counters")
+        extra, prepared, hits = map(int, rows.pop(1)[1:])
+        if extra < 0 or not 0 <= hits <= prepared <= result["frames"] or extra > result["cpu_us"]:
+            raise ValueError("inconsistent guard sample counters")
+        result.update(guard_us=extra, guard_prepared=prepared, guard_used=hits)
     if scenario in ("walk", "pause", "glide", "build"):
         if rows[1][:1] != ["PLAYER"]:
             raise ValueError("missing player")
@@ -104,7 +111,13 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                          map(int, rows.pop(1)[1:]), strict=True))
         if min(parts.values()) < 0 or sum(parts.values()) > result["cpu_us"]:
             raise ValueError("inconsistent profile")
+        if renderer == "guard":
+            if sum(parts.values()) + extra > result["cpu_us"]:
+                raise ValueError("overlapping guard timings")
+            result["total_lod_us"] = parts["lod_us"] + extra
         result.update(parts)
+    elif renderer == "guard":
+        raise ValueError("missing guard timing breakdown")
     if replay:
         if rows[1][:2] != ["REPLAY", renderer] or scenario not in ("walk", "glide", "build"):
             raise ValueError("missing streaming replay")

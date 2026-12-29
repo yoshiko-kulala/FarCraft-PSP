@@ -88,7 +88,30 @@ struct Segment {
     open: u8,
     data: Vec<FarVertex>,
 }
+type Samples = [(i16, u16); 81];
+struct Guard {
+    valid: bool,
+    key: Key,
+    terrain: Terrain,
+    nodes: Samples,
+    heights: [i16; 2],
+}
+fn grid(t: Terrain, k: Key, step: i32, nodes: &mut Samples) -> [i16; 2] {
+    let (mut low, mut high) = (i16::MAX, 0);
+    for v in 0..=64 / step {
+        for u in 0..=64 / step {
+            let node = sample(t, k[0] * 64 + u * step, k[1] * 64 + v * step);
+            low = low.min(node.0);
+            high = high.max(node.0);
+            nodes[(v * 9 + u) as usize] = node;
+        }
+    }
+    [low, high]
+}
 pub struct Horizon {
+    prepared: Option<alloc::boxed::Box<Guard>>,
+    pub predictions: u32,
+    pub reused: u32,
     group: usize,
     rolling: bool,
     lattice: bool,
@@ -161,6 +184,9 @@ impl Horizon {
         let len = ((radius * 2 + 1).pow(2)) as usize;
         let count = ((16 / step) * (16 / step) * 4) as usize;
         Self {
+            prepared: None,
+            predictions: 0,
+            reused: 0,
             group: 0,
             rolling: false,
             lattice: false,
@@ -212,7 +238,8 @@ impl Horizon {
         self.patches[i].mask == 0 && self.water.get(i) == Some(&true)
     }
     pub fn bytes(&self) -> usize {
-        (self.geometry.capacity() + self.skirts.capacity()) * size_of::<FarVertex>()
+        usize::from(self.prepared.is_some()) * size_of::<Guard>()
+            + (self.geometry.capacity() + self.skirts.capacity()) * size_of::<FarVertex>()
             + self.patches.capacity() * size_of::<Patch>()
             + (self.strip.capacity() + self.fan.capacity()) * 2
             + self.water.capacity()
@@ -240,12 +267,51 @@ impl Horizon {
         let cell = v % 16 / self.step * (16 / self.step) + u % 16 / self.step;
         self.patch(i)[tile as usize * self.count + cell as usize * 4].xyz[1] as i32
     }
+    /// Prepare only CPU samples for the next outer guard patch. No address in
+    /// this scratch space is ever passed to the GE. A direction change can
+    /// invalidate the prediction before publication.
+    pub fn prepare_guard(&mut self, terrain: Terrain) {
+        let Some(&key) = self.guard.last() else {
+            return;
+        };
+        if self
+            .prepared
+            .as_ref()
+            .is_some_and(|p| p.valid && p.key == key && p.terrain == terrain)
+        {
+            return;
+        }
+        let mut prep = self.prepared.take().unwrap_or_else(|| {
+            alloc::boxed::Box::new(Guard {
+                valid: true,
+                key,
+                terrain,
+                nodes: [(0, 0); 81],
+                heights: [0; 2],
+            })
+        });
+        prep.valid = true;
+        prep.key = key;
+        prep.terrain = terrain;
+        prep.heights = grid(terrain, key, self.step, &mut prep.nodes);
+        self.prepared = Some(prep);
+        self.predictions += 1;
+    }
     fn rebuild(&mut self, t: Terrain, k: Key, i: usize) {
         let mut nodes = [(0i16, 0u16); 81];
         let step = self.step;
         let n = 16 / step;
         let (mut low, mut high) = (i16::MAX, 0);
-        if self.lattice {
+        if let Some(cache) = self
+            .prepared
+            .as_mut()
+            .filter(|p| p.valid && p.key == k && p.terrain == t)
+        {
+            cache.valid = false;
+            self.reused += 1;
+            [low, high] = cache.heights;
+            nodes.copy_from_slice(&cache.nodes);
+        } else if self.lattice {
             t.patch_samples(k, step, |i, a, b| {
                 let node = lit(a, || b.surface());
                 low = low.min(node.0);
@@ -253,14 +319,7 @@ impl Horizon {
                 nodes[i] = node;
             });
         } else {
-            for v in 0..=n * 4 {
-                for u in 0..=n * 4 {
-                    let node = sample(t, k[0] * 64 + u * step, k[1] * 64 + v * step);
-                    low = low.min(node.0);
-                    high = high.max(node.0);
-                    nodes[(v * 9 + u) as usize] = node;
-                }
-            }
+            [low, high] = grid(t, k, step, &mut nodes);
         }
         let offset = if self.group == 0 {
             [0; 2]
@@ -1154,5 +1213,48 @@ fn flat_water_fan_retains_boundary_and_area() {
             }
         }
         assert!(land && wet);
+    }
+}
+
+#[test]
+fn guard_preparation_cannot_write_to_live_geometry_or_publish_stale_slots() {
+    for distance in [256, 512, 1024] {
+        let mut s = Stream::new(Terrain::classic(7), 3, 8 << 20);
+        let mut baseline = Horizon::rolling(distance);
+        let mut trial = Horizon::rolling(distance);
+        for center in [
+            [0, 0],
+            [-1, 0],
+            [-1, -1],
+            [0, 0],
+            [4, 4],
+            [-64, 35],
+            [-65, 35],
+        ] {
+            s.focus(center, [0., -1.], [0., -1.]);
+            for _ in 0..4 {
+                s.step();
+                baseline.sync(&s, |_| {});
+                trial.sync(&s, |_| {});
+                trial.prepare_guard(s.terrain);
+                trial.prepare_guard(s.terrain);
+                assert_eq!(trial.geometry, baseline.geometry);
+                assert_eq!(trial.guard, baseline.guard);
+                assert_eq!(trial.fallback, baseline.fallback);
+                assert_eq!(trial.updates, baseline.updates);
+                assert!(trial
+                    .patches
+                    .iter()
+                    .zip(&baseline.patches)
+                    .all(|(a, b)| a.mask == b.mask && a.key == b.key && a.heights == b.heights));
+            }
+        }
+        assert!(trial.reused > 0 && trial.predictions > trial.reused);
+        let old = trial.reused;
+        trial.prepare_guard(Terrain::classic(11));
+        trial.sync(&s, |_| {});
+        baseline.sync(&s, |_| {});
+        assert_eq!(trial.reused, old);
+        assert_eq!(trial.geometry, baseline.geometry);
     }
 }

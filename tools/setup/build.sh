@@ -17,7 +17,7 @@ if [[ $target == standalone ]]; then
     PV_BASELINE=1
 fi
 export FC_RENDER=${FC_RENDER:-stable} FC_BUDGET=${FC_BUDGET:-14}
-[[ $FC_RENDER =~ ^(stable|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
+[[ $FC_RENDER =~ ^(stable|guard|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
 export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}
 [[ $FC_VIEW =~ ^(full|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
 [[ $FC_RADIUS =~ ^(4|6|8)$ && $FC_FAR =~ ^(512|1024)$ ]] || exit 2

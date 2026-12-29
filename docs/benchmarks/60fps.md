@@ -88,7 +88,7 @@ python3 tools/automation/check_lists.py
 python3 tools/automation/record.py high --duration 3 --renderer water --keep-source
 ```
 
-描画の既定は stable。order / sections / slabs / portals / sphere は描画順・上下の範囲・列単位の範囲計算・連結・距離、atlas は状態設定、origin / batch / water / projected は遠景の発行、seams / rim / lattice は同期、masks / slices / adaptive / predict / materials / patchbits は詳細生成の比較。direct / buffered / pipeline / linear は PPSSPP の固定地形限定。複合実験の --renderer balanced と範囲を決める --terrain balanced は異なる。通常の性能比較は --renderer stable から変更を 1 つずつ加える。
+描画の既定は stable。order / sections / slabs / portals / sphere は描画順・上下の範囲・列単位の範囲計算・連結・距離、atlas は状態設定、origin / batch / water / projected は遠景の発行、seams / rim / guard / lattice は同期、masks / slices / adaptive / predict / materials / patchbits は詳細生成の比較。direct / buffered / pipeline / linear は PPSSPP の固定地形限定。複合実験の --renderer balanced と範囲を決める --terrain balanced は異なる。通常の性能比較は --renderer stable から変更を 1 つずつ加える。
 
 ## 動的地形の比較
 
@@ -101,3 +101,12 @@ python3 tools/automation/check_lists.py --scene coast
 ```
 
 実機で通常方式も再測定した。PSP go、222 / 111 MHz、55 MiB、シード 7、Balanced、高空 2 秒。比較中の診断コードを定数で分離する前は 59 枚で 29.48 fps、50 ms 以上 1 回。分離後は 60 枚で 29.74 fps、Low 20.37、p95 33.38 ms、p99 49.08 ms、50 ms 以上 0 回。CPU 15.306 ms、送信 4.784 ms、GE 完了待ち 13.512 ms、VBlank 待ち 4.797 ms。中心欠落と生成拒否 0、補完最大 13。各 1 回のため差の原因は未確定。どちらも外部給電、残量 90%、自己解放後の空きと最大連続領域 57,650,944 B。温度は取得不能。実機の先行記録や通常版の常時運転は行っていない。
+
+## 外周の先読み
+
+PSP go、外部給電、222 / 111 MHz、55 MiB、シード 7、高空 2 秒、13×13、512 m。各 1 回。遠景列は描画前の同期のみ。guard は別に 0.210 ms の先読みを含み、CPU 列には両方を算入した。[先読みを含めた比較](optimization-history.md#外周の標高を先読みする実験)を参照。
+
+| 条件 | fps | Low | p50 | p95 | p99 | CPU | 送信 | GE待 | 縦待 | 面生成 | 遠景 | 面 | 頂点 | Draw | 行列 | Tex | WB | 容量 | 空き | 補完 | 待ち | 逸失 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| rim | 29.48 | 19.98 | 33.37 | 33.44 | 50.05 | 14.837 | 5.498 | 12.928 | 6.139 | 5.776 | 0.849 | 16427.1 | 65708.2 | 421.7 | 185.1 | 2.0 | 5556.1 | 2266 | 51970 | 13 | 13 | 61 |
+| guard | 29.48 | 19.98 | 33.37 | 33.45 | 50.05 | 16.030 | 6.684 | 12.392 | 5.482 | 5.755 | 0.668 | 16427.1 | 65708.2 | 421.7 | 185.1 | 2.0 | 5556.1 | 2266 | 51969 | 13 | 13 | 61 |

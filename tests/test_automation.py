@@ -62,6 +62,29 @@ class AutomationTest(unittest.TestCase):
             runner.check_sfo(sfo(keys + [b"APP_VER"])[:-4] + bytes(4))
 
 
+    def test_guard_cost_is_not_lost_or_double_counted(self):
+        raw = ("PV abc START build head\n"
+               "PV abc GE walk baseline 4 2 1 1 24 24000 32 12 100 4 50 100 20 10\n"
+               "PV abc STREAM 7 169 0 0 100 0 0 1\n"
+               "PV abc LOD 512 6 100 1 0 361\n"
+               "PV abc GUARD 10 4 3\n"
+               "PV abc PLAYER 60 1 12 1 0 0\n"
+               "PV abc PARTS 2 4 6 8 70\n"
+               "PV abc US" + " 16683" * 60 + "\n"
+               "PV abc END 60 1000980 2000 1500 222 111 55 1 0 -1\n")
+
+        def guard(log):
+            return parse(log, "abc", "build", "head", 1, "walk", renderer="guard")
+
+        row = guard(raw)
+        self.assertEqual((row["lod_us"], row["total_lod_us"]), (8, 18))
+        self.assertEqual((row["guard_prepared"], row["guard_used"]), (4, 3))
+        for a, b in [("10 4 3", "10 4 5"), ("10 4 3", "10 61 3"),
+                     ("10 4 3", "11 4 3"), ("10 4 3", "-1 4 3"),
+                     ("PV abc GUARD 10 4 3\n", ""), ("PV abc PARTS 2 4 6 8 70\n", "")]:
+            with self.subTest(change=a, value=b), self.assertRaises(ValueError):
+                guard(raw.replace(a, b))
+
     def test_streaming_replay_has_exact_fence_and_tick_counts(self):
         raw = ("PV abc START build head\n"
                "PV abc GE walk baseline 4 2 1 1 24 42000 32 12 100 4 50 100 20 10\n"
