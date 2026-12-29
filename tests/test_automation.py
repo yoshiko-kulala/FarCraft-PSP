@@ -36,6 +36,23 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse(raw.replace("6 2 8",f"6 {invalid} 8"),"abc","build","head",1,"triangle")
 
+    def test_vblank_intervals_are_not_presented_as_gpu_time(self):
+        from metrics import cadence
+        data = dict(frames=60, elapsed_us=1_001_001, vblanks=60,
+                    missed_vblanks=0, vblank_us=101_001)
+        r = cadence(data)
+        self.assertEqual(r["outside_vblank_wait_ms"], 15)
+        self.assertAlmostEqual(r["mean_over_budget_ms"], -1.68335, places=4)
+        self.assertTrue(r["one_vblank_per_swap"])
+        # Same aggregate Hz, one repeated frame and one unsynchronized swap.
+        r = cadence(data | {"missed_vblanks": 1})
+        self.assertFalse(r["one_vblank_per_swap"])
+        self.assertEqual(r["swaps_without_vblank"], 1)
+        self.assertFalse(cadence(data | {"vblanks": 120, "missed_vblanks": 60})["one_vblank_per_swap"])
+        for bad in ({"vblanks": 61}, {"missed_vblanks": 61}, {"vblank_us": 2_000_000}):
+            with self.assertRaises(ValueError):
+                cadence(data | bad)
+
     def test_malformed_metadata(self):
         keys = [b"TITLE", b"CATEGORY", b"BOOTABLE"]
         for extra in (b" EFAWARE", b"TITLE", b""):

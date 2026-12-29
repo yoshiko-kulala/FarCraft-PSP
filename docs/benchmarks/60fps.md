@@ -57,3 +57,35 @@ PPSSPP、高空 2 秒、各 1 回。--budget-ms 14、--renderer stable。距離 
 
 --renderer は実験の選択で、--terrain は表示範囲の指定。初期値は stable と balanced。
 --budget-ms で 2 / 4 / 6 / 8 / 14 ms を選べる。高空の 8 と 14 ms の平均待ちは 2.81 と 2.80 件。両者の PPSSPP 最終画像は同一。
+
+## 表示と処理時間の切り分け
+
+同期を外す実験は行わない。実機の追加操作が不要な方法として、既存の経過時間から明示的な VBlank 待ちだけを差し引き、フレーム数で割る。これは実測した経路における同期・HUD・交換などを含む時間で、CPU と GE の並列実行分は二重加算しない。待ちなしで得られる fps の予測には使えない。
+
+metrics.cadence は outside_vblank_wait_ms と 59.94 Hz の 16.683 ms に対する超過量 mean_over_budget_ms を算出する。交換区間の VCount 差を d とすると、Σd − Σmax(d−1,0) は 1 回以上の垂直帰線を含む区間数。全区間から引いた値が swaps_without_vblank。合計 VCount だけが同じで 0 と 2 が混じる場合も one_vblank_per_swap を偽にする。真でもフレーム内容やティアリングの有無を保証しない。過去の結果 JSON も読み込んで再集計できる。
+
+| PSP go の基準 2 秒 | VBlank 待ち以外 ms | 予算超過 ms |
+|---|---:|---:|
+| 静止 | 25.557 | 8.873 |
+| 旋回 | 21.943 | 5.260 |
+| 歩行 | 23.574 | 6.891 |
+| 建築 | 24.200 | 7.517 |
+| 沿岸 | 24.298 | 7.615 |
+| 高空 | 28.519 | 11.836 |
+| 固定 | 22.567 | 5.884 |
+| 遠景のみ | 5.176 | −11.507 |
+| 詳細のみ | 18.065 | 1.381 |
+| HUD なし | 22.977 | 6.294 |
+| 空のみ | 1.427 | −15.256 |
+
+PSP go で主目標の全景の 1 帰線ごとに 1 回の交換は未達。5 秒の安定描画版は高空 28.874 ms、超過 12.191 ms。詳細地形だけでも予算を超える場面があり、地形生成と遠景の改善だけでは不足する。[個別の実験結果](optimization-history.md)を参照。
+
+比較コマンドの例。実機を操作しない。
+
+```sh
+python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode high --duration 2 --renderer stable --terrain balanced --capture
+python3 tools/automation/check_lists.py
+python3 tools/automation/record.py high --duration 3 --renderer water --keep-source
+```
+
+描画の既定は stable。order / sections / portals は描画順・上下の範囲・連結、atlas は状態設定、origin / batch / water は遠景の発行、seams / rim / lattice は同期、masks / slices / adaptive / predict は詳細生成の比較。direct / buffered / pipeline / linear は PPSSPP の固定地形限定。複合実験の --renderer balanced と範囲を決める --terrain balanced は異なる。通常の性能比較は --renderer stable から変更を 1 つずつ加える。

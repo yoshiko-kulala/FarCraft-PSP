@@ -11,6 +11,23 @@ GE_FIELDS = ("vertices", "triangles", "faces", "draw_calls", "display_list_bytes
              "texture_bytes", "mesh_us", "cpu_us", "ge_wait_us", "vblank_us")
 
 
+def cadence(data):
+    """Account for measured waits without treating time outside VBlank as a new FPS."""
+    frames = data["frames"]
+    blanks = data["vblanks"]
+    single_or_more = blanks - data["missed_vblanks"]
+    active = data["elapsed_us"] - data["vblank_us"]
+    if (frames <= 0 or blanks < 0 or not 0 <= single_or_more <= min(frames, blanks)
+            or not 0 <= active <= data["elapsed_us"]):
+        raise ValueError("inconsistent cadence counters")
+    return {
+        "outside_vblank_wait_ms": active / frames / 1000,
+        "mean_over_budget_ms": (active / frames - 1_000_000 / 59.94) / 1000,
+        "swaps_without_vblank": frames - single_or_more,
+        "one_vblank_per_swap": frames == blanks == single_or_more,
+    }
+
+
 def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7, view="full", radius=6, far=512):
     prefix = f"PV {run} "
     rows = [s[len(prefix):].split() for s in text.splitlines() if s.startswith(prefix)]
@@ -105,6 +122,8 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
     if scenario != "hello":
         for k in GE_FIELDS[-3:] + tuple(k for k in detail[:8] if k in result):
             result[k + "_per_frame"] = result[k] / n
+    if "vblanks" in result:
+        result.update(cadence(result))
     result["frames_50ms"] = sum(us >= 50_000 for us in samples)
     result["slow_fraction"] = result["frames_50ms"] / n
     samples.sort()
