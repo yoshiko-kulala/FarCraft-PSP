@@ -11,7 +11,7 @@ use farcraft::{
     voxel::PALETTE,
 };
 use psp::sys::*;
-unsafe fn read() -> Input {
+pub unsafe fn read() -> Input {
     let mut pad = SceCtrlData::default();
     if sceCtrlPeekBufferPositive(&mut pad, 1) <= 0 {
         return Input::default();
@@ -86,9 +86,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     sceGuDisable(GuState::DepthTest);
     sceGuDepthMask(1);
     if game.paused {
-        sky::rect(108, 28, 264, 216, 0xff342319);
-        sky::rect(108, 28, 264, 3, 0xffa2eb65);
-        sky::rect(120, 65 + game.selected as i32 * 20, 240, 18, 0xff674630);
+        crate::ui::menu(game);
     } else {
         sky::rect(12, 12, 110, 18, 0xff322318);
         sky::rect(12, 12, 4, 18, 0xffa2eb65);
@@ -104,50 +102,27 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             sky::rect(12, 238, 456, 22, 0xff322318);
             sky::rect(17, 242, 14, 14, PALETTE[MATERIALS[game.material] as usize]);
         }
+        if env!("FC_SCENE") == "play" && game.route_name.is_some() {
+            sky::rect(252, 12, 216, 18, 0xff322318);
+        }
         if game.debug {
-            sky::rect(12, 34, 260, 38, 0xff322318);
+            sky::rect(12, 34, 276, 48, 0xff322318);
+        } else if !game.building && p.mode != Mode::Glide && game.ticks < 480 {
+            sky::rect(12, 240, 394, 20, 0xff322318);
         }
     }
     sceGuDepthMask(0);
     sceGuEnable(GuState::DepthTest);
     metrics
 }
-unsafe fn label(x: i32, y: i32, s: &str) {
+pub unsafe fn label(x: i32, y: i32, s: &str) {
     sceGuDebugPrint(x, y, 0xffffffff, s.as_ptr());
     sceGuDebugFlush();
 }
 pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
     let p = game.player;
     if game.paused {
-        label(136, 44, "FARCRAFT   /   PAUSED\0");
-        label(136, 70, "RESUME\0");
-        label(
-            136,
-            90,
-            if p.mode == Mode::Walk {
-                "FREE FLIGHT\0"
-            } else {
-                "WALK\0"
-            },
-        );
-        line.clear();
-        write!(line, "LOOK SPEED    < {} >\0", p.sensitivity).unwrap();
-        label(136, 110, line);
-        label(136, 130, "SAVE WORLD\0");
-        label(136, 150, "LOAD WORLD\0");
-        label(136, 170, "EXIT\0");
-        label(
-            128,
-            216,
-            match game.notice {
-                Some(Notice::Saved) => "SAVED AND VERIFIED\0",
-                Some(Notice::Loaded) => "WORLD LOADED\0",
-                Some(Notice::Recovered) => "USED VALID BACKUP\0",
-                Some(Notice::ConfirmLoad) => "X AGAIN TO REPLACE WORLD\0",
-                Some(Notice::Failed(e)) => crate::storage::message(e),
-                None => "X OK       START BACK\0",
-            },
-        );
+        crate::ui::text(game, line);
     } else {
         label(
             23,
@@ -188,11 +163,15 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
             line.clear();
             write!(
                 line,
-                "{x} {y} {z}\n{} FPS  {faces} QUADS\0",
-                1_000_000 / us.max(1)
+                "{x} {y} {z}\n\n{} FPS  {faces} QUADS\n\n{} KIB FREE   {} EDITS\0",
+                1_000_000 / us.max(1),
+                sceKernelTotalFreeMemSize() / 1024,
+                game.edits.0.len()
             )
             .unwrap();
-            label(20, 41, line);
+            label(20, 38, line);
+        } else if !game.building && p.mode != Mode::Glide && game.ticks < 480 {
+            label(22, 246, "UP GLIDE    DOWN BUILD    START GUIDE / PAUSE\0");
         }
     }
     sceGuDebugFlush();
@@ -206,24 +185,57 @@ pub unsafe fn run() {
     let mut scene = Scene::new();
     sceCtrlSetSamplingMode(CtrlMode::Analog);
     ge::init(false);
+    crate::ui::loading("GENERATING ISLANDS...\0");
     scene.preload(t, game.player.base, 6);
     scene.extend(512, true);
     let mut line = String::with_capacity(128);
-    let mut previous = clock().wrapping_sub(16667);
+    // The PSPLink build is a bounded hardware test. No reset or host command is needed to exit.
+    let linked = env!("PV_LINK") == "1";
+    let mut power = farcraft::trial::Power::default();
+    let mut next_check = 0;
+    if linked {
+        crate::emit("FC LINK READY\n");
+    }
+    let start = clock();
+    let mut previous = start.wrapping_sub(16667);
     while !game.quit {
         let now = clock();
+        if linked {
+            let elapsed = now.wrapping_sub(start);
+            if elapsed >= 20_000_000 {
+                break;
+            }
+            if elapsed >= next_check {
+                if !crate::trial::ready(&mut power) {
+                    crate::emit("FC POWER STOP\n");
+                    break;
+                }
+                next_check = elapsed + 500_000;
+            }
+        }
         let us = now.wrapping_sub(previous);
         previous = now;
         let input = read();
+        let idle = game.paused && input.keys == game.old;
         game.advance(us, |_| input);
+        if idle && game.action.is_none() {
+            sceDisplayWaitVblankStart();
+            continue;
+        }
         if let Some(action) = game.action.take() {
             game.notice = Some(match action {
+                Action::Benchmark => {
+                    let result = crate::trial::run(&mut line);
+                    game.old = read().keys;
+                    result
+                }
                 Action::Save => match crate::storage::write(&game) {
                     Ok(_) => Notice::Saved,
                     Err(e) => Notice::Failed(e),
                 },
                 Action::Load => match crate::storage::load() {
                     Ok((s, backup)) => {
+                        crate::ui::loading("RESTORING WORLD...\0");
                         s.restore(&mut game);
                         game.old = input.keys;
                         scene.preload_with(game.terrain, game.player.base, 6, &game.edits);

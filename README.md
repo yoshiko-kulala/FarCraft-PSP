@@ -1,54 +1,59 @@
 # FarCraft PSP
 
-[日本語](README.ja.md) · [Development setup (ja)](docs/development/setup.md) · [Hardware guide (ja)](docs/hardware/psp-go.md)
+[日本語](README.ja.md) · [Development setup (ja)](docs/development/setup.md) · [PSP go guide (ja)](docs/hardware/psp-go.md)
 
-FarCraft PSP is an independent voxel engine research project for the PlayStation Portable. Rust is the primary candidate, with C++ as a reference. The target devices are the 64 MB PSP-2000, PSP-3000 and PSP go.
+Explore the Tideglass islands on a PlayStation Portable. Walk through forests, glide over river valleys, and build with nine materials. FarCraft PSP is an original Rust voxel sandbox demo for the 64 MB PSP-2000, PSP-3000 and PSP go.
 
-The original C++ and Rust triangle probes remain regression tests. The Rust engine now draws seven fixed workloads and compares geometry formats in PPSSPP. Hardware results for the new workloads are pending.
+The demo runs in PPSSPP. On a PSP go, the earlier triangle probes, input capture and PSPLink automation have been verified. **The full demo still needs console playtesting.** No firmware, game assets or prebuilt executables are included.
 
-[Development plan (ja)](docs/development/autonomous-plan.md) · [Progress (ja)](docs/development/progress.md) · [Benchmarks (ja)](docs/benchmarks/experiments.md)
+## Build and play
 
-## Run without a console
-
-Use Ubuntu 24.04 x86-64 with Git, Python 3.12, wget and the standard Ubuntu package tools. Use a checkout path without spaces. The setup downloads SDKs and dependencies into `.local/` and leaves your global Rust toolchain and shell profile alone.
+Use Ubuntu 24.04 x86-64 with Git, Python 3.12, wget and the standard Ubuntu package tools. Use a checkout path without spaces. Setup installs the SDKs and dependencies under `.local/` and leaves your system Rust toolchain and shell profile alone.
 
 ```bash
 git clone https://github.com/yoshiko-kulala/FarCraft-PSP.git
 cd FarCraft-PSP
 ./tools/setup/check_environment.sh
 ./tools/setup/install.sh
-python3 -m unittest discover -s tests -v
-python3 tools/automation/run_benchmark.py --target ppsspp --language rust --duration 2 --capture
-python3 tools/automation/run_benchmark.py --target ppsspp --scenario ridge --mode i8 --duration 2 --capture
+./tools/setup/demo.sh 7
 ```
 
-Switch to `--language cpp` for the PSPSDK probe. To build only, run
-`./tools/setup/build.sh rust ppsspp 10`. The PRX and EBOOT.PBP are in
-`build/rust/`. The headless emulator checks execution and rendering.
-Use a console for performance measurements.
+Open **`build/demo/EBOOT.PBP`** in PPSSPP, or copy it into a new `PSP/GAME/FARCRAFT/` folder on a homebrew-capable PSP. The build argument is the world seed. The separate `build/demo/farcraft-psp.prx` is a short PSPLink test that unloads itself.
 
-## Run on a PSP go
+On a PSP go in USB storage mode, identify the internal **SS** volume with `lsblk -o NAME,MODEL,SIZE,FSTYPE,MOUNTPOINT`. Set `MOUNT` to its mount point and run `python3 tools/device/install_link.py "$MOUNT" --demo`. The installer verifies the device and files, and stops if the folder exists. Safely eject the volume, leave USB storage mode, then open **Game → System Storage → FarCraft PSP**. PSPLink is optional for normal play.
 
-The device must already support running homebrew. This project does not install firmware. Read the [PSP go guide](docs/hardware/psp-go.md) before writing to storage.
+## Controls
 
-1. Inspect and install the bundled udev rule for the active desktop user. Reload the rules before launching PSPLink.
-2. In USB storage mode, verify the mount point of the internal **SS** volume. Run `python3 tools/device/install_link.py "$MOUNT"` with that mount point. The installer creates a new `PSP/GAME/PVLINK` directory and refuses to overwrite it.
-3. Safely eject the volume, leave USB storage mode and launch PSPLink from System Storage. Leave the cable in place. Start `./tools/device/bridge.sh` in a separate terminal.
-4. Close competing clients. Check the connection and run a short test with external power.
+| Action | PSP controls |
+|---|---|
+| Move, look around | Analog stick, □ / ○ left and right, △ / × up and down |
+| Run, jump | L, R |
+| Glide, fold wings | D-pad up. Steer with the stick, boost with R, brake with L |
+| Build, return to exploration | D-pad down. Left / right select a material. Hold L to remove or R to place |
+| Pause, see controls | START. Use up / down to select, × to confirm |
+| Free flight | Choose FREE FLIGHT. R rises, L descends outside build mode |
+| Debug overlay | SELECT |
+| Exit | START, up, × |
+
+**Save manually before exiting.** In the pause menu select SAVE WORLD. Wait for SAVED AND VERIFIED. On the next launch select LOAD WORLD and press × twice. Loading discards unsaved changes. The demo keeps two generations in `PSP/FARCRAFT_DEV/` on internal storage when available, otherwise on the memory stick. There is one world per storage location. The current limit is 65,536 changed cells.
+
+FLIGHT TEST runs a separate five-second route at 200 m altitude and 30 m/s with a 512 m horizon. Use external power, supervise the console and stop with START if necessary. Check battery and temperature before any device test. Water is static and distant terrain omits player edits until the detailed chunks return.
+
+## Verify without a console
 
 ```bash
-python3 tools/device/status.py --live
-python3 tools/automation/run_benchmark.py --target psp --language rust --duration 10
+source tools/setup/env.sh
+(cd engine && cargo test --locked --release)
+python3 -m unittest discover -s tests -v
+python3 tools/automation/check_demo.py
+python3 tools/automation/check_saves.py --changes 65536
+python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode high --duration 5 --repeat 3
 ```
 
-Each run gets a new ID. Logs, JSON and CSV are saved under `results/`. The runner checks the binary, timing samples, module exit and free memory. It stops on errors. Never retry a launch or reset with an unknown outcome until you have checked the device. Keep the bridge on loopback and HostFS limited to its dedicated directory. Only run trusted builds.
+The replay drives the normal PBP through building, saving, relaunching, loading, flight and exit. Results stay in `results/`. The original Rust and C++ probes are available with `--scenario hello --language rust` or `--language cpp`. The PSP go ran 100 consecutive one-second Rust triangle probes. Emulator timing cannot establish console performance.
 
-## Results and scope
-
-A PSP go completed **100 consecutive one-second Rust runs** with distinct PRX hashes and no manual intervention. These are VSync-paced triangle tests. Available memory varied with the launch path. See [measurement conditions and limitations](docs/benchmarks/phase-0.md) before comparing results.
-
-[Roadmap](ROADMAP.md) · [Research notes](docs/research/engine.md) · [Troubleshooting](docs/troubleshooting/phase-0.md) · [Changelog](CHANGELOG.md)
+[Roadmap](ROADMAP.md) · [Progress](docs/development/progress.md) · [Measurements](docs/benchmarks/scoreboard.md) · [Experiments](docs/benchmarks/experiments.md) · [Hardware tests](docs/benchmarks/phase-0.md) · [Known issues](docs/development/known-issues.md) · [Changelog](CHANGELOG.md)
 
 ## License
 
-[MIT](LICENSE) © 2026 yoshiko-kulala. See [third-party notices](THIRD_PARTY_NOTICES.md) for SDKs, libraries and tools. No game source, commercial assets or firmware are bundled.
+[MIT](LICENSE) © 2026 yoshiko-kulala. See [third-party notices](THIRD_PARTY_NOTICES.md) for SDKs, libraries and tools.

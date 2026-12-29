@@ -94,6 +94,37 @@ class AutomationTest(unittest.TestCase):
             self.assertNotIn("psp_reset", calls)
 
 
+class PlayLinkTest(unittest.TestCase):
+    def test_exit_or_failure_never_relaunches(self):
+        from play_link import play
+        from unittest.mock import Mock
+        for stage in ["timeout", "power", "exit"]:
+            with self.subTest(stage=stage):
+                link = Mock()
+                calls = []
+
+                def call(name, **args):
+                    calls.append(name)
+                    if name == "psp_launch":
+                        self.assertEqual(args["id"], "demo")
+                        if stage == "timeout":
+                            raise TimeoutError
+                    return dict(externalPower=True, batteryPercent=50, uid=1, nextCursor=0,
+                                text="FC LINK READY\nFC " + ("POWER STOP" if stage=="power" else "EXIT") + "\n",
+                                droppedBytes=0, sizeBytes=24<<20, totalFreeBytes=19<<20, maxFreeBlockBytes=17<<20,
+                                modules=[], exceptions=[], partial=False)
+                link.call.side_effect = call
+                row = {}
+                if stage == "exit":
+                    play(link, None, row)
+                    self.assertEqual(row["phase"], "complete")
+                else:
+                    with self.assertRaises((TimeoutError, RuntimeError)):
+                        play(link, None, row)
+                self.assertEqual(calls.count("psp_launch"), 1)
+                self.assertNotIn("psp_reset", calls)
+
+
 class PreflightTest(unittest.TestCase):
     def test_memory_interlocks(self):
         from metrics import memory_snapshot

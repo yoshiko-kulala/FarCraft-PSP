@@ -83,3 +83,25 @@ SDK の bootstrap に関する cfg 警告と MIPS の abicalls 混在警告は�
 bitpack、readAllocAll、net_accept に対応する変更を加える。開発版の配布 URL は将来失効し得る。
 初回はビルドツールの生成だけでも数分かかる。SDK 同梱の Hello World の PRX / PBP 生成までを確認し、
 実機での動作、通信 API、性能は未検証。標準の Rust / C++ 構築には不要。
+
+## 本編と統合試験
+
+```bash
+source tools/setup/env.sh
+(cd engine && cargo test --locked && cargo test --locked --release)
+./tools/setup/demo.sh 7
+python3 tools/automation/check_demo.py
+python3 tools/automation/check_saves.py --changes 65536
+(cd engine && cargo run --release --locked --example journey)
+```
+
+app は PSP、engine は PSP とホスト共通のロジック。ビルド用コマンドは同じ出力先を使うため
+順番に実行する。demo.sh は通常起動向けの MEMSIZE=1 と開発用識別子 FCRT00001 を指定する。
+build/demo/EBOOT.PBP と build/demo/farcraft-psp.prx の終了処理は異なる。check_demo.py は
+シード 7 を再ビルドし、PPSSPPHeadless の時刻指定入力で起動、建築、保存、終了、
+再起動、ロードと画像一致、飛行テスト、デバッグ表示、手動滑空を確認する。
+check_saves.py は専用の仮想ストレージに限って破損と復旧を模擬する。
+
+任意の動画は FFmpeg と libx264 が使える環境で
+`python3 tools/automation/record.py coast --duration 6` を実行する。
+ゲーム内の実フレームを生成して results/videos/ に無音の MP4 を出力する。
