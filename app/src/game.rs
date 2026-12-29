@@ -251,140 +251,149 @@ pub unsafe fn label(x: i32, y: i32, s: &str) {
     sceGuDebugFlush();
 }
 pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
-    let p = game.player;
     if game.panel {
         crate::ui::bag_text(game, line);
     } else if game.paused {
         crate::ui::text(game, line);
     } else {
-        label(
-            23,
-            17,
-            if game.rider().is_some() {
-                "CART  UP OUT\0"
-            } else if game.building {
-                "BUILD\0"
-            } else if p.mode == Mode::Glide {
-                "GLIDE\0"
-            } else if p.mode == Mode::Fly {
-                "FREE FLIGHT\0"
-            } else {
-                "EXPLORE\0"
-            },
-        );
-        if p.mode == Mode::Glide {
-            line.clear();
-            write!(
-                line,
-                "{} M/S   {} M\0",
-                p.airspeed() as i32,
-                p.pos[1] as i32
-            )
-            .unwrap();
-            label(136, 249, line);
-            let s = &game.sprint;
-            if s.elapsed > 0 {
-                line.clear();
-                write!(
-                    line,
-                    "{} /100 M  {}.{:02} S  BEST {}.{:02}\0",
-                    s.metres,
-                    s.elapsed / 60,
-                    s.elapsed % 60 * 100 / 60,
-                    s.best / 60,
-                    s.best % 60 * 100 / 60
-                )
-                .unwrap();
-                label(165, 17, line);
-            }
-            if !game.bag.creative {
-                line.clear();
-                write!(
-                    line,
-                    "BOOST {}  {} T\0",
-                    game.bag.count(farcraft::life::BOOST),
-                    s.burn
-                )
-                .unwrap();
-                label(320, 249, line);
-            }
-        }
-        if game.building {
-            line.clear();
-            let m = game.bag.bar[game.material];
-            write!(
-                line,
-                "{}  {}   SELECT  BAG\0",
-                name(m),
-                COMPASS[game.bag.facing as usize]
-            )
-            .unwrap();
-            label(248, 241, line);
-            if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)) {
-                line.clear();
-                write!(
-                    line,
-                    "{} {}  SIGNAL {}   UP USE\0",
-                    name(n.kind),
-                    COMPASS[n.face as usize],
-                    n.signal
-                )
-                .unwrap();
-                label(185, 17, line);
-                if matches!(n.kind, farcraft::life::FIELD | farcraft::life::SEED) {
-                    line.clear();
-                    if n.kind == farcraft::life::FIELD {
-                        write!(line, "MOISTURE {}/7\0", n.level).unwrap();
-                    } else {
-                        write!(line, "GROWTH {}/5\0", n.level).unwrap();
-                    }
-                    label(260, 29, line);
-                } else if n.count > 0 {
-                    line.clear();
-                    write!(line, "{} X {}\0", name(n.item), n.count).unwrap();
-                    label(260, 29, line);
-                }
-            }
-        }
-        if !game.bag.creative {
-            if game.life.grave != [0; 3] {
-                let [x, y, z] = game.life.grave;
-                line.clear();
-                write!(line, "RECOVER {x} {y} {z}\0").unwrap();
-                label(16, 168, line);
-            }
-            label(20, 188, "HP         FOOD    AIR\0");
-            line.clear();
-            write!(
-                line,
-                "TOOL {} DEF {} N {}\0",
-                game.life.wear,
-                game.life.armor,
-                game.bag.count(game.bag.bar[game.material])
-            )
-            .unwrap();
-            label(14, 213, line);
-        }
-        if game.sim.blocked {
-            label(270, 90, "SYSTEM CAPACITY REACHED\0");
-        }
-        if game.debug {
-            let [x, y, z] = p.xyz();
-            line.clear();
-            write!(
-                line,
-                "{x} {y} {z}\n\n{} FPS  {faces} QUADS\n\n{} KIB FREE   {} EDITS\0",
-                1_000_000 / us.max(1),
-                sceKernelTotalFreeMemSize() / 1024,
-                game.edits.0.len()
-            )
-            .unwrap();
-            label(20, 38, line);
-        } else if !game.building && p.mode != Mode::Glide && game.ticks < 480 {
-            label(22, 246, "UP GLIDE    DOWN BUILD    START GUIDE / PAUSE\0");
-        }
+        overlay(game, us, faces, line, |x, y, s| label(x, y, s));
     }
     sceGuDebugFlush();
+}
+pub(crate) unsafe fn overlay(
+    game: &Game,
+    us: u32,
+    faces: usize,
+    line: &mut String,
+    mut label: impl FnMut(i32, i32, &str),
+) {
+    let p = game.player;
+    label(
+        23,
+        17,
+        if game.rider().is_some() {
+            "CART  UP OUT\0"
+        } else if game.building {
+            "BUILD\0"
+        } else if p.mode == Mode::Glide {
+            "GLIDE\0"
+        } else if p.mode == Mode::Fly {
+            "FREE FLIGHT\0"
+        } else {
+            "EXPLORE\0"
+        },
+    );
+    if p.mode == Mode::Glide {
+        line.clear();
+        write!(
+            line,
+            "{} M/S   {} M\0",
+            p.airspeed() as i32,
+            p.pos[1] as i32
+        )
+        .unwrap();
+        label(136, 249, line);
+        let s = &game.sprint;
+        if s.elapsed > 0 {
+            line.clear();
+            write!(
+                line,
+                "{} /100 M  {}.{:02} S  BEST {}.{:02}\0",
+                s.metres,
+                s.elapsed / 60,
+                s.elapsed % 60 * 100 / 60,
+                s.best / 60,
+                s.best % 60 * 100 / 60
+            )
+            .unwrap();
+            label(165, 17, line);
+        }
+        if !game.bag.creative {
+            line.clear();
+            write!(
+                line,
+                "BOOST {}  {} T\0",
+                game.bag.count(farcraft::life::BOOST),
+                s.burn
+            )
+            .unwrap();
+            label(320, 249, line);
+        }
+    }
+    if game.building {
+        line.clear();
+        let m = game.bag.bar[game.material];
+        write!(
+            line,
+            "{}  {}   SELECT  BAG\0",
+            name(m),
+            COMPASS[game.bag.facing as usize]
+        )
+        .unwrap();
+        label(248, 241, line);
+        if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)) {
+            line.clear();
+            write!(
+                line,
+                "{} {}  SIGNAL {}   UP USE\0",
+                name(n.kind),
+                COMPASS[n.face as usize],
+                n.signal
+            )
+            .unwrap();
+            label(185, 17, line);
+            if matches!(n.kind, farcraft::life::FIELD | farcraft::life::SEED) {
+                line.clear();
+                if n.kind == farcraft::life::FIELD {
+                    write!(line, "MOISTURE {}/7\0", n.level).unwrap();
+                } else {
+                    write!(line, "GROWTH {}/5\0", n.level).unwrap();
+                }
+                label(260, 29, line);
+            } else if n.count > 0 {
+                line.clear();
+                write!(line, "{} X {}\0", name(n.item), n.count).unwrap();
+                label(260, 29, line);
+            }
+        }
+    }
+    if !game.bag.creative {
+        if game.life.grave != [0; 3] {
+            let [x, y, z] = game.life.grave;
+            line.clear();
+            write!(line, "RECOVER {x} {y} {z}\0").unwrap();
+            label(16, 168, line);
+        }
+        label(20, 188, "HP         FOOD    AIR\0");
+        line.clear();
+        write!(
+            line,
+            "TOOL {} DEF {} N {}\0",
+            game.life.wear,
+            game.life.armor,
+            game.bag.count(game.bag.bar[game.material])
+        )
+        .unwrap();
+        label(14, 213, line);
+    }
+    if game.sim.blocked {
+        label(270, 90, "SYSTEM CAPACITY REACHED\0");
+    }
+    if game.debug {
+        let [x, y, z] = p.xyz();
+        line.clear();
+        write!(
+            line,
+            "{x} {y} {z}\n\n{} FPS  {faces} QUADS\n\n{} KIB FREE   {} EDITS\0",
+            1_000_000 / us.max(1),
+            sceKernelTotalFreeMemSize() / 1024,
+            game.edits.0.len()
+        )
+        .unwrap();
+        label(20, 38, line);
+    } else if !game.building && p.mode != Mode::Glide && game.ticks < 480 {
+        label(22, 246, "UP GLIDE    DOWN BUILD    START GUIDE / PAUSE\0");
+    }
 }
 pub unsafe fn run() {
     if env!("PV_LINK") == "0" {
@@ -535,13 +544,23 @@ pub unsafe fn movie() {
     scene.preload(t, g.player.base, 6);
     scene.extend(512, true);
     let mut line = String::with_capacity(128);
-    for i in 0..env!("PV_SECONDS").parse::<usize>().unwrap() * 30 {
-        g.advance(33334, |_| Input::default());
-        let (faces, _) = frame(&mut g, &mut scene);
-        sceGuFinish();
-        scene.prepare_next(&g);
-        ge::wait();
-        hud(&g, 33334, faces, &mut line);
+    let count = env!("PV_SECONDS").parse::<usize>().unwrap() * 30;
+    let mut replay = crate::replay::Replay::default();
+    for i in 0..count {
+        if crate::replay::ENABLED {
+            let (faces, _) = replay.submit(i, &mut g, &mut scene, 2);
+            sceGuFinish();
+            replay.prepare(i, count, &mut g, &mut scene, faces, &mut line, 2);
+            ge::wait();
+            replay.complete(&mut scene);
+        } else {
+            g.advance(33334, |_| Input::default());
+            let (faces, _) = frame(&mut g, &mut scene);
+            sceGuFinish();
+            scene.prepare_next(&g);
+            ge::wait();
+            hud(&g, 33334, faces, &mut line);
+        }
         sceDisplayWaitVblankStart();
         sceGuSwapBuffers();
         let base = sceGeEdramGetAddr().add((i % 2) * 512 * 272 * 4);

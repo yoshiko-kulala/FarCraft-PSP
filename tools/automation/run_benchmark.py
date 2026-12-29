@@ -217,7 +217,7 @@ def run_one(row, folder, history):
         if header[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", header[16:]) != size:
             raise ValueError("invalid screenshot format or size")
     row.update(parse((folder / "stdout.log").read_text(), row["run_id"], row["build_id"],
-                     row["git"][:12], row["duration_s"], row["scenario"], row["mode"], row["seed"], row["view"], row["detail_radius"], row["far_m"]))
+                     row["git"][:12], row["duration_s"], row["scenario"], row["mode"], row["seed"], row["view"], row["detail_radius"], row["far_m"], row["renderer"]))
     row.update(phase="done", result="ok")
 
 
@@ -258,7 +258,7 @@ def main():
     parser.add_argument("--view", choices=("full","geology","underground","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
     profiles = {"performance": (4, 512), "balanced": (6, 512), "quality": (8, 512), "extreme": (6, 1024)}
     parser.add_argument("--terrain", choices=profiles, default="balanced")
-    parser.add_argument("--renderer", choices=("stable","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
     parser.add_argument("--rust-opt", choices=("2", "3", "s", "z"),
                         help="override Cargo release optimization in a PPSSPP Rust build")
     parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)
@@ -269,6 +269,9 @@ def main():
         parser.error("renderer diagnostics require walk, glide or build")
 
     radius, far = profiles[args.terrain]
+    if args.renderer in ("paced", "staged", "ahead") and (
+            args.target != "ppsspp" or args.view != "full" or args.terrain != "balanced" or args.budget_ms != 14):
+        parser.error("streaming list replays require PPSSPP, full view, Balanced and 14 ms")
     if args.renderer in ("linear", "direct", "buffered", "pipeline") and (args.view != "fixed" or args.target != "ppsspp"):
         parser.error("command list diagnostics require PPSSPP and --view fixed")
     if args.view in ("geology","underground") and args.target!="ppsspp":

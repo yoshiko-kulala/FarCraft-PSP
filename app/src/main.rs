@@ -4,6 +4,7 @@ extern crate alloc;
 mod adhoc;
 mod game;
 mod graphics;
+mod replay;
 mod scene;
 const RENDER: &str = env!("FC_RENDER");
 const VIEW: &str = env!("FC_VIEW");
@@ -120,10 +121,11 @@ unsafe fn benchmark() {
     if SCENE == "glide" {
         session.as_mut().unwrap().route(MODE);
     }
-    let buffered =
-        matches!(RENDER, "buffered" | "pipeline") && env!("PV_LINK") == "0" && VIEW == "fixed";
+    let buffered = replay::FIXED && VIEW == "fixed";
     let mut spare = Vec::new();
     let mut ready = None;
+    let mut replay = replay::Replay::default();
+    let count = duration as usize / 1_000_000 * 60;
     let mut last_us = 0;
     let mut sim_us = 0;
     if stream {
@@ -243,7 +245,11 @@ unsafe fn benchmark() {
     let mut vblanks = 0u32;
     let mut missed = 0u32;
     let start = clock();
-    while elapsed < duration && frames.len() < 4096 {
+    while if replay::ENABLED {
+        frames.len() < count
+    } else {
+        elapsed < duration && frames.len() < 4096
+    } {
         let prev = start.wrapping_add(elapsed);
         if SCENE == "arch" {
             let mut pad = SceCtrlData::default();
@@ -263,7 +269,14 @@ unsafe fn benchmark() {
                 pitch,
             );
         }
-        if interactive {
+        if replay::ENABLED {
+            submitted = replay.submit(
+                frames.len(),
+                session.as_mut().unwrap(),
+                landscape.as_mut().unwrap(),
+                1,
+            );
+        } else if interactive {
             let g = session.as_mut().unwrap();
             if SCENE == "pause" {
                 g.paused = true;
@@ -366,7 +379,17 @@ unsafe fn benchmark() {
             recorded = recorded.max(sceGuFinish());
             g.player.yaw = yaw;
         }
-        if let Some(g) = &session {
+        if replay::ENABLED {
+            replay.prepare(
+                frames.len(),
+                count,
+                session.as_mut().unwrap(),
+                landscape.as_mut().unwrap(),
+                submitted.0,
+                &mut line,
+                1,
+            );
+        } else if let Some(g) = &session {
             if VIEW != "fixed" {
                 landscape.as_mut().unwrap().prepare_next(g);
             }
@@ -383,7 +406,9 @@ unsafe fn benchmark() {
         let t = clock();
         ge::wait();
         let u = clock();
-        if interactive && !matches!(VIEW, "nohud" | "sky" | "faronly" | "nearonly") {
+        if replay::ENABLED {
+            replay.complete(landscape.as_mut().unwrap());
+        } else if interactive && !matches!(VIEW, "nohud" | "sky" | "faronly" | "nearonly") {
             game::hud(
                 session.as_ref().unwrap(),
                 frames.last().copied().unwrap_or(16667),
@@ -408,6 +433,10 @@ unsafe fn benchmark() {
         let now = clock().wrapping_sub(start);
         frames.push(now - elapsed);
         elapsed = now;
+    }
+    if replay::ENABLED {
+        recorded = replay.max_bytes;
+        sim_us = replay.sim_us;
     }
     capture();
     sceGuTerm();
@@ -542,6 +571,17 @@ unsafe fn benchmark() {
         writeln!(
             line,
             "PV {RUN} PARTS {sim_us} {terrain} {meshing} {seams} {submit}"
+        )
+        .unwrap();
+        emit(&line);
+    }
+    if replay::ENABLED {
+        line.clear();
+        writeln!(
+            line,
+            "PV {RUN} REPLAY {RENDER} {} {}",
+            landscape.as_ref().unwrap().page_bytes(),
+            replay.overlapped
         )
         .unwrap();
         emit(&line);

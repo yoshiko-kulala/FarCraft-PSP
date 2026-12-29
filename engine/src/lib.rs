@@ -20,6 +20,7 @@ pub mod light;
 pub mod lod;
 pub mod meshing;
 pub mod motion;
+pub mod pages;
 mod planes;
 pub mod play;
 pub mod portals;

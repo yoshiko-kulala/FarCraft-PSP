@@ -4,12 +4,60 @@ use farcraft::{
     camera,
     edit::Edits,
     lod::{FarVertex, Frustum, Horizon},
+    pages::Pages,
     render::{self, Mesh, Vertex, Work, BATCH},
     stream::{Key, Stream},
     terrain::Terrain,
 };
 use psp::sys::*;
+// The dynamic Call-list trial always submits immutable GPU copies. CPU-side
+// slots, patch data and their allocations can then change before the fence.
+struct Copies {
+    detail: Pages<Vertex>,
+    patches: Pages<FarVertex>,
+    skirts: Pages<FarVertex>,
+    marks: Pages<FarVertex>,
+}
+impl Copies {
+    fn new(slots: usize, patches: usize) -> Self {
+        Self {
+            detail: Pages::new(slots),
+            patches: Pages::new(patches),
+            skirts: Pages::new(1),
+            marks: Pages::new(1),
+        }
+    }
+}
+unsafe fn detail_upload(copies: &mut Option<Copies>, s: &Stream, i: usize) {
+    let data = &s.slots[i].mesh.vertices;
+    if !crate::replay::COPIED {
+        ge::writeback(data);
+        return;
+    }
+    ge::writeback(copies.as_mut().unwrap().detail.upload(i, data));
+}
+unsafe fn sync(h: &mut Horizon, s: &Stream, copies: &mut Option<Copies>) {
+    if !crate::replay::COPIED {
+        h.sync(s, |v| ge::writeback(v));
+        return;
+    }
+    let c = copies.as_mut().unwrap();
+    // The standard Horizon has fixed, contiguous patches. Its only other
+    // upload is the complete seam buffer. No grouped or incremental path.
+    let patches = h.geometry.as_ptr_range();
+    let stride = 16 * h.count;
+    h.sync(s, |v| {
+        if patches.contains(&v.as_ptr()) {
+            let offset = (v.as_ptr() as usize - patches.start as usize) / size_of::<FarVertex>();
+            assert!(v.len() == stride && offset % stride == 0);
+            ge::writeback(c.patches.upload(offset / stride, v));
+        } else {
+            ge::writeback(c.skirts.upload(0, v));
+        }
+    });
+}
 pub struct Scene {
+    copies: Option<Copies>,
     portals: farcraft::portals::Visibility,
     order: Vec<Key>,
     pub(crate) near: Vec<farcraft::clip::Near>,
@@ -40,6 +88,7 @@ impl Scene {
         let palette = core::array::from_fn(|i| 0xff000000 | (150 + i as u32 * 7) * 0x010101);
         const PIXELS: [u8; 2048] = farcraft::voxel::atlas();
         Self {
+            copies: None,
             chunks: Vec::new(),
             portals: Default::default(),
             order: Vec::new(),
@@ -66,6 +115,22 @@ impl Scene {
             palette: psp::Align16(palette),
         }
     }
+    pub fn release_after_wait(&mut self) {
+        if let Some(c) = &mut self.copies {
+            c.detail.complete();
+            c.patches.complete();
+            c.marks.complete();
+            c.skirts.complete();
+        }
+    }
+    pub fn page_bytes(&self) -> usize {
+        self.copies.as_ref().map_or(0, |c| {
+            c.detail.peak_bytes()
+                + c.patches.peak_bytes()
+                + c.marks.peak_bytes()
+                + c.skirts.peak_bytes()
+        })
+    }
     pub unsafe fn load(&mut self, t: Terrain) {
         let mut w = Work::default();
         for z in -3..=1 {
@@ -88,6 +153,7 @@ impl Scene {
     }
     pub unsafe fn preload_with(&mut self, t: Terrain, center: Key, r: i32, edits: &Edits) {
         self.stream = None;
+        self.copies = None;
         self.marks = Default::default();
         self.horizon = None;
         let mut stream = Stream::new(t, r, 8 << 20);
@@ -101,8 +167,8 @@ impl Scene {
         };
         stream.focus(center, [0., -1.], [0.; 2]);
         while stream.pending() > 0 {
-            if let Some(i) = stream.step_with(edits) {
-                ge::writeback(&stream.slots[i].mesh.vertices);
+            if let Some(i) = stream.step_with(edits).filter(|_| !crate::replay::COPIED) {
+                detail_upload(&mut self.copies, &stream, i);
             }
         }
         self.order.clear();
@@ -133,14 +199,21 @@ impl Scene {
             h.simplify_water();
             ge::writeback(&h.fan);
         }
-        h.sync(self.stream.as_ref().unwrap(), |v| ge::writeback(v));
+        let stream = self.stream.as_ref().unwrap();
+        if crate::replay::COPIED {
+            self.copies = Some(Copies::new(stream.slots.len(), h.patches.len()));
+            for i in 0..stream.slots.len() {
+                detail_upload(&mut self.copies, stream, i);
+            }
+        }
+        sync(&mut h, stream, &mut self.copies);
         ge::writeback(&h.strip);
         if crate::RENDER == "linear" {
             // Immutable for the entire fixed-scene trial. Keep original quads
             // for identical slice selection and near-plane corrections.
             self.linear = self
                 .meshes()
-                .map(|(_, _, m)| {
+                .map(|(_, _, m, _)| {
                     let mut v = Vec::with_capacity(m.quads() * 6);
                     for q in m.vertices.chunks_exact(4) {
                         v.extend([0, 1, 2, 2, 1, 3].map(|i| q[i]));
@@ -175,7 +248,7 @@ impl Scene {
         let overlap = self.horizon.is_some() && !editing;
         if overlap {
             if let Some(i) = stream.publish(edits) {
-                ge::writeback(&stream.slots[i].mesh.vertices);
+                detail_upload(&mut self.copies, stream, i);
             }
         }
         let budget = if editing { 8000 } else { 4000 };
@@ -186,7 +259,7 @@ impl Scene {
             let done = stream.step_cached(edits, cache);
             self.profile[index] = self.profile[index].wrapping_add(crate::clock().wrapping_sub(t0));
             if let Some(i) = done {
-                ge::writeback(&stream.slots[i].mesh.vertices);
+                detail_upload(&mut self.copies, stream, i);
                 if editing {
                     break;
                 }
@@ -198,9 +271,19 @@ impl Scene {
         }
         if let Some(h) = &mut self.horizon {
             let t0 = crate::clock();
-            h.sync(stream, |v| ge::writeback(v));
+            sync(h, stream, &mut self.copies);
             if self.marks.update(stream, edits, editing) {
-                ge::writeback(&self.marks.vertices);
+                if crate::replay::COPIED {
+                    ge::writeback(
+                        self.copies
+                            .as_mut()
+                            .unwrap()
+                            .marks
+                            .upload(0, &self.marks.vertices),
+                    );
+                } else {
+                    ge::writeback(&self.marks.vertices);
+                }
             }
             self.profile[2] = self.profile[2].wrapping_add(crate::clock().wrapping_sub(t0));
             self.peak_fallback = self.peak_fallback.max(h.fallback);
@@ -268,8 +351,8 @@ impl Scene {
             .worst_step
             .max(self.front_us + crate::clock().wrapping_sub(start));
     }
-    fn meshes(&self) -> impl Iterator<Item = (i32, i32, &Mesh)> {
-        let fixed = self.chunks.iter().map(|(x, z, m)| (*x, *z, m));
+    fn meshes(&self) -> impl Iterator<Item = (i32, i32, &Mesh, usize)> {
+        let fixed = self.chunks.iter().map(|(x, z, m)| (*x, *z, m, 0));
         fixed.chain(self.stream.iter().flat_map(move |s| {
             let n = 2 * s.radius + 1;
             s.slots.iter().enumerate().filter_map(move |(i, slot)| {
@@ -281,7 +364,12 @@ impl Scene {
                     slot
                 };
                 let [x, z] = slot.key?;
-                Some(((x - s.center[0]) * 16, (z - s.center[1]) * 16, &slot.mesh))
+                Some((
+                    (x - s.center[0]) * 16,
+                    (z - s.center[1]) * 16,
+                    &slot.mesh,
+                    i,
+                ))
             })
         }))
     }
@@ -337,7 +425,7 @@ impl Scene {
         let mut calls = 0;
         let mut faces = 0;
         let mut extra = 0;
-        for (index, (x, z, mesh)) in self.meshes().enumerate() {
+        for (index, (x, z, mesh, slot_id)) in self.meshes().enumerate() {
             if crate::VIEW == "faronly" {
                 break;
             }
@@ -357,6 +445,14 @@ impl Scene {
                 if self.horizon.is_some() {
                     farcraft::clip::repair(&mut near, v, x, z, eye, &view);
                 }
+                let v = if crate::replay::COPIED {
+                    let c = self.copies.as_ref().unwrap();
+                    let offset = (v.as_ptr() as usize - mesh.vertices.as_ptr() as usize)
+                        / size_of::<Vertex>();
+                    &c.detail.get(slot_id)[offset..offset + v.len()]
+                } else {
+                    v
+                };
                 for chunk in v.chunks(BATCH * 4) {
                     if crate::RENDER == "linear" {
                         let offset = (chunk.as_ptr() as usize - mesh.vertices.as_ptr() as usize)
@@ -504,12 +600,17 @@ impl Scene {
                         MatrixMode::Model,
                         camera::model(2048., [x as f32, 0., z as f32]),
                     );
+                    let patch = if crate::replay::COPIED {
+                        self.copies.as_ref().unwrap().patches.get(i)
+                    } else {
+                        h.patch(i)
+                    };
                     let mut bits = !p.mask;
                     while bits != 0 {
                         let begin = bits.trailing_zeros() as usize;
                         let len = (bits >> begin).trailing_ones() as usize;
                         submit(
-                            &h.patch(i)[begin * h.count..(begin + len) * h.count],
+                            &patch[begin * h.count..(begin + len) * h.count],
                             usize::from(p.mask == 0),
                             crate::RENDER == "water" && h.flat_water(i)
                                 || crate::RENDER == "projected" && p.small_relief(&view, x, z),
@@ -519,12 +620,27 @@ impl Scene {
                 }
             }
             ge::matrix(MatrixMode::Model, camera::model(2048., [0.; 3]));
-            submit(&self.marks.vertices, 0, false);
+            let marks = if crate::replay::COPIED {
+                self.copies.as_ref().unwrap().marks.get(0)
+            } else {
+                &self.marks.vertices[..]
+            };
+            submit(marks, 0, false);
             if self.cull {
                 if matches!(crate::RENDER, "seams" | "rim" | "lattice" | "balanced") {
                     ge::matrix(MatrixMode::Model, camera::model(2048., h.shift(s.center)));
                 }
-                h.visible_skirts(&frustum, |v| submit(v, 0, false));
+                h.visible_skirts(&frustum, |v| {
+                    let v = if crate::replay::COPIED {
+                        let c = self.copies.as_ref().unwrap();
+                        let offset = (v.as_ptr() as usize - h.skirts.as_ptr() as usize)
+                            / size_of::<FarVertex>();
+                        &c.skirts.get(0)[offset..offset + v.len()]
+                    } else {
+                        v
+                    };
+                    submit(v, 0, false)
+                });
             } else {
                 submit(&h.skirts, 0, false);
             }
@@ -553,7 +669,7 @@ impl Scene {
             .sum::<usize>()
             + self
                 .meshes()
-                .map(|(_, _, m)| m.vertices.len() * size_of::<Vertex>())
+                .map(|(_, _, m, _)| m.vertices.len() * size_of::<Vertex>())
                 .sum::<usize>()
             + self.horizon.as_ref().map_or(0, |h| {
                 (h.geometry.len() + h.skirts.len() + self.marks.vertices.len())

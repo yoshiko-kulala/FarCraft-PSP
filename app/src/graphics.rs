@@ -69,7 +69,7 @@ pub unsafe fn init(rgb565: bool) -> usize {
     sceGuDisplay(true);
     2 * frame + 512 * 272 * 2
 }
-// Fixed-terrain diagnostic only. Each generation owns its embedded GU vertices.
+// PPSSPP diagnostics only. Each generation owns its embedded GU vertices.
 static mut BANK: psp::Align16<[[u32; 32768]; 2]> = psp::Align16([[0; 32768]; 2]);
 static mut WRITER: Option<usize> = None;
 pub unsafe fn recording(id: usize) {
@@ -81,7 +81,7 @@ pub unsafe fn issue(id: usize) {
     sceGuCallList(ptr::addr_of!(BANK.0[id]).cast());
 }
 pub unsafe fn begin(sky: u32, view: Mat) {
-    if let Some(id) = WRITER.filter(|_| matches!(crate::RENDER, "buffered" | "pipeline")) {
+    if let Some(id) = WRITER.filter(|_| crate::replay::FIXED || crate::replay::COPIED) {
         WRITER = None;
         sceGuStart(GuContextType::Call, ptr::addr_of_mut!(BANK.0[id]).cast());
         // Clear values belong to each GU context. This renderer uses reversed depth.

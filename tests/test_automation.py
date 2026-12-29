@@ -62,6 +62,38 @@ class AutomationTest(unittest.TestCase):
             runner.check_sfo(sfo(keys + [b"APP_VER"])[:-4] + bytes(4))
 
 
+    def test_streaming_replay_has_exact_fence_and_tick_counts(self):
+        raw = ("PV abc START build head\n"
+               "PV abc GE walk baseline 4 2 1 1 24 42000 32 12 100 4 50 100 20 10\n"
+               "PV abc STREAM 7 169 0 0 100 0 0 1\n"
+               "PV abc LOD 512 6 100 1 0 361\n"
+               "PV abc PLAYER 60 1 12 1 0 0\n"
+               "PV abc REPLAY ahead 4000 59\n"
+               "PV abc US" + " 16683" * 60 + "\n"
+               "PV abc END 60 1000980 2000 1500 222 111 55 1 0 -1\n")
+
+        def replay(log):
+            return parse(log, "abc", "build", "head", 1, "walk", renderer="ahead")
+
+        self.assertEqual(replay(raw)["ahead_frames"], 59)
+        for a, b in [("4000 59", "4000 60"), ("4000 59", "0 59"),
+                     ("PLAYER 60", "PLAYER 61"), ("42000", "131073"),
+                     ("REPLAY ahead", "REPLAY staged")]:
+            with self.subTest(change=b), self.assertRaises(ValueError):
+                replay(raw.replace(a, b))
+
+    def test_replays_are_rejected_before_device_access(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        for mode in ("paced", "staged", "ahead"):
+            argv = ["run_benchmark.py", "--target", "psp", "--scenario", "glide",
+                    "--mode", "high", "--renderer", mode]
+            with patch.object(sys, "argv", argv), patch.object(runner, "run_one") as run:
+                with self.assertRaises(SystemExit) as err, redirect_stderr(StringIO()):
+                    runner.main()
+                self.assertEqual(err.exception.code, 2)
+                run.assert_not_called()
+
     def test_statistics(self):
         row = parse(LOG, "abc", "build", "head", 1)
         self.assertEqual(row["fps"], 4)

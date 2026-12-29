@@ -89,3 +89,15 @@ python3 tools/automation/record.py high --duration 3 --renderer water --keep-sou
 ```
 
 描画の既定は stable。order / sections / portals / sphere は描画順・上下の範囲・連結・距離、atlas は状態設定、origin / batch / water / projected は遠景の発行、seams / rim / lattice は同期、masks / slices / adaptive / predict / materials / patchbits は詳細生成の比較。direct / buffered / pipeline / linear は PPSSPP の固定地形限定。複合実験の --renderer balanced と範囲を決める --terrain balanced は異なる。通常の性能比較は --renderer stable から変更を 1 つずつ加える。
+
+## 動的地形の比較
+
+[先行記録の試験](optimization-history.md#移動と編集を含むリストの先行記録)は PPSSPP 専用。次のコマンドで番号を揃えた 120 枚を実行し、地形統計と最終画像を照合する。
+
+```sh
+python3 tools/automation/check_lists.py --scene high
+python3 tools/automation/check_lists.py --scene build
+python3 tools/automation/check_lists.py --scene coast
+```
+
+実機で通常方式も再測定した。PSP go、222 / 111 MHz、55 MiB、シード 7、Balanced、高空 2 秒。比較中の診断コードを定数で分離する前は 59 枚で 29.48 fps、50 ms 以上 1 回。分離後は 60 枚で 29.74 fps、Low 20.37、p95 33.38 ms、p99 49.08 ms、50 ms 以上 0 回。CPU 15.306 ms、送信 4.784 ms、GE 完了待ち 13.512 ms、VBlank 待ち 4.797 ms。中心欠落と生成拒否 0、補完最大 13。各 1 回のため差の原因は未確定。どちらも外部給電、残量 90%、自己解放後の空きと最大連続領域 57,650,944 B。温度は取得不能。実機の先行記録や通常版の常時運転は行っていない。

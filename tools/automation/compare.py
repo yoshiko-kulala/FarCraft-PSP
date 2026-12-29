@@ -22,6 +22,8 @@ def read(folder):
 
 
 def regressions(a, b):
+    if ("ahead_frames" in a) != ("ahead_frames" in b):
+        raise ValueError("different simulation clocks")
     if a.get("view","full") != b.get("view","full"):
         raise ValueError("different view")
     different = [k for k in CONDITIONS if a.get(k) != b.get(k)]

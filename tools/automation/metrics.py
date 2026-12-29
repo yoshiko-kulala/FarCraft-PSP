@@ -28,7 +28,8 @@ def cadence(data):
     }
 
 
-def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7, view="full", radius=6, far=512):
+def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7, view="full", radius=6, far=512, renderer="stable"):
+    replay = renderer in ("paced", "staged", "ahead")
     prefix = f"PV {run} "
     rows = [s[len(prefix):].split() for s in text.splitlines() if s.startswith(prefix)]
     if not rows or rows[0] != ["START", build, revision]:
@@ -42,7 +43,7 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         geom = dict(zip(GE_FIELDS, map(int, rows.pop(1)[3:]), strict=True))
         if (min(geom.values()) < 0 or (view != "sky" and (not geom["draw_calls"] or not geom["vertices"]))
                 or geom["vram_bytes"] > 2**21 or geom["display_list_bytes"] > 131072
-                or geom["recorded_list_bytes"] > (131072 if view == "fixed" else 32768)
+                or geom["recorded_list_bytes"] > (131072 if view == "fixed" or renderer in ("staged", "ahead") else 32768)
                 or sum(geom[k] for k in GE_FIELDS[-3:]) > result["elapsed_us"]):
             raise ValueError("inconsistent geometry counters")
         result.update(geom)
@@ -104,6 +105,16 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         if min(parts.values()) < 0 or sum(parts.values()) > result["cpu_us"]:
             raise ValueError("inconsistent profile")
         result.update(parts)
+    if replay:
+        if rows[1][:2] != ["REPLAY", renderer] or scenario not in ("walk", "glide", "build"):
+            raise ValueError("missing streaming replay")
+        pages, overlap = map(int, rows.pop(1)[2:])
+        if (result["frames"] != 60 * seconds or result["ticks"] != result["frames"]
+                or overlap != (result["frames"] - 1 if renderer == "ahead" else 0)
+                or pages < 0 or (pages > 0) != (renderer != "paced")
+                or (result["recorded_list_bytes"] > 0) != (renderer != "paced")):
+            raise ValueError("inconsistent streaming replay")
+        result.update(page_capacity_high_water=pages, ahead_frames=overlap)
     detail = ("sum_faces", "sum_vertices", "sum_calls", "matrix_sets", "texture_sets",
               "writeback_bytes", "sum_fallback", "sum_pending", "peak_pending", "vblanks", "missed_vblanks")
     if rows[1][:1] == ["DETAIL"]:
