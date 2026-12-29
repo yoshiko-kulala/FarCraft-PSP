@@ -29,6 +29,27 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True, timeout=5).strip()
 
 
+def check_sfo(data):
+    if data[:4] != b"\0PSF" or len(data) < 20:
+        raise ValueError("invalid PARAM.SFO header")
+    keys, values, count = struct.unpack_from("<III", data, 8)
+    if not 20 + count * 16 <= keys <= values <= len(data):
+        raise ValueError("invalid PARAM.SFO offsets")
+    found = set()
+    for i in range(count):
+        key, _, size, capacity, offset = struct.unpack_from("<HHIII", data, 20 + 16*i)
+        name, end, _ = data[keys+key:values].partition(b"\0")
+        if (not end or not name or name != name.strip() or name in found
+                or size > capacity or values + offset + size > len(data)):
+            raise ValueError("invalid PARAM.SFO entry")
+        value = data[values+offset:values+offset+size]
+        if name in (b"TITLE", b"APP_VER") and not value.rstrip(b"\0"):
+            raise ValueError("empty title or version")
+        found.add(name)
+    if not {b"TITLE", b"CATEGORY", b"BOOTABLE"} <= found:
+        raise ValueError("missing PARAM.SFO entry")
+
+
 def verify(folder):
     pbp = (folder / "EBOOT.PBP").read_bytes()
     prx = (folder / "pvhello.prx").read_bytes()
@@ -38,6 +59,7 @@ def verify(folder):
     if (pbp[:4] != b"\0PBP" or offsets[0] < 40 or list(offsets) != sorted(offsets)
             or offsets[7] > len(pbp) or pbp[offsets[6]:offsets[7]] != prx):
         raise ValueError("invalid PBP or different embedded PRX")
+    check_sfo(pbp[offsets[0]:offsets[1]])
     return prx
 
 
@@ -61,7 +83,8 @@ def modules(link):
 
 
 def check_idle(link):
-    if "PVHello" in modules(link).values() or link.call("psp_get_exceptions")["exceptions"]:
+    active = {name.strip('"') for name in modules(link).values()}
+    if active & {"PVHello", "RemoteJoy", "PVLifecycle"} or link.call("psp_get_exceptions")["exceptions"]:
         raise RuntimeError("device not idle or exception pending")
 
 

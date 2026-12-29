@@ -13,7 +13,27 @@ LOG = ("PV old END 0\nPV abc START build head\nPV abc US 100000 200000 300000 40
        "PV abc END 4 1000000 2000 1500 222 111 55 1 0 -1\n")
 
 
+def sfo(keys):
+    names = bytearray()
+    entries = bytearray()
+    for key in keys:
+        entries.extend(struct.pack("<HHIII", len(names), 0x204, 2, 4, 0))
+        names.extend(key + b"\0")
+    start = 20 + len(entries)
+    header = b"\0PSF" + struct.pack("<4I", 0x101, start, start + len(names), len(keys))
+    return header + entries + names + b"x\0\0\0"
+
+
 class AutomationTest(unittest.TestCase):
+    def test_malformed_metadata(self):
+        keys = [b"TITLE", b"CATEGORY", b"BOOTABLE"]
+        for extra in (b" EFAWARE", b"TITLE", b""):
+            with self.assertRaises(ValueError):
+                runner.check_sfo(sfo(keys + [extra]))
+        with self.assertRaises(ValueError):
+            runner.check_sfo(sfo(keys + [b"APP_VER"])[:-4] + bytes(4))
+
+
     def test_statistics(self):
         row = parse(LOG, "abc", "build", "head", 1)
         self.assertEqual(row["fps"], 4)
@@ -42,7 +62,9 @@ class AutomationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             prx = b"\x7fELF\x01\x01" + bytes(10) + b"\xa0\xff\x08\0" + bytes(64)
-            pbp = b"\0PBP" + bytes(4) + struct.pack("<8I", *([40]*7), 40 + len(prx)) + prx
+            meta = sfo([b"TITLE", b"CATEGORY", b"BOOTABLE"])
+            pos = 40 + len(meta)
+            pbp = b"\0PBP" + bytes(4) + struct.pack("<8I", 40, *([pos]*6), pos + len(prx)) + meta + prx
             (folder / "pvhello.prx").write_bytes(prx)
             (folder / "EBOOT.PBP").write_bytes(pbp)
             self.assertEqual(runner.verify(folder), prx)
