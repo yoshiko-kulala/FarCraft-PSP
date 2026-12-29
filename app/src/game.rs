@@ -79,7 +79,14 @@ pub unsafe fn upload_actors() {
 }
 // Reserve space at the end of this list for UI and debug drawing.
 unsafe fn actors(game: &Game, rider_pos: [f32; 3], scene: &mut Scene) -> (usize, usize) {
+    let smooth = crate::RENDER == "carts"
+        || (crate::SCENE == "play"
+            && env!("PV_LINK") == "0"
+            && option_env!("FC_CARTS") == Some("smooth"));
     if game.sim.bodies == 0 && game.visitors.is_empty() {
+        if smooth {
+            scene.fleet.finish();
+        }
         return (0, 0);
     }
     let mut drawn = 0;
@@ -145,9 +152,18 @@ unsafe fn actors(game: &Game, rider_pos: [f32; 3], scene: &mut Scene) -> (usize,
             let center =
                 if body.kind == farcraft::rail::RIDE && body.flags & 1 != 0 && !game.visitor {
                     [rider_pos[0], rider_pos[1] + 0.5, rider_pos[2]]
+                } else if smooth && !game.visitor && !game.building {
+                    let delta = scene.fleet.offset(game, body);
+                    core::array::from_fn(|i| center[i] + delta[i])
                 } else {
                     center
                 };
+            if matches!(crate::MODE, "depot" | "shuttle") {
+                scene.depot_x = [
+                    x,
+                    libm::roundf((center[0] - 0.5 + (a * 16) as f32) * 1024.) as i32,
+                ];
+            }
             ge::matrix(MatrixMode::Model, model::transform(body.face, center));
             sceGuDrawArray(
                 GuPrimitive::Triangles,
@@ -231,6 +247,9 @@ unsafe fn actors(game: &Game, rider_pos: [f32; 3], scene: &mut Scene) -> (usize,
     }
     if group > 0 {
         send_parcels(&scene.parcels, item - group, group);
+    }
+    if smooth {
+        scene.fleet.finish();
     }
     (drawn, changes)
 }
@@ -353,6 +372,11 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
         )
         .unwrap();
         crate::emit(&msg);
+    } else if matches!(crate::MODE, "depot" | "shuttle") {
+        let start = clock();
+        scene.depot_x = [0; 2];
+        actors(game, p.pos, scene);
+        scene.depot_us = clock().wrapping_sub(start);
     } else {
         actors(game, p.pos, scene);
     }
@@ -923,6 +947,7 @@ pub unsafe fn movie() {
             | "rail"
             | "railstep"
             | "depot"
+            | "shuttle"
             | "herd12"
             | "herd24"
             | "herd48"
@@ -939,6 +964,11 @@ pub unsafe fn movie() {
         "underground" => underground(&mut g),
         "rail" | "railstep" => rail_course(&mut g),
         "depot" => depot_course(&mut g),
+        "shuttle" => {
+            depot_course(&mut g);
+            g.player.pos = [8.5, 84., 14.];
+            g.player.pitch = -0.48;
+        }
         "herd12" => farcraft::wild::herd(&mut g, 12),
         "herd24" => farcraft::wild::herd(&mut g, 24),
         "herd48" => farcraft::wild::herd(&mut g, 48),
@@ -985,8 +1015,14 @@ pub unsafe fn movie() {
             let bytes = sceGuFinish();
             scene.prepare_next(&g);
             ge::wait();
-            if crate::MODE == "depot" {
+            if matches!(crate::MODE, "depot" | "shuttle") {
                 line.clear();
+                writeln!(
+                    line,
+                    "FC CART {} {} {} {}",
+                    g.ticks, scene.depot_x[0], scene.depot_x[1], scene.depot_us
+                )
+                .unwrap();
                 writeln!(
                     line,
                     "FC DEPOT {} {} {} {} {faces} {calls} {bytes} {}",

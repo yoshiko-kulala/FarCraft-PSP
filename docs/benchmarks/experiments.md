@@ -580,3 +580,14 @@ PC で加速中の 18 tick 目を保存した。修正前は加速の残りが 2
 - サバイバルは加速残り 27 tick の保存を PC で作成。PPSSPP で再開して 100 m、277 tick。BOOST 残数 1、残り加速 0。467 tick 時点の 238 B が PC の連続飛行と一致した。再度読み込み、メニューと飛行画面の両方に 4.61 秒と表示。両世代はそのまま。
 
 空を背景にしたときの計時と加速残量が読みにくかったため、背面を暗くして確認した。大規模建築と合わせて 5 回の正常終了、15 枚の画面を確認。
+
+## 車外からの貨車の往復
+
+PPSSPP で同じ島、同じ積み荷、同じカメラを使う。`tools/automation/record.py depot` の横移動では荷下ろし時に貨車が画面を外れた。位置は追えても映像で確認できないため、両駅が見える固定視点を追加した。
+
+```sh
+python3 tools/automation/record.py shuttle --duration 6 --renderer equipment --keep-source
+python3 tools/automation/record.py shuttle --duration 6 --renderer carts --keep-source
+```
+
+各 180 枚。位置を 1/1,024 m 単位で全フレーム照合。荷箱が左駅を出て右駅で空になり、左駅に戻る。144 tick で到着と 32 個の荷下ろしを確認。色の異なる画素は計 128,601、154 枚に差。面数・描画回数・命令列のバイト数に差なし。詳細は[比較記録](optimization-history.md#貨車の移動表示)。

@@ -120,6 +120,106 @@ pub fn transform(face: u8, [x, y, z]: [f32; 3]) -> Mat {
     ]
 }
 
+// CPU-only positions for cars seen from outside. Keep the simulation at
+// the confirmed cell. List commands contain the final matrix by value.
+#[derive(Default)]
+pub struct Fleet(alloc::vec::Vec<Track>);
+
+struct Track {
+    id: u32,
+    last: u32,
+    seen: bool,
+    to: crate::edit::Cell,
+    delta: [i8; 3],
+    start: u32,
+    duration: u8,
+}
+
+impl Fleet {
+    pub fn finish(&mut self) {
+        self.0.retain_mut(|entry| core::mem::take(&mut entry.seen));
+    }
+
+    pub fn offset(&mut self, g: &crate::play::Game, b: &crate::dynamics::Body) -> [f32; 3] {
+        use crate::dynamics::{above, MAX_BODIES};
+        let now = g.ticks;
+        let phase = now % 6;
+        let car = match self.0.binary_search_by_key(&b.id, |e| e.id) {
+            Ok(index) => &mut self.0[index],
+            Err(i) => {
+                // If every previous vehicle left the scene at once, discard
+                // stale entries at finish() and start observing next frame.
+                if self.0.len() < MAX_BODIES {
+                    if self.0.capacity() == 0 {
+                        self.0.reserve_exact(MAX_BODIES);
+                    }
+                    self.0.insert(
+                        i,
+                        Track {
+                            id: b.id,
+                            last: now,
+                            seen: true,
+                            to: b.cell,
+                            delta: [0; 3],
+                            start: now,
+                            duration: 0,
+                        },
+                    );
+                }
+                return [0.; 3];
+            }
+        };
+        let dt = now.wrapping_sub(car.last);
+        car.last = now;
+        car.seen = true;
+        if car.to != b.cell {
+            let d: [i32; 3] = core::array::from_fn(|i| car.to[i] - b.cell[i]);
+            car.to = b.cell;
+            car.duration = 0;
+            // A single adjacent step must have occurred at the last physics
+            // tick. Never guess a path for a new, skipped or teleported car.
+            if dt > phase && dt <= 6 && d[0].abs() + d[2].abs() == 1 && d[1].abs() <= 1 {
+                car.delta = d.map(|x| x as i8);
+                car.start = now - phase;
+                // A chest can load or unload the car at the very next
+                // physics tick, even while the wheels are waiting.
+                let station = b.kind == super::HAUL
+                    && DIRECTIONS.iter().any(|&d| {
+                        let p = crate::dynamics::plus(crate::dynamics::below(b.cell), d);
+                        g.sim.node(p).is_some_and(|n| n.kind == crate::depot::CHEST)
+                    });
+                car.duration = if b.wait == 0 || station { 6 } else { 12 };
+            }
+        }
+        let age = now.wrapping_sub(car.start);
+        if age >= car.duration as u32 || dt > 6 {
+            car.duration = 0;
+            return [0.; 3];
+        }
+        let from = core::array::from_fn(|i| car.to[i] + car.delta[i] as i32);
+        let dy = car.delta[1];
+        // If the old cell fills in, cancel the transition permanently.
+        if g.block(from) != 0
+            || g.player.overlaps(from)
+            || (dy < 0 && g.block(above(from)) != 0)
+            || (dy > 0 && g.block(above(car.to)) != 0)
+        {
+            car.duration = 0;
+            return [0.; 3];
+        }
+        let t = age as f32 / car.duration as f32;
+        // Clear the vertical face before crossing a step, and move over the
+        // lower track before descending. The wheels span most of a block.
+        let (along, height) = match dy {
+            -1 => ((t * 4. - 1.).max(0.) / 3., (t * 4.).min(1.)),
+            1 => ((t * 4.).min(3.) / 3., (t * 4. - 3.).max(0.)),
+            _ => (t, t),
+        };
+        let [x, y, z] = car.delta.map(f32::from);
+        [x * (1. - along), y * (1. - height), z * (1. - along)]
+    }
+}
+
 #[test]
 fn indexed_cars_fit_one_cell_and_face_the_next_rail() {
     assert_eq!(core::mem::size_of::<Point>(), 8);
@@ -147,5 +247,127 @@ fn indexed_cars_fit_one_cell_and_face_the_next_rail() {
             DIRECTIONS[face as usize].map(|v| v as f32)
         );
         assert_eq!(m[0][0] * m[2][2] - m[0][2] * m[2][0], 1.);
+    }
+}
+
+#[cfg(test)]
+mod exterior {
+    use super::*;
+    use crate::{
+        dynamics::{Body, MAX_BODIES},
+        play::Game,
+        save,
+        terrain::Terrain,
+    };
+    fn frame(f: &mut Fleet, g: &mut Game, b: &Body, tick: u32) -> [f32; 3] {
+        g.ticks = tick;
+        let xyz = f.offset(g, b);
+        f.finish();
+        xyz
+    }
+
+    #[test]
+    fn one_confirmed_step_across_a_chunk_with_both_wait_times() {
+        let mut g = Game::new(Terrain::classic(7));
+        for (wait, frames) in [(0, 6), (1, 12), (4, 12)] {
+            let mut f = Fleet::default();
+            let mut b = Body {
+                id: 1,
+                kind: crate::rail::HAUL,
+                cell: [-1, 82, 0],
+                wait,
+                ..Default::default()
+            };
+            assert_eq!(frame(&mut f, &mut g, &b, 4), [0.; 3]);
+            b.cell = [0, 82, 0];
+            for k in 0..=frames {
+                let [x, y, z] = frame(&mut f, &mut g, &b, k + 6);
+                assert!((x + 1. - k as f32 / frames as f32).abs() < 0.00001);
+                assert_eq!([y, z], [0., 0.]);
+            }
+        }
+    }
+
+    #[test]
+    fn station_arrival_precedes_the_next_cargo_transfer() {
+        let mut g = Game::new(Terrain::classic(7));
+        assert!(g.modify([2, 81, -1], crate::depot::CHEST));
+        let mut f = Fleet::default();
+        let mut b = Body {
+            kind: crate::rail::HAUL,
+            id: 1,
+            cell: [1, 82, 0],
+            wait: 1,
+            ..Default::default()
+        };
+        frame(&mut f, &mut g, &b, 4);
+        b.cell[2] = -1;
+        assert_eq!(frame(&mut f, &mut g, &b, 6), [0., 0., 1.]);
+        assert_eq!(frame(&mut f, &mut g, &b, 9), [0., 0., 0.5]);
+        assert_eq!(frame(&mut f, &mut g, &b, 12), [0.; 3]);
+    }
+
+    #[test]
+    fn steps_clear_the_vertical_face_and_never_rewind_into_new_blocks() {
+        let mut g = Game::new(Terrain::classic(7));
+        let mut f = Fleet::default();
+        let mut b = Body {
+            id: 19,
+            cell: [1, 82, 16],
+            wait: 1,
+            ..Default::default()
+        };
+        frame(&mut f, &mut g, &b, 4);
+        b.cell = [1, 83, 15];
+        for t in 6..18 {
+            let [_, h, z] = frame(&mut f, &mut g, &b, t);
+            assert!(h == 0. || z == 1.);
+        }
+        b.cell = [1, 82, 14];
+        for t in 18..30 {
+            let [_, h, z] = frame(&mut f, &mut g, &b, t);
+            assert!(h == 1. || z == 0.);
+        }
+        b.cell = [1, 82, 13];
+        assert_eq!(frame(&mut f, &mut g, &b, 30), [0., 0., 1.]);
+        assert!(g.modify([1, 82, 14], 3));
+        assert_eq!(frame(&mut f, &mut g, &b, 31), [0.; 3]);
+        assert!(g.modify([1, 82, 14], 0));
+        assert_eq!(frame(&mut f, &mut g, &b, 32), [0.; 3]);
+        b.cell[2] = 12;
+        assert_eq!(frame(&mut f, &mut g, &b, 58), [0.; 3]);
+        b.cell[2] = 8;
+        assert_eq!(frame(&mut f, &mut g, &b, 60), [0.; 3]);
+    }
+
+    #[test]
+    fn ids_keep_separate_paths_and_no_render_data_enters_saves() {
+        let mut f = Fleet::default();
+        let mut g = Game::new(Terrain::islands(7));
+        let body = |i: usize, z: i32| Body {
+            id: i as u32 + 1,
+            cell: [i as i32, 82, z],
+            wait: 1,
+            ..Default::default()
+        };
+        g.ticks = 4;
+        for i in (0..MAX_BODIES).rev() {
+            assert_eq!(f.offset(&g, &body(i, 0)), [0.; 3]);
+        }
+        f.finish();
+        g.ticks = 6;
+        let before = save::encode(&g, 1);
+        for i in 0..MAX_BODIES {
+            let side = if i % 2 == 0 { 1 } else { -1 };
+            assert_eq!(f.offset(&g, &body(i, side)), [0., 0., -side as f32]);
+        }
+        assert_eq!(f.offset(&g, &body(MAX_BODIES, 0)), [0.; 3]);
+        assert_eq!(f.0.len(), MAX_BODIES);
+        assert_eq!(core::mem::size_of::<Track>(), 32);
+        assert_eq!(before, save::encode(&g, 1));
+        f.finish();
+        f.finish();
+        assert!(f.0.is_empty());
+        assert_eq!(frame(&mut f, &mut g, &body(7, 1), 7), [0.; 3]);
     }
 }

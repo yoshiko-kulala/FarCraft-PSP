@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from run_benchmark import FLIGHTS, LOCAL, ROOT, verify
 
 
+DEPOTS = ("depot", "shuttle")
 YARDS = {"items96": 96, "items192": 192, "mixed192": 192}
 
 
@@ -55,22 +56,57 @@ def depot_metrics(log, frames, renderer):
                 geometry=[row[4:7] for row in samples])
 
 
+def cart_metrics(log, frames, renderer):
+    """Check the observed cart path in units of 1/1024 m in both directions."""
+    samples = [list(map(int, line.split()[2:])) for line in log.splitlines()
+               if line.startswith("FC CART ")]
+    if len(samples) != frames or frames < 72:
+        raise ValueError("missing cart frames")
+    smooth = renderer == "carts"
+    last = 2
+    previous = 2048
+    start = 0
+    origin = 2
+    peak = fractional = 0
+    for i, (tick, cell, x, us) in enumerate(samples, 1):
+        if (tick != i * 2 or us <= 0 or not 2 <= cell <= 14
+                or (tick <= 144 and cell != min(14, 2 + (tick + 6) // 12))):
+            raise ValueError(f"invalid cart at frame {i}")
+        if cell != last:
+            if tick % 6 or abs(cell - last) != 1:
+                raise ValueError(f"skipped rail at frame {i}")
+            start, origin, last = tick, last, cell
+        duration = 6 if cell in (2, 14) else 12
+        remaining = max(0, duration - (tick - start)) if smooth else 0
+        expected = round(1024 * (cell + (origin - cell) * remaining / duration))
+        if x != expected or abs(x - previous) > (342 if smooth else 1024):
+            raise ValueError(f"wrong cart position at frame {i}")
+        peak = max(peak, abs(x - previous))
+        fractional += int(x % 1024 != 0)
+        previous = x
+    return dict(max_step_1024=peak, fractional_frames=fractional,
+                mean_actor_us=sum(row[-1] for row in samples) / frames,
+                peak_actor_us=max(row[-1] for row in samples))
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("route", choices=(*FLIGHTS, "archive", "walk", "build", "geology", "underground", "rail", "railstep", "depot", "herd12", "herd24", "herd48", *YARDS))
+    parser.add_argument("route", choices=(*FLIGHTS, "archive", "walk", "build", "geology", "underground", "rail", "railstep", *DEPOTS, "herd12", "herd24", "herd48", *YARDS))
     parser.add_argument("--duration", type=int, choices=range(1, 16), default=6)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable", "ranges", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable", "carts", "ranges", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     args = parser.parse_args()
     if args.route == "archive" and args.renderer not in ("stable", "ranges"):
         parser.error("use stable or ranges to replay the archive build")
     if args.renderer == "ranges" and args.route != "archive":
         parser.error("select the archive build for the range comparison")
-    if args.route == "depot" and (args.duration < 3 or args.renderer not in ("stable", "colors", "inlays", "equipment")):
-        parser.error("use stable, colors, inlays or equipment for at least 3 seconds at the depot")
+    if args.renderer == "carts" and args.route not in DEPOTS:
+        parser.error("select the depot for the cart comparison")
+    if args.route in DEPOTS and (args.duration < 3 or args.renderer not in ("stable", "colors", "inlays", "equipment", "carts")):
+        parser.error("use stable, colors, inlays, equipment or carts for at least 3 seconds at the depot")
     if args.route in YARDS and args.renderer not in ("stable", "singles", "parcels"):
         parser.error("use stable, singles or parcels for the item yard")
     if args.route not in YARDS and args.renderer in ("singles", "parcels"):
@@ -112,9 +148,10 @@ def main():
                         "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", "-movflags",
                         "+faststart", dest / movie], check=True)
 
-    if args.route == "depot":
+    if args.route in DEPOTS:
         log = (dest / "run.log").read_text(errors="replace")
         summary = depot_metrics(log, args.duration * 30, args.renderer)
+        summary.update(cart_metrics(log, args.duration * 30, args.renderer))
         (dest / "depot.json").write_text(json.dumps(summary) + "\n")
     if args.route.startswith("herd") or args.route in YARDS:
         log = (dest / "run.log").read_text(errors="replace")

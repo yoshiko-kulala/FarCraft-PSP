@@ -59,6 +59,9 @@ unsafe fn sync(h: &mut Horizon, s: &Stream, copies: &mut Option<Copies>) {
 pub struct Scene {
     pub animals: farcraft::wild::model::Pool,
     pub parcels: farcraft::actor::Parcels,
+    pub fleet: farcraft::rail::model::Fleet,
+    pub depot_x: [i32; 2],
+    pub depot_us: u32,
     copies: Option<Copies>,
     portals: farcraft::portals::Visibility,
     order: Vec<Key>,
@@ -93,6 +96,9 @@ impl Scene {
         Self {
             animals: Default::default(),
             parcels: Default::default(),
+            fleet: Default::default(),
+            depot_x: [0; 2],
+            depot_us: 0,
             copies: None,
             chunks: Vec::new(),
             portals: Default::default(),
@@ -161,6 +167,7 @@ impl Scene {
         self.stream = None;
         self.copies = None;
         self.marks = Default::default();
+        self.fleet = Default::default();
         self.horizon = None;
         let mut stream = Stream::new(t, r, 8 << 20);
         if crate::RENDER == "occlusion" {

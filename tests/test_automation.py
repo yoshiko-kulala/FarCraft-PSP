@@ -545,6 +545,23 @@ class RegressionTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 depot_metrics(bad, 90, "equipment")
 
+    def test_freight_arrival_and_intermediate_cart_positions(self):
+        from record import cart_metrics
+        def sample(t, smooth):
+            cell = min(14, 2 + (t + 6) // 12)
+            x = 2 + min(11, max(0, (t - 6) / 12)) + max(0, (t - 138) / 6)
+            return f"FC CART {t} {cell} {round((x if smooth else cell) * 1024)} 17\n"
+
+        raw = "".join(sample(t, True) for t in range(2, 145, 2))
+        step = "".join(sample(t, False) for t in range(2, 145, 2))
+        self.assertEqual(cart_metrics(raw, 72, "carts")["max_step_1024"], 342)
+        self.assertEqual(cart_metrics(step, 72, "equipment")["max_step_1024"], 1024)
+        for bad in (step, raw.replace("FC CART 16 ", "DROP 16 "),
+                    raw.replace("6 3 2048", "6 3 3072"), raw.replace("12 3 2560", "12 3 2559"),
+                    raw.replace("144 14 14336", "144 14 14000"), raw.replace(" 17\n", " 0\n")):
+            with self.assertRaises(ValueError):
+                cart_metrics(bad, 72, "carts")
+
     def test_item_yard_counts_complete_groups_and_mixed_updates(self):
         from record import herd_metrics
         rows = "FC YARD 2 192 192 2252 820 27768 192\nFC YARD 4 192 192 150 820 27768 0\n"
