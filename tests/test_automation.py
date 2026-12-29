@@ -206,3 +206,16 @@ class EditSaveTest(unittest.TestCase):
                 parse(text.replace("82 3200 1", bad), "abc", "build", "head", 1, "build")
         with self.assertRaises(ValueError):
             parse(text.replace("PV abc RAM 82 3200 1\n", ""), "abc", "build", "head", 1, "build")
+
+class RegressionTest(unittest.TestCase):
+    def test_conditions_and_thresholds(self):
+        from compare import regressions
+        a = dict(target="psp", fps=30, low_1pct_fps=20, slow_fraction=.05, seed=7,
+                 free_before=16, free_after=16, largest_before=8, largest_after=8)
+        self.assertEqual(regressions(a, a), [])
+        for k in ("seed", "capture", "cpu_mhz", "duration_s", "target", "partition_bytes"):
+            with self.assertRaises(ValueError):
+                regressions(a, a | {k: 11})
+        for k, v in (("fps", 27), ("slow_fraction", .1), ("center_misses", 1),
+                     ("largest_after", 7), ("mesh_peak_bytes", 9 << 20)):
+            self.assertTrue(regressions(a, a | {k: v}))

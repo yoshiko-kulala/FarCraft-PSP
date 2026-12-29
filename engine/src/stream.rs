@@ -146,6 +146,9 @@ impl Stream {
         self.prepare(edits, cache);
         self.publish(edits)
     }
+    pub fn surveying(&self) -> bool {
+        self.job.is_none() && !self.queue.is_empty()
+    }
     pub fn ready(&self) -> bool {
         self.job.as_ref().is_some_and(|j| j.y > j.top)
     }

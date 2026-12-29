@@ -97,6 +97,7 @@ unsafe fn benchmark() {
         session.as_mut().unwrap().route(MODE);
     }
     let mut last_us = 0;
+    let mut sim_us = 0;
     if stream {
         let scene = landscape.as_mut().unwrap();
         scene.preload(
@@ -236,6 +237,7 @@ unsafe fn benchmark() {
                     farcraft::input::Input::demo(tick)
                 }
             });
+            sim_us += clock().wrapping_sub(prev);
             last_us = elapsed;
             submitted = game::frame(g, landscape.as_mut().unwrap());
         } else if stream {
@@ -425,6 +427,16 @@ unsafe fn benchmark() {
             .unwrap();
             emit(&line);
         }
+    }
+    if let Some(land) = &landscape {
+        let [terrain, meshing, seams, submit] = land.profile;
+        line.clear();
+        writeln!(
+            line,
+            "PV {RUN} PARTS {sim_us} {terrain} {meshing} {seams} {submit}"
+        )
+        .unwrap();
+        emit(&line);
     }
     for chunk in frames.chunks(24) {
         line.clear();
