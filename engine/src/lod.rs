@@ -38,6 +38,8 @@ pub struct Horizon {
     #[cfg(feature = "me-lab")]
     pub exact_delta: bool,
     #[cfg(feature = "me-lab")]
+    pub perimeter: bool,
+    #[cfg(feature = "me-lab")]
     scratch: Vec<FarVertex>,
     segments: Vec<Segment>,
     origin: Key,
@@ -110,6 +112,8 @@ impl Horizon {
             async_guard: false,
             #[cfg(feature = "me-lab")]
             exact_delta: false,
+            #[cfg(feature = "me-lab")]
+            perimeter: false,
             #[cfg(feature = "me-lab")]
             scratch: Vec::new(),
             segments: Vec::new(),
@@ -223,6 +227,59 @@ impl Horizon {
     pub fn spacing(&self) -> i32 {
         self.step
     }
+    // The previous sync can leave holes only at radius R. A one-patch
+    // move may bring those to R-1. Preserve row-major order for priority ties.
+    fn scan([x, z]: Key, r: i32, rings: bool, mut visit: impl FnMut(Key)) {
+        for b in z - r..=z + r {
+            if rings && (b - z).abs() < r - 1 {
+                for a in [x - r, x - r + 1, x + r - 1, x + r] {
+                    visit([a, b]);
+                }
+            } else {
+                for a in x - r..=x + r {
+                    visit([a, b]);
+                }
+            }
+        }
+    }
+    #[cfg(feature = "me-lab")]
+    fn near_masks(&mut self, s: &Stream, previous: Option<Key>) {
+        let bounds = |center: Key| {
+            center.map(|u| [(u - s.radius).div_euclid(4), (u + s.radius).div_euclid(4)])
+        };
+        let [[a, b], [c, d]] = bounds(s.center);
+        if let Some(last) = previous.filter(|&k| k != s.center) {
+            let [[u, v], [m, n]] = bounds(last);
+            for z in m..=n {
+                for x in u..=v {
+                    if (a..=b).contains(&x) && (c..=d).contains(&z) {
+                        continue;
+                    }
+                    let i = self.patch_index([x, z]);
+                    let p = &mut self.patches[i];
+                    if p.key == Some([x, z]) {
+                        self.changes += p.mask.count_ones();
+                        p.mask = 0;
+                    }
+                }
+            }
+        }
+        for z in c..=d {
+            for x in a..=b {
+                let i = self.patch_index([x, z]);
+                let p = &mut self.patches[i];
+                debug_assert_eq!(p.key, Some([x, z]));
+                let mut mask = 0;
+                for j in 0..16 {
+                    if s.has([x * 4 + j % 4, z * 4 + j / 4]) {
+                        mask |= 1 << j;
+                    }
+                }
+                self.changes += (mask ^ p.mask).count_ones();
+                p.mask = mask;
+            }
+        }
+    }
     #[cfg(feature = "me-lab")]
     pub fn missing(&self, center: Key, keys: &mut Vec<Key>) {
         keys.clear();
@@ -230,14 +287,12 @@ impl Horizon {
         if self.anchor == [a, b] && self.deferred == 0 {
             return;
         }
-        for z in b - self.radius..=b + self.radius {
-            for x in a - self.radius..=a + self.radius {
-                let k = [x, z];
-                if self.patches[self.patch_index(k)].key != Some(k) {
-                    keys.push(k);
-                }
+        let narrow = self.perimeter && (0..2).all(|i| self.anchor[i].abs_diff([a, b][i]) <= 1);
+        Self::scan([a, b], self.radius, narrow, |k| {
+            if !self.resident(k) {
+                keys.push(k)
             }
-        }
+        });
     }
     /// Only between the GE fence and sync(). Never overwrite an already resident patch.
     #[cfg(feature = "me-lab")]
@@ -465,26 +520,28 @@ impl Horizon {
             let mut budget = 1i32;
             self.anchor = anchor;
             let side = 2 * r + 1;
-            for z in anchor[1] - r..=anchor[1] + r {
-                for x in anchor[0] - r..=anchor[0] + r {
-                    let i = (z.rem_euclid(side) * side + x.rem_euclid(side)) as usize;
-                    if self.patches[i].key != Some([x, z]) {
-                        if !cold
-                            && (external || budget <= 0)
-                            && (x - anchor[0]).abs().max((z - anchor[1]).abs()) == r
-                        {
-                            if self.incremental && !external {
-                                self.guard.push([x, z]);
-                            }
-                            self.deferred += 1;
-                            continue;
+            #[cfg(feature = "me-lab")]
+            let narrow = self.perimeter && !cold;
+            #[cfg(not(feature = "me-lab"))]
+            let narrow = false;
+            Self::scan(anchor, r, narrow, |[x, z]| {
+                let i = (z.rem_euclid(side) * side + x.rem_euclid(side)) as usize;
+                if self.patches[i].key != Some([x, z]) {
+                    if !cold
+                        && (external || budget <= 0)
+                        && (x - anchor[0]).abs().max((z - anchor[1]).abs()) == r
+                    {
+                        if self.incremental && !external {
+                            self.guard.push([x, z]);
                         }
-                        budget -= 1;
-                        self.rebuild(stream.terrain, [x, z], i);
-                        upload(self.patch(i));
+                        self.deferred += 1;
+                        return;
                     }
+                    budget -= 1;
+                    self.rebuild(stream.terrain, [x, z], i);
+                    upload(self.patch(i));
                 }
-            }
+            });
         }
         if !changed {
             return;
@@ -503,23 +560,32 @@ impl Horizon {
             return;
         }
         self.fallback = stream.slots.iter().filter(|s| s.key.is_none()).count();
-        // Only patches touched by the near square need a mask.
-        for p in &mut self.patches {
-            let [x, z] = p.key.unwrap().map(|c| c * 4);
-            let mut mask = 0;
-            if x <= center[0] + stream.radius
-                && x + 3 >= center[0] - stream.radius
-                && z <= center[1] + stream.radius
-                && z + 3 >= center[1] - stream.radius
-            {
-                for j in 0..16 {
-                    if stream.has([x + j % 4, z + j / 4]) {
-                        mask |= 1 << j;
+        #[cfg(feature = "me-lab")]
+        let narrow = self.perimeter;
+        #[cfg(not(feature = "me-lab"))]
+        let narrow = false;
+        if narrow {
+            #[cfg(feature = "me-lab")]
+            self.near_masks(stream, old.map(|t| t.0));
+        } else {
+            // Only patches touched by the near square need a mask.
+            for p in &mut self.patches {
+                let [x, z] = p.key.unwrap().map(|c| c * 4);
+                let mut mask = 0;
+                if x <= center[0] + stream.radius
+                    && x + 3 >= center[0] - stream.radius
+                    && z <= center[1] + stream.radius
+                    && z + 3 >= center[1] - stream.radius
+                {
+                    for j in 0..16 {
+                        if stream.has([x + j % 4, z + j / 4]) {
+                            mask |= 1 << j;
+                        }
                     }
                 }
+                self.changes += (mask ^ p.mask).count_ones();
+                p.mask = mask;
             }
-            self.changes += (mask ^ p.mask).count_ones();
-            p.mask = mask;
         }
         if self.incremental {
             let rebase = self.segments.len() != stream.slots.len()
@@ -830,6 +896,7 @@ fn local_stitch_is_byte_exact_after_edits_and_origin_changes() {
         let mut a = Horizon::new(d);
         let mut b = Horizon::new(d);
         b.exact_delta = true;
+        b.perimeter = true;
         let mut edits = Edits::default();
         for key in [[0, 0], [-1, 0], [0, -1], [0, -1], [6, -4], [-4, 7]] {
             let k = [key[0] + r, key[1]];
@@ -856,6 +923,42 @@ fn local_stitch_is_byte_exact_after_edits_and_origin_changes() {
                     .zip(&b.patches)
                     .all(|(x, y)| x.mask == y.mask));
             }
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "me-lab")]
+fn deferred_perimeter_matches_every_missing_key_in_order() {
+    let mut s = Stream::new(Terrain::islands(91), 6, 8 << 20);
+    let mut a = Horizon::new(2048);
+    let mut b = Horizon::new(2048);
+    a.async_guard = true;
+    b.async_guard = true;
+    b.perimeter = true;
+    let mut x = Vec::new();
+    let mut y = Vec::new();
+    for k in [
+        [0, 0],
+        [-1, 0],
+        [-5, 4],
+        [-8, 4],
+        [-9, 0],
+        [-9, -1],
+        [-12, -5],
+        [25, -9],
+        [-210, 80],
+        [1, 0],
+    ] {
+        s.focus(k, [1., 0.], [1., 0.]);
+        a.sync(&s, |_| {});
+        b.sync(&s, |_| {});
+        assert_eq!((a.deferred, a.updates), (b.deferred, b.updates));
+        assert!(a.geometry == b.geometry);
+        for j in [k, [k[0] + 4, k[1] - 4], [k[0] - 9, k[1] + 12]] {
+            a.missing(j, &mut x);
+            b.missing(j, &mut y);
+            assert_eq!(x, y);
         }
     }
 }

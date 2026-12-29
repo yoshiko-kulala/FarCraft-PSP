@@ -194,6 +194,7 @@ impl Scene {
         #[cfg(feature = "lab")]
         {
             h.exact_delta = self.draw_flags & 32 != 0;
+            h.perimeter = self.draw_flags & 64 != 0;
         }
         #[cfg(feature = "lab")]
         if let Some(l) = self.lab.as_mut() {

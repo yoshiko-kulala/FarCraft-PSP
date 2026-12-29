@@ -13,7 +13,7 @@ export FC_SCENE=play FC_SEED=7 FC_MODE=baseline FC_RADIUS=6 FC_FAR=512 FC_BUDGET
 export PATH="$TOOLS/rustup/toolchains/nightly-2026-12-15-x86_64-unknown-linux-gnu/bin:$TOOLS/cargo/bin:$PATH"
 export RUSTFLAGS="--remap-path-prefix=$ROOT=/farcraft"
 case "${ME_SERIES:-integration}" in
-    integration|parallel|candidate|groups|fixed|columns|budget|flight|reserve|stitch) series=${ME_SERIES:-integration} ;;
+    integration|parallel|candidate|groups|fixed|columns|budget|flight|reserve|stitch|rim) series=${ME_SERIES:-integration} ;;
     *) exit 2 ;;
 esac
 export CARGO_TARGET_DIR="$ROOT/build/$series/target"
