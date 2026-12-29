@@ -16,6 +16,7 @@ pub struct FarVertex {
 }
 #[derive(Copy, Clone, Default)]
 pub struct Patch {
+    pub heights: [u8; 2],
     pub key: Option<Key>,
     pub mask: u16,
 }
@@ -85,9 +86,13 @@ impl Horizon {
         let mut nodes = [(0i16, 0u16); 81];
         let step = self.step;
         let n = 16 / step;
+        let (mut low, mut high) = (i16::MAX, 0);
         for v in 0..=n * 4 {
             for u in 0..=n * 4 {
-                nodes[(v * 9 + u) as usize] = sample(t, k[0] * 64 + u * step, k[1] * 64 + v * step);
+                let node = sample(t, k[0] * 64 + u * step, k[1] * 64 + v * step);
+                low = low.min(node.0);
+                high = high.max(node.0);
+                nodes[(v * 9 + u) as usize] = node;
             }
         }
         let mut out = i * 16 * self.count;
@@ -109,6 +114,7 @@ impl Horizon {
         }
         self.patches[i] = Patch {
             key: Some(k),
+            heights: [(low / 16) as u8, (high / 16) as u8],
             mask: 0,
         };
         self.updates += 1;
@@ -214,12 +220,16 @@ impl Horizon {
 /// Frustum planes in camera-relative world coordinates. Test the support point
 /// of a conservative box, retaining all sections that intersect a plane.
 pub fn visible(m: &Mat, x: i32, z: i32, size: i32, far: f32) -> bool {
+    bounded(m, x, z, size, far, [0, 96])
+}
+pub fn bounded(m: &Mat, x: i32, z: i32, size: i32, far: f32, heights: [u8; 2]) -> bool {
+    let [min, max] = heights.map(|h| h as f32);
     let p = [
         x as f32 + size as f32 * 0.5,
-        48.,
+        (min + max) * 0.5,
         z as f32 + size as f32 * 0.5,
     ];
-    let extent = [size as f32 * 0.5, 48., size as f32 * 0.5];
+    let extent = [size as f32 * 0.5, (max - min) * 0.5, size as f32 * 0.5];
     for [a, b, c, d] in [
         [1.55 * 272. / 480., 0., -1., 0.],
         [-1.55 * 272. / 480., 0., -1., 0.],

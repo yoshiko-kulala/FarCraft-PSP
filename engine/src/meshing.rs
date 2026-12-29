@@ -95,9 +95,10 @@ pub fn mesh(s: &Section, method: Method, mut emit: impl FnMut(Face)) {
                 }
             }
         }
-        for l in 0..N {
-            let base = OFFSET + l * ds;
-            for sign in [false, true] {
+        // Consecutive directional runs, sorted by plane within each run.
+        for sign in [false, true] {
+            for l in 0..N {
+                let base = OFFSET + l * ds;
                 let other = if sign { l + 2 } else { l };
                 let mut rows = [0u32; N];
                 for (v, row) in rows.iter_mut().enumerate() {

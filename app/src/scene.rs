@@ -4,7 +4,7 @@ use farcraft::{
     benchmark::texture,
     camera,
     edit::Edits,
-    lod::{visible, FarVertex, Horizon},
+    lod::{bounded, FarVertex, Horizon},
     render::{self, Mesh, Vertex, Work, BATCH},
     stream::{Key, Stream},
     terrain::Terrain,
@@ -179,29 +179,41 @@ impl Scene {
         let mut calls = 0;
         let mut faces = 0;
         for (x, z, mesh) in self.meshes() {
-            if self.horizon.is_some() && self.cull && !visible(&view, x, z, 16, far) {
+            if self.horizon.is_some()
+                && self.cull
+                && !bounded(&view, x, z, 16, far, [0, mesh.height])
+            {
                 continue;
-            }
-            if self.horizon.is_some() {
-                farcraft::clip::repair(&mut near, &mesh.vertices, x, z, eye, &view);
             }
             ge::matrix(
                 MatrixMode::Model,
                 camera::model(128., [x as f32, 0., z as f32]),
             );
-            for chunk in mesh.vertices.chunks(BATCH * 4) {
-                sceGuDrawArray(
-                    GuPrimitive::Triangles,
-                    VertexType::TEXTURE_8BIT
-                        | VertexType::COLOR_5650
-                        | VertexType::VERTEX_8BIT
-                        | VertexType::INDEX_16BIT,
-                    (chunk.len() / 4 * 6) as i32,
-                    self.indices.as_ptr().cast(),
-                    chunk.as_ptr().cast(),
-                );
-                calls += 1;
-                faces += chunk.len() / 4;
+            // Bound per-list command count even for heavily edited terrain.
+            let selective = self.horizon.is_some() && self.cull && calls < 800;
+            let mut submit = |v: &[Vertex]| {
+                if self.horizon.is_some() {
+                    farcraft::clip::repair(&mut near, v, x, z, eye, &view);
+                }
+                for chunk in v.chunks(BATCH * 4) {
+                    sceGuDrawArray(
+                        GuPrimitive::Triangles,
+                        VertexType::TEXTURE_8BIT
+                            | VertexType::COLOR_5650
+                            | VertexType::VERTEX_8BIT
+                            | VertexType::INDEX_16BIT,
+                        (chunk.len() / 4 * 6) as i32,
+                        self.indices.as_ptr().cast(),
+                        chunk.as_ptr().cast(),
+                    );
+                    calls += 1;
+                    faces += chunk.len() / 4;
+                }
+            };
+            if selective {
+                mesh.facing([eye[0] - x as f32, eye[1], eye[2] - z as f32], submit);
+            } else {
+                submit(&mesh.vertices);
             }
         }
         if !near.is_empty() {
@@ -242,7 +254,7 @@ impl Scene {
                 }
                 let [a, b] = p.key.unwrap();
                 let (x, z) = (a * 64 - s.center[0] * 16, b * 64 - s.center[1] * 16);
-                if self.cull && !visible(&view, x, z, 64, far) {
+                if self.cull && !bounded(&view, x, z, 64, far, p.heights) {
                     continue;
                 }
                 ge::matrix(
