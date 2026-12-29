@@ -328,3 +328,7 @@ PC 45 件、Python 17 件。PPSSPP 65,536 セルの v1 で書き込み 227〜482
 ## Phase 17
 
 PC 47 件、Python 17 件。256 個を同時に起動し頭上停止と着地を確認。PPSSPP 通常版で 9 個、144 tick、113 セル。建築基準 59.95 fps。
+
+## Phase 18
+
+PC 49 件、Python 17 件。PPSSPP 高所水路 143 tick、152 差分を保存。建築基準 59.95 fps。

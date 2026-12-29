@@ -99,7 +99,7 @@ impl Field {
                 if b >= HEIGHT || b < 1 {
                     continue;
                 }
-                if matches!(e.get(cell).unwrap_or_else(|| t.block(a, b, c)), 0 | 5) {
+                if matches!(e.get(cell).unwrap_or_else(|| t.block(a, b, c)), 0 | 5 | 62) {
                     self.values[j] = v;
                     self.todo.push(j as u16);
                 }

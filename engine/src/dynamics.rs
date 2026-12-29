@@ -48,7 +48,7 @@ pub fn nearby([x, z]: Key) -> impl Iterator<Item = Key> {
     (-2..=2).flat_map(move |j| (-2..=2).map(move |i| [x + i, z + j]))
 }
 pub fn dynamic(id: u8) -> bool {
-    matches!(id, 4 | GRAVEL)
+    matches!(id, 4 | GRAVEL) || crate::fluid::liquid(id)
 }
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Default)]
 pub struct Node {
@@ -56,6 +56,14 @@ pub struct Node {
     pub face: u8,
     pub due: u64,
     pub order: u64,
+    pub level: u8,
+    pub signal: u8,
+    pub setting: u8,
+    pub memory: u16,
+    pub age: u16,
+    pub item: u8,
+    pub count: u16,
+    pub flags: u8,
 }
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Default)]
 pub struct Body {
@@ -64,6 +72,12 @@ pub struct Body {
     pub kind: u8,
     pub item: u8,
     pub fall: u8,
+    pub hp: u8,
+    pub face: u8,
+    pub wait: u8,
+    pub count: u16,
+    pub age: u16,
+    pub flags: u8,
 }
 type Job = (u64, u64, Cell);
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -273,6 +287,8 @@ impl Game {
             };
             if matches!(n.kind, 4 | GRAVEL) {
                 self.fall(p, n);
+            } else if crate::fluid::liquid(n.kind) {
+                self.fluid_update(p, n);
             }
         }
         let mut batch: Vec<_> = self
@@ -329,6 +345,11 @@ impl Value for Sim {
         }
     }
     fn read(data: &mut &[u8]) -> Result<Self, Error> {
+        Self::decode(data, true)
+    }
+}
+impl Sim {
+    pub fn decode(data: &mut &[u8], extended: bool) -> Result<Self, Error> {
         use Error::Invalid;
         let mut s = Self {
             sequence: u64::read(data)?,
@@ -354,11 +375,26 @@ impl Value for Sim {
             }
             for _ in 0..u16::read(data)? {
                 let p = Cell::read(data)?;
-                let n = Node::read(data)?;
+                let n = if extended {
+                    Node::read(data)?
+                } else {
+                    Node {
+                        kind: u8::read(data)?,
+                        face: u8::read(data)?,
+                        due: u64::read(data)?,
+                        order: u64::read(data)?,
+                        ..Default::default()
+                    }
+                };
                 if !valid(p)
                     || chunk(p) != k
                     || !dynamic(n.kind)
                     || n.face >= 4
+                    || n.level > 7
+                    || n.signal > 15
+                    || n.item >= 64
+                    || n.count > 999
+                    || (n.item == 0) != (n.count == 0)
                     || n.order > s.sequence
                     || (n.due == 0) != (n.order == 0)
                     || n.due > r.clock + u32::MAX as u64
@@ -376,13 +412,27 @@ impl Value for Sim {
                 s.nodes += 1;
             }
             for _ in 0..u16::read(data)? {
-                let b = Body::read(data)?;
+                let b = if extended {
+                    Body::read(data)?
+                } else {
+                    Body {
+                        id: u32::read(data)?,
+                        cell: Cell::read(data)?,
+                        kind: u8::read(data)?,
+                        item: u8::read(data)?,
+                        fall: u8::read(data)?,
+                        ..Default::default()
+                    }
+                };
                 if b.id == 0
                     || b.id > s.issued
                     || !valid(b.cell)
                     || chunk(b.cell) != k
                     || !ids.insert(b.id)
                     || s.bodies >= MAX_BODIES
+                    || b.face >= 4
+                    || b.item >= 64
+                    || b.count > 999
                     || b.kind != FALL
                     || !matches!(b.item, 4 | GRAVEL)
                 {

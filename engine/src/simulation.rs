@@ -112,7 +112,8 @@ impl Player {
                     return true;
                 }
                 for y in lo[1]..=hi[1] {
-                    if w.block(x, y, z) != 0 {
+                    let m = w.block(x, y, z);
+                    if m != 0 && !crate::fluid::liquid(m) {
                         return true;
                     }
                 }

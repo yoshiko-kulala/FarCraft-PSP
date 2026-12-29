@@ -8,6 +8,7 @@ pub mod codec;
 pub mod dynamics;
 pub mod edit;
 pub mod flight;
+pub mod fluid;
 pub mod input;
 pub mod inventory;
 pub mod landmarks;

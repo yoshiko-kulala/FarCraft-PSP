@@ -122,7 +122,7 @@ pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
         codec::field(&mut v, 3, &g.sun_offset);
     }
     if g.sim != Default::default() {
-        codec::field(&mut v, 4, &g.sim);
+        codec::field(&mut v, 5, &g.sim);
     }
     if v.len() != base {
         v[..8].copy_from_slice(EXT);
@@ -179,7 +179,8 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
                     return Err(Invalid);
                 }
             }
-            4 => sim = crate::dynamics::Sim::read(&mut data)?,
+            4 => sim = crate::dynamics::Sim::decode(&mut data, false)?,
+            5 if sim == Default::default() => sim = crate::dynamics::Sim::read(&mut data)?,
             _ => return Err(Error::Version),
         }
         if !data.is_empty() {
@@ -231,7 +232,8 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
         if cell[0].unsigned_abs() > LIMIT as u32
             || cell[2].unsigned_abs() > LIMIT as u32
             || !(1..HEIGHT).contains(&cell[1])
-            || m > if v[4] == 1 { 15 } else { 16 }
+            || (v[4] == 1 && m > 15)
+            || (m > 17 && !matches!(m, 62 | 63))
             || changes.last().is_some_and(|a| order(a.cell) >= order(cell))
         {
             return Err(Invalid);

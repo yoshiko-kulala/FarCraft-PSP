@@ -31,7 +31,7 @@ impl Edits {
         if !(1..HEIGHT).contains(&y)
             || x.unsigned_abs() > LIMIT as u32
             || z.unsigned_abs() > LIMIT as u32
-            || material > 16
+            || (material > 17 && !matches!(material, 62 | 63))
         {
             return false;
         }

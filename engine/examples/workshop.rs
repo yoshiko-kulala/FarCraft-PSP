@@ -11,6 +11,8 @@ fn main() {
         for x in 4..13 {
             assert_eq!(g.block([x, 81, 1]), if x % 2 == 0 { GRAVEL } else { 4 });
         }
+        assert!((4..=12).any(|x| g.block([x, 81, 4]) == 12));
+        assert_eq!(g.block([5, 81, 4]), 62);
         println!("verified {} ticks and {} edits", g.ticks, g.edits.0.len());
         return;
     }
@@ -25,5 +27,15 @@ fn main() {
     for x in 4..13 {
         assert!(g.modify([x, 93, 1], if x % 2 == 0 { GRAVEL } else { 4 }));
     }
+    for x in 2..15 {
+        for z in [3, 5] {
+            assert!(g.modify([x, 81, z], 6));
+        }
+    }
+    for x in [2, 14] {
+        assert!(g.modify([x, 81, 4], 3));
+    }
+    assert!(g.modify([4, 81, 4], 5));
+    assert!(g.modify([12, 81, 4], 17));
     std::fs::write(&args[1], save::encode(&g, 1)).unwrap();
 }

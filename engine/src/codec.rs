@@ -68,5 +68,32 @@ pub fn next<'a>(r: &mut &'a [u8]) -> Result<(u8, &'a [u8]), Error> {
     Ok((k, v))
 }
 
-record!(crate::dynamics::Node, kind, face, due, order);
-record!(crate::dynamics::Body, id, cell, kind, item, fall);
+record!(
+    crate::dynamics::Node,
+    kind,
+    face,
+    due,
+    order,
+    level,
+    signal,
+    setting,
+    memory,
+    age,
+    item,
+    count,
+    flags
+);
+record!(
+    crate::dynamics::Body,
+    id,
+    cell,
+    kind,
+    item,
+    fall,
+    hp,
+    face,
+    wait,
+    count,
+    age,
+    flags
+);
