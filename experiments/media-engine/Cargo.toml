@@ -1,0 +1,12 @@
+[package]
+name = "farcraft-me"
+edition = "2021"
+version = "0.1.0"
+license = "MIT"
+publish = false
+
+[lib]
+path = "psp-me-rs/lib.rs"
+
+[dependencies]
+farcraft = { path = "../../engine" }
