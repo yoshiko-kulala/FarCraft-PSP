@@ -10,7 +10,15 @@ pub struct Planes {
     faces: Vec<[u32; 16]>,
 }
 impl Planes {
-    pub fn generate(&mut self, t: &Tile, s: &mut Section, y: i32, k: Key, edits: &Edits) {
+    pub fn generate(
+        &mut self,
+        t: &Tile,
+        s: &mut Section,
+        y: i32,
+        k: Key,
+        edits: &Edits,
+        patch_bits: bool,
+    ) {
         self.rows.resize(324, 0);
         for (i, row) in s.0.chunks_exact_mut(18).enumerate() {
             let z = i % 18;
@@ -22,7 +30,15 @@ impl Planes {
             }
             self.rows[i] = bits;
         }
-        if !edits.0.is_empty() {
+        if patch_bits {
+            edits.overlay_rows(s, k, y, |row, bit, set| {
+                if set {
+                    self.rows[row] |= bit;
+                } else {
+                    self.rows[row] &= !bit;
+                }
+            });
+        } else if !edits.0.is_empty() {
             edits.overlay(s, k, y);
             for (b, row) in self.rows.iter_mut().zip(s.0.chunks_exact(18)) {
                 *b = row
@@ -117,7 +133,7 @@ mod tests {
                     t.fill(&mut s, y);
                     e.overlay(&mut s, k, y);
                     meshing::mesh(&s, Method::Binary, |q| a.push(q));
-                    p.generate(&t, &mut s, y, k, &e);
+                    p.generate(&t, &mut s, y, k, &e, false);
                     for d in 0..6 {
                         p.emit(&s, d, false, |q| b.push(q));
                     }
@@ -127,6 +143,11 @@ mod tests {
                         p.emit(&s, d, true, |q| b.push(q));
                     }
                     assert_eq!(a, b);
+                    let rows = p.rows.clone();
+                    let original = s.0.clone();
+                    p.generate(&t, &mut s, y, k, &e, true);
+                    assert!(original == s.0);
+                    assert_eq!(rows, p.rows);
                     assert!(p.materials.iter().all(|m| *m == [0; 16]));
                 }
             }

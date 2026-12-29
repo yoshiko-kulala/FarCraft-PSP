@@ -61,7 +61,16 @@ impl Edits {
         let b = self.0.partition_point(|e| order(e.cell).0 <= k);
         &self.0[a..b]
     }
-    pub fn overlay(&self, s: &mut Section, [x, z]: Key, y: i32) {
+    pub fn overlay(&self, s: &mut Section, key: Key, y: i32) {
+        self.overlay_rows(s, key, y, |_, _, _| {});
+    }
+    pub(crate) fn overlay_rows(
+        &self,
+        s: &mut Section,
+        [x, z]: Key,
+        y: i32,
+        mut update: impl FnMut(usize, u32, bool),
+    ) {
         if self.0.is_empty() {
             return;
         }
@@ -76,15 +85,16 @@ impl Edits {
                     }
                     let (u, v) = (a - x * 16, c - z * 16);
                     if (-1..=16).contains(&u) && (-1..=16).contains(&v) {
-                        s.set(
-                            u,
-                            b - y,
-                            v,
-                            if e.material == crate::motion::OPEN {
-                                0
-                            } else {
-                                e.material
-                            },
+                        let value = if e.material == crate::motion::OPEN {
+                            0
+                        } else {
+                            e.material
+                        };
+                        s.set(u, b - y, v, value);
+                        update(
+                            ((b - y + 1) * 18 + v + 1) as usize,
+                            1u32 << (u + 1),
+                            value != 0,
                         );
                     }
                 }

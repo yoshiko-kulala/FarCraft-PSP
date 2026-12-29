@@ -32,6 +32,7 @@ pub enum Path {
     Portals,
     Masked,
     Materials,
+    PatchBits,
     Sliced,
 }
 struct Job {
@@ -248,13 +249,22 @@ impl Stream {
         let reuse = slot.key == Some(job.key) && slot.dirty_sections & (1 << (job.y / 16)) == 0;
         let ok = if reuse {
             self.work.mesh.copy_section(&slot.mesh, job.y, LIMIT_QUADS)
-        } else if matches!(self.path, Path::Masked | Path::Materials | Path::Sliced) {
+        } else if matches!(
+            self.path,
+            Path::Masked | Path::Materials | Path::PatchBits | Path::Sliced
+        ) {
             let w = &mut self.work;
             let mut ok = true;
             if job.part == 0 {
                 job.start = w.mesh.vertices.len();
-                self.masks
-                    .generate(&w.tile, &mut w.section, job.y, job.key, edits);
+                self.masks.generate(
+                    &w.tile,
+                    &mut w.section,
+                    job.y,
+                    job.key,
+                    edits,
+                    self.path == Path::PatchBits,
+                );
                 job.part = 1;
                 if self.path == Path::Sliced {
                     self.job = Some(job);

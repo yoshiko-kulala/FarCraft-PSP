@@ -93,6 +93,7 @@ impl Scene {
         let mut stream = Stream::new(t, r, 8 << 20);
         stream.path = match crate::RENDER {
             "portals" => farcraft::stream::Path::Portals,
+            "patchbits" => farcraft::stream::Path::PatchBits,
             "materials" => farcraft::stream::Path::Materials,
             "masks" => farcraft::stream::Path::Masked,
             "slices" | "adaptive" => farcraft::stream::Path::Sliced,
