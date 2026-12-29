@@ -95,7 +95,9 @@ impl Game {
             return true;
         }
         if n.count != 0 {
-            if !self.bag.add(n.item, n.count) {
+            // Guest inventories disappear on leave. Keep the whole stack
+            // in the shared world, including its signal and scheduled work.
+            if self.visitor || !self.bag.add(n.item, n.count) {
                 return false;
             }
             self.consume(p, n.count);
@@ -237,6 +239,31 @@ impl Game {
 mod tests {
     use super::*;
     use crate::{rail::*, save, terrain::Terrain};
+    #[test]
+    fn visitors_can_supply_and_configure_but_not_empty_containers() {
+        let mut g = Game::new(Terrain::classic(7));
+        g.visitor = true;
+        let item = g.bag.bar[g.material];
+        for id in CHEST..=FILTER {
+            let p = [id as i32, 80, 4];
+            assert!(g.modify(p, id));
+            if id == FILTER {
+                assert!(g.deposit(p, item, 7));
+                assert!(g.interact(p));
+                let n = g.sim.node(p).unwrap();
+                assert_eq!((n.setting, n.count), (item, 7));
+            } else {
+                assert!(g.interact(p));
+                let before = g.sim.clone();
+                assert!(!g.interact(p));
+                assert!(g.sim == before);
+                let n = g.sim.node(p).unwrap();
+                assert_eq!((n.item, n.count), (item, 1));
+            }
+            assert_eq!(g.bag.count(item), 0);
+        }
+    }
+
     #[test]
     fn two_routes_conserve_items_under_backpressure() {
         let mut g = Game::new(Terrain::islands(7));

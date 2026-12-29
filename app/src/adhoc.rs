@@ -279,6 +279,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                 if tracing {
                     let before = host.building_counts(g);
                     let presses = host.building_presses(g, input);
+                    let stock = host.stock_presses(g);
                     host.tick(g, input);
                     let after = host.building_counts(g);
                     let mut applied = 0u8;
@@ -286,6 +287,11 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                         if after[i].wrapping_sub(before[i]) == 1 {
                             applied |= 1 << i;
                         }
+                    }
+                    if stock != 0 {
+                        line.clear();
+                        writeln!(line, "FC STOCK {} {}", g.ticks, stock).unwrap();
+                        emit(line);
                     }
                     if presses != 0 {
                         line.clear();

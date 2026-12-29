@@ -526,3 +526,7 @@ PPSSPP の通常版も一時保存から再開し、落下中と着地後を撮�
 ## 空車の回収
 
 `cargo test --release --locked --manifest-path engine/Cargo.toml --example wagon` と `python3 tools/automation/check_demo.py --group wagon --group ride`。隣の箱から積み込んだ CEDAR 8 個が残る間は L で車両を取り除けない。上で引き取り、L を 0.82 秒保持してから R で置き直す。PPSSPP で積載車と回収を拒否した直後、荷下ろし後と再配置後の各画像が一致すること、積載車・空車・線路だけの 3 枚がそれぞれ異なることを検査する。PC では乗員、満杯の持ち物、来訪者、無限資源、検知レールの信号も検査する。
+
+## 共有箱の在庫
+
+PC の失敗を確認後、来訪者が取り出す処理を抑止した。PPSSPP の初回はホストの終了記録を待つ間に試験コマンドが終了コード 143 で停止した。原因不明。得られた 41 件、8,569 B は一致したが、退出未確認のため不合格。同条件の[追試](../development/multiplayer.md#共有の在庫)では全員正常終了し、退出時まで一致。

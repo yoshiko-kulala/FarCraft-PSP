@@ -392,13 +392,12 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             );
         }
         if game.building {
-            if game
-                .hit
-                .and_then(|h| game.sim.node(h.cell))
-                .is_some_and(|n| farcraft::rail::track(n.kind))
-            {
-                sky::rect(174, 12, 294, 18, 0xff322318);
-                sky::rect(174, 12, 4, 18, 0xff80dcff);
+            if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)) {
+                if farcraft::rail::track(n.kind) || farcraft::depot::container(n.kind) {
+                    let height = if n.count > 0 { 30 } else { 18 };
+                    sky::rect(174, 12, 294, height, 0xff322318);
+                    sky::rect(174, 12, 4, height, 0xff80dcff);
+                }
             }
             sky::rect(16, 231, 448, 29, 0xff322318);
             for (i, &id) in game.bag.bar.iter().enumerate() {
@@ -562,7 +561,23 @@ pub(crate) unsafe fn overlay(
             label(185, 17, line);
         } else if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)) {
             line.clear();
-            let tip = if farcraft::rail::track(n.kind) {
+            let tip = if farcraft::depot::container(n.kind) {
+                if n.kind == farcraft::depot::FILTER {
+                    "UP SET FILTER"
+                } else if n.count == 0 {
+                    if game.bag.creative || game.bag.count(m) > 0 {
+                        "UP STORE ONE"
+                    } else {
+                        "NO STOCK"
+                    }
+                } else if game.visitor {
+                    "HOST ONLY"
+                } else if game.bag.count(n.item) > farcraft::inventory::MAX_STACK - n.count {
+                    "BAG FULL"
+                } else {
+                    "UP TAKE ALL"
+                }
+            } else if farcraft::rail::track(n.kind) {
                 match m {
                     farcraft::rail::CART if game.bag.creative || game.bag.count(m) > 0 => {
                         "R PLACE CART"
@@ -595,7 +610,7 @@ pub(crate) unsafe fn overlay(
             } else if n.count > 0 {
                 line.clear();
                 write!(line, "{} X {}\0", name(n.item), n.count).unwrap();
-                label(260, 29, line);
+                label(300, 29, line);
             }
         }
     }

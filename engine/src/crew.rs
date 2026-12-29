@@ -97,6 +97,31 @@ impl Host {
             *s = Seat::default();
         }
     }
+    /// Guest UP presses on confirmed container targets for a room trace.
+    pub fn stock_presses(&self, g: &Game) -> u8 {
+        let mut mask = 0;
+        for (i, s) in self.seats.iter().enumerate() {
+            let Some(v) = s.visitor.as_ref() else {
+                continue;
+            };
+            let Some((_, BuildView::Remote(Some((hit, kind, _))))) = s.confirmed else {
+                continue;
+            };
+            if v.building
+                && !v.panel
+                && self.frames.wrapping_add(1).wrapping_sub(s.last) <= 15
+                && s.input.keys & !v.old & crate::input::UP != 0
+                && v.hit == Some(hit)
+                && crate::depot::container(kind)
+                && g.sim
+                    .node(hit.cell)
+                    .is_some_and(|n| n.kind == kind && n.count > 0)
+            {
+                mask |= 1 << (i + 1);
+            }
+        }
+        mask
+    }
     /// Rising L/R inputs for comparing attempted and successful edits in a trace.
     pub fn building_presses(&self, g: &Game, pad: Input) -> u8 {
         fn edit_pressed(v: &Game, pad: Input) -> u8 {
@@ -499,6 +524,47 @@ mod tests {
             host.tick(&mut g, Input::default());
         }
         assert_eq!(g.player.base, [1, 0]);
+    }
+
+    #[test]
+    fn shared_stock_survives_guest_interaction_and_departure() {
+        use crate::{depot::CHEST, simulation::Mode};
+        let mut g = Game::new(Terrain::classic(7));
+        g.player.switch(Mode::Fly);
+        g.player.pos = [6.5, 80., 9.5];
+        g.player.yaw = 0.;
+        g.player.pitch = 0.;
+        let chest = [8, 83, 4];
+        assert!(g.modify(chest, CHEST));
+        assert!(g.deposit(chest, 6, 24));
+        let before = g.sim.node(chest).unwrap().signal;
+        let mut host = Host::default();
+        let mut link = Client::default();
+        let mut view = Game::new(g.terrain);
+        for key in [DOWN, 0, 0, UP, 0, L, 0] {
+            let request = link.request(Input {
+                keys: key,
+                ..Default::default()
+            });
+            let response = host.reply(&mut g, 0, &request).unwrap();
+            assert_eq!(link.accept(&mut view, &response), Ok(true));
+            assert_eq!(shared_state(&g), shared_state(&view));
+            if key == UP {
+                assert_eq!(view.hit.unwrap().cell, chest);
+                assert_eq!(view.sim.node(chest).unwrap().count, 24);
+            }
+            assert_eq!(host.stock_presses(&g), if key == UP { 2 } else { 0 });
+            host.tick(&mut g, Input::default());
+            assert_eq!(g.total(6), 24);
+            assert_eq!(view.bag.count(6), 0);
+        }
+        host.leave(0);
+        assert_eq!(g.sim.node(chest).unwrap().signal, before);
+        assert!(g.interact(chest));
+        assert_eq!(g.bag.count(6), 24);
+        assert_eq!(g.sim.node(chest).unwrap().count, 0);
+        assert_eq!(g.sim.node(chest).unwrap().signal, 0);
+        assert_eq!(g.total(6), 24);
     }
 
     #[test]

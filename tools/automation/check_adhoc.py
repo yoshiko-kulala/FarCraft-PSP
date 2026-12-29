@@ -79,6 +79,8 @@ def validate_worlds(peers, example="foundry", plan=(), same=False):
     if sorted(expected) != ticks or (example == "ride" and sorted(seats) != ticks):
         raise RuntimeError("missing reference world")
     for peer, snapshots in enumerate(peers):
+        if example == "stock" and len(snapshots) < 4:
+            raise RuntimeError("missing observations of stocked containers")
         if example == "ride":
             xs = [seats[t] for t in sorted(snapshots)]
             if len(xs) < 4 or len(set(xs)) < 4 or min(xs) // 16 == max(xs) // 16:
@@ -92,6 +94,26 @@ def validate_worlds(peers, example="foundry", plan=(), same=False):
                 raise RuntimeError(f"peer {peer} differs from PC at tick {tick}, byte {at}")
     print(f"Verified {sum(map(len, peers))} shared worlds at {len(ticks)} ticks including exits",
           flush=True)
+
+
+def check_stock_presses(log, guests):
+    """Each guest must try UP on a stocked container and then try L."""
+    seen = [[] for _ in range(guests)]
+    for line in log.splitlines():
+        if line.startswith("FC STROKE "):
+            raise RuntimeError("a guest removed a stocked container")
+        if line.startswith(("FC STOCK ", "FC PRESS ")):
+            _, action, tick, bits = line.split()
+            mask = int(bits)
+            if mask <= 0 or mask & 1 or mask >= (2 << guests):
+                raise RuntimeError("wrong seat for container input")
+            for i, events in enumerate(seen):
+                if mask & (2 << i):
+                    events.append((action, int(tick)))
+    for events in seen:
+        if [event[0] for event in events] != ["STOCK", "PRESS"] or events[1][1] <= events[0][1]:
+            raise RuntimeError(f"missing guest withdrawal or removal attempt {seen}")
+    return seen
 
 
 def joint_strokes(log, host, same=False):
@@ -137,6 +159,7 @@ def main():
     layouts.add_argument("--foundry", action="store_true")
     layouts.add_argument("--joint", action="store_true", help="four builders work on the same wall")
     layouts.add_argument("--same", action="store_true", help="four builders target the same face")
+    layouts.add_argument("--stock", action="store_true", help="guests try to empty and mine stocked chests")
     layouts.add_argument("--ride", action="store_true", help="join a moving passenger cart and verify all world bytes")
     layouts.add_argument("--rejoin", action="store_true", help="host leaves and opens the same island again")
     layouts.add_argument("--choose", action="store_true", help="second host joins discovery later")
@@ -151,10 +174,12 @@ def main():
         if options.players != 4:
             parser.error("--joint and --same require --players 4")
         fixture = "joint"
-    if options.ride or options.joint:
+    if options.stock:
+        fixture = "stock"
+    if options.ride or options.joint or options.stock:
         options.exact = True
     if options.exact and not fixture:
-        parser.error("--exact requires --foundry, --joint or --ride")
+        parser.error("--exact requires --foundry, --joint, --stock or --ride")
     folder = "trace-ppsspp" if options.exact else "demo-ppsspp"
     pbp = ROOT / "build" / folder / "EBOOT.PBP"
     if not pbp.is_file():
@@ -208,6 +233,9 @@ def main():
                         keys="2.8:8:0.1,3.1:64:0.1,3.4:64:0.1,3.7:64:0.1,4:64:0.1,4.3:32:0.1,4.6:16384:0.1,4.9:16384:0.1,8.4:8:0.1,8.8:8:0.1,9.2:32768:0.1"
                     else:
                         keys="8.8:8:0.1,9.2:4096:0.1,14:16384:0.15,18:256:0.3"
+                    if options.stock and role != "host":
+                        keys = ("8.8:8:0.1,9.2:4096:0.1,14:16384:0.15,17.3:64:0.12,"
+                                "18.5:16:0.17,20.5:256:0.11")
                     if options.joint:
                         if role != "host":
                             keys = "8.8:8:0.1,9.2:4096:0.1,14:16384:0.15"
@@ -279,6 +307,9 @@ def main():
                 flows.append([list(map(int,line.split()[3:])) for line in log.splitlines() if line.startswith("FC ROOM LIVE ")])
                 # LIVE counts wildlife too. Verify the cars by comparing the
                 # complete simulation with the replay at the same tick.
+                if options.stock and role == "host":
+                    attempts = check_stock_presses(log, len(roles) - 1)
+                    print(f"Stocked chests, guest attempts {attempts}", flush=True)
                 if options.joint:
                     rows = joint_strokes(log, role == "host", options.same)
                     if rows:

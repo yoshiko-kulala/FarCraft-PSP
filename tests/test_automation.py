@@ -52,6 +52,16 @@ class AutomationTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, f"byte {i}"):
                     validate_worlds([state, damaged])
 
+    def test_stock_attempts_require_each_guest_on_a_confirmed_target(self):
+        from check_adhoc import check_stock_presses
+        log = "FC STOCK 100 6\nFC STOCK 101 8\nFC PRESS 120 14\n"
+        self.assertEqual(check_stock_presses(log, 3)[2], [("STOCK", 101), ("PRESS", 120)])
+        for bad in (log.replace("100 6", "100 4"), log.replace("120 14", "120 15"),
+                    log.replace("101 8", "101 16"), log.replace("120 14", "101 14"),
+                    log + "FC STROKE 120 2\n", log + "FC PRESS 121 2\n"):
+            with self.assertRaises(RuntimeError):
+                check_stock_presses(bad, 3)
+
     def test_four_builder_strokes_must_include_each_seat_and_all_three_stages(self):
         from check_adhoc import joint_strokes
         wall = "".join(f"FC ROOM EDITS {n} BODIES 0\n" for n in [45, 46, 49, 45, 48, 49])
