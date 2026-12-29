@@ -119,6 +119,35 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "missing reference"):
                 validate_worlds([states], "ride")
 
+    def test_continuous_window_requires_a_shared_minute_and_no_stalls(self):
+        from check_adhoc import continuous_window
+        def sample(begin):
+            return [[begin+60*i, 133, 3, 12+i//3] for i in range(65)]
+        host, guest = sample(3000), sample(3120)
+        self.assertEqual(continuous_window([host, guest], 60), (3120, 6840))
+        for other in [[], sample(3300), guest[:24]+guest[26:],
+                      [r[:-1]+[12] for r in guest], guest[:12]+guest[11:]]:
+            with self.assertRaises(RuntimeError):
+                continuous_window([host, other], 60)
+
+    def test_cancel_requires_a_join_before_the_first_frame(self):
+        from check_adhoc import check_cancellation
+        good = "FC ROOM JOINED\nFC FINAL 124 0\nFC ROOM END 7 EDITS 0\n"
+        check_cancellation(good)
+        for bad in ["", good + good, good + "FC READY 20 124 6\n", good.replace("END 7", "END 0"),
+                    good.replace("EDITS 0", "EDITS 1"), good.replace("FC FINAL", "NO TRACE")]:
+            with self.assertRaises(RuntimeError):
+                check_cancellation(bad)
+
+    def test_initial_load_requires_new_world_updates(self):
+        from check_adhoc import check_initial_load
+        good = "FC READY 3050 3150 5\nFC ROOM LIVE 3150 133 3 12\n"
+        self.assertEqual(check_initial_load(good), (100, 5))
+        for bad in ["", good + good, good.replace("3150", "3050"), good.replace(" 5", " 0"),
+                    good.replace("3150", "3199"), good.splitlines()[0], good.replace("LIVE 3150", "LIVE 3151")]:
+            with self.assertRaises(RuntimeError):
+                check_initial_load(bad)
+
     def test_facility_observations_must_match_at_their_own_tick(self):
         from check_adhoc import validate_flows
         from contextlib import redirect_stdout

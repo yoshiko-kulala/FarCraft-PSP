@@ -218,6 +218,23 @@ impl Stream {
         self.prepare(edits, cache);
         self.publish(edits)
     }
+    /// Prepare up to count whole chunks on a newly focused, non-predictive
+    /// stream. The caller may process new snapshots between batches and
+    /// must mark changes since the first snapshot dirty before drawing.
+    pub fn preload_batch(
+        &mut self,
+        edits: &Edits,
+        count: usize,
+        mut upload: impl FnMut(&Self, usize),
+    ) -> usize {
+        let until = self.pending().saturating_sub(count);
+        while !self.preview && self.pending() > until {
+            if let Some(i) = self.step_with(edits) {
+                upload(self, i);
+            }
+        }
+        self.pending()
+    }
     pub fn surveying(&self) -> bool {
         self.job.is_none() && !self.queue.is_empty()
     }
@@ -800,4 +817,68 @@ fn lit_edit_between_submission_and_publish_invalidates_the_staged_mesh() {
     }
     assert!(rebuilt.slots[0].mesh.vertices == stream.slots[0].mesh.vertices);
     assert_ne!(stream.slots[0].mesh.vertices, original);
+}
+
+#[test]
+fn room_pages_can_arrive_between_complete_chunk_batches() {
+    use crate::{
+        crew::{Client, Host},
+        light::PEARL,
+        play::Game,
+    };
+    let t = Terrain::islands(7);
+    let mut host = Host::default();
+    let mut client = Client::default();
+    let mut world = Game::new(t);
+    let mut guest = Game::new(Terrain::classic(7));
+    let focus = |stream: &mut Stream| stream.focus([0, 0], [0., -1.], [0.; 2]);
+    let mut stream = Stream::new(t, 1, 8 << 20);
+    focus(&mut stream);
+    let mut uploaded = Vec::new();
+    for (step, (p, m)) in [([0, 79, 0], 3), ([0, 80, 0], PEARL), ([0, 79, 0], 0)]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(world.modify(p, m));
+        host.tick(&mut world, Default::default());
+        loop {
+            let page = host
+                .reply(&mut world, 0, &client.request(Default::default()))
+                .unwrap();
+            if client.accept(&mut guest, &page).unwrap() {
+                break;
+            }
+        }
+        if step == 0 {
+            guest.pending.clear();
+        }
+        let remaining = stream.preload_batch(&guest.edits, 3, |s, i| {
+            assert!(s.slots[i].key.is_some());
+            assert!(!uploaded.contains(&i));
+            uploaded.push(i);
+        });
+        assert_eq!(remaining, 6 - 3 * step);
+        assert!(stream.job.is_none());
+        if step == 0 {
+            assert!(stream.has([0, 0]));
+        }
+    }
+    assert_eq!(uploaded.len(), 9);
+    assert_eq!(world.edits, guest.edits);
+    assert!(!guest.pending.is_empty());
+    for (k, mask) in guest.pending.drain(..) {
+        stream.dirty_sections(k, mask);
+    }
+    focus(&mut stream);
+    assert_eq!(stream.preload_batch(&guest.edits, usize::MAX, |_, _| {}), 0);
+    let mut full = Stream::new(t, 1, 8 << 20);
+    focus(&mut full);
+    while full.pending() != 0 {
+        full.step_with(&world.edits);
+    }
+    for (a, b) in stream.slots.iter().zip(&full.slots) {
+        assert_eq!(a.key, b.key);
+        assert!(a.mesh.vertices == b.mesh.vertices);
+        assert_eq!(a.rim, b.rim);
+    }
 }

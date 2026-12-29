@@ -166,6 +166,12 @@ impl Scene {
         self.preload_with(t, center, r, &Edits::default());
     }
     pub unsafe fn preload_with(&mut self, t: Terrain, center: Key, r: i32, edits: &Edits) {
+        self.begin_preload(t, center, r);
+        self.load_chunks(edits, usize::MAX);
+    }
+    // The previous frame has retired. No old slot is used after this point.
+    pub unsafe fn begin_preload(&mut self, t: Terrain, center: Key, r: i32) {
+        self.edit_started = None;
         self.stream = None;
         self.copies = None;
         self.marks = Default::default();
@@ -185,11 +191,6 @@ impl Scene {
             _ => farcraft::stream::Path::Standard,
         };
         stream.focus(center, [0., -1.], [0.; 2]);
-        while stream.pending() > 0 {
-            if let Some(i) = stream.step_with(edits).filter(|_| !crate::replay::COPIED) {
-                detail_upload(&mut self.copies, &stream, i);
-            }
-        }
         self.order.clear();
         for z in -r..=r {
             for x in -r..=r {
@@ -199,6 +200,18 @@ impl Scene {
         self.order.sort_unstable_by_key(|[x, z]| x * x + z * z);
         self.stream = Some(stream);
         self.upload();
+    }
+    // Stop only between whole chunks so a single mesh never spans
+    // two incoming snapshots. The caller holds changes until first draw.
+    pub unsafe fn load_chunks(&mut self, edits: &Edits, count: usize) -> usize {
+        self.stream
+            .as_mut()
+            .unwrap()
+            .preload_batch(edits, count, |stream, i| {
+                if !crate::replay::COPIED {
+                    detail_upload(&mut self.copies, stream, i);
+                }
+            })
     }
     pub unsafe fn extend(&mut self, distance: i32, cull: bool) {
         self.cull = cull;

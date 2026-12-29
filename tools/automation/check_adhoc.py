@@ -9,6 +9,45 @@ from tempfile import TemporaryDirectory
 from run_benchmark import LOCAL, ROOT
 
 
+def check_cancellation(log):
+    entries = [line for line in log.splitlines() if line.startswith("FC ROOM END ")]
+    if len(entries) != 1 or log.count("FC ROOM JOINED") != 1 or "FC ROOM LOST" in log or "FC READY " in log:
+        raise RuntimeError("guest did not cancel during initial load")
+    _, _, _, count, _, edits = entries[0].split()
+    if int(count) < 1 or int(edits) != 0 or "FC FINAL " not in log:
+        raise RuntimeError("missing first snapshot or trace for cancelled guest")
+
+
+def check_initial_load(log):
+    rows = [list(map(int, line.split()[2:])) for line in log.splitlines() if line.startswith("FC READY ")]
+    if len(rows) != 1:
+        raise RuntimeError("expected a single completed island load")
+    first, last, updates = rows[0]
+    if not (0 < first < last and updates > 0):
+        raise RuntimeError("world stalled during initial load")
+    samples = [int(line.split()[3]) for line in log.splitlines() if line.startswith("FC ROOM LIVE ")]
+    if not samples or samples[0] != last or last - first > 120:
+        raise RuntimeError("late or missing first equipment sample")
+    return last - first, updates
+
+
+def continuous_window(flows, seconds):
+    """All peers must observe the same continuous span of host simulation."""
+    if not flows or any(not flow for flow in flows):
+        raise RuntimeError("missing equipment samples")
+    start = max(flow[0][0] for flow in flows)
+    end = min(flow[-1][0] for flow in flows)
+    if end - start < seconds * 60:
+        raise RuntimeError(f"only {end-start} ticks in common")
+    for flow in flows:
+        if any(not 0 < b[0] - a[0] <= 120 for a, b in zip(flow, flow[1:])):
+            raise RuntimeError("equipment sample gap exceeds two seconds")
+        totals = [row[-1] for row in flow if start <= row[0] <= end]
+        if len(totals) < 2 or totals[-1] <= totals[0]:
+            raise RuntimeError("no shared production during the observation window")
+    return start, end
+
+
 def validate_flows(flows):
     """Compare each peer at its own snapshot tick with the PC simulation."""
     for flow in flows:
@@ -170,12 +209,18 @@ def main():
     layouts.add_argument("--stock", action="store_true", help="guests try to empty and mine stocked chests")
     layouts.add_argument("--ride", action="store_true", help="join a moving passenger cart and verify all world bytes")
     layouts.add_argument("--rejoin", action="store_true", help="host leaves and opens the same island again")
+    layouts.add_argument("--cancel", action="store_true", help="cancel with START while the guest is loading")
     layouts.add_argument("--choose", action="store_true", help="second host joins discovery later")
     parser.add_argument("--loss", type=int, default=0, choices=range(0, 21))
     parser.add_argument("--players", type=int, choices=(2, 3, 4), default=2)
     parser.add_argument("--delay-ms", type=int, choices=range(0, 201), default=0)
+    parser.add_argument("--minute", action="store_true",
+                        help="observe at least 3600 common ticks in the four-player foundry")
     parser.add_argument("--exact", action="store_true", help="compare all edited cells and simulation bytes")
     options = parser.parse_args()
+    if options.minute and (not options.foundry or options.players != 4):
+        parser.error("--minute requires --foundry --players 4")
+    extra = 60 if options.minute else 0
     options.joint |= options.same or options.turn
     fixture = "ride" if options.ride else "foundry" if options.foundry else None
     if options.joint:
@@ -184,22 +229,22 @@ def main():
         fixture = "joint"
     if options.stock:
         fixture = "stock"
-    if options.ride or options.joint or options.stock:
+    if options.ride or options.joint or options.stock or options.minute:
         options.exact = True
     if options.exact and not fixture:
         parser.error("--exact requires --foundry, --joint, --stock or --ride")
-    folder = "trace-ppsspp" if options.exact else "demo-ppsspp"
+    folder = "trace-ppsspp" if options.exact or options.cancel else "demo-ppsspp"
     pbp = ROOT / "build" / folder / "EBOOT.PBP"
     if not pbp.is_file():
         parser.error(f"build {folder} first")
     roles = ("host", "guest", "scout", "pilot")[:options.players]
-    if (options.choose or options.rejoin) and options.players != 2:
-        parser.error("--choose and --rejoin have fixed player counts")
+    if (options.choose or options.rejoin or options.cancel) and options.players != 2:
+        parser.error("--choose, --rejoin and --cancel have fixed player counts")
     if options.choose:
         roles=("host","guest","harbor")
     # The same 30 emulated seconds can cost several minutes with software
     # rendering and simultaneous host builds. Keep the in-game duration fixed.
-    limit = (180 if fixture or options.rejoin else 90) * len(roles)
+    limit = (180 + 6 * extra if fixture or options.rejoin or options.cancel else 90) * len(roles)
     if {line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]} != {"lo"}:
         raise RuntimeError("use unshare --user --map-root-user --net with a private loopback")
     os.umask(0o077)
@@ -254,11 +299,18 @@ def main():
                                      "20.4:256:0.11,21.2:32:0.12,22.0:512:0.11")
                         else:
                             keys += ",17.3:64:0.12,18.3:512:0.11,19.5:256:0.11,20.5:32:0.12,21.5:512:0.11"
-                    keys+=",24:8:0.1,28:16:0.1,28.4:16384:0.1"
+                    keys += f",{24+extra}:8:0.1,{28+extra}:16:0.1,{28+extra}.4:16384:0.1"
                     moments = [16, 19, 20, 23] if options.joint else [13, 15, 19, 23]
+                    if options.minute:
+                        moments = [13, 19, 43, 63, 83]
                     if options.turn:
                         moments = [18, 19, 20, 21, 23]
                     screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
+                if options.cancel:
+                    keys = ("2.8:8:0.1,3.2:32768:0.1,12.3:8:0.12" if role == "host" else
+                            "2.8:8:0.1,3.2:4096:0.1,7.5:16384:0.15,8.6:8:0.12")
+                    keys += ",14:16:0.1,14.4:16384:0.1"
+                    screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in (7, 8.4, 9, 12))
                 if options.rejoin:
                     # Host leaves after the first edit and returns after the guest
                     # has exhausted its 3-second silence deadline.
@@ -270,7 +322,7 @@ def main():
                               "23.1:32:0.15,23.5:512:0.16")
                     keys+=",25.4:8:0.12,29:16:0.1,29.4:16384:0.1"
                     screens=",".join(f"{t}:{dest}/{role}-{t}.png" for t in [11,16,21,25])
-                duration = 31 if options.rejoin else 30 if fixture else 25 if options.choose else 22
+                duration = 31 if options.rejoin else (30 + extra) if fixture else 25 if options.choose else 22
                 args = [LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software",
                         f"--instance={i}", f"--sync-file={sync}", f"--sync-count={len(roles)}",
                         "--port-offset=14000", f"--memstick={mem}", f"--press={keys}",
@@ -293,7 +345,8 @@ def main():
             if "TIMEOUT" in log.splitlines():
                 raise TimeoutError(f"{role} exceeded the PPSSPP wall time limit")
             print(role, [s for s in log.splitlines()
-                         if s.startswith("FC ") and not s.startswith("FC DATA ") and not (fixture and s.startswith("FC ROOM EDITS "))],
+                         if s.startswith("FC ") and not s.startswith("FC DATA ") and not (fixture and s.startswith("FC ROOM EDITS "))
+                         and not (options.minute and s.startswith("FC ROOM LIVE "))],
                   flush=True)
             if options.rejoin:
                 if role == "host":
@@ -317,8 +370,17 @@ def main():
                 raise RuntimeError("missing players")
             if role not in ("host","harbor") and "FC ROOM JOINED" not in log:
                 raise RuntimeError(f"{role} never received a world")
-            if "FC EXIT" not in log or "FC ROOM END" not in log or (not fixture and "FC ROOM EDITS 2" not in log):
+            if options.cancel and role == "guest":
+                check_cancellation(log)
+            co_build = not fixture and not options.cancel
+            if "FC EXIT" not in log or "FC ROOM END" not in log or (co_build and "FC ROOM EDITS 2" not in log):
                 raise RuntimeError("room or co-build not confirmed")
+            if options.minute:
+                if role != "host":
+                    check_initial_load(log)
+                joins = "FC ROOM ARRIVAL" if role == "host" else "FC ROOM JOINED"
+                if log.count(joins) != (3 if role == "host" else 1) or "FC ROOM LOST" in log:
+                    raise RuntimeError("the four-player room was interrupted")
             if fixture:
                 flows.append([list(map(int,line.split()[3:])) for line in log.splitlines() if line.startswith("FC ROOM LIVE ")])
                 # LIVE counts wildlife too. Verify the cars by comparing the
@@ -348,6 +410,9 @@ def main():
             validate_flows(flows)
         if options.exact:
             validate_worlds(worlds, fixture, plan, options.same, options.turn)
+        if options.minute:
+            start, end = continuous_window(flows, 60)
+            print(f"Common simulation from tick {start} through {end}, {end-start} ticks")
         if any(codes):
             raise RuntimeError(codes)
 

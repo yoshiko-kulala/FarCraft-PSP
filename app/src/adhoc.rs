@@ -21,6 +21,9 @@ extern "C" {
         -> i32;
 }
 const PORT: u16 = 27841;
+const ROOM_RADIUS: i32 = 6;
+const ROOM_CHUNKS: usize = ((2 * ROOM_RADIUS + 1) * (2 * ROOM_RADIUS + 1)) as usize;
+const LOAD_BATCH: usize = 3;
 
 #[derive(Default)]
 struct Link {
@@ -179,6 +182,9 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     let mut old = game::read().keys;
     let mut acc = 0;
     let mut refreshed = false;
+    let mut loading = false;
+    let mut initial_tick = 0;
+    let mut updates = 0;
     let mut lost = false;
     let mut count = 0;
     let mut seen = 0;
@@ -254,9 +260,16 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                                     .as_ref()
                                     .is_none_or(|s| s.terrain != view.terrain)
                             {
-                                scene.preload_with(view.terrain, view.player.base, 6, &view.edits);
-                                scene.extend(512, true);
+                                // This snapshot is the baseline for all 169
+                                // chunks. Retain only edits received after it.
+                                view.pending.clear();
+                                scene.begin_preload(view.terrain, view.player.base, ROOM_RADIUS);
                                 refreshed = true;
+                                loading = true;
+                                initial_tick = view.ticks;
+                                updates = 0;
+                            } else if loading {
+                                updates += 1;
                             }
                             count += 1;
                             last_seen = now;
@@ -364,16 +377,44 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                     client.reconnect();
                     emit("FC ROOM LOST\n");
                 } else if now.wrapping_sub(last_send) >= 30000 {
-                    let mut pad = input;
-                    if count == 0 {
-                        pad.keys &= !CROSS;
-                    }
+                    // Keep the guest alive without acting on an unseen world.
+                    let pad = if count == 0 || loading || lost {
+                        Default::default()
+                    } else {
+                        input
+                    };
                     link.send(addr, &client.request(pad));
                     last_send = now;
                 }
             }
         }
         let view = guest.as_deref_mut().unwrap_or(g);
+        if loading {
+            // Keep processing incoming pages, START and the timeout while
+            // meshing. Redraw the loading screen at each quarter.
+            let left = scene.load_chunks(&view.edits, LOAD_BATCH);
+            if left != 0 {
+                let quarter = ROOM_CHUNKS / 4;
+                if left / quarter != (left + LOAD_BATCH) / quarter {
+                    line.clear();
+                    write!(
+                        line,
+                        "LOADING ISLE  {}/{ROOM_CHUNKS}   START CANCEL\0",
+                        ROOM_CHUNKS - left
+                    )
+                    .unwrap();
+                    crate::ui::loading(line);
+                }
+                continue;
+            }
+            scene.extend(512, true);
+            loading = false;
+            if tracing {
+                line.clear();
+                writeln!(line, "FC READY {} {} {}", initial_tick, view.ticks, updates).unwrap();
+                emit(line);
+            }
+        }
         if hosting || count > 0 {
             let (faces, _) = game::frame(view, scene);
             sceGuFinish();
@@ -470,7 +511,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     g.selected = 0;
     if refreshed {
         crate::ui::loading("RETURNING HOME...\0");
-        scene.preload_with(g.terrain, g.player.base, 6, &g.edits);
+        scene.preload_with(g.terrain, g.player.base, ROOM_RADIUS, &g.edits);
         scene.extend(512, true);
     }
 }
