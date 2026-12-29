@@ -1,0 +1,8 @@
+[package]
+name = "pvhello"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+psp = { path = "../../.local/src/overdrivenpotato-rust-psp/psp" }

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "$0")/env.sh"
+cd "$ROOT"
+language=${1:-rust}
+target=${2:-ppsspp}
+export PV_RUN=${PV_RUN:-$(python3 -c 'import secrets; print(secrets.token_hex(8))')}
+export PV_GIT=$(git rev-parse --short=12 HEAD)
+export PV_BUILD=${PV_BUILD:-$language-$PV_GIT}
+export PV_SECONDS=${3:-10} PV_LINK=0 PV_CAPTURE=${PV_CAPTURE:-0}
+[[ $language =~ ^(cpp|rust)$ && $target =~ ^(psp|ppsspp)$ && $PV_SECONDS =~ ^([1-9]|[1-5][0-9]|60)$ &&
+   $PV_RUN =~ ^[a-zA-Z0-9_-]{1,20}$ && $PV_BUILD =~ ^[a-zA-Z0-9_-]{1,24}$ && $PV_CAPTURE =~ ^[01]$ ]] ||
+    { echo "build.sh [cpp|rust] [psp|ppsspp] [1..60]" >&2; exit 2; }
+if [[ $target == psp ]]; then PV_LINK=1; fi
+out=$ROOT/build/$language
+mkdir -p "$out"
+if [[ $language == cpp ]]; then
+    psp-cmake -G Ninja -S experiments/cpp -B "$out" -DCMAKE_BUILD_TYPE=Release \
+        -DPV_RUN="$PV_RUN" -DPV_GIT="$PV_GIT" -DPV_BUILD="$PV_BUILD" \
+        -DPV_SECONDS="$PV_SECONDS" -DPV_LINK="$PV_LINK" -DPV_CAPTURE="$PV_CAPTURE"
+    cmake --build "$out"
+else
+    cd experiments/rust
+    PATH="$CARGO_HOME/bin:$PATH" cargo psp --release --locked
+    cp target/mipsel-sony-psp/release/{pvhello.prx,EBOOT.PBP} "$out"
+fi
+echo "$out | $PV_BUILD | $PV_RUN"
