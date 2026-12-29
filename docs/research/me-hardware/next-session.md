@@ -16,6 +16,7 @@ git merge-base --is-ancestor 4342b9813ac8f85ba7b7eff0635bfa404237658c HEAD
 bash experiments/me-hardware/legacy.sh game
 bash experiments/me-hardware/legacy.sh stream
 RGB=1 bash experiments/me-hardware/legacy.sh runs
+bash experiments/me-hardware/regression.sh
 bash experiments/me-hardware/test.sh pc
 bash experiments/me-hardware/test.sh sanitizer
 bash experiments/me-hardware/abi/check.sh
