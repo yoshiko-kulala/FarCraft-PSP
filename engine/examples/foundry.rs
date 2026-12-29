@@ -1,0 +1,268 @@
+//! Seven ordinary builds sharing a running world, including a two-floor Keel trap.
+use farcraft::{
+    depot::*, dynamics::*, input::Input, life::*, motion::*, play::Game, pulse::*, rail::*, save,
+    simulation::Mode, terrain::Terrain, wild::KEEL,
+};
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+    time::Instant,
+};
+
+struct Meter;
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+#[global_allocator]
+static METER: Meter = Meter;
+unsafe impl GlobalAlloc for Meter {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let p = System.alloc(l);
+        if !p.is_null() {
+            PEAK.fetch_max(LIVE.fetch_add(l.size(), Relaxed) + l.size(), Relaxed);
+        }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size(), Relaxed);
+        System.dealloc(p, l);
+    }
+}
+const FLOORS: [(i32, i32, i32); 2] = [(89, 0, 55), (75, 5, 53)];
+const PLATE_POS: [i32; 3] = [8, 82, 14];
+const DOOR: [i32; 3] = [9, 82, 14];
+const TIMER: [i32; 3] = [11, 82, 14];
+fn build() -> Game {
+    let mut g = Game::new(Terrain::islands(7));
+    g.player.switch(Mode::Fly);
+    g.player.pos = [8.5, 83., 14.5];
+    g.bag.facing = 1;
+    for (y, z, landing) in FLOORS {
+        for x in 1..=8 {
+            if x != 7 {
+                assert!(g.modify([x, y, z], if x == 4 { DEN } else { 3 }));
+            }
+            for d in [-1, 1] {
+                assert!(g.modify([x, y + 1, z + d], 3));
+            }
+            assert!(g.modify([x, y + 2, z], 3));
+        }
+        for x in [1, 8] {
+            assert!(g.modify([x, y + 1, z], 3));
+        }
+        for h in landing + 1..=y {
+            for [x, d] in [[6, 0], [8, 0], [7, -1], [7, 1]] {
+                if h == y && d == 0 {
+                    continue;
+                }
+                assert!(g.modify([x, h, z + d], 3));
+            }
+        }
+        assert!(g.modify([4, y - 1, z], LEVER));
+        assert!(g.modify([2, y + 1, z], 5));
+        for (x, m) in [(7, INTAKE), (8, PIPE), (9, CHEST), (10, PIPE), (11, CHEST)] {
+            assert!(g.modify([x, landing, z], m));
+        }
+    }
+    assert!(g.modify(PLATE_POS, PLATE));
+    assert!(g.modify(DOOR, GATE));
+    assert!(g.modify(TIMER, CLOCK));
+    assert!(g.modify([12, 82, 14], WIRE));
+    for x in 1..24 {
+        assert!(g.modify([x, 82, 17], RAIL));
+    }
+    for x in [0, 24] {
+        assert!(g.modify([x, 82, 17], CHEST));
+    }
+    assert!(g.deposit([0, 82, 17], 7, 240));
+    assert!(g.launch_cart([1, 82, 17], CARGO));
+    for (x, m) in [(13, INTAKE), (14, PIPE), (15, FILTER), (16, CHEST)] {
+        assert!(g.modify([x, 82, 10], m));
+    }
+    assert!(g.modify([15, 82, 11], CHEST));
+    g.bag.bar[0] = 10;
+    g.material = 0;
+    assert!(g.interact([15, 82, 10]));
+    for (id, q) in [(10, 40), (3, 22)] {
+        assert!(g.drop_stack([13, 84, 10], id, q));
+    }
+    for (p, m) in [
+        ([16, 84, 6], FIELD),
+        ([16, 85, 6], SEED),
+        ([15, 85, 6], REAPER),
+        ([15, 85, 7], LEVER),
+    ] {
+        assert!(g.modify(p, m));
+    }
+    assert!(g.interact([15, 85, 7]));
+    g.bag.facing = 3;
+    assert!(g.modify([14, 85, 6], INTAKE));
+    assert!(g.modify([13, 85, 6], CHEST));
+    for d in NEIGHBORS {
+        let p = plus([16, 84, 5], d);
+        if g.block(p) == 0 {
+            assert!(g.modify(p, 3));
+        }
+    }
+    assert!(g.modify([16, 84, 5], 5));
+    for x in 0..=6 {
+        assert!(g.modify([x, 81, 10], 3));
+        for z in [9, 11] {
+            assert!(g.modify([x, 82, z], 3));
+        }
+    }
+    // Two adjacent one-cell drains prevent either flow from reaching the opposite source.
+    for x in [3, 4] {
+        assert!(g.modify([x, 81, 10], 0));
+        for p in [[x, 80, 10], [x, 81, 9], [x, 81, 11]] {
+            assert!(g.modify(p, 3));
+        }
+    }
+    for (x, m) in [(0, 3), (1, 5), (5, 17), (6, 3)] {
+        assert!(g.modify([x, 82, 10], m));
+    }
+    // Let the streams meet. Aim the cutter at the resulting rock.
+    advance(&mut g, 72);
+    let rx = (2..=4).find(|&x| g.block([x, 82, 10]) == 12).unwrap();
+    g.bag.facing = 0;
+    assert!(g.modify([rx, 82, 11], CUTTER));
+    assert!(g.modify([rx + 1, 82, 11], LEVER));
+    assert!(g.interact([rx + 1, 82, 11]));
+    g.bag.facing = 1;
+    assert!(g.modify([rx, 82, 12], INTAKE));
+    assert!(g.modify([rx + 1, 82, 12], CHEST));
+    g
+}
+fn advance(g: &mut Game, n: u32) {
+    for _ in 0..n {
+        g.tick(Input::default());
+    }
+}
+fn chests(g: &Game) -> [usize; 2] {
+    FLOORS.map(|(_, z, y)| {
+        [9, 11]
+            .iter()
+            .map(|&x| {
+                let n = g.sim.node([x, y, z]).unwrap();
+                assert!(n.count == 0 || n.item == PLUME);
+                n.count as usize
+            })
+            .sum()
+    })
+}
+fn start() -> Game {
+    let mut g = build();
+    assert_eq!(g.block(DOOR), OPEN);
+    g.player.pos = [8.5, 100., 14.5];
+    advance(&mut g, 900);
+    assert_eq!(g.block(DOOR), GATE);
+    println!(
+        "first {:?} grain {} basalt {} plume {} bodies {}",
+        chests(&g),
+        g.total(GRAIN),
+        g.total(12),
+        g.total(PLUME),
+        g.sim.bodies
+    );
+    assert!(chests(&g).iter().all(|&v| v > 0));
+    for (y, z, _) in FLOORS {
+        assert!(g.interact([4, y - 1, z]));
+    }
+    advance(&mut g, 420);
+    let drained = chests(&g);
+    advance(&mut g, 600);
+    assert_eq!(chests(&g), drained);
+    assert_eq!(drained.iter().sum::<usize>(), g.total(PLUME));
+    for (y, z, _) in FLOORS {
+        assert!(g.interact([4, y - 1, z]));
+    }
+    advance(&mut g, 60);
+    assert!(g.sim.active([0, 0]).any(|b| b.kind == KEEL && b.fall > 0));
+    g.player.base = [11, 11];
+    let frozen = g.sim.clone();
+    advance(&mut g, 900);
+    assert!(frozen == g.sim);
+    g.player.base = [0, 0];
+    g
+}
+fn run(restore: bool) -> Vec<u8> {
+    let baseline = LIVE.load(Relaxed);
+    let mut g = start();
+    let initial = chests(&g);
+    let before = [g.total(GRAIN), g.total(12)];
+    let mut times = Vec::with_capacity(36000);
+    let mut high = 0;
+    let mut edges = 0;
+    let mut signal = 0;
+    let start = Instant::now();
+    PEAK.store(LIVE.load(Relaxed), Relaxed);
+    for i in 0..36000 {
+        let now = Instant::now();
+        advance(&mut g, 6);
+        times.push(now.elapsed().as_nanos() as u64);
+        high = high.max(g.sim.bodies);
+        let next = g.sim.node([12, 82, 14]).unwrap().signal;
+        if next != signal {
+            signal = next;
+            edges += 1;
+        }
+        if restore && i == 18000 {
+            assert!(g.sim.active([0, 0]).any(|b| b.kind == KEEL && b.fall > 0));
+            let raw = save::encode(&g, 10);
+            save::decode(&raw).unwrap().restore(&mut g);
+            assert!(raw == save::encode(&g, 10));
+            g.paused = false;
+        }
+        if i % 3600 == 3599 {
+            println!(
+                "min={} live_B={} total={:?} bodies={}",
+                (i + 1) / 600,
+                LIVE.load(Relaxed) - baseline,
+                chests(&g),
+                g.sim.bodies
+            );
+        }
+    }
+    let elapsed = start.elapsed();
+    let peak = PEAK.load(Relaxed) - baseline;
+    times.sort_unstable();
+    let out = save::encode(&g, 11);
+    let end = chests(&g);
+    let delta = [end[0] - initial[0], end[1] - initial[1]];
+    let all: usize = (1..64).map(|i| g.total(i)).sum();
+    println!("restore={restore} ticks=216000 wall_ms={} p50_ns={} p99_ns={} max_ns={} peak_B={peak} save_B={} plume={delta:?} total_plume={} grain={} basalt={} all_items={all} entities={} peak_entities={high} edges={edges} blocked={} deferred={}",elapsed.as_millis(),times[17999],times[35639],times[35999],out.len(),g.total(PLUME),g.total(GRAIN)-before[0],g.total(12)-before[1],g.sim.bodies,g.sim.blocked,g.sim.deferred);
+    assert!(delta.iter().all(|&n| n > 1100));
+    assert!(edges > 11000 && !g.sim.blocked);
+    assert!(g.total(GRAIN) > before[0] && g.total(12) > before[1]);
+    assert_eq!(g.total(7), 240);
+    for (p, n) in [([24, 82, 17], 240), ([16, 82, 10], 40), ([15, 82, 11], 22)] {
+        assert_eq!(g.sim.node(p).unwrap().count, n);
+    }
+    out
+}
+fn main() {
+    let args: Vec<_> = std::env::args().collect();
+    if let Some(path) = args.get(1) {
+        let mut g = start();
+        g.player.pos = [8.5, 83., 14.5];
+        g.player.pitch = -0.24;
+        if let Some(out) = args.get(2) {
+            let data = std::fs::read(out).unwrap();
+            let mut copy = Game::new(g.terrain);
+            save::decode(&data).unwrap().restore(&mut copy);
+            let dt = copy.ticks - g.ticks;
+            assert!(dt > 120 && dt < 600);
+            let initial = chests(&g);
+            advance(&mut g, dt);
+            assert_ne!(chests(&g), initial);
+            assert!(save::encode(&g, 2) == data);
+            println!("PC/PPSSPP {dt} ticks exact {initial:?} -> {:?}", chests(&g));
+        } else {
+            std::fs::write(path, save::encode(&g, 1)).unwrap();
+        }
+        return;
+    }
+    let a = run(false);
+    let b = run(true);
+    assert!(a == b);
+    println!("byte-identical after 60 minutes");
+}

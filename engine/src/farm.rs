@@ -46,6 +46,10 @@ impl Game {
                     && self.block(target) == material
                     && valid(output)
                     && self.block(output) == 0
+                    && self
+                        .sim
+                        .node(below(output))
+                        .is_none_or(|v| v.kind != crate::depot::INTAKE || v.count == 0)
                     && self.edits.0.len() < MAX_EDITS
                     && self.sim.bodies < MAX_BODIES
                     && self.sim.issued < u32::MAX

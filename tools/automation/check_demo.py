@@ -16,7 +16,7 @@ START, UP, DOWN, CROSS, R = 8, 16, 64, 16384, 512
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--group", choices=("all","worlds","controls","night","physics","survival","race"), default="all")
+    parser.add_argument("--group", choices=("all","worlds","controls","night","physics","survival","race","foundry"), default="all")
     group = parser.parse_args().group
     os.umask(0o077)
     dest = ROOT / "results/screenshots" / f"demo-{secrets.token_hex(4)}"
@@ -52,9 +52,23 @@ def main():
             run("race", [(2.8, START), (3.1, UP), (3.4, UP), (3.7, 4096, 0.32), (4.1, R, 4.9),
                          (9.1, START), (9.4, UP), (9.7, CROSS)],
                 [(3.6, "race-menu"), (4.5, "race-start"), (8.9, "race-finish")], 11)
+        if group in ("all", "foundry"):
+            path = root / "FARCRAFT_DEV"
+            path.mkdir(exist_ok=True)
+            probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                     str(ROOT / "engine/Cargo.toml"), "--example", "foundry", "--", str(path / "C.FCS")]
+            subprocess.run(probe, cwd=ROOT, check=True)
+            run("foundry", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                            (4.3, 32), (4.6, CROSS), (4.9, CROSS), (8.4, START),
+                            (13.0, START), (13.3, DOWN), (13.6, DOWN), (13.9, DOWN),
+                            (14.2, CROSS), (14.8, START), (15.1, START), (15.4, UP), (15.7, CROSS)],
+                [(8.2, "works-load"), (9, "tower"), (12.8, "works"), (14.6, "works-save")], 17)
+            subprocess.run(probe + [str(path / "D.FCS")], cwd=ROOT, check=True)
+            for name in ("C.FCS", "D.FCS"):
+                (path / name).unlink()
         if group in ("all", "physics"):
             path = root / "FARCRAFT_DEV"
-            path.mkdir()
+            path.mkdir(exist_ok=True)
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
                      str(ROOT / "engine/Cargo.toml"), "--example", "workshop", "--", str(path / "E.FCS")]
             subprocess.run(probe, cwd=ROOT, check=True)
