@@ -8,7 +8,7 @@ use crate::{
     voxel::shade,
 };
 use alloc::{vec, vec::Vec};
-#[derive(Copy, Clone, Default, Debug)]
+#[derive(Copy, Clone, Default, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct FarVertex {
     pub color: u16,
@@ -25,7 +25,17 @@ struct Edge {
     z: i16,
     end: usize,
 }
+#[derive(Default)]
+struct Segment {
+    owner: Option<Key>,
+    open: u8,
+    data: Vec<FarVertex>,
+}
 pub struct Horizon {
+    incremental: bool,
+    segments: Vec<Segment>,
+    origin: Key,
+    guard: Vec<Key>,
     pub distance: i32,
     pub patches: Vec<Patch>,
     pub geometry: Vec<FarVertex>,
@@ -87,6 +97,10 @@ impl Horizon {
         let len = ((radius * 2 + 1).pow(2)) as usize;
         let count = ((16 / step) * (16 / step) * 4) as usize;
         Self {
+            incremental: false,
+            segments: Vec::new(),
+            origin: [0, 0],
+            guard: Vec::new(),
             distance,
             radius,
             deferred: 0,
@@ -109,6 +123,13 @@ impl Horizon {
             + self.patches.capacity() * size_of::<Patch>()
             + self.strip.capacity() * 2
             + self.edges.capacity() * size_of::<Edge>()
+            + self.guard.capacity() * size_of::<Key>()
+            + self.segments.capacity() * size_of::<Segment>()
+            + self
+                .segments
+                .iter()
+                .map(|b| b.data.capacity() * size_of::<FarVertex>())
+                .sum::<usize>()
     }
     pub fn patch(&self, i: usize) -> &[FarVertex] {
         &self.geometry[i * 16 * self.count..(i + 1) * 16 * self.count]
@@ -162,19 +183,145 @@ impl Horizon {
         };
         self.updates += 1;
     }
+    pub fn cached(distance: i32) -> Self {
+        Self {
+            incremental: true,
+            ..Self::new(distance)
+        }
+    }
+    fn sides(s: &Stream, [x, z]: Key) -> u8 {
+        let mut flags = 0;
+        for (i, k) in [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
+            .into_iter()
+            .enumerate()
+        {
+            if !s.has(k) {
+                flags |= 1 << i;
+            }
+        }
+        flags
+    }
+    fn stitch(&self, stream: &Stream, center: Key, i: usize, open: u8, out: &mut Vec<FarVertex>) {
+        let slot = &stream.slots[i];
+        let [x, z] = slot.key.unwrap();
+        for (side, (dx, dz)) in [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter().enumerate() {
+            if open & (1 << side) == 0 {
+                continue;
+            }
+            let edge = [x * 16 + dx.max(0) * 16, z * 16 + dz.max(0) * 16];
+            let along = [dz.abs(), dx.abs()];
+            let point = |i: i32| [edge[0] + i * along[0], edge[1] + i * along[1]];
+            let mut h0 = 0;
+            let mut h1 = 0;
+            for i in 0..16 {
+                if i % self.step == 0 {
+                    let [a, b] = point(i);
+                    let [c, d] = point(i + self.step);
+                    h0 = self.node_height(a, b);
+                    h1 = self.node_height(c, d);
+                }
+                let (height, material) = slot.rim[side][i as usize];
+                let y = height as i32 * 16;
+                let far = [0, 1].map(|j| h0 + (h1 - h0) * (i % self.step + j) / self.step);
+                if far == [y, y] {
+                    continue;
+                }
+                let color = rgb565(shade(material, 1));
+                for j in 0..4 {
+                    let [u, v] = point(i + (j & 1));
+                    let h = if j < 2 { y } else { far[(j & 1) as usize] };
+                    out.push(FarVertex {
+                        color,
+                        xyz: [
+                            ((u - center[0] * 16) * 16) as i16,
+                            h as i16,
+                            ((v - center[1] * 16) * 16) as i16,
+                        ],
+                    });
+                }
+            }
+        }
+    }
+    fn patch_index(&self, [a, b]: Key) -> usize {
+        let side = 2 * self.radius + 1;
+        (b.rem_euclid(side) * side + a.rem_euclid(side)) as usize
+    }
+    fn refresh(
+        &mut self,
+        s: &Stream,
+        i: usize,
+        force: bool,
+        upload: &mut impl FnMut(&[FarVertex]),
+    ) {
+        let owner = s.slots[i].key;
+        let open = owner.map_or(0, |k| Self::sides(s, k));
+        let b = &mut self.segments[i];
+        if !force && owner == b.owner && open == b.open {
+            return;
+        }
+        b.owner = owner;
+        b.open = open;
+        b.data.clear();
+        if open != 0 {
+            let mut data = core::mem::take(&mut b.data);
+            self.stitch(s, self.origin, i, open, &mut data);
+            if !data.is_empty() {
+                upload(&data);
+            }
+            self.segments[i].data = data;
+        }
+    }
+    fn publish_tile(&mut self, s: &Stream, upload: &mut impl FnMut(&[FarVertex])) {
+        let i = s.last_slot;
+        let [x, z] = s.slots[i].key.unwrap();
+        let pi = self.patch_index([x.div_euclid(4), z.div_euclid(4)]);
+        let bit = 1 << (x.rem_euclid(4) + 4 * z.rem_euclid(4));
+        if self.patches[pi].mask & bit == 0 {
+            self.fallback -= 1;
+            self.changes += 1;
+            self.patches[pi].mask |= bit;
+        }
+        self.refresh(s, i, true, upload);
+        for k in [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]] {
+            let j = s.index(k);
+            if s.slots[j].key == Some(k) {
+                self.refresh(s, j, false, upload);
+            }
+        }
+    }
+    pub fn shift(&self, center: Key) -> [f32; 3] {
+        if self.incremental {
+            [
+                (self.origin[0] - center[0]) as f32 * 16.,
+                0.,
+                (self.origin[1] - center[1]) as f32 * 16.,
+            ]
+        } else {
+            [0.; 3]
+        }
+    }
     pub fn sync(&mut self, stream: &Stream, mut upload: impl FnMut(&[FarVertex])) {
         let tag = (stream.center, stream.stats.generated);
         let changed = self.last != Some(tag);
         if !changed && self.deferred == 0 {
             return;
         }
+        let old = self.last;
         self.last = Some(tag);
         let center = stream.center;
         let anchor = center.map(|c| c.div_euclid(4));
         let r = self.radius;
-        if anchor != self.anchor || self.deferred > 0 {
+        if self.incremental && anchor == self.anchor && self.deferred != 0 {
+            if let Some(k) = self.guard.pop() {
+                let i = self.patch_index(k);
+                self.rebuild(stream.terrain, k, i);
+                upload(self.patch(i));
+            }
+            self.deferred = self.guard.len();
+        } else if anchor != self.anchor || self.deferred > 0 {
             // Defer only the outer 64 m guard band. Never postpone visible patches.
             let cold = (0..2).any(|i| self.anchor[i].abs_diff(anchor[i]) > 1);
+            self.guard.clear();
             self.deferred = 0;
             let mut budget = 1i32;
             self.anchor = anchor;
@@ -187,6 +334,9 @@ impl Horizon {
                             && budget <= 0
                             && (x - anchor[0]).abs().max((z - anchor[1]).abs()) == r
                         {
+                            if self.incremental {
+                                self.guard.push([x, z]);
+                            }
                             self.deferred += 1;
                             continue;
                         }
@@ -198,6 +348,10 @@ impl Horizon {
             }
         }
         if !changed {
+            return;
+        }
+        if self.incremental && old.is_some_and(|(last, n)| last == center && n + 1 == tag.1) {
+            self.publish_tile(stream, &mut upload);
             return;
         }
         self.fallback = stream.slots.iter().filter(|s| s.key.is_none()).count();
@@ -219,48 +373,36 @@ impl Horizon {
             self.changes += (mask ^ p.mask).count_ones();
             p.mask = mask;
         }
+        if self.incremental {
+            let rebase = self.segments.len() != stream.slots.len()
+                || (0..2).any(|i| center[i].abs_diff(self.origin[i]) > 96);
+            if rebase {
+                self.origin = center;
+                self.segments
+                    .resize_with(stream.slots.len(), Default::default);
+            }
+            // A center jump can evict several slots. Preserve unchanged boundary
+            // geometry. Multiple publications between syncs require a full check.
+            let all = rebase || old.is_none_or(|(_, n)| tag.1.wrapping_sub(n) > 1);
+            for i in 0..self.segments.len() {
+                self.refresh(stream, i, all || i == stream.last_slot, &mut upload);
+            }
+            return;
+        }
         self.skirts.clear();
         self.edges.clear();
         for slot in &stream.slots {
             let Some([x, z]) = slot.key else { continue };
             let start = self.skirts.len();
-            for (side, (dx, dz)) in [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter().enumerate() {
-                if stream.has([x + dx, z + dz]) {
-                    continue;
-                }
-                let edge = [x * 16 + dx.max(0) * 16, z * 16 + dz.max(0) * 16];
-                let along = [dz.abs(), dx.abs()];
-                let point = |i: i32| [edge[0] + i * along[0], edge[1] + i * along[1]];
-                let mut h0 = 0;
-                let mut h1 = 0;
-                for i in 0..16 {
-                    if i % self.step == 0 {
-                        let [a, b] = point(i);
-                        let [c, d] = point(i + self.step);
-                        h0 = self.node_height(a, b);
-                        h1 = self.node_height(c, d);
-                    }
-                    let (height, material) = slot.rim[side][i as usize];
-                    let y = height as i32 * 16;
-                    let far = [0, 1].map(|j| h0 + (h1 - h0) * (i % self.step + j) / self.step);
-                    if far == [y, y] {
-                        continue;
-                    }
-                    let color = rgb565(shade(material, 1));
-                    for j in 0..4 {
-                        let [u, v] = point(i + (j & 1));
-                        let h = if j < 2 { y } else { far[(j & 1) as usize] };
-                        self.skirts.push(FarVertex {
-                            color,
-                            xyz: [
-                                ((u - center[0] * 16) * 16) as i16,
-                                h as i16,
-                                ((v - center[1] * 16) * 16) as i16,
-                            ],
-                        });
-                    }
-                }
-            }
+            let mut buffer = core::mem::take(&mut self.skirts);
+            self.stitch(
+                stream,
+                center,
+                stream.index([x, z]),
+                Self::sides(stream, [x, z]),
+                &mut buffer,
+            );
+            self.skirts = buffer;
             if self.skirts.len() != start {
                 self.edges.push(Edge {
                     x: ((x - center[0]) * 16) as i16,
@@ -278,6 +420,19 @@ impl Horizon {
         frustum: &Frustum,
         mut submit: impl FnMut(&'a [FarVertex]),
     ) {
+        if self.incremental {
+            let center = self.last.unwrap().0;
+            for b in &self.segments {
+                if b.data.is_empty() {
+                    continue;
+                }
+                let [x, z] = b.owner.unwrap();
+                if frustum.intersects((x - center[0]) * 16, (z - center[1]) * 16, 16, [0, 96]) {
+                    submit(&b.data);
+                }
+            }
+            return;
+        }
         let mut start = 0;
         let mut end = 0;
         for edge in &self.edges {
@@ -467,4 +622,52 @@ fn precomputed_planes_keep_all_boxes_with_visible_corners() {
             }
         }
     }
+}
+
+#[test]
+fn cached_edges_match_full_scan() {
+    let mut s = Stream::new(Terrain::islands(7), 3, 8 << 20);
+    let mut reference = Horizon::new(512);
+    let mut delta = Horizon::cached(512);
+    let mut transferred = [0; 2];
+    for center in [
+        [0, 0],
+        [-1, 0],
+        [-5, 2],
+        [-5, 3],
+        [-7, -9],
+        [105, -3],
+        [106, -3],
+        [-90, 80],
+    ] {
+        s.focus(center, [0., -1.], [0., -1.]);
+        for frame in 0..80 {
+            for _ in 0..if frame == 0 { 17 } else { 6 } {
+                if s.step().is_some() && frame != 0 {
+                    break;
+                }
+            }
+            reference.sync(&s, |v| transferred[0] += v.len());
+            delta.sync(&s, |v| transferred[1] += v.len());
+            assert_eq!(reference.fallback, delta.fallback);
+            let mut it = reference.skirts.iter();
+            let shift = delta.shift(center);
+            for v in delta.segments.iter().flat_map(|b| &b.data) {
+                let mut q = *v;
+                for i in [0, 2] {
+                    q.xyz[i] += shift[i] as i16 * 16;
+                }
+                assert_eq!(Some(&q), it.next());
+            }
+            assert!(it.next().is_none());
+            for (a, b) in reference.patches.iter().zip(&delta.patches) {
+                assert_eq!(a.mask, b.mask);
+            }
+            if s.pending() == 0 && delta.deferred == 0 && reference.deferred == 0 {
+                break;
+            }
+        }
+        assert!(delta.geometry == reference.geometry);
+    }
+    assert!(transferred[1] < transferred[0]);
 }

@@ -36,6 +36,7 @@ pub struct Stream {
     pub center: Key,
     pub slots: Vec<Slot>,
     pub stats: Stats,
+    pub last_slot: usize,
     queue: Vec<Key>,
     work: Work,
     job: Option<Job>,
@@ -52,6 +53,7 @@ impl Stream {
             center: [0; 2],
             slots: (0..len).map(|_| Slot::default()).collect(),
             stats: Stats::default(),
+            last_slot: 0,
             queue: Vec::with_capacity(len),
             work: Work::default(),
             job: None,
@@ -59,7 +61,7 @@ impl Stream {
             direction: [99, 99],
         }
     }
-    fn index(&self, [x, z]: Key) -> usize {
+    pub(crate) fn index(&self, [x, z]: Key) -> usize {
         let side = self.radius * 2 + 1;
         (x.rem_euclid(side) + z.rem_euclid(side) * side) as usize
     }
@@ -264,6 +266,7 @@ impl Stream {
         }
         slot.key = Some(job.key);
         slot.dirty_sections = 0;
+        self.last_slot = i;
         self.stats.generated += 1;
         self.stats.peak = self.stats.peak.max(self.bytes());
         Some(i)
