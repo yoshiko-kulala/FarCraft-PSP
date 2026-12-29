@@ -326,6 +326,8 @@ impl Stream {
         edits: &Edits,
         spares: &mut Vec<Mesh>,
         now: fn() -> u64,
+        lit: bool,
+        timing: &mut [u32; 5],
     ) -> Option<(usize, usize, u32)> {
         if self.job.is_some() || stamp != self.stamp(k) || !self.queue.contains(&k) {
             return None;
@@ -340,6 +342,12 @@ impl Stream {
         {
             *dst = spares.pop().unwrap();
         }
+        if dst.vertices.capacity() != capacity && dst.vertices.capacity() < source.vertices.len() {
+            dst.vertices.clear();
+            dst.vertices.reserve(source.vertices.len());
+        }
+        let moved = now();
+        timing[0] = (moved - begin) as u32;
         let copied = if dst.vertices.capacity() == capacity {
             core::mem::swap(dst, source);
             0
@@ -347,8 +355,10 @@ impl Stream {
             dst.copy_all(source);
             source.vertices.len() * 8
         };
-        let us = (now() - begin) as u32;
-        if self.terrain.islands {
+        let shade = now();
+        let us = (shade - moved) as u32;
+        timing[1] = us;
+        if self.terrain.islands && !lit {
             let mut start = 0;
             for y in (0..=top).step_by(16) {
                 let len = dst.section_length(y);
@@ -363,13 +373,18 @@ impl Stream {
                 start += len;
             }
         }
+        let rim = now();
+        timing[2] = (rim - shade) as u32;
         self.job = Some(Job {
             key: k,
             y: top + 1,
             top,
         });
         let i = self.publish_with(edits, Some(tile))?;
+        let done = now();
+        timing[3] = (done - rim) as u32;
         self.queue.retain(|p| *p != k);
+        timing[4] = (now() - done) as u32;
         Some((i, copied, us))
     }
     pub fn candidates(&self) -> &[Key] {

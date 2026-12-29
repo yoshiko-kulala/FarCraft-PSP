@@ -15,13 +15,15 @@ build=root/"build/parallel"
 out.mkdir(parents=True,exist_ok=True)
 distances=(256,512,1024,2048)
 grid=[(r,f) for r in [13,9,17] for f in (512,1024,2048,256)]
-def run(name,v="me",s=13,d=512,kind=0,n=0,slots=2,flags=0,repeat=False):
+def run(name,v="me",s=13,d=512,kind=0,n=0,slots=2,flags=0,repeat=False,*,extension=b"",directory=None,image=None):
+    out=directory or globals()["out"]
     old=v.startswith("old")
     me=v.endswith("me")
-    exe=(build/"base" if old else build/os.getenv("ME_IMAGE","."))/("PPSSPP_ONLY-"+("me" if me else "cpu"))/"EBOOT.PBP"
+    exe=(build/"base" if old else build/(image or os.getenv("ME_IMAGE",".")))/("PPSSPP_ONLY-"+("me" if me else "cpu"))/"EBOOT.PBP"
     plan=bytes([kind,s//2,distances.index(d),4,0,int(old and not me),0,n])
     if not old:
         plan+=bytes([slots,flags])
+    plan+=extension
     signature=hashlib.sha256(exe.read_bytes()+plan).hexdigest()
     final=out/(name+".ok")
     if not repeat and final.exists() and final.read_text()==signature:
@@ -62,6 +64,10 @@ def run(name,v="me",s=13,d=512,kind=0,n=0,slots=2,flags=0,repeat=False):
             data=b/"ms/FCSTATS.BIN"
             assert data.stat().st_size>frames*32,name
             data.replace(out/(name+".bin"))
+        if extension:
+            detail=b/"ms/FCTIMES.BIN"
+            assert detail.stat().st_size==frames*96,name
+            detail.replace(out/(name+".aux"))
         final.write_text(signature)
         print(name,round(time.monotonic()-start,2),tail[-1],flush=True)
 

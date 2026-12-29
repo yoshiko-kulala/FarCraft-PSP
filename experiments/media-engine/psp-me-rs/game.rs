@@ -55,6 +55,7 @@ pub struct Fused {
     pub work: Work,
     pub edits: Edits,
     pub top: i32,
+    pub skylight: bool,
 }
 impl Fused {
     pub fn new() -> Self {
@@ -64,6 +65,7 @@ impl Fused {
             work,
             edits: Edits::default(),
             top: 0,
+            skylight: false,
         }
     }
     fn snapshot(&mut self, k: Key, edits: &Edits) {
@@ -93,6 +95,10 @@ impl Fused {
                 w.mesh.clear();
                 return Err(Error::Overflow);
             }
+        }
+        self.skylight &= self.edits.0.is_empty() && t.islands;
+        if self.skylight {
+            farcraft::light::skylight(&w.tile, &mut w.mesh.vertices);
         }
         Ok(())
     }
@@ -154,6 +160,17 @@ pub struct Counters {
     pub rejected: u32,
     pub max_depth: u32,
     pub speculative: u32,
+    pub detail: [u32; 5],
+    pub seam: u32,
+    pub flush: u32,
+    pub shaded: u32,
+    pub deferred: u32,
+    pub forced: u32,
+    pub cap: u32,
+    pub far_count: u32,
+    pub ready: u32,
+    pub bypass: u32,
+    pub estimate: u32,
 }
 #[derive(Default, Clone, Copy)]
 pub struct Stats {
@@ -193,7 +210,33 @@ struct Active {
     far: bool,
     cancel: bool,
 }
+/// Admission estimates are soft. Publication never yields halfway through a mesh.
+#[derive(Default, Clone, Copy)]
+pub struct Budget {
+    pub policy: u8,
+    pub limit: u32,
+    pub offload: bool,
+    pub prior_ge: u32,
+    pub prior_sc: u32,
+    pub elapsed: u32,
+}
+impl Budget {
+    pub fn allowance(&self) -> u32 {
+        match self.policy {
+            0 | 1 => u32::MAX,
+            2 => self.limit,
+            3 => self
+                .limit
+                .min(16_300u32.saturating_sub(self.elapsed + self.prior_sc + 8500)),
+            4 | 5 => self
+                .limit
+                .min(16_300u32.saturating_sub(self.elapsed + self.prior_sc + self.prior_ge)),
+            _ => 0,
+        }
+    }
+}
 pub struct Pipeline<B> {
+    pub budget: Budget,
     backend: Option<B>,
     timer: Timer,
     serial: u32,
@@ -250,6 +293,7 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
             meter: Counters::default(),
             local: [8.; 2],
             optimized: false,
+            budget: Budget::default(),
             window: None,
             mode,
             batch,

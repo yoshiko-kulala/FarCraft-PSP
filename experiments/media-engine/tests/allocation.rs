@@ -53,6 +53,9 @@ fn no_allocations_in_game_kernels() {
         assert_eq!((&*p as *const _ as usize) % 64, 0);
         COUNT.with(|c| c.set(0));
         for x in -12..12 {
+            if let Payload::Fused(f) = &mut p.data {
+                f.skylight = true;
+            }
             p.key = [x, -x];
             if let Payload::Far(slabs, _, step) = &mut p.data {
                 *step = if x < 0 { 8 } else { 16 };

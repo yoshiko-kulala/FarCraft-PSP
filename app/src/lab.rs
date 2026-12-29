@@ -1,4 +1,6 @@
 //! PPSSPP ONLY. All I/O and graphics stay on the main CPU.
+#[path = "load_lab.rs"]
+mod load_lab;
 use super::{clock, emit, game, graphics as ge, scene::Scene, storage, ui};
 use alloc::{format, string::String};
 use core::ptr;
@@ -28,13 +30,13 @@ pub unsafe fn emulator() -> bool {
     ) >= 0
         && id == 1
 }
-pub unsafe fn plan() -> Option<[u8; 10]> {
+pub unsafe fn plan() -> Option<[u8; 20]> {
     let f = sceIoOpen(c"ms0:/FCPLAN.BIN".as_ptr().cast(), IoOpenFlags::RD_ONLY, 0);
     if f.0 < 0 {
         return None;
     }
-    let mut p = [0; 10];
-    let ok = sceIoRead(f, p.as_mut_ptr().cast(), 10) >= 8;
+    let mut p = [0; 20];
+    let ok = sceIoRead(f, p.as_mut_ptr().cast(), 20) >= 8;
     sceIoClose(f);
     ok.then_some(p)
 }
@@ -111,12 +113,17 @@ unsafe fn load(scene: &mut Scene, g: &Game, r: i32, far: i32) {
         scene.stream.as_ref().unwrap().bytes() + scene.horizon.as_ref().unwrap().bytes()
     ));
 }
-unsafe fn replay(p: [u8; 10], scene: &mut Scene, fd: SceUid) -> Result<(), &'static str> {
-    let [kind, r, d, _, _, _, show, n, _, flags] = p;
+unsafe fn replay(p: [u8; 20], scene: &mut Scene, fd: SceUid) -> Result<(), &'static str> {
+    let [kind, r, d, _, _, _, show, n, _, flags, ..] = p;
+    let opt = p[12];
+    let extra = p[13] as u32 * 1000;
+    let mut load_work = load_lab::Load::new();
+    let mut samples = alloc::vec::Vec::<[u32; 24]>::with_capacity(496);
+    let seed = if p[15] == 0 { 7 } else { p[15] as u32 };
     let capture = flags & 1 == 0;
     let mut rows = alloc::vec::Vec::<[u32; 48]>::with_capacity(496);
     let far = [256, 512, 1024, 2048][d as usize];
-    let mut g = Game::new(Terrain::islands(7));
+    let mut g = Game::new(Terrain::islands(seed));
     let r = r as i32;
     ui::loading("PPSSPP ONLY   /   GENERATING...\0");
     if capture && !write_frame(fd, 0) {
@@ -142,6 +149,12 @@ unsafe fn replay(p: [u8; 10], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
     let mut turn = false;
     let mut high = false;
     let mut flips = 0;
+    let align = clock();
+    if opt & 2 != 0 {
+        sceDisplayWaitVblankStart();
+    }
+    let align_us = clock().wrapping_sub(align);
+    let mut last_flip = clock();
     for i in 0..frames {
         ge::reset_frame();
         let l = scene.lab.as_mut().unwrap();
@@ -151,6 +164,11 @@ unsafe fn replay(p: [u8; 10], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
         let prev_sent = l.stats.sent;
         let before_depth = l.pending();
         let start = clock();
+        let batches = load_work.count;
+        let mut work_us = 0;
+        if opt & 16 == 0 {
+            work_us = load_work.run(extra, p[14]);
+        }
         let edits_before = g.edit_count;
         let mut phase = "range";
         if tour {
@@ -273,10 +291,14 @@ unsafe fn replay(p: [u8; 10], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
         }
         previous = g.player.xyz();
         let logic = clock().wrapping_sub(start);
+        scene.lab.as_mut().unwrap().budget.elapsed = logic;
         let (faces, _) = game::frame(&mut g, scene);
         sceGuFinish();
         let finish = clock().wrapping_sub(start);
         scene.prepare_next(&g);
+        if opt & 16 != 0 {
+            work_us = load_work.run(extra, p[14]);
+        }
         let sc = clock().wrapping_sub(start);
         ge::wait();
         let t = clock();
@@ -292,6 +314,8 @@ unsafe fn replay(p: [u8; 10], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
         let flip = clock().wrapping_sub(start);
         sceGuSwapBuffers();
         let elapsed = clock().wrapping_sub(start);
+        let cadence = start.wrapping_add(elapsed).wrapping_sub(last_flip);
+        last_flip = start.wrapping_add(elapsed);
         total += elapsed as u64;
         let l = scene.lab.as_mut().unwrap();
         l.presented();
@@ -304,6 +328,38 @@ unsafe fn replay(p: [u8; 10], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
         let [begin, vis, visible] = scene.timing;
         let list = begin.wrapping_sub(start);
         let m = l.meter;
+        let dt = finish.saturating_sub(list);
+        let fence = gpu.saturating_sub(finish);
+        let predicted = l.budget.prior_ge;
+        l.budget.prior_sc =
+            (l.budget.prior_sc * 2 + dt + list.saturating_sub(logic + m.apply) + 100) / 3;
+        l.budget.prior_ge = (l.budget.prior_ge + fence * 3) / 4;
+        samples.push([
+            m.detail[0],
+            m.detail[1],
+            m.detail[2],
+            m.detail[3],
+            m.detail[4],
+            m.seam,
+            m.flush,
+            m.shaded,
+            m.deferred,
+            m.forced,
+            m.cap,
+            m.far_count,
+            m.ready,
+            m.bypass,
+            m.estimate,
+            work_us,
+            load_work.count - batches,
+            load_work.sum,
+            cadence,
+            predicted,
+            if i == 0 { align_us } else { 0 },
+            g.player.yaw.to_bits(),
+            g.player.pitch.to_bits(),
+            scene.horizon.as_ref().unwrap().deferred as u32,
+        ]);
         let [x, y, z] = g.player.xyz();
         rows.push([
             i as u32,
@@ -379,16 +435,34 @@ unsafe fn replay(p: [u8; 10], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
     if written != bytes as i32 {
         return Err("stats write");
     }
+    let fd2 = sceIoOpen(
+        c"ms0:/FCTIMES.BIN".as_ptr().cast(),
+        IoOpenFlags::WR_ONLY | IoOpenFlags::CREAT | IoOpenFlags::EXCL,
+        0o600,
+    );
+    if fd2.0 < 0 {
+        return Err("times");
+    }
+    let bytes = core::mem::size_of_val(samples.as_slice());
+    let wrote = sceIoWrite(fd2, samples.as_ptr().cast(), bytes);
+    sceIoClose(fd2);
+    if wrote != bytes as i32 {
+        return Err("times write");
+    }
     emit(&format!("LAB PLAY walk={} rotate={} break={broken} place={placed} high={} landed={} frames={flips} elapsed={total} fill={fill} maxfill={max_fill} gaps={}\n",walked as u8,turn as u8,high as u8,landed as u8,scene.gaps));
     if tour && !(walked && turn && broken > 0 && placed > 0 && high && landed) {
         return Err("tour");
     }
     Ok(())
 }
-pub unsafe fn run(mut p: [u8; 10]) {
+pub unsafe fn run(mut p: [u8; 20]) {
     let grouped = p[8] & 128 != 0;
     p[8] &= 127;
-    if p[0] > 5
+    if p[10] > 5
+        || p[11] > 6
+        || p[13] > 5
+        || p[14] > 6
+        || p[0] > 5
         || !matches!(p[8], 0 | 1 | 2 | 3 | 4 | 8)
         || !matches!(p[1], 4 | 6 | 8)
         || p[2] > 3
@@ -418,6 +492,12 @@ pub unsafe fn run(mut p: [u8; 10]) {
             .unwrap()
             .parallel(p[8] as usize, p[9] & 32 != 0);
     }
+    let l = scene.lab.as_mut().unwrap();
+    l.budget.policy = p[10];
+    l.budget.limit = p[11] as u32 * 250;
+    l.budget.offload = p[12] & 1 != 0;
+    l.budget.prior_ge = 8000;
+    l.budget.prior_sc = 4000;
     if let Err(reason) = replay(p, &mut scene, fd) {
         emit(&format!("LAB FAIL {reason}\n"));
     }

@@ -13,6 +13,32 @@ pub fn sky(tick: u32) -> u8 {
     let d = (tick % DAY).min(DAY - tick % DAY);
     (15 - (d.saturating_sub(quarter / 2) * 13 / quarter).min(13)) as u8
 }
+/// Lamps and overridden columns still go through Field::shade. For an
+/// immutable unedited tile the ceiling is identical in every section.
+#[cfg(feature = "me-lab")]
+pub fn skylight(tile: &Tile, vertices: &mut [Vertex]) {
+    let mut height = [0u8; 324];
+    for z in -1..=16 {
+        for x in -1..=16 {
+            height[((z + 1) * 18 + x + 1) as usize] = tile.col(x, z).crest() as u8;
+        }
+    }
+    for v in vertices {
+        let [x, y, z] = v.xyz.map(|q| q as usize);
+        let p = (z + 1) * 18 + x + 1;
+        if y + 1
+            < height[p]
+                .min(height[p - 1])
+                .min(height[p - 18])
+                .min(height[p - 19]) as usize
+        {
+            let c = v.color as u32;
+            v.color = (((c & 31) * 6 / 16)
+                | ((((c >> 5) & 63) * 6 / 16) << 5)
+                | ((((c >> 11) & 31) * 6 / 16) << 11)) as u16;
+        }
+    }
+}
 fn cover(t: Terrain, e: &Edits, x: i32, z: i32) -> i32 {
     let c = t.column(x, z);
     let mut top = c.crest();

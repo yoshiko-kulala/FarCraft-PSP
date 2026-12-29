@@ -273,3 +273,72 @@ fn delayed_dirty_mesh_cannot_overwrite_new_edit_or_publish_twice() {
     }
     assert!(p.stop());
 }
+
+#[test]
+fn every_policy_drains_and_matches_with_a_lamp_on_the_seam() {
+    for policy in 0..=5 {
+        let t = Terrain::islands(73);
+        let mut p = Pipeline::new(Some(Serial::default()), Mode::Full, 4, timer());
+        p.parallel(2, false);
+        p.budget = Budget {
+            policy,
+            limit: 250,
+            offload: true,
+            prior_ge: 14300,
+            prior_sc: 3900,
+            elapsed: 500,
+        };
+        let mut s = Stream::new(t, 2, 8 << 20);
+        let mut h = Horizon::new(512);
+        let mut g = farcraft::play::Game::new(t);
+        let v = View {
+            height: 180.,
+            speed: 60.,
+            forward: [1., 0.],
+            motion: [1., 0.],
+        };
+        focus(&mut s, [0, 0]);
+        while s.pending() > 0 {
+            s.step_with(&g.edits);
+        }
+        h.sync(&s, |_| {});
+        let mut lit = 0;
+        for i in 0..160 {
+            if i == 2 {
+                assert!(g.modify([80, 65, 3], 15));
+                for (k, mask) in g.pending.drain(..) {
+                    s.dirty_sections(k, mask);
+                }
+            }
+            focus(&mut s, [4, 0]);
+            p.meter = Default::default();
+            p.frame(&mut s, &mut h, &g.edits, v, |_| {}, |_| {});
+            p.ahead(&s, &h, &g.edits, v);
+            assert!(p.pending() <= 8);
+            assert!(s.has([4, 0]));
+            lit += p.meter.shaded;
+        }
+        assert!(lit > 0);
+        assert_eq!(s.pending(), 0);
+        assert_eq!(h.deferred, 0);
+        assert!(p.stop());
+        assert_eq!(p.stats.wait_us, 0);
+        let mut reference = Stream::new(t, 2, 8 << 20);
+        focus(&mut reference, [4, 0]);
+        while reference.pending() > 0 {
+            reference.step_with(&g.edits);
+        }
+        for (a, b) in reference.slots.iter().zip(&s.slots) {
+            assert!(
+                a.mesh.vertices == b.mesh.vertices,
+                "policy {policy} {:?}",
+                a.key
+            );
+            assert_eq!(a.rim, b.rim);
+        }
+        let mut far = Horizon::new(512);
+        far.sync(&reference, |_| {});
+        assert_eq!(h.geometry, far.geometry);
+        assert_eq!(h.skirts, far.skirts);
+    }
+}

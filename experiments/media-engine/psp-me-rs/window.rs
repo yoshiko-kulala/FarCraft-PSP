@@ -39,6 +39,7 @@ pub(super) struct Window {
     late: u32,
     bytes: usize,
     no_transfer: bool,
+    held: u8,
 }
 fn adjacent(a: Key, b: Key, r: i32) -> bool {
     (0..2).all(|i| a[i].abs_diff(b[i]) <= r as u32)
@@ -101,6 +102,7 @@ impl Window {
                     }
                 }
                 f.snapshot(k, edits);
+                f.skylight = p.budget.offload && f.edits.0.is_empty();
             }
             Payload::Far(arr, n, d) => {
                 *n = slot.len;
@@ -339,6 +341,14 @@ impl Window {
         self.forecast = Self::forecast(s, v, p.local, 0.30);
         let mut ready = None;
         let want = p.next_key(s, v);
+        let limit = p.budget.allowance();
+        p.meter.cap = limit;
+        let mut applied = 0;
+        let reserve = if p.budget.policy == 5 && want.is_some() {
+            p.budget.limit.min(750)
+        } else {
+            0
+        };
         p.last_chunk = None;
         p.stats.max_pending = p.stats.max_pending.max(s.pending());
         for (i, slot) in self.slots.iter_mut().enumerate() {
@@ -395,11 +405,23 @@ impl Window {
                         continue;
                     }
                     let copy = (p.timer.now)();
+                    if (p.budget.policy == 1 && applied >= 1)
+                        || (p.budget.policy >= 2
+                            && applied > 0
+                            && (copy - now) as u32 + reserve >= limit)
+                    {
+                        hold = true;
+                        p.meter.deferred += 1;
+                        continue;
+                    }
                     if let Some(j) = h.install(s.center, r.patch, &r.vertices[..h.count * 16]) {
                         p.meter.copy += ((p.timer.now)() - copy) as u32;
                         p.meter.moved += (h.count * 128) as u32;
                         p.stats.bytes += (h.count * 128) as u64;
+                        let cache = (p.timer.now)();
                         far(h.patch(j));
+                        p.meter.flush += ((p.timer.now)() - cache) as u32;
+                        applied += 1;
                         accepted += 1;
                     }
                 }
@@ -428,7 +450,43 @@ impl Window {
                 .min()
                 .map(|(_, i)| i);
         }
+        p.meter.far_count = applied;
         let mut result = None;
+        let mut deferred = false;
+        if let Some(i) = ready {
+            p.meter.ready = self.slots[..self.width]
+                .iter()
+                .filter(|t| t.buffer.is_some() && t.job.is_some())
+                .count() as u32;
+            let candidate = &self.slots[i];
+            let a = candidate.job.unwrap();
+            let Payload::Fused(f) = &candidate.buffer.as_ref().unwrap().data else {
+                unreachable!()
+            };
+            let cost =
+                130 + f.work.mesh.vertices.len() as u32 * if f.skylight { 21 } else { 49 } / 100;
+            p.meter.estimate = cost;
+            let urgent =
+                p.priority(s, a.key, v).0 <= 1 || want.is_some_and(|k| p.priority(s, k, v).0 <= 1);
+            let over = if p.budget.policy == 1 {
+                applied >= 1
+            } else {
+                ((p.timer.now)() - now) as u32 + cost > limit
+            };
+            let preferred = p.budget.policy == 5 && p.priority(s, a.key, v).0 <= 2;
+            if over && !urgent && !preferred && self.held < 2 {
+                ready = None;
+                deferred = true;
+                self.held += 1;
+                p.meter.deferred += 1;
+            } else {
+                p.meter.forced += over as u32;
+                p.meter.bypass += urgent as u32;
+                self.held = 0;
+            }
+        } else {
+            self.held = 0;
+        }
         if let Some(i) = ready {
             let slot = &mut self.slots[i];
             let a = slot.job.take().unwrap();
@@ -451,6 +509,8 @@ impl Window {
                     e,
                     &mut self.spares,
                     p.timer.now,
+                    f.skylight,
+                    &mut p.meter.detail,
                 )
                 .map(|(index, copied, us)| {
                     p.meter.moved += copied as u32;
@@ -462,6 +522,7 @@ impl Window {
             if let Some(index) = accepted {
                 result = Some(index);
                 p.stats.chunks += 1;
+                p.meter.shaded += f.skylight as u32;
                 p.stats.columns += 1;
                 p.published(a.start);
             } else {
@@ -471,7 +532,7 @@ impl Window {
         }
         p.meter.apply += ((p.timer.now)() - now) as u32;
         if let Some(k) = want {
-            if result.is_none() {
+            if result.is_none() && !deferred {
                 self.late += 1;
                 let urgent = p.priority(s, k, v).0 <= 1;
                 if urgent || p.blocked || self.late >= 3 {
@@ -489,11 +550,15 @@ impl Window {
             let bytes = mesh.len() * 8;
             p.stats.bytes += bytes as u64;
             p.stats.peak_vertices = p.stats.peak_vertices.max(bytes);
+            let u = (p.timer.now)();
             near(mesh);
+            p.meter.flush += ((p.timer.now)() - u) as u32;
         }
         h.async_guard = !p.blocked;
         let old = h.updates;
+        let u = (p.timer.now)();
         h.sync(s, &mut far);
+        p.meter.seam = ((p.timer.now)() - u) as u32;
         p.stats.cpu_far += h.updates - old;
         p.stats.fallback += h.updates - old;
         p.stats.peak_bytes = p
@@ -547,6 +612,7 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
             late: 0,
             bytes,
             no_transfer,
+            held: 0,
         }));
     }
     /// Call after finishing the display list, while the GE still owns all resident vertices.
