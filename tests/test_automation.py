@@ -127,3 +127,16 @@ class PreflightTest(unittest.TestCase):
         self.assertIsNone(observe(link, [], None)["batteryCelsius"])
         with self.assertRaises(RuntimeError):
             observe(link, [], 51 << 20)
+
+
+class GeometryTest(unittest.TestCase):
+    def test_ge_record(self):
+        ge = "PV abc GE flat baseline 2880 960 480 1 140 0 46080 0 1392640 0 3000 40 60 100\n"
+        text = LOG.replace("PV abc US", ge + "PV abc US")
+        row = parse(text, "abc", "build", "head", 1, "flat")
+        self.assertEqual(row["ge_wait_us_per_frame"], 15)
+        for invalid in (LOG, text.replace("flat", "ridge"), text.replace("baseline", "i16"),
+                        text.replace("1392640", "2097153"), text.replace("3000 40", "3000 -1"),
+                        text.replace(ge, ge+ge), text.replace("40 60 100", "40 60 1000000")):
+            with self.assertRaises(ValueError):
+                parse(invalid, "abc", "build", "head", 1, "flat")

@@ -50,9 +50,9 @@ def check_sfo(data):
         raise ValueError("missing PARAM.SFO entry")
 
 
-def verify(folder):
+def verify(folder, binary="pvhello.prx"):
     pbp = (folder / "EBOOT.PBP").read_bytes()
-    prx = (folder / "pvhello.prx").read_bytes()
+    prx = (folder / binary).read_bytes()
     if len(prx) < 52 or prx[:6] != b"\x7fELF\x01\x01" or prx[16:20] != b"\xa0\xff\x08\0":
         raise ValueError("expected a little-endian MIPS PRX")
     offsets = struct.unpack_from("<8I", pbp, 8)
@@ -84,7 +84,7 @@ def modules(link):
 
 def check_idle(link):
     active = {name.strip('"') for name in modules(link).values()}
-    if active & {"PVHello", "RemoteJoy", "PVLifecycle"} or link.call("psp_get_exceptions")["exceptions"]:
+    if active & {"PVHello", "FarCraft", "RemoteJoy", "PVLifecycle"} or link.call("psp_get_exceptions")["exceptions"]:
         raise RuntimeError("device not idle or exception pending")
 
 
@@ -181,16 +181,18 @@ def emulate(row, folder, output):
 
 def run_one(row, folder, history):
     lang = row["language"]
-    output = ROOT / "build" / lang
+    app = row["scenario"] != "hello"
+    output = ROOT / "build" / ("farcraft" if app else lang)
     row["phase"] = "build"
     start = monotonic()
     with (folder / "build.log").open("wb") as log:
         subprocess.run([ROOT / "tools/setup/build.sh", lang, row["target"], str(row["duration_s"])],
                        cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=300, check=True,
                        env=dict(os.environ, PV_RUN=row["run_id"], PV_BUILD=row["build_id"],
+                                FC_SCENE=row["scenario"], FC_MODE=row["mode"],
                                 PV_CAPTURE=str(int(row["capture"]))))
     row["build_ms"] = (monotonic() - start) * 1000
-    prx = verify(output)
+    prx = verify(output, "farcraft-psp.prx" if app else "pvhello.prx")
     row["prx_sha256"] = hashlib.sha256(prx).hexdigest()
     row["phase"] = "connection"
     if row["target"] == "psp":
@@ -205,7 +207,7 @@ def run_one(row, folder, history):
         if header[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", header[16:]) != size:
             raise ValueError("invalid screenshot format or size")
     row.update(parse((folder / "stdout.log").read_text(), row["run_id"], row["build_id"],
-                     row["git"][:12], row["duration_s"]))
+                     row["git"][:12], row["duration_s"], row["scenario"], row["mode"]))
     row.update(phase="done", result="ok")
 
 
@@ -223,11 +225,17 @@ def save(batch, rows, planned):
     (batch / "results.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
+SCENES = ("hello", "triangle", "islands", "grid", "flat", "ridge", "caves", "checker")
+MODES = ("baseline", "rgb565", "i8", "i16", "indexed", "strip", "small", "reuse", "overlap",
+         "rgba", "clut4", "clut8", "swizzle", "vram", "flush")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", choices=["psp", "ppsspp"], required=True)
     parser.add_argument("--language", choices=["cpp", "rust"], default="rust")
-    parser.add_argument("--scenario", choices=["hello"], default="hello")
+    parser.add_argument("--scenario", choices=SCENES, default="hello")
+    parser.add_argument("--mode", choices=MODES, default="baseline")
     parser.add_argument("--duration", type=int, default=10)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--partition-mib", type=int, choices=range(1, 65), metavar="N",
@@ -236,6 +244,10 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.duration <= 60 or args.repeat < 1:
         parser.error("duration 1..60 seconds, repeat >= 1")
+    if args.scenario != "hello" and args.language != "rust":
+        parser.error("geometry scenarios require Rust")
+    if args.scenario == "hello" and args.mode != "baseline":
+        parser.error("hello is the unmodified reference")
     if args.partition_mib and args.target != "psp":
         parser.error("--partition-mib requires --target psp")
     expected = args.partition_mib * 1048576 if args.partition_mib else None
@@ -255,7 +267,7 @@ def main():
         folder = batch / run
         folder.mkdir()
         row = dict(utc=datetime.now(timezone.utc).isoformat(), run_id=run, git=revision,
-                   dirty=dirty, expected_partition=expected, target=args.target, language=args.language, scenario=args.scenario,
+                   dirty=dirty, expected_partition=expected, target=args.target, language=args.language, scenario=args.scenario, mode=args.mode,
                    build_id=f"{args.language}-{run[:12]}", profile="release", capture=args.capture,
                    duration_s=args.duration, result="failed", reason="", phase="preflight",
                    sdk="pspdev-v20261203" if args.language == "cpp" else

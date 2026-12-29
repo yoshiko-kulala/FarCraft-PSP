@@ -4,7 +4,9 @@
 
 FarCraft PSP is an independent voxel engine research project for the PlayStation Portable. Rust is the primary candidate, with C++ as a reference. The target devices are the 64 MB PSP-2000, PSP-3000 and PSP go.
 
-**Phase 0 builds a hardware test loop.** The repository contains two small 3D probes and the tools to build, run and measure them. There is no playable game yet.
+The original C++ and Rust triangle probes remain regression tests. The Rust engine now draws seven fixed workloads and compares geometry formats in PPSSPP. Hardware results for the new workloads are pending.
+
+[Development plan (ja)](docs/development/autonomous-plan.md) · [Progress (ja)](docs/development/progress.md) · [Benchmarks (ja)](docs/benchmarks/experiments.md)
 
 ## Run without a console
 
@@ -17,6 +19,7 @@ cd FarCraft-PSP
 ./tools/setup/install.sh
 python3 -m unittest discover -s tests -v
 python3 tools/automation/run_benchmark.py --target ppsspp --language rust --duration 2 --capture
+python3 tools/automation/run_benchmark.py --target ppsspp --scenario ridge --mode i8 --duration 2 --capture
 ```
 
 Switch to `--language cpp` for the PSPSDK probe. To build only, run

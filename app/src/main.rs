@@ -1,0 +1,218 @@
+#![no_std]
+#![no_main]
+extern crate alloc;
+mod graphics;
+use alloc::{string::String, vec::Vec};
+use core::{fmt::Write, ptr};
+use farcraft::{benchmark::*, camera};
+use graphics as ge;
+use psp::sys::*;
+psp::module!("FarCraft", 1, 0);
+const RUN: &str = env!("PV_RUN");
+const SCENE: &str = env!("FC_SCENE");
+const MODE: &str = env!("FC_MODE");
+fn emit(s: &str) {
+    unsafe {
+        sceIoWrite(sceKernelStdout(), s.as_ptr().cast(), s.len());
+    }
+}
+fn clock() -> u32 {
+    unsafe { sceKernelGetSystemTimeLow() }
+}
+unsafe fn capture() {
+    if env!("PV_CAPTURE") == "1" && env!("PV_LINK") == "0" {
+        sceIoDevctl(
+            c"emulator:".as_ptr().cast(),
+            0x20,
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            0,
+        );
+    }
+}
+
+unsafe fn submit(b: &Batch) {
+    let mut fmt = VertexType::COLOR_8888
+        | match MODE {
+            "i8" => VertexType::VERTEX_8BIT,
+            "i16" => VertexType::VERTEX_16BIT,
+            _ => VertexType::VERTEX_32BITF,
+        };
+    if textured(MODE) {
+        fmt |= VertexType::TEXTURE_16BIT;
+    }
+    let index = if MODE == "indexed" {
+        fmt |= VertexType::INDEX_16BIT;
+        b.indices.as_ptr().cast()
+    } else {
+        ptr::null()
+    };
+    let prim = if MODE == "strip" {
+        GuPrimitive::TriangleStrip
+    } else {
+        GuPrimitive::Triangles
+    };
+    for i in (0..b.count()).step_by(step(MODE)) {
+        sceGuDrawArray(
+            prim,
+            fmt,
+            step(MODE).min(b.count() - i) as i32,
+            index,
+            b.words.as_ptr().add(i * b.stride / 4).cast(),
+        );
+    }
+}
+
+// Identical work before or after the sync point. Keep the GE's inputs immutable.
+fn cpu_task(mut v: u32) {
+    for _ in 0..256 {
+        v = v.wrapping_mul(1664525).wrapping_add(1013904223) ^ v.rotate_left(7);
+    }
+    core::hint::black_box(v);
+}
+unsafe fn benchmark() {
+    let mut line = String::with_capacity(512);
+    let mut frames = Vec::with_capacity(4096);
+    let duration = env!("PV_SECONDS").parse::<u32>().unwrap() * 1_000_000;
+    let build_start = clock();
+    let b = encode(SCENE, MODE);
+    let build_us = clock().wrapping_sub(build_start);
+    let mut vram = ge::init(MODE == "rgb565");
+    let (pal, data) = texture(MODE);
+    let pal = psp::Align16(pal);
+    let mut pixels = psp::Align16([0u8; 4096]);
+    pixels.0[..data.len()].copy_from_slice(&data);
+    ge::writeback(&b.words);
+    ge::writeback(&b.indices);
+    ge::writeback(&pal.0);
+    ge::writeback(&pixels.0);
+    ge::start();
+    if textured(MODE) {
+        let mut base = pixels.0.as_ptr();
+        if MODE == "vram" {
+            let addr = (sceGeEdramGetAddr().add(vram) as usize | 0x4000_0000) as *mut u8;
+            ptr::copy_nonoverlapping(base, addr, data.len());
+            base = sceGeEdramGetAddr().add(vram);
+            vram += data.len();
+        }
+        let format = match MODE {
+            "clut4" => TexturePixelFormat::PsmT4,
+            "clut8" => TexturePixelFormat::PsmT8,
+            _ => TexturePixelFormat::Psm8888,
+        };
+        ge::texture(
+            format,
+            MODE == "swizzle",
+            base.cast(),
+            if matches!(MODE, "clut4" | "clut8") {
+                pal.0.as_ptr().cast()
+            } else {
+                ptr::null()
+            },
+        );
+    }
+    matrix_setup(&b);
+    let recorded = if MODE == "reuse" {
+        ge::record();
+        submit(&b);
+        sceGuFinish()
+    } else {
+        0
+    };
+    sceGuFinish();
+    ge::wait();
+    let free = sceKernelTotalFreeMemSize();
+    let largest = sceKernelMaxFreeMemSize();
+    let (cpu, bus) = (
+        scePowerGetCpuClockFrequencyInt(),
+        scePowerGetBusClockFrequencyInt(),
+    );
+    let (bat, ac, chg, temp) = (
+        scePowerGetBatteryLifePercent(),
+        scePowerIsPowerOnline(),
+        scePowerIsBatteryCharging(),
+        scePowerGetBatteryTemp(),
+    );
+    writeln!(
+        line,
+        "PV {RUN} START {} {}",
+        env!("PV_BUILD"),
+        env!("PV_GIT")
+    )
+    .unwrap();
+    emit(&line);
+    let view = camera::view([19., 18., 24.], -0.625, -0.495);
+    let (mut elapsed, mut cpu_us, mut sync_us, mut blank_us, mut dl) = (0, 0, 0, 0, 0);
+    let start = clock();
+    while elapsed < duration && frames.len() < 4096 {
+        let prev = start.wrapping_add(elapsed);
+        ge::begin(0xff584028, view);
+        if MODE == "flush" {
+            sceKernelDcacheWritebackAll();
+        }
+        if MODE == "reuse" {
+            ge::replay()
+        } else {
+            submit(&b)
+        }
+        dl = dl.max(sceGuFinish());
+        let id = frames.len() as u32;
+        if MODE == "overlap" {
+            cpu_task(id);
+        }
+        let t = clock();
+        ge::wait();
+        let u = clock();
+        if MODE != "overlap" {
+            cpu_task(id);
+        }
+        let v = clock();
+        sceDisplayWaitVblankStart();
+        let w = clock();
+        sceGuSwapBuffers();
+        cpu_us += t.wrapping_sub(prev) + v.wrapping_sub(u);
+        sync_us += u.wrapping_sub(t);
+        blank_us += w.wrapping_sub(v);
+        let now = clock().wrapping_sub(start);
+        frames.push(now - elapsed);
+        elapsed = now;
+    }
+    capture();
+    sceGuTerm();
+    line.clear();
+    let triangles = if SCENE == "triangle" { 1 } else { b.faces * 2 };
+    let tex = if textured(MODE) { data.len() } else { 0 };
+    writeln!(line,"PV {RUN} GE {SCENE} {MODE} {} {triangles} {} {} {dl} {recorded} {} {} {vram} {tex} {build_us} {cpu_us} {sync_us} {blank_us}",b.vertices(),b.faces,b.calls(MODE),b.words.len()*4,b.indices.len()*2).unwrap();
+    emit(&line);
+    for chunk in frames.chunks(24) {
+        line.clear();
+        write!(line, "PV {RUN} US").unwrap();
+        for t in chunk {
+            write!(line, " {t}").unwrap();
+        }
+        line.push('\n');
+        emit(&line);
+    }
+    line.clear();
+    writeln!(
+        line,
+        "PV {RUN} END {} {elapsed} {free} {largest} {cpu} {bus} {bat} {ac} {chg} {temp}",
+        frames.len()
+    )
+    .unwrap();
+    emit(&line);
+}
+unsafe fn matrix_setup(b: &Batch) {
+    ge::matrix(MatrixMode::Model, camera::model(b.scale, [0.; 3]));
+}
+fn psp_main() {
+    unsafe {
+        benchmark();
+        if env!("PV_LINK") == "1" {
+            sceKernelSelfStopUnloadModule(1, 0, ptr::null_mut());
+        } else {
+            sceKernelExitGame();
+        }
+    }
+}

@@ -5,8 +5,9 @@
 FarCraft PSP は、PlayStation Portable 向けに独自のボクセルエンジンを研究するプロジェクトです。
 Rust を第一候補とし、C++ を比較基準にします。対象は 64 MB の PSP-2000、PSP-3000、PSP go です。
 
-**Phase 0 では実機で繰り返し評価できる環境を構築しています。** 現在の成果物は三角形を描く検証アプリと、
-ビルド、実行、測定を自動化するツールです。ゲーム本体はまだありません。
+Phase 0 の三角形描画を回帰テストとして維持しています。Rust で 7 種の固定シーンを描画し、PPSSPP で頂点形式などを比較できます。追加シーンの実機評価は未実施です。
+
+[開発計画](docs/development/autonomous-plan.md) ・ [進捗](docs/development/progress.md) ・ [実験記録](docs/benchmarks/experiments.md)
 
 ## PC で試す
 
@@ -20,6 +21,7 @@ cd FarCraft-PSP
 ./tools/setup/install.sh
 python3 -m unittest discover -s tests -v
 python3 tools/automation/run_benchmark.py --target ppsspp --language rust --duration 2 --capture
+python3 tools/automation/run_benchmark.py --target ppsspp --scenario ridge --mode i8 --duration 2 --capture
 ```
 
 C++ 版は `--language cpp` に切り替えます。ビルドのみなら `./tools/setup/build.sh rust ppsspp 10`。
