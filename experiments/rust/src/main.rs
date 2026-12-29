@@ -108,7 +108,7 @@ fn benchmark() {
             .unwrap_or(0);
         let last = times.last().copied().unwrap_or_default();
         line.clear();
-        write!(line, "HELLO WORLD   /   PSP VOXEL   +   RUST\n\nBUILD  {BUILD}\nGIT    {GIT}\nRUN    {RUN}\n\nTIME   {} ms\nFRAME  {frames}\nFPS    {fps}\nLAST   {last} us\n\nFREE   {free} B\nMAX    {largest} B\nCPU    {cpu} MHz\nBUS    {bus} MHz\n\nPOWER  {battery}%  AC {ac}  CHG {charging}\nTEMP   {temperature}\0", elapsed / 1000).unwrap();
+        write!(line, "HELLO WORLD   /   FARCRAFT PSP   +   RUST\n\nBUILD  {BUILD}\nGIT    {GIT}\nRUN    {RUN}\n\nTIME   {} ms\nFRAME  {frames}\nFPS    {fps}\nLAST   {last} us\n\nFREE   {free} B\nMAX    {largest} B\nCPU    {cpu} MHz\nBUS    {bus} MHz\n\nPOWER  {battery}%  AC {ac}  CHG {charging}\nTEMP   {temperature}\0", elapsed / 1000).unwrap();
         unsafe {
             draw(&line);
         }

@@ -12,5 +12,5 @@ target_link_libraries(pvhello PRIVATE pspgum pspgu pspdebug pspdisplay pspge psp
 # create_pbp_file otherwise emits an empty APP_VER and a malformed EFAWARE key.
 set(sfo "${CMAKE_CURRENT_BINARY_DIR}/PARAM.SFO")
 add_custom_command(TARGET pvhello POST_BUILD
-    COMMAND "${PSPDEV}/bin/mksfoex" -d MEMSIZE=1 "PSP Voxel Probe" "${sfo}" VERBATIM)
+    COMMAND "${PSPDEV}/bin/mksfoex" -d MEMSIZE=1 "FarCraft PSP Probe" "${sfo}" VERBATIM)
 create_pbp_file(TARGET pvhello SFO_PATH "${sfo}" BUILD_PRX)

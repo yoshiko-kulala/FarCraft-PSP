@@ -109,7 +109,7 @@ int main() {
         draw();
         pspDebugScreenSetOffset(offset);
         pspDebugScreenSetXY(2, 3);
-        pspDebugScreenPrintf("HELLO WORLD   /   PSP VOXEL   +   C++\n\n"
+        pspDebugScreenPrintf("HELLO WORLD   /   FARCRAFT PSP   +   C++\n\n"
             "  BUILD  " PV_BUILD "\n  GIT    " PV_GIT "\n  RUN    " PV_RUN "\n\n"
             "  TIME   %u ms\n  FRAME  %u\n  FPS    %u\n  LAST   %u us\n\n"
             "  FREE   %u B\n  MAX    %u B\n  CPU    %d MHz\n  BUS    %d MHz\n\n"
