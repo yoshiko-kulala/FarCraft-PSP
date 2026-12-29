@@ -31,7 +31,7 @@ impl Edits {
         if !(1..HEIGHT).contains(&y)
             || x.unsigned_abs() > LIMIT as u32
             || z.unsigned_abs() > LIMIT as u32
-            || material > 15
+            || (material > 59 && !matches!(material, 60..=63))
         {
             return false;
         }
@@ -76,7 +76,16 @@ impl Edits {
                     }
                     let (u, v) = (a - x * 16, c - z * 16);
                     if (-1..=16).contains(&u) && (-1..=16).contains(&v) {
-                        s.set(u, b - y, v, e.material);
+                        s.set(
+                            u,
+                            b - y,
+                            v,
+                            if e.material == crate::motion::OPEN {
+                                0
+                            } else {
+                                e.material
+                            },
+                        );
                     }
                 }
             }

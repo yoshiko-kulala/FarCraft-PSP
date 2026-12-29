@@ -90,7 +90,9 @@ pub unsafe fn text(g: &Game, line: &mut String) {
     label(
         48,
         85,
-        if g.player.mode == Mode::Walk {
+        if !g.bag.creative {
+            "SURVIVAL\0"
+        } else if g.player.mode == Mode::Walk {
             "FREE FLIGHT\0"
         } else {
             "WALK\0"
@@ -115,13 +117,14 @@ pub unsafe fn text(g: &Game, line: &mut String) {
         label(252, 72, line);
     } else {
         let (title,body)=match g.selected{
+            1=>("PLAY STYLE\0",if g.bag.creative {"CREATIVE\n\nTRIANGLE   SURVIVAL\nX   FLIGHT / WALK\0"}else{"SURVIVAL\n\nTRIANGLE   CREATIVE\nX   RESUME\0"}),
             2=>("CAMERA\0", if g.bag.invert {"TRIANGLE  INVERT Y\n\nY INVERTED\n\nR  DAY / NIGHT\0"}else{"TRIANGLE  INVERT Y\n\nY NORMAL\n\nR  DAY / NIGHT\0"}),
             4=>("CHOOSE WORLD\0","LEFT / RIGHT   SLOT\nX    LOAD\n\nTRIANGLE    NEW SEED\nSQUARE   CREATE NEW\nEMPTY SLOT ONLY\nUNSAVED WORK IS LOST\0"),
             3=>("WORLD  /  MANUAL SAVE\0","TWO SAVE GENERATIONS\n\nLOAD REPLACES YOUR\nUNSAVED CHANGES.\n\nKEEP POWER ON WHILE\nSAVING.\0"),
-            5=>("FLIGHT TEST  /  5 S\0","ALTITUDE    200 M\nSPEED      30 M/S\nHORIZON     512 M\n\nUSE EXTERNAL POWER\nSTAY WITH THE DEVICE\nSTART TO CANCEL\0"),
+            5=>("FLIGHT TEST  /  5 S\0","TRIANGLE  RACE 100 M\nX    TEST 200 M HIGH\n30 M/S   512 M VIEW\n\nUSE EXTERNAL POWER\nSTAY WITH THE DEVICE\nSTART TO CANCEL\0"),
             6=>("LEAVE WORLD\0","NO AUTOMATIC SAVE.\n\nUSE SAVE WORLD FIRST\nTO KEEP YOUR CHANGES.\0"),
-            _ if g.building=>("BUILD\0","LEFT RIGHT  MATERIAL\nL           REMOVE\nR           PLACE\nHOLD        REPEAT\nDOWN        EXPLORE\n\nSELECT      BAG\0"),
-            _ if g.player.mode==Mode::Glide=>("GLIDE\0","STICK       STEER\nR           BOOST\nL           BRAKE\nUP          LAND\n\nSELECT      BAG\0"),
+            _ if g.building=>("BUILD\0","LEFT RIGHT  MATERIAL\nL           REMOVE\nR           PLACE\nHOLD        REPEAT\nDOWN        EXPLORE\n\nSELECT BAG    UP USE\0"),
+            _ if g.player.mode==Mode::Glide=>("GLIDE\0","STICK       STEER\nR           BOOST\nL           BRAKE\nUP          LAND\n\nSELECT BAG    UP USE\0"),
             _=>("CONTROLS\0",if g.player.mode==Mode::Walk{"STICK       MOVE\nFACE KEYS   LOOK\nL  RUN      R  JUMP\nUP          GLIDE\nDOWN        BUILD\nSELECT      STATS\0"}else{"STICK       MOVE\nFACE KEYS   LOOK\nL  DOWN     R  UP\nUP          GLIDE\nDOWN        BUILD\nSELECT      STATS\0"}),
         };
         label(252, 43, title);
@@ -214,6 +217,16 @@ pub unsafe fn bag_text(g: &Game, line: &mut String) {
         }
         label(58 + (i % 3) as i32 * 143, 64 + (i / 3) as i32 * 31, line);
     }
-    label(32, 218, "D-PAD   CHOOSE       TRIANGLE   ROTATE\0");
-    label(32, 235, "X       ASSIGN       O          BACK\0");
+    label(32, 218, "D-PAD CHOOSE   L/R PAGE   TRIANGLE ROTATE\0");
+    line.clear();
+    if let Some([(a, u), (b, v)]) = farcraft::life::recipe((g.cursor + 1) as u8) {
+        write!(line, "X ASSIGN  START {} X{}", NAMES[a as usize], u).unwrap();
+        if b != 0 {
+            write!(line, " + {} X{}", NAMES[b as usize], v).unwrap();
+        }
+        line.push('\0');
+        label(32, 235, line);
+    } else {
+        label(32, 235, "X ASSIGN    SQUARE DROP     O BACK\0");
+    }
 }

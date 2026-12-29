@@ -99,7 +99,7 @@ impl Field {
                 if b >= HEIGHT || b < 1 {
                     continue;
                 }
-                if matches!(e.get(cell).unwrap_or_else(|| t.block(a, b, c)), 0 | 5) {
+                if matches!(e.get(cell).unwrap_or_else(|| t.block(a, b, c)), 0 | 5 | 62) {
                     self.values[j] = v;
                     self.todo.push(j as u16);
                 }
@@ -108,7 +108,7 @@ impl Field {
     }
     pub fn amount(&mut self, t: Terrain, e: &Edits, cell: Cell, tick: u32) -> u8 {
         let [x, y, z] = cell;
-        let direct = if y > cover(t, e, x, z) { sky(tick) } else { 0 };
+        let direct = if y >= cover(t, e, x, z) { sky(tick) } else { 0 };
         if direct == 15 {
             return 15;
         }

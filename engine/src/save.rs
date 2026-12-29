@@ -26,6 +26,8 @@ pub enum Error {
 #[derive(Debug)]
 pub struct Snapshot {
     pub sequence: u32,
+    pub life: crate::life::Life,
+    pub sim: crate::dynamics::Sim,
     pub bag: Bag,
     pub terrain: Terrain,
     pub player: Player,
@@ -40,6 +42,8 @@ impl Snapshot {
     pub fn restore(self, g: &mut Game) {
         *g = Game::new(self.terrain);
         g.bag = self.bag;
+        g.sim = self.sim;
+        g.life = self.life;
         g.player = self.player;
         g.edits = self.edits;
         g.material = self.material;
@@ -119,6 +123,12 @@ pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
     if g.sun_offset != 0 {
         codec::field(&mut v, 3, &g.sun_offset);
     }
+    if g.sim != Default::default() {
+        codec::field(&mut v, 5, &g.sim);
+    }
+    if g.life != Default::default() {
+        codec::field(&mut v, 6, &g.life);
+    }
     if v.len() != base {
         v[..8].copy_from_slice(EXT);
     }
@@ -152,6 +162,8 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
     let mut bag = Bag::default();
     let mut islands = false;
     let mut sun_offset = 0;
+    let mut sim = crate::dynamics::Sim::default();
+    let mut life = crate::life::Life::default();
     let mut last = 0;
     while !extra.is_empty() {
         let (tag, mut data) = codec::next(&mut extra)?;
@@ -170,6 +182,14 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
             3 => {
                 sun_offset = u32::read(&mut data)?;
                 if sun_offset >= crate::light::DAY {
+                    return Err(Invalid);
+                }
+            }
+            4 => sim = crate::dynamics::Sim::decode(&mut data, false)?,
+            5 if sim == Default::default() => sim = crate::dynamics::Sim::read(&mut data)?,
+            6 => {
+                life = crate::life::Life::read(&mut data)?;
+                if !life.valid() {
                     return Err(Invalid);
                 }
             }
@@ -224,7 +244,8 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
         if cell[0].unsigned_abs() > LIMIT as u32
             || cell[2].unsigned_abs() > LIMIT as u32
             || !(1..HEIGHT).contains(&cell[1])
-            || m > 15
+            || (v[4] == 1 && m > 15)
+            || (m > 59 && !matches!(m, 60..=63))
             || changes.last().is_some_and(|a| order(a.cell) >= order(cell))
         {
             return Err(Invalid);
@@ -240,11 +261,21 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
                 .unwrap_or_else(|| self.0.block(x, y, z))
         }
     }
+    for r in sim.regions.values() {
+        for (&cell, n) in &r.nodes {
+            let [x, y, z] = cell;
+            if edits.get(cell).unwrap_or_else(|| terrain.block(x, y, z)) != n.kind {
+                return Err(Invalid);
+            }
+        }
+    }
     if p.blocked(&Loaded(terrain, &edits), p.pos) {
         return Err(Invalid);
     }
     Ok(Snapshot {
         sequence,
+        life,
+        sim,
         bag,
         terrain,
         player: p,

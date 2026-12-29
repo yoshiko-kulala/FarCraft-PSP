@@ -52,6 +52,10 @@ pub enum Notice {
 }
 const MENU: usize = 7;
 pub struct Game {
+    pub sprint: crate::flight::Sprint,
+    pub life: crate::life::Life,
+    pub mining: Option<(edit::Cell, u8)>,
+    pub sim: crate::dynamics::Sim,
     pub world: usize,
     pub target: usize,
     pub seed_choice: usize,
@@ -96,6 +100,10 @@ impl Game {
         );
         Self {
             terrain: t,
+            sim: Default::default(),
+            life: Default::default(),
+            sprint: Default::default(),
+            mining: None,
             world: 0,
             target: 0,
             seed_choice: 0,
@@ -148,15 +156,23 @@ impl Game {
         }
     }
     pub fn modify(&mut self, cell: edit::Cell, m: u8) -> bool {
+        if crate::rail::track(self.block(cell)) && self.occupied(crate::dynamics::above(cell)) {
+            return false;
+        }
+        if self.edits.get(cell) == Some(crate::motion::HEAD)
+            || self.sim.node(cell).is_some_and(|n| {
+                matches!(n.kind, crate::motion::GRIP | crate::motion::RAM) && n.flags & 1 != 0
+            })
+        {
+            return false;
+        }
         if self.player.overlaps(cell) {
             return false;
         }
-        let old = self.edits.get(cell);
-        if !self.edits.set(self.terrain, cell, m) {
+        if self.sim.active(self.player.base).any(|b| b.cell == cell) {
             return false;
         }
-        self.changed(cell, old);
-        true
+        self.replace(cell, m, self.bag.facing)
     }
     pub fn changed(&mut self, cell: edit::Cell, old: Option<u8>) {
         let [x, y, z] = cell;
@@ -197,11 +213,21 @@ impl Game {
         let pressed = pad.keys & !self.old;
         self.old = pad.keys;
         if self.panel {
-            if pressed & (SELECT | CIRCLE | START) != 0 {
+            if pressed & START != 0 {
+                self.craft((self.cursor + 1) as u8);
+                return;
+            }
+            if pressed & (SELECT | CIRCLE) != 0 {
                 self.panel = false;
                 return;
             }
             let n = crate::inventory::NAMES.len() - 1;
+            if pressed & L != 0 {
+                self.cursor = self.cursor.saturating_sub(15);
+            }
+            if pressed & R != 0 {
+                self.cursor = (self.cursor + 15).min(n - 1);
+            }
             let delta = match pressed & (UP | DOWN | RIGHT | LEFT) {
                 UP => -3,
                 DOWN => 3,
@@ -212,6 +238,17 @@ impl Game {
             self.cursor = (self.cursor as i32 + delta).rem_euclid(n as i32) as usize;
             if pressed & TRIANGLE != 0 {
                 self.bag.facing = (self.bag.facing + 1) % 4;
+            }
+            if pressed & SQUARE != 0 {
+                let m = (self.cursor + 1) as u8;
+                let p = crate::pulse::ahead(self.player.xyz(), self.bag.facing);
+                if self.block(p) == 0
+                    && (self.bag.creative || self.bag.count(m) > 0)
+                    && self.drop_stack(p, m, 1)
+                    && !self.bag.creative
+                {
+                    self.bag.take(m, 1);
+                }
             }
             if pressed & CROSS != 0 {
                 self.bag.bar[self.material] = (self.cursor + 1) as u8;
@@ -235,6 +272,23 @@ impl Game {
             }
             if pressed & DOWN != 0 {
                 self.selected = (self.selected + 1) % MENU;
+            }
+            if self.selected == 5
+                && pressed & TRIANGLE != 0
+                && self.rider().is_none()
+                && (self.bag.creative || self.bag.count(crate::life::SAIL) > 0)
+            {
+                self.building = false;
+                self.paused = false;
+                self.player.glide();
+                self.sprint.start(self.player);
+                return;
+            }
+            if self.selected == 1 && pressed & TRIANGLE != 0 {
+                self.bag.creative = !self.bag.creative;
+                if !self.bag.creative {
+                    self.player.switch(Mode::Walk);
+                }
             }
             if self.selected == 4 {
                 if pressed & LEFT != 0 {
@@ -274,6 +328,10 @@ impl Game {
                 match self.selected {
                     0 => self.paused = false,
                     1 => {
+                        if !self.bag.creative {
+                            self.paused = false;
+                            return;
+                        }
                         self.player.switch(if self.player.mode == Mode::Walk {
                             Mode::Fly
                         } else {
@@ -310,6 +368,27 @@ impl Game {
                 | ((pad.keys & TRIANGLE) << 2)
                 | ((pad.keys & CROSS) >> 2);
         }
+        if self.rider().is_some() {
+            if pressed & UP != 0 {
+                self.board([0; 3]);
+            }
+            self.ticks = self.ticks.wrapping_add(1);
+            if self.ticks % 6 == 0 {
+                self.dynamics();
+                self.vitals();
+            }
+            return;
+        }
+        if !self.building && pressed & LEFT != 0 {
+            self.swing();
+        }
+        let impacts = self.player.impacts;
+        let speed = if self.player.mode == Mode::Glide {
+            self.player.airspeed()
+        } else {
+            0.
+        };
+        let falling_speed = -self.player.velocity[1];
         let key = self.player.base.map(|v| v * 16);
         if key != self.origin && self.player.pos[1] < (crate::terrain::HEIGHT + 10) as f32 {
             self.tile.generate(self.terrain, key[0], key[1]);
@@ -328,11 +407,20 @@ impl Game {
                 self.building = !self.building;
                 self.repeat = 0;
             }
-            if pressed & UP != 0 {
+            let using = self.building
+                && self
+                    .hit
+                    .and_then(|h| self.sim.node(h.cell))
+                    .is_some_and(|n| n.kind >= 18)
+                || (self.building
+                    && self
+                        .hit
+                        .is_some_and(|h| self.block(h.cell) == crate::life::CAMP));
+            if !using && pressed & UP != 0 {
                 self.building = false;
                 if self.player.mode == Mode::Glide {
                     self.player.switch(Mode::Walk);
-                } else {
+                } else if self.bag.creative || self.bag.count(crate::life::SAIL) > 0 {
                     self.player.glide();
                 }
             }
@@ -354,17 +442,44 @@ impl Game {
                     pressed & mask,
                 );
                 self.hit = edit::ray(&blocks, self.player);
+                if pressed & UP != 0 {
+                    if let Some(h) = self.hit {
+                        self.interact(h.cell);
+                    }
+                }
                 self.repeat = self.repeat.saturating_sub(1);
                 let keys = pad.keys & (L | R);
-                if matches!(keys, L | R) && (pressed & keys != 0 || self.repeat == 0) {
+                let ready = if keys == L && !self.bag.creative {
+                    if let Some(hit) = self.hit {
+                        let needed = self.mining_time(self.block(hit.cell));
+                        let n = self
+                            .mining
+                            .filter(|&(p, _)| p == hit.cell)
+                            .map_or(1, |(_, n)| n + 1);
+                        self.mining = if n >= needed {
+                            None
+                        } else {
+                            Some((hit.cell, n))
+                        };
+                        n >= needed
+                    } else {
+                        self.mining = None;
+                        false
+                    }
+                } else {
+                    self.mining = None;
+                    matches!(keys, L | R) && (pressed & keys != 0 || self.repeat == 0)
+                };
+                if ready {
                     self.repeat = 11;
                     if let Some(hit) = self.hit {
-                        let (cell, m) = if keys == L {
-                            (hit.cell, 0)
+                        let m = if keys == L {
+                            0
                         } else {
-                            (hit.adjacent, self.bag.bar[self.material])
+                            self.bag.bar[self.material]
                         };
-                        if self.modify(cell, m) {
+                        let success = self.build_action(hit, m);
+                        if success {
                             self.edit_count += 1;
                             self.hit = edit::ray(
                                 &Local {
@@ -380,10 +495,37 @@ impl Game {
                 }
             } else {
                 self.hit = None;
+                if self.player.mode == Mode::Glide && !self.bag.creative {
+                    pad.keys &= !R;
+                    if pressed & R != 0
+                        && self.sprint.burn == 0
+                        && self.bag.take(crate::life::BOOST, 1)
+                    {
+                        self.sprint.burn = 45;
+                    }
+                    if self.sprint.burn > 0 {
+                        self.sprint.burn -= 1;
+                        pad.keys |= R;
+                    }
+                }
                 self.player.tick(&blocks, pad, pressed);
+                self.sprint.advance(self.player);
             }
         }
+        if self.player.impacts != impacts && speed > 12. {
+            self.hurt(((speed - 10.) * 0.5) as u8);
+        } else if (self.player.grounded
+            || (speed > 0. && self.player.mode == Mode::Walk && pressed & UP == 0))
+            && falling_speed > 14.
+            && !crate::fluid::liquid(self.block(self.player.xyz()))
+        {
+            self.hurt((falling_speed - 13.) as u8);
+        }
         self.ticks = self.ticks.wrapping_add(1);
+        if self.ticks % 6 == 0 {
+            self.dynamics();
+            self.vitals();
+        }
     }
 }
 #[test]

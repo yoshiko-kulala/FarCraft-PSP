@@ -4,7 +4,21 @@ pub const PALETTE: [u32; 16] = [
     0xff82cfcb, 0xffebece9, 0xff6490e4, 0xff96ba44, 0xff7e5362, 0xff467894, 0xff5ba8c9, 0xffdcfafb,
 ];
 pub fn shade(material: u8, dir: u8) -> u32 {
-    let color = PALETTE[material as usize % 16];
+    let color = if material == 48 {
+        0xff72cbde
+    } else if material == 47 {
+        0xff65c479
+    } else if material == 32 {
+        0xff74aeae
+    } else if matches!(material, 17 | 63) {
+        0xff2564fe
+    } else if material == 62 {
+        0xffe3b360
+    } else if material == 16 {
+        0xff878490
+    } else {
+        PALETTE[material as usize % 16]
+    };
     let brightness = [167, 212, 116, 255, 184, 229][dir as usize];
     let rb = ((color & 0xff00ff) * brightness >> 8) & 0xff00ff;
     let g = ((color & 0x00ff00) * brightness >> 8) & 0x00ff00;
@@ -98,7 +112,7 @@ pub fn band(material: u8, dir: u8) -> u8 {
         1 | 8 | 2 => 1,
         3 | 12 => 2,
         4 | 9 => 3,
-        5 => 4,
+        5 | 17 | 62 | 63 => 4,
         6 if dir != 3 => 5,
         7 | 11 => 6,
         _ => 7,

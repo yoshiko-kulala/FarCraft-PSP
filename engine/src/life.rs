@@ -1,0 +1,406 @@
+use crate::{
+    dynamics::*,
+    edit::{Cell, Hit},
+    inventory::MAX_STACK,
+    play::Game,
+    pulse::{ahead, behind},
+};
+pub const KILN: u8 = 45;
+pub const FIELD: u8 = 46;
+pub const SEED: u8 = 47;
+pub const GRAIN: u8 = 48;
+pub const RATION: u8 = 49;
+pub const PICK: u8 = 50;
+pub const GUARD: u8 = 51;
+pub const SAIL: u8 = 52;
+pub const BOOST: u8 = 53;
+pub const CAMP: u8 = 54;
+pub const DEN: u8 = 55;
+pub const REAPER: u8 = 56;
+pub const CUTTER: u8 = 57;
+pub const ALLOY: u8 = 58;
+pub const PLUME: u8 = 59;
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct Life {
+    pub hp: u8,
+    pub breath: u8,
+    pub food: u8,
+    pub wear: u8,
+    pub armor: u8,
+    pub cooldown: u8,
+    pub home: Cell,
+    pub grave: Cell,
+    pub lost: [u16; 64],
+    pub deaths: u32,
+}
+impl Default for Life {
+    fn default() -> Self {
+        Self {
+            hp: 20,
+            breath: 100,
+            food: 12,
+            wear: 0,
+            armor: 0,
+            cooldown: 0,
+            home: [0; 3],
+            grave: [0; 3],
+            lost: [0; 64],
+            deaths: 0,
+        }
+    }
+}
+impl Life {
+    pub fn valid(&self) -> bool {
+        self.hp <= 20
+            && self.breath <= 100
+            && self.food <= 20
+            && self.wear <= 64
+            && self.armor <= 80
+            && self.lost[0] == 0
+            && self.lost.iter().all(|&n| n <= MAX_STACK)
+            && [self.home, self.grave]
+                .into_iter()
+                .all(|p| p == [0; 3] || valid(p))
+    }
+}
+// Two ingredients per recipe. Zero means an unused second input.
+pub fn recipe(item: u8) -> Option<[(u8, u16); 2]> {
+    let costs = match item {
+        PICK => [(6, 2), (3, 2)],
+        GUARD => [(ALLOY, 2), (6, 1)],
+        SAIL => [(PLUME, 2), (6, 3)],
+        BOOST => [(14, 1), (GRAIN, 1)],
+        CAMP => [(6, 3), (3, 1)],
+        KILN => [(3, 4), (6, 1)],
+        RATION => [(GRAIN, 2), (0, 0)],
+        SEED => [(1, 1), (0, 0)],
+        FIELD => [(2, 1), (1, 1)],
+        15 => [(14, 1), (3, 1)],
+        18..=21 | crate::depot::CHEST => [(6, 1), (3, 1)],
+        22..=39 | 41..=44 | DEN..=CUTTER => [(ALLOY, 1), (6, 1)],
+        _ => return None,
+    };
+    Some(costs)
+}
+impl Game {
+    pub fn craft(&mut self, id: u8) -> bool {
+        let Some(costs) = recipe(id) else {
+            return false;
+        };
+        if self.bag.count(id) >= MAX_STACK || costs.iter().any(|&(m, q)| self.bag.count(m) < q) {
+            return false;
+        }
+        for (m, q) in costs {
+            if q > 0 {
+                self.bag.take(m, q);
+            }
+        }
+        self.bag.add(id, 1)
+    }
+    pub fn mining_time(&self, m: u8) -> u8 {
+        if self.bag.creative {
+            return 1;
+        }
+        let base = match m {
+            1 | 2 | 4 | 7 | 8 | 11 | SEED | GRAIN => 12,
+            3 | 12..=15 => 45,
+            _ => 24,
+        };
+        if self.life.wear > 0 {
+            base / 3
+        } else {
+            base
+        }
+    }
+    pub fn use_item(&mut self, id: u8) -> bool {
+        if !self.bag.creative && self.bag.count(id) == 0 {
+            return false;
+        }
+        match id {
+            PICK if self.life.wear == 0 => self.life.wear = 64,
+            GUARD if self.life.armor == 0 => self.life.armor = 80,
+            RATION if self.life.food < 20 || self.life.hp < 20 => {
+                self.life.food = (self.life.food + 6).min(20);
+                self.life.hp = (self.life.hp + 3).min(20);
+            }
+            _ => return false,
+        }
+        if !self.bag.creative {
+            self.bag.take(id, 1);
+        }
+        true
+    }
+    pub fn build_action(&mut self, hit: Hit, id: u8) -> bool {
+        let cell = if id == 0 { hit.cell } else { hit.adjacent };
+        if id == 0 {
+            let m = self.block(cell);
+            if matches!(m, 0 | crate::motion::HEAD | crate::motion::OPEN) {
+                return false;
+            }
+            let recovered = match m {
+                62 | 63 => 0,
+                _ => m,
+            };
+            if !self.bag.creative && recovered != 0 && self.bag.count(recovered) >= MAX_STACK {
+                return false;
+            }
+            if !self.bag.creative && m == GRAIN && self.bag.count(SEED) >= MAX_STACK {
+                return false;
+            }
+            if !self.modify(cell, 0) {
+                return false;
+            }
+            if !self.bag.creative {
+                if recovered != 0 {
+                    self.bag.add(recovered, 1);
+                    if m == GRAIN {
+                        self.bag.add(SEED, 1);
+                    }
+                }
+                self.life.wear = self.life.wear.saturating_sub(1);
+            }
+            return true;
+        }
+        if !self.bag.creative && self.bag.count(id) == 0 {
+            return false;
+        }
+        let ok = match id {
+            PICK | GUARD | RATION => return self.use_item(id),
+            BOOST | SAIL | PLUME | ALLOY | GRAIN => false,
+            SEED => {
+                self.block(crate::dynamics::below(cell)) == FIELD
+                    && self.block(cell) == 0
+                    && self.modify(cell, id)
+            }
+            crate::rail::CART | crate::rail::CARGO => self.launch_cart(hit.cell, id),
+            _ => self.block(cell) == 0 && self.modify(cell, id),
+        };
+        if ok && !self.bag.creative {
+            self.bag.take(id, 1);
+        }
+        ok
+    }
+    pub fn cook(&mut self, p: Cell, n: Node) {
+        let src = behind(p, n.face);
+        let Some(a) = self.sim.node(src) else {
+            return;
+        };
+        if a.kind != crate::depot::CHEST || a.count == 0 {
+            return;
+        }
+        let output = match a.item {
+            13 | 12 => ALLOY,
+            14 => 15,
+            GRAIN => RATION,
+            _ => return,
+        };
+        if n.age < 19 {
+            self.sim.change(p, |k| k.age += 1);
+        } else if self.deposit(ahead(p, n.face), output, 1) {
+            self.consume(src, 1);
+            self.sim.change(p, |k| k.age = 0);
+        }
+        self.sim.schedule(p, 1);
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{depot::CHEST, terrain::Terrain};
+    #[test]
+    fn mine_craft_equip_store_and_refine() {
+        let mut g = Game::new(Terrain::islands(7));
+        g.bag.creative = false;
+        assert!(!g.craft(PICK));
+        for (x, m) in [6, 6, 3, 3, 12].into_iter().enumerate() {
+            let cell = [x as i32, 90, 2];
+            g.modify(cell, m);
+            assert!(g.build_action(
+                Hit {
+                    cell,
+                    adjacent: above(cell)
+                },
+                0
+            ));
+        }
+        assert!(g.craft(PICK));
+        assert!(g.use_item(PICK));
+        assert_eq!(g.mining_time(3), 15);
+        assert!(!g.use_item(PICK));
+        g.bag.facing = 1;
+        for (x, id) in [(2, CHEST), (3, KILN), (4, CHEST)] {
+            g.modify([x, 90, 3], id);
+        }
+        g.bag.bar[0] = 12;
+        assert!(g.stow([2, 90, 3]));
+        for _ in 0..23 {
+            g.dynamics();
+        }
+        assert_eq!(g.total(12), 0);
+        assert!(g.stow([4, 90, 3]));
+        assert_eq!(g.bag.count(ALLOY), 1);
+        assert!(g.bag.add(6, 1));
+        assert!(g.craft(crate::depot::INTAKE));
+        assert_eq!(g.bag.count(ALLOY), 0);
+    }
+}
+
+impl Game {
+    pub fn hurt(&mut self, mut amount: u8) {
+        if self.bag.creative || self.life.cooldown > 0 {
+            return;
+        }
+        if self.life.armor > 0 {
+            self.life.armor = self.life.armor.saturating_sub(amount);
+            amount = amount.div_ceil(2);
+        }
+        self.life.hp = self.life.hp.saturating_sub(amount);
+        self.life.cooldown = 5;
+    }
+    fn die(&mut self) {
+        if let Some(b) = self.rider() {
+            self.board(b.cell);
+        }
+        if self.life.lost.iter().all(|&q| q == 0) {
+            self.life.grave = self.player.xyz();
+            self.life.grave[1] = self.life.grave[1].clamp(1, 95);
+        }
+        for (count, lost) in self.bag.counts.iter_mut().zip(&mut self.life.lost) {
+            let take = (*count).min(MAX_STACK - *lost);
+            *count -= take;
+            *lost += take;
+        }
+        let home = self.life.home;
+        let mut p = crate::simulation::Player::spawn(
+            &crate::play::Local {
+                terrain: self.terrain,
+                origin: self.origin,
+                tile: &self.tile,
+                edits: &self.edits,
+            },
+            chunk(home),
+        );
+        if self.block(home) == CAMP
+            && self.block(above(home)) == 0
+            && self.block(above(above(home))) == 0
+        {
+            p.base = chunk(home);
+            p.pos = [
+                home[0].rem_euclid(16) as f32 + 0.5,
+                home[1] as f32 + 1.,
+                home[2].rem_euclid(16) as f32 + 0.5,
+            ];
+        }
+        p.sensitivity = self.player.sensitivity;
+        self.player = p;
+        self.life.hp = 20;
+        self.life.breath = 100;
+        self.life.food = 10;
+        self.life.cooldown = 25;
+        self.life.deaths = self.life.deaths.saturating_add(1);
+        self.hit = None;
+        self.building = false;
+        self.mining = None;
+    }
+    pub(crate) fn vitals(&mut self) {
+        if self.bag.creative {
+            return;
+        }
+        self.life.cooldown = self.life.cooldown.saturating_sub(1);
+        let p = self.player.xyz();
+        let mut head = p;
+        head[1] = libm::floorf(self.player.eye()[1]) as i32;
+        let m = self.block(head);
+        if crate::fluid::hot(m) || crate::fluid::hot(self.block(p)) {
+            self.hurt(5);
+        }
+        if matches!(m, 5 | 62) {
+            self.life.breath = self.life.breath.saturating_sub(1);
+            if self.life.breath == 0 {
+                self.hurt(2);
+            }
+        } else {
+            self.life.breath = (self.life.breath + 6).min(100);
+        }
+        if self.life.hp == 0 {
+            self.die();
+            return;
+        }
+        if self.ticks % 1800 == 0 {
+            self.life.food = self.life.food.saturating_sub(1);
+        }
+        if self.ticks % 180 == 0
+            && self.life.food >= 8
+            && self.life.cooldown == 0
+            && self.life.hp < 20
+        {
+            self.life.hp += 1;
+            self.life.food -= 1;
+        }
+        if self.life.grave != [0; 3] && (0..3).all(|i| self.life.grave[i].abs_diff(p[i]) <= 1) {
+            for (count, lost) in self.bag.counts.iter_mut().zip(&mut self.life.lost) {
+                let take = (*lost).min(MAX_STACK - *count);
+                *count += take;
+                *lost -= take;
+            }
+            if self.life.lost.iter().all(|&n| n == 0) {
+                self.life.grave = [0; 3];
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod damage {
+    use super::*;
+    use crate::{input::Input, save, terrain::Terrain};
+    #[test]
+    fn environment_gear_and_rescue() {
+        let mut g = Game::new(Terrain::islands(73));
+        g.bag.creative = false;
+        g.modify([1, 80, 4], CAMP);
+        assert!(g.interact([1, 80, 4]));
+        g.player.pos = [3.5, 84., 4.5];
+        g.bag.add(6, 18);
+        g.bag.add(GUARD, 1);
+        g.use_item(GUARD);
+        g.hurt(9);
+        assert_eq!(g.life.hp, 15);
+        g.bag.add(RATION, 1);
+        g.use_item(RATION);
+        assert_eq!(g.life.hp, 18);
+        g.replace([3, 85, 4], 5, 0);
+        g.ticks = 60;
+        for _ in 0..106 {
+            g.vitals();
+        }
+        assert!(g.life.hp < 18 && g.life.breath == 0);
+        g.replace([3, 85, 4], 17, 0);
+        for _ in 0..50 {
+            g.vitals();
+            if g.life.deaths > 0 {
+                break;
+            }
+        }
+        assert_eq!(g.player.xyz(), [1, 81, 4]);
+        assert_eq!(g.bag.count(6), 0);
+        let data = save::encode(&g, 2);
+        save::decode(&data).unwrap().restore(&mut g);
+        assert_eq!(g.life.lost[6], 18);
+        g.player.pos = [3.5, 84., 4.5];
+        g.vitals();
+        assert_eq!(g.bag.count(6), 18);
+        assert_eq!(g.life.lost[6], 0);
+    }
+    #[test]
+    fn landing_costs_health() {
+        let mut g = Game::new(Terrain::islands(7));
+        g.bag.creative = false;
+        g.player.pos = [8.5, 93., 8.5];
+        g.player.grounded = false;
+        g.modify([8, 80, 8], 3);
+        for _ in 0..90 {
+            g.tick(Input::default());
+        }
+        assert!(g.life.hp < 20 && g.life.deaths == 0 && g.player.grounded);
+    }
+}

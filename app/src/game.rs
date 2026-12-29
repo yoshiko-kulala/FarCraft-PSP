@@ -26,6 +26,91 @@ struct Corner {
     color: u32,
     pos: [f32; 3],
 }
+// Vertices live in this frame's fenced command list. Leave space for UI and debug.
+unsafe fn actors(game: &Game) {
+    if game.sim.bodies == 0 {
+        return;
+    }
+    let [a, b] = game.player.base;
+    ge::matrix(MatrixMode::Model, camera::model(1., [0.; 3]));
+    for body in game.sim.active([a, b]) {
+        if sceGuCheckList() > 100 * 1024 {
+            break;
+        }
+        let [x, y, z] = body.cell;
+        let center = [
+            (x - a * 16) as f32 + 0.5,
+            y as f32 + 0.5,
+            (z - b * 16) as f32 + 0.5,
+        ];
+        if farcraft::wild::creature(body) {
+            let [x, y, z] = center;
+            let keel = body.kind == farcraft::wild::KEEL;
+            let shell = if keel { 12 } else { 11 };
+            let face = farcraft::inventory::DIRECTIONS[body.face as usize];
+            let [dx, dz] = [face[0] as f32, face[2] as f32];
+            cuboid([x, y - 0.07, z], [0.39, 0.36, 0.39], shell);
+            cuboid(
+                [x + dx * 0.18, y + 0.33, z + dz * 0.18],
+                [0.27, 0.24, 0.27],
+                if keel { 3 } else { 8 },
+            );
+            for side in [-0.17, 0.17] {
+                cuboid(
+                    [
+                        x + dx * 0.46 + dz * side,
+                        y + 0.35,
+                        z + dz * 0.46 + dx * side,
+                    ],
+                    [0.053; 3],
+                    if keel { 17 } else { 12 },
+                );
+                cuboid(
+                    [
+                        x - dx * 0.02 + dz * side,
+                        y + 0.63,
+                        z - dz * 0.02 + dx * side,
+                    ],
+                    [0.06, if keel { 0.12 } else { 0.2 }, 0.06],
+                    shell,
+                );
+            }
+            continue;
+        }
+        let (scale, id) = match body.kind {
+            farcraft::depot::DROP => ([0.19; 3], body.item),
+            farcraft::rail::RIDE => ([0.48, 0.33, 0.48], 12),
+            farcraft::rail::HAUL => ([0.48, 0.36, 0.48], 14),
+            _ => ([0.45; 3], body.item),
+        };
+        cuboid(center, scale, id);
+    }
+}
+unsafe fn cuboid(center: [f32; 3], scale: [f32; 3], id: u8) {
+    let v = sceGuGetMemory((36 * size_of::<Corner>()) as i32).cast::<Corner>();
+    let mut at = 0;
+    for f in 0..6 {
+        for corner in [0, 1, 2, 2, 1, 3] {
+            let mut pos = center;
+            for (i, side) in [f & 1, corner & 1, corner >> 1].into_iter().enumerate() {
+                let axis = (f / 2 + i) % 3;
+                pos[axis] += if side == 0 { -scale[axis] } else { scale[axis] };
+            }
+            v.add(at).write(Corner {
+                color: farcraft::voxel::shade(id, f as u8),
+                pos,
+            });
+            at += 1;
+        }
+    }
+    sceGuDrawArray(
+        GuPrimitive::Triangles,
+        VertexType::COLOR_8888 | VertexType::VERTEX_32BITF,
+        36,
+        core::ptr::null(),
+        v.cast(),
+    );
+}
 unsafe fn outline(game: &Game) {
     let Some(hit) = game.hit else { return };
     wire(game, hit.cell, 0xff87ffff);
@@ -89,6 +174,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     if matches!(crate::VIEW, "nohud" | "sky" | "faronly" | "nearonly") {
         return metrics;
     }
+    actors(game);
     if game.building {
         outline(game);
     }
@@ -108,6 +194,22 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
         if p.mode == Mode::Glide {
             sky::rect(12, 244, 246, 18, 0xff322318);
             sky::rect(15, 249, (p.airspeed() * 2.3) as i32, 7, 0xff80e5ff);
+        }
+        if !game.bag.creative {
+            sky::rect(12, 183, 208, 42, 0xff322318);
+            sky::rect(20, 201, game.life.hp as i32 * 4, 4, 0xff7579f4);
+            sky::rect(108, 201, game.life.food as i32 * 3, 4, 0xff74d4f8);
+            sky::rect(173, 201, game.life.breath as i32 * 2 / 5, 4, 0xfffce380);
+        }
+        if let Some((p, n)) = game.mining {
+            sky::rect(215, 152, 50, 3, 0xff35271e);
+            sky::rect(
+                215,
+                152,
+                50 * n as i32 / game.mining_time(game.block(p)) as i32,
+                3,
+                0xff80dcff,
+            );
         }
         if game.building {
             sky::rect(16, 231, 448, 29, 0xff322318);
@@ -146,7 +248,9 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
         label(
             23,
             17,
-            if game.building {
+            if game.rider().is_some() {
+                "CART  UP OUT\0"
+            } else if game.building {
                 "BUILD\0"
             } else if p.mode == Mode::Glide {
                 "GLIDE\0"
@@ -166,6 +270,32 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
             )
             .unwrap();
             label(136, 249, line);
+            let s = &game.sprint;
+            if s.elapsed > 0 {
+                line.clear();
+                write!(
+                    line,
+                    "{} /100 M  {}.{:02} S  BEST {}.{:02}\0",
+                    s.metres,
+                    s.elapsed / 60,
+                    s.elapsed % 60 * 100 / 60,
+                    s.best / 60,
+                    s.best % 60 * 100 / 60
+                )
+                .unwrap();
+                label(165, 17, line);
+            }
+            if !game.bag.creative {
+                line.clear();
+                write!(
+                    line,
+                    "BOOST {}  {} T\0",
+                    game.bag.count(farcraft::life::BOOST),
+                    s.burn
+                )
+                .unwrap();
+                label(320, 249, line);
+            }
         }
         if game.building {
             line.clear();
@@ -178,6 +308,53 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
             )
             .unwrap();
             label(248, 241, line);
+            if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)) {
+                line.clear();
+                write!(
+                    line,
+                    "{} {}  SIGNAL {}   UP USE\0",
+                    name(n.kind),
+                    COMPASS[n.face as usize],
+                    n.signal
+                )
+                .unwrap();
+                label(185, 17, line);
+                if matches!(n.kind, farcraft::life::FIELD | farcraft::life::SEED) {
+                    line.clear();
+                    if n.kind == farcraft::life::FIELD {
+                        write!(line, "MOISTURE {}/7\0", n.level).unwrap();
+                    } else {
+                        write!(line, "GROWTH {}/5\0", n.level).unwrap();
+                    }
+                    label(260, 29, line);
+                } else if n.count > 0 {
+                    line.clear();
+                    write!(line, "{} X {}\0", name(n.item), n.count).unwrap();
+                    label(260, 29, line);
+                }
+            }
+        }
+        if !game.bag.creative {
+            if game.life.grave != [0; 3] {
+                let [x, y, z] = game.life.grave;
+                line.clear();
+                write!(line, "RECOVER {x} {y} {z}\0").unwrap();
+                label(16, 168, line);
+            }
+            label(20, 188, "HP         FOOD    AIR\0");
+            line.clear();
+            write!(
+                line,
+                "TOOL {} DEF {} N {}\0",
+                game.life.wear,
+                game.life.armor,
+                game.bag.count(game.bag.bar[game.material])
+            )
+            .unwrap();
+            label(14, 213, line);
+        }
+        if game.sim.blocked {
+            label(270, 90, "SYSTEM CAPACITY REACHED\0");
         }
         if game.debug {
             let [x, y, z] = p.xyz();
