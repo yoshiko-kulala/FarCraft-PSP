@@ -24,7 +24,9 @@ impl Game {
     // worst-case edit count are checked before the first world write.
     fn shove(&mut self, p: Cell, face: u8) -> bool {
         let q = ahead(p, face);
-        if !valid(q)
+        if self.other_at(p)
+            || self.other_at(q)
+            || !valid(q)
             || self.block(q) != 0
             || self
                 .sim
@@ -56,6 +58,10 @@ impl Game {
                 },
                 moved.pos,
             ) || moved.overlaps(p)
+                || self
+                    .visitors
+                    .iter()
+                    .any(|&v| moved.overlaps(v) || moved.overlaps(above(v)))
             {
                 return false;
             }
@@ -217,6 +223,56 @@ mod tests {
         assert_eq!(g.player.xyz(), [16, 90, 3]);
         assert_eq!(g.player.base, [1, 0]);
         assert_eq!(g.block([15, 90, 3]), HEAD);
+    }
+    #[test]
+    fn visitor_blocks_a_stroke_and_its_cross_chunk_payload() {
+        let mut g = Game::new(Terrain::islands(7));
+        let start = [14, 90, 3];
+        let p = ahead(start, 1);
+        let q = ahead(p, 1);
+        g.bag.facing = 1;
+        assert!(g.modify(start, RAM));
+        g.visitors.push(below(p));
+        assert!(!g.extend(start, 1));
+        g.visitors[0] = q;
+        assert!(g.drop_stack(p, 3, 17));
+        assert!(g.drop_stack(p, 3, 2));
+        let old = crate::save::encode(&g, 1);
+        assert!(!g.extend(start, 1));
+        assert_eq!(crate::save::encode(&g, 1), old);
+        g.visitors.clear();
+        assert!(g.extend(start, 1));
+        assert_eq!(g.block(p), HEAD);
+        let cargo = g.sim.active(chunk(start)).collect::<alloc::vec::Vec<_>>();
+        assert_eq!(cargo.len(), 1);
+        assert_eq!((cargo[0].cell, cargo[0].item, cargo[0].count), (q, 3, 19));
+        assert!(g.sim.regions[&chunk(q)].bodies.contains_key(&cargo[0].id));
+    }
+    #[test]
+    fn visitor_blocks_a_falling_grain_until_clear() {
+        let mut g = Game::new(Terrain::islands(7));
+        let foot = [16, 87, 3];
+        let source = above(above(foot));
+        assert!(g.modify(below(foot), 3));
+        assert!(g.modify(source, GRAVEL));
+        g.visitors.push(foot);
+        for _ in 0..8 {
+            g.dynamics();
+        }
+        assert_eq!(
+            g.sim
+                .active(chunk(source))
+                .find(|b| b.kind == FALL)
+                .unwrap()
+                .cell,
+            source
+        );
+        g.visitors.clear();
+        for _ in 0..8 {
+            g.dynamics();
+        }
+        assert_eq!(g.block(foot), GRAVEL);
+        assert!(!g.sim.active(chunk(source)).any(|b| b.kind == FALL));
     }
     #[test]
     fn concurrent_strokes_and_gate_hold() {

@@ -278,6 +278,7 @@ impl Game {
         }
         let q = below(b.cell);
         if self.player.overlaps(q)
+            || self.other_at(q)
             || self
                 .sim
                 .regions
@@ -291,7 +292,7 @@ impl Game {
             b.fall = b.fall.saturating_add(1);
             return true;
         }
-        if self.block(b.cell) != 0 || self.player.overlaps(b.cell) {
+        if self.block(b.cell) != 0 || self.player.overlaps(b.cell) || self.other_at(b.cell) {
             return true;
         }
         !self.replace(b.cell, b.item, 0)
