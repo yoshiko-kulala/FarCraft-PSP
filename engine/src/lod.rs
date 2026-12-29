@@ -34,6 +34,7 @@ struct Segment {
 pub struct Horizon {
     group: usize,
     rolling: bool,
+    lattice: bool,
     incremental: bool,
     segments: Vec<Segment>,
     origin: Key,
@@ -57,12 +58,14 @@ pub struct Horizon {
     last: Option<(Key, u32)>,
 }
 fn sample(t: Terrain, x: i32, z: i32) -> (i16, u16) {
-    let c = t.ground(x, z);
+    lit(t.ground(x, z), || t.ground(x + 5, z + 3).surface())
+}
+fn lit(c: crate::terrain::Column, other: impl FnOnce() -> i32) -> (i16, u16) {
     let m = c.visible();
     let light = if c.ground as i32 <= SEA {
         3
     } else {
-        let other = t.ground(x + 5, z + 3).surface();
+        let other = other();
         if other > c.surface() + 3 {
             4
         } else if other > c.surface() {
@@ -103,6 +106,7 @@ impl Horizon {
         Self {
             group: 0,
             rolling: false,
+            lattice: false,
             incremental: false,
             segments: Vec::new(),
             origin: [0, 0],
@@ -184,12 +188,21 @@ impl Horizon {
         let step = self.step;
         let n = 16 / step;
         let (mut low, mut high) = (i16::MAX, 0);
-        for v in 0..=n * 4 {
-            for u in 0..=n * 4 {
-                let node = sample(t, k[0] * 64 + u * step, k[1] * 64 + v * step);
+        if self.lattice {
+            t.patch_samples(k, step, |i, a, b| {
+                let node = lit(a, || b.surface());
                 low = low.min(node.0);
                 high = high.max(node.0);
-                nodes[(v * 9 + u) as usize] = node;
+                nodes[i] = node;
+            });
+        } else {
+            for v in 0..=n * 4 {
+                for u in 0..=n * 4 {
+                    let node = sample(t, k[0] * 64 + u * step, k[1] * 64 + v * step);
+                    low = low.min(node.0);
+                    high = high.max(node.0);
+                    nodes[(v * 9 + u) as usize] = node;
+                }
             }
         }
         let offset = if self.group == 0 {
@@ -305,6 +318,12 @@ impl Horizon {
                 }
                 i += 1;
             }
+        }
+    }
+    pub fn lattice(distance: i32) -> Self {
+        Self {
+            lattice: true,
+            ..Self::rolling(distance)
         }
     }
     pub fn rolling(distance: i32) -> Self {
@@ -814,6 +833,7 @@ fn precomputed_planes_keep_all_boxes_with_visible_corners() {
 fn cached_edges_match_full_scan() {
     check_edges(Horizon::cached(512));
     check_edges(Horizon::rolling(512));
+    check_edges(Horizon::lattice(512));
 }
 #[cfg(test)]
 fn check_edges(mut delta: Horizon) {

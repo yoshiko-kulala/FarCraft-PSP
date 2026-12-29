@@ -115,7 +115,9 @@ impl Scene {
     }
     pub unsafe fn extend(&mut self, distance: i32, cull: bool) {
         self.cull = cull;
-        let mut h = if crate::RENDER == "rim" && cull {
+        let mut h = if crate::RENDER == "lattice" && cull {
+            Horizon::lattice(distance)
+        } else if crate::RENDER == "rim" && cull {
             Horizon::rolling(distance)
         } else if matches!(crate::RENDER, "seams" | "balanced") && cull {
             Horizon::cached(distance)
@@ -512,7 +514,7 @@ impl Scene {
             ge::matrix(MatrixMode::Model, camera::model(2048., [0.; 3]));
             submit(&self.marks.vertices, 0, false);
             if self.cull {
-                if matches!(crate::RENDER, "seams" | "rim" | "balanced") {
+                if matches!(crate::RENDER, "seams" | "rim" | "lattice" | "balanced") {
                     ge::matrix(MatrixMode::Model, camera::model(2048., h.shift(s.center)));
                 }
                 h.visible_skirts(&frustum, |v| submit(v, 0, false));

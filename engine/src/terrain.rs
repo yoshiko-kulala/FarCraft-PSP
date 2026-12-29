@@ -115,7 +115,90 @@ fn noise<const S: u32>(seed: u32, x: i32, z: i32) -> i32 {
         v,
     ) - 128
 }
+
+#[inline]
+fn river(s: u32, axis: i32, z: i32) -> i32 {
+    noise::<7>(s ^ 51, axis, z) * 3 / 5 + noise::<5>(s ^ 96, axis, z) / 12
+}
+
+// One 64 m patch and its light probe (+5,+3) touch at most 6x6 hash
+// lattice points at the finest scale. Keep the original interpolation order.
+struct Layer<const S: u32> {
+    origin: [i32; 2],
+    values: [[u8; 6]; 6],
+}
+impl<const S: u32> Layer<S> {
+    fn new(seed: u32, x: i32, z: i32) -> Self {
+        let origin = [x >> S, z >> S];
+        let mut values = [[0; 6]; 6];
+        for j in 0..=((z + 67) >> S) - origin[1] + 1 {
+            for i in 0..=((x + 69) >> S) - origin[0] + 1 {
+                values[j as usize][i as usize] =
+                    (hash(seed, origin[0] + i, origin[1] + j) >> 24) as u8;
+            }
+        }
+        Self { origin, values }
+    }
+    #[inline(always)]
+    fn at(&self, x: i32, z: i32) -> i32 {
+        let mask = (1 << S) - 1;
+        let u = smooth((x & mask) << (8 - S));
+        let v = smooth((z & mask) << (8 - S));
+        let i = ((x >> S) - self.origin[0]) as usize;
+        let j = ((z >> S) - self.origin[1]) as usize;
+        let mix = |row: &[u8; 6]| blend(row[i] as i32, row[i + 1] as i32, u);
+        blend(mix(&self.values[j]), mix(&self.values[j + 1]), v) - 128
+    }
+}
+
 impl Terrain {
+    pub(crate) fn patch_samples(
+        self,
+        [a, b]: [i32; 2],
+        step: i32,
+        mut visit: impl FnMut(usize, Column, Column),
+    ) {
+        let (x, z) = (a * 64, b * 64);
+        let s = self.seed;
+        let wide = Layer::<7>::new(s ^ 749, x, z);
+        let ridge = Layer::<6>::new(s ^ 113, x, z);
+        let rolls = Layer::<5>::new(s ^ 451, x, z);
+        let grain = Layer::<4>::new(s ^ 784, x, z);
+        let (wide, ridge, rolls, grain) = (&wide, &ridge, &rolls, &grain);
+        let axis = (x + 224).div_euclid(448) * 448;
+        let split = axis + 224;
+        for j in 0..=64 / step {
+            let z = z + j * step;
+            let row = |z| {
+                let left = axis + river(s, axis, z);
+                let right = if x + 69 < split {
+                    left
+                } else {
+                    axis + 448 + river(s, axis + 448, z)
+                };
+                move |x| {
+                    self.profile(
+                        x,
+                        z,
+                        [
+                            wide.at(x, z),
+                            ridge.at(x, z),
+                            rolls.at(x, z),
+                            grain.at(x, z),
+                        ],
+                        if x < split { left } else { right },
+                    )
+                }
+            };
+            let base = row(z);
+            let shade = row(z + 3);
+            for i in 0..=64 / step {
+                let x = x + i * step;
+                visit((j * 9 + i) as usize, base(x), shade(x + 5));
+            }
+        }
+    }
+
     pub const fn classic(seed: u32) -> Self {
         Self {
             seed,
@@ -146,14 +229,27 @@ impl Terrain {
         let ridge = noise::<6>(s ^ 113, x, z);
         let rolls = noise::<5>(s ^ 451, x, z);
         let detail = noise::<4>(s ^ 784, x, z);
+        let axis = (x + 224).div_euclid(448) * 448;
+        self.profile(
+            x,
+            z,
+            [continent, ridge, rolls, detail],
+            axis + river(s, axis, z),
+        )
+    }
+    #[inline]
+    fn profile(
+        self,
+        x: i32,
+        z: i32,
+        [continent, ridge, rolls, detail]: [i32; 4],
+        river: i32,
+    ) -> Column {
+        let s = self.seed;
         let massif = ((ridge + continent / 2 - 22).max(0) * 3 / 8).min(43);
         let relief = 6 + massif / 2;
         let land = 29 + continent / 6 + massif + ((rolls * relief + detail * 4) >> 8);
-        // A meandering channel, a broad valley and sea-level outlets.
-        let basin = (x + 224).div_euclid(448);
-        let axis = basin * 448;
-        let center = noise::<7>(s ^ 51, axis, z) * 3 / 5 + noise::<5>(s ^ 96, axis, z) / 12;
-        let distance = (x - axis - center).abs();
+        let distance = (x - river).abs();
         let bed = SEA - 2 + (distance - 3).max(0) / 2;
         let mut y = land.min(bed).clamp(3, 84);
         let arid = self.islands && rolls > 43 && (25..48).contains(&y);
@@ -422,5 +518,23 @@ fn island_strata() {
     }
     for bit in [0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14] {
         assert_ne!(flags & (1 << bit), 0, "missing {bit}");
+    }
+}
+
+#[test]
+fn patch_grid_matches_individual_queries() {
+    for t in [Terrain::classic(7), Terrain::islands(971)] {
+        for step in [8, 16] {
+            for x in [-1562495, -11, -4, -1, 0, 1, 3, 10, 1562496] {
+                for z in -9..9 {
+                    t.patch_samples([x, z], step, |i, a, b| {
+                        let u = x * 64 + i as i32 % 9 * step;
+                        let v = z * 64 + i as i32 / 9 * step;
+                        assert_eq!(a, t.ground(u, v));
+                        assert_eq!(b, t.ground(u + 5, v + 3));
+                    });
+                }
+            }
+        }
     }
 }
