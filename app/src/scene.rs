@@ -10,6 +10,7 @@ use farcraft::{
 };
 use psp::sys::*;
 pub struct Scene {
+    order: Vec<Key>,
     near: Vec<farcraft::clip::Near>,
     pub horizon: Option<Horizon>,
     pub cull: bool,
@@ -36,6 +37,7 @@ impl Scene {
         const PIXELS: [u8; 2048] = farcraft::voxel::atlas();
         Self {
             chunks: Vec::new(),
+            order: Vec::new(),
             near: Vec::with_capacity(farcraft::clip::MAX_VERTICES),
             horizon: None,
             cull: true,
@@ -87,6 +89,13 @@ impl Scene {
                 ge::writeback(&stream.slots[i].mesh.vertices);
             }
         }
+        self.order.clear();
+        for z in -r..=r {
+            for x in -r..=r {
+                self.order.push([x, z]);
+            }
+        }
+        self.order.sort_unstable_by_key(|[x, z]| x * x + z * z);
         self.stream = Some(stream);
         self.upload();
     }
@@ -175,12 +184,13 @@ impl Scene {
             return;
         }
         let start = crate::clock();
+        let budget = env!("FC_BUDGET").parse::<u32>().unwrap() * 1000;
         for _ in 0..7 {
             let t0 = crate::clock();
             let index = if s.surveying() { 0 } else { 1 };
             s.prepare(edits, cache);
             self.profile[index] = self.profile[index].wrapping_add(crate::clock().wrapping_sub(t0));
-            if s.ready() || crate::clock().wrapping_sub(start) >= 14_000 {
+            if s.ready() || crate::clock().wrapping_sub(start) >= budget {
                 break;
             }
         }
@@ -190,8 +200,16 @@ impl Scene {
     }
     fn meshes(&self) -> impl Iterator<Item = (i32, i32, &Mesh)> {
         let fixed = self.chunks.iter().map(|(x, z, m)| (*x, *z, m));
-        fixed.chain(self.stream.iter().flat_map(|s| {
-            s.slots.iter().filter_map(move |slot| {
+        fixed.chain(self.stream.iter().flat_map(move |s| {
+            let n = 2 * s.radius + 1;
+            s.slots.iter().enumerate().filter_map(move |(i, slot)| {
+                let slot = if crate::RENDER == "order" {
+                    let [x, z] = self.order[i];
+                    &s.slots[((z + s.center[1]).rem_euclid(n) * n + (x + s.center[0]).rem_euclid(n))
+                        as usize]
+                } else {
+                    slot
+                };
                 let [x, z] = slot.key?;
                 Some(((x - s.center[0]) * 16, (z - s.center[1]) * 16, &slot.mesh))
             })
@@ -280,7 +298,16 @@ impl Scene {
                 }
             };
             if selective {
-                mesh.facing([eye[0] - x as f32, eye[1], eye[2] - z as f32], submit);
+                let local = [eye[0] - x as f32, eye[1], eye[2] - z as f32];
+                if matches!(crate::RENDER, "sections" | "balanced") {
+                    mesh.filtered(
+                        local,
+                        |i| frustum.intersects(x, z, 16, [i as u8 * 16, (i as u8 + 1) * 16]),
+                        submit,
+                    );
+                } else {
+                    mesh.facing(local, submit);
+                }
             } else {
                 submit(&mesh.vertices);
             }

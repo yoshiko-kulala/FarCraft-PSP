@@ -93,10 +93,14 @@ pub unsafe fn texture(
         sceGuClutMode(ClutPixelFormat::Psm8888, 0, 15, 0);
         sceGuClutLoad(2, pal);
     }
-    counted_texture();
-    sceGuTexImage(MipmapLevel::None, 32, 32, 32, pixels);
+    if !matches!(crate::RENDER, "atlas" | "balanced") {
+        counted_texture();
+        sceGuTexImage(MipmapLevel::None, 32, 32, 32, pixels);
+    }
     sceGuTexFunc(TextureEffect::Modulate, TextureColorComponent::Rgb);
     sceGuTexFilter(TextureFilter::Nearest, TextureFilter::Nearest);
-    sceGuTexScale(1., 1.);
-    sceGuTexFlush();
+    if !matches!(crate::RENDER, "atlas" | "balanced") {
+        sceGuTexScale(1., 1.);
+        sceGuTexFlush();
+    }
 }

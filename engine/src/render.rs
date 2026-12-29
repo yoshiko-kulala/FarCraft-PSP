@@ -39,12 +39,24 @@ impl Mesh {
     /// Only faces whose outward half-space contains the eye can be seen.
     /// Adjacent accepted slices share an indexed draw. The test uses local
     /// coordinates, so the same planes apply after rebasing the camera.
-    pub fn facing<'a>(&'a self, eye: [f32; 3], mut draw: impl FnMut(&'a [Vertex])) {
+    pub fn facing<'a>(&'a self, eye: [f32; 3], draw: impl FnMut(&'a [Vertex])) {
+        self.filtered(eye, |_| true, draw)
+    }
+    pub fn filtered<'a>(
+        &'a self,
+        eye: [f32; 3],
+        mut visible: impl FnMut(usize) -> bool,
+        mut draw: impl FnMut(&'a [Vertex]),
+    ) {
         let mut base = 0usize;
         let mut range = 0..0;
         for (section, counts) in self.counts.iter().enumerate() {
             if base == self.vertices.len() {
                 break;
+            }
+            if !visible(section) {
+                base += 4 * counts.iter().map(|v| *v as usize).sum::<usize>();
+                continue;
             }
             for (dir, &count) in counts.iter().enumerate() {
                 if count == 0 {

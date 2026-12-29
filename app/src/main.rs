@@ -4,6 +4,7 @@ extern crate alloc;
 mod game;
 mod graphics;
 mod scene;
+const RENDER: &str = env!("FC_RENDER");
 const VIEW: &str = env!("FC_VIEW");
 mod sky;
 mod storage;
