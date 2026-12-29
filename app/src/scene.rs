@@ -4,7 +4,7 @@ use farcraft::{
     benchmark::texture,
     camera,
     edit::Edits,
-    lod::{bounded, FarVertex, Horizon},
+    lod::{FarVertex, Frustum, Horizon},
     render::{self, Mesh, Vertex, Work, BATCH},
     stream::{Key, Stream},
     terrain::Terrain,
@@ -188,6 +188,7 @@ impl Scene {
         }
         sceGuEnable(GuState::Fog);
         let far = self.horizon.as_ref().map_or(95., |h| h.distance as f32);
+        let frustum = Frustum::new(&view, far);
         if self.horizon.is_some() {
             ge::matrix(
                 MatrixMode::Projection,
@@ -211,7 +212,7 @@ impl Scene {
         for (x, z, mesh) in self.meshes() {
             if self.horizon.is_some()
                 && self.cull
-                && !bounded(&view, x, z, 16, far, [0, mesh.height])
+                && !frustum.intersects(x, z, 16, [0, mesh.height])
             {
                 continue;
             }
@@ -296,7 +297,7 @@ impl Scene {
                 }
                 let [a, b] = p.key.unwrap();
                 let (x, z) = (a * 64 - s.center[0] * 16, b * 64 - s.center[1] * 16);
-                if self.cull && !bounded(&view, x, z, 64, far, p.heights) {
+                if self.cull && !frustum.intersects(x, z, 64, p.heights) {
                     continue;
                 }
                 ge::matrix(
@@ -315,7 +316,11 @@ impl Scene {
                 }
             }
             ge::matrix(MatrixMode::Model, camera::model(2048., [0.; 3]));
-            submit(&h.skirts, false);
+            if self.cull {
+                h.visible_skirts(&frustum, |v| submit(v, false));
+            } else {
+                submit(&h.skirts, false);
+            }
         }
         sceGuDisable(GuState::Fog);
         (faces, calls)

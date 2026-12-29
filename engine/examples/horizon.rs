@@ -20,10 +20,11 @@ fn main() {
                 black_box(v);
             });
             let m = camera::view([8., 65., 8.], i as f32 * 0.01, -0.27);
+            let frustum = Frustum::new(&m, d as f32);
             for p in &h.patches {
                 let [x, v] = p.key.unwrap();
                 counts[0] += 1;
-                counts[1] += visible(&m, x * 64, v * 64 - z * 16, 64, d as f32) as usize;
+                counts[1] += frustum.intersects(x * 64, v * 64 - z * 16, 64, [0, 96]) as usize;
             }
             if i > 0 {
                 us.push(now.elapsed().as_micros());
