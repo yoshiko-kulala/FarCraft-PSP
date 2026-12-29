@@ -30,7 +30,7 @@ def install(mount, baseline=False):
         files = [ROOT / "build/standalone/EBOOT.PBP"]
     if shutil.disk_usage(game).free < sum(p.stat().st_size for p in files) + 1024**2:
         raise SystemExit("空き容量が不足しています")
-    dest = game / ("PVBASE" if baseline else "PVLINK")
+    dest = game / ("PVPROBE" if baseline else "PVLINK")
     dest.mkdir(exist_ok=False)
     for src in files:
         data = src.read_bytes()

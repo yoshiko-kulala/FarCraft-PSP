@@ -134,7 +134,7 @@ int main() {
     sceGuTerm();
 #if PV_BASELINE
     // This separate XMB build writes only after measurement, never overwriting a prior result.
-    result_file = sceIoOpen("ef0:/PSP/GAME/PVBASE/RESULT.TXT",
+    result_file = sceIoOpen("ef0:/PSP/GAME/PVPROBE/RESULT.TXT",
                             PSP_O_WRONLY | PSP_O_CREAT | PSP_O_EXCL, 0600);
     emit("PV " PV_RUN " START " PV_BUILD " " PV_GIT "\n");
 #endif
