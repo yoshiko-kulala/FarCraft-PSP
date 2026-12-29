@@ -20,12 +20,18 @@ pub struct Patch {
     pub key: Option<Key>,
     pub mask: u16,
 }
+struct Edge {
+    x: i16,
+    z: i16,
+    end: usize,
+}
 pub struct Horizon {
     pub distance: i32,
     pub patches: Vec<Patch>,
     pub geometry: Vec<FarVertex>,
     pub strip: Vec<u16>,
     pub skirts: Vec<FarVertex>,
+    edges: Vec<Edge>,
     pub count: usize,
     pub changes: u32,
     pub fallback: usize,
@@ -90,6 +96,7 @@ impl Horizon {
             geometry: vec![FarVertex::default(); len * 16 * count],
             strip: strip_indices((16 / step) as usize),
             skirts: Vec::with_capacity(8192),
+            edges: Vec::with_capacity(80),
             changes: 0,
             fallback: 0,
             updates: 0,
@@ -101,6 +108,7 @@ impl Horizon {
         (self.geometry.capacity() + self.skirts.capacity()) * size_of::<FarVertex>()
             + self.patches.capacity() * size_of::<Patch>()
             + self.strip.capacity() * 2
+            + self.edges.capacity() * size_of::<Edge>()
     }
     pub fn patch(&self, i: usize) -> &[FarVertex] {
         &self.geometry[i * 16 * self.count..(i + 1) * 16 * self.count]
@@ -212,8 +220,10 @@ impl Horizon {
             p.mask = mask;
         }
         self.skirts.clear();
+        self.edges.clear();
         for slot in &stream.slots {
             let Some([x, z]) = slot.key else { continue };
+            let start = self.skirts.len();
             for (side, (dx, dz)) in [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter().enumerate() {
                 if stream.has([x + dx, z + dz]) {
                     continue;
@@ -251,42 +261,73 @@ impl Horizon {
                     }
                 }
             }
+            if self.skirts.len() != start {
+                self.edges.push(Edge {
+                    x: ((x - center[0]) * 16) as i16,
+                    z: ((z - center[1]) * 16) as i16,
+                    end: self.skirts.len(),
+                });
+            }
         }
         upload(&self.skirts);
     }
-}
-/// Frustum planes in camera-relative world coordinates. Test the support point
-/// of a conservative box, retaining all sections that intersect a plane.
-pub fn visible(m: &Mat, x: i32, z: i32, size: i32, far: f32) -> bool {
-    bounded(m, x, z, size, far, [0, 96])
-}
-pub fn bounded(m: &Mat, x: i32, z: i32, size: i32, far: f32, heights: [u8; 2]) -> bool {
-    let [min, max] = heights.map(|h| h as f32);
-    let p = [
-        x as f32 + size as f32 * 0.5,
-        (min + max) * 0.5,
-        z as f32 + size as f32 * 0.5,
-    ];
-    let extent = [size as f32 * 0.5, (max - min) * 0.5, size as f32 * 0.5];
-    for [a, b, c, d] in [
-        [1.55 * 272. / 480., 0., -1., 0.],
-        [-1.55 * 272. / 480., 0., -1., 0.],
-        [0., 1.55, -1., 0.],
-        [0., -1.55, -1., 0.],
-        [0., 0., -1., 0.],
-        [0., 0., 1., far],
-    ] {
-        let f = |i: usize| a * m[i][0] + b * m[i][1] + c * m[i][2];
-        let mut v = d + f(3);
-        for i in 0..3 {
-            let n = f(i);
-            v += p[i] * n + extent[i] * n.abs();
+    /// Each seam lies within its owner's footprint. Merge adjacent visible
+    /// ranges to keep the number of extra draw calls bounded.
+    pub fn visible_skirts<'a>(
+        &'a self,
+        frustum: &Frustum,
+        mut submit: impl FnMut(&'a [FarVertex]),
+    ) {
+        let mut start = 0;
+        let mut end = 0;
+        for edge in &self.edges {
+            if !frustum.intersects(edge.x as i32, edge.z as i32, 16, [0, 96]) {
+                if end > start {
+                    submit(&self.skirts[start..end]);
+                }
+                start = edge.end;
+            }
+            end = edge.end;
         }
-        if v < -0.1 {
-            return false;
+        if end > start {
+            submit(&self.skirts[start..end]);
         }
     }
-    true
+}
+
+/// Precompute the six camera planes once per frame. A box can be excluded
+/// only if its furthest corner along a plane normal is outside that plane.
+pub struct Frustum([[f32; 5]; 6]);
+impl Frustum {
+    pub fn new(m: &Mat, far: f32) -> Self {
+        Self(
+            [
+                [1.55 * 272. / 480., 0., -1., 0.],
+                [-1.55 * 272. / 480., 0., -1., 0.],
+                [0., 1.55, -1., 0.],
+                [0., -1.55, -1., 0.],
+                [0., 0., -1., 0.],
+                [0., 0., 1., far],
+            ]
+            .map(|[a, b, c, d]| {
+                let [x, y, z, w] = m.map(|v| a * v[0] + b * v[1] + c * v[2]);
+                [x, y, z, w + d, x.max(0.) + z.max(0.)]
+            }),
+        )
+    }
+    pub fn intersects(&self, x: i32, z: i32, size: i32, heights: [u8; 2]) -> bool {
+        let [lo, hi] = heights.map(|h| h as f32);
+        for &[a, b, c, d, k] in &self.0 {
+            let y = if b < 0. { lo } else { hi };
+            if a * x as f32 + b * y + c * z as f32 + d + k * (size as f32) < -0.1 {
+                return false;
+            }
+        }
+        true
+    }
+}
+pub fn visible(m: &Mat, x: i32, z: i32, size: i32, far: f32) -> bool {
+    Frustum::new(m, far).intersects(x, z, size, [0, 96])
 }
 
 #[test]
@@ -387,6 +428,41 @@ fn cached_seam_samples_match_terrain_during_guard_updates() {
                         h.node_height(x + u, z + v),
                         sample(t, x + u, z + v).0 as i32
                     );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn precomputed_planes_keep_all_boxes_with_visible_corners() {
+    for (yaw, pitch) in [(0., -0.78), (1.3, 0.2), (-1.7, -1.3), (3.1, 0.01)] {
+        let m = crate::camera::view([8., 65., 8.], yaw, pitch);
+        let f = Frustum::new(&m, 512.);
+        for x in (-640..640).step_by(16) {
+            for z in (-640..640).step_by(16) {
+                for size in [16, 64] {
+                    let mut outside = [true; 6];
+                    for u in [x, x + size] {
+                        for v in [z, z + size] {
+                            for h in [17., 45.] {
+                                let [a, b, c] = core::array::from_fn(|i| {
+                                    u as f32 * m[0][i] + h * m[1][i] + v as f32 * m[2][i] + m[3][i]
+                                });
+                                let a = a * 1.55 * 272. / 480.;
+                                let b = b * 1.55;
+                                for (i, k) in [a - c, -a - c, b - c, -b - c, -c, c + 512.]
+                                    .into_iter()
+                                    .enumerate()
+                                {
+                                    outside[i] &= k < 0.;
+                                }
+                            }
+                        }
+                    }
+                    if !outside.into_iter().any(|p| p) {
+                        assert!(f.intersects(x, z, size, [17, 45]));
+                    }
                 }
             }
         }
