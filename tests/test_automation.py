@@ -25,6 +25,17 @@ def sfo(keys):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_render_diagnostics(self):
+        detail = "PV abc DETAIL 100 408 20 25 8 1408 5 6 2 8 4\n"
+        draw = "PV abc GE triangle baseline 3 1 1 1 256 0 30 0 300 0 4 500 800 1000\n"
+        raw = LOG.replace("PV abc US", draw + detail + "PV abc US")
+        r = parse(raw,"abc","build","head",1,"triangle")
+        self.assertEqual(r["sum_calls_per_frame"], 5)
+        self.assertEqual(r["missed_vblanks"], 4)
+        for invalid in ["-1", "7", "1 1"]:
+            with self.assertRaises(ValueError):
+                parse(raw.replace("6 2 8",f"6 {invalid} 8"),"abc","build","head",1,"triangle")
+
     def test_malformed_metadata(self):
         keys = [b"TITLE", b"CATEGORY", b"BOOTABLE"]
         for extra in (b" EFAWARE", b"TITLE", b""):

@@ -5,6 +5,17 @@ use psp::sys::*;
 // All lists are written through the uncached GU alias. Wait before reuse.
 static mut LIST: psp::Align16<[u32; 32768]> = psp::Align16([0; 32768]);
 static mut CALL: psp::Align16<[u32; 8192]> = psp::Align16([0; 8192]);
+// Written only by the rendering thread. Counts exclude preload and readback.
+static mut COUNTERS: [u32; 3] = [0; 3];
+pub unsafe fn counters() -> [u32; 3] {
+    COUNTERS
+}
+pub unsafe fn reset_counts() {
+    COUNTERS = [0; 3];
+}
+pub unsafe fn counted_texture() {
+    COUNTERS[1] += 1;
+}
 pub unsafe fn start() {
     sceGuStart(GuContextType::Direct, ptr::addr_of_mut!(LIST).cast())
 }
@@ -18,6 +29,7 @@ pub unsafe fn wait() {
     sceGuSync(GuSyncMode::Finish, GuSyncBehavior::Wait);
 }
 pub unsafe fn matrix(kind: MatrixMode, m: Mat) {
+    COUNTERS[0] += 1;
     let [x, y, z, w] = m.map(|[x, y, z, w]| ScePspFVector4 { x, y, z, w });
     sceGuSetMatrix(kind, &ScePspFMatrix4 { x, y, z, w });
 }
@@ -65,6 +77,7 @@ pub unsafe fn begin(sky: u32, view: Mat) {
 }
 pub unsafe fn writeback<T>(v: &[T]) {
     if !v.is_empty() {
+        COUNTERS[2] = COUNTERS[2].wrapping_add(size_of_val(v) as u32);
         sceKernelDcacheWritebackRange(v.as_ptr().cast(), size_of_val(v) as u32);
     }
 }
@@ -80,6 +93,7 @@ pub unsafe fn texture(
         sceGuClutMode(ClutPixelFormat::Psm8888, 0, 15, 0);
         sceGuClutLoad(2, pal);
     }
+    counted_texture();
     sceGuTexImage(MipmapLevel::None, 32, 32, 32, pixels);
     sceGuTexFunc(TextureEffect::Modulate, TextureColorComponent::Rgb);
     sceGuTexFilter(TextureFilter::Nearest, TextureFilter::Nearest);

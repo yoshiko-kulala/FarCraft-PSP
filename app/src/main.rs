@@ -4,6 +4,7 @@ extern crate alloc;
 mod game;
 mod graphics;
 mod scene;
+const VIEW: &str = env!("FC_VIEW");
 mod sky;
 mod storage;
 mod trial;
@@ -103,13 +104,19 @@ unsafe fn benchmark() {
         scene.preload(
             farcraft::terrain::Terrain::classic(seed),
             session.as_ref().map_or([0, 0], |g| g.player.base),
-            if MODE == "wide" { 8 } else { 6 },
+            if interactive {
+                env!("FC_RADIUS").parse().unwrap()
+            } else if MODE == "wide" {
+                8
+            } else {
+                6
+            },
         );
         if lod {
             scene.extend(
                 match MODE {
                     "wide" | "far" => 512,
-                    _ if interactive => 512,
+                    _ if interactive => env!("FC_FAR").parse().unwrap(),
                     "km" => 1024,
                     _ => 256,
                 },
@@ -202,6 +209,12 @@ unsafe fn benchmark() {
     let (mut yaw, mut pitch) = (-0.625f32, -0.495f32);
     let mut view = camera::view([19., 18., 24.], -0.625, -0.495);
     let (mut elapsed, mut cpu_us, mut sync_us, mut blank_us, mut dl) = (0, 0, 0, 0, 0);
+    let mut totals = [0u64; 5];
+    let mut max_pending = 0;
+    ge::reset_counts();
+    let mut blank_count = sceDisplayGetVcount();
+    let mut vblanks = 0u32;
+    let mut missed = 0u32;
     let start = clock();
     while elapsed < duration && frames.len() < 4096 {
         let prev = start.wrapping_add(elapsed);
@@ -231,12 +244,15 @@ unsafe fn benchmark() {
             g.advance(elapsed - last_us, |tick| {
                 if SCENE == "build" {
                     farcraft::input::Input::build(tick)
-                } else if SCENE == "glide" {
+                } else if SCENE == "glide" || matches!(VIEW, "still" | "spin" | "fixed") {
                     farcraft::input::Input::default()
                 } else {
                     farcraft::input::Input::demo(tick)
                 }
             });
+            if matches!(VIEW, "spin" | "fixed") {
+                g.player.yaw = elapsed as f32 * 0.0008;
+            }
             sim_us += clock().wrapping_sub(prev);
             last_us = elapsed;
             submitted = game::frame(g, landscape.as_mut().unwrap());
@@ -277,8 +293,24 @@ unsafe fn benchmark() {
             }
         }
         dl = dl.max(sceGuFinish());
+        if let Some(land) = &landscape {
+            let queued = land.stream.as_ref().map_or(0, |s| s.pending());
+            max_pending = max_pending.max(queued);
+            let fallback = land.horizon.as_ref().map_or(0, |h| h.fallback);
+            for (sum, n) in totals.iter_mut().zip([
+                submitted.0,
+                land.vertex_count,
+                submitted.1,
+                fallback,
+                queued,
+            ]) {
+                *sum += n as u64;
+            }
+        }
         if let Some(g) = &session {
-            landscape.as_mut().unwrap().prepare_next(g);
+            if VIEW != "fixed" {
+                landscape.as_mut().unwrap().prepare_next(g);
+            }
         } else if lod {
             landscape
                 .as_mut()
@@ -292,20 +324,25 @@ unsafe fn benchmark() {
         let t = clock();
         ge::wait();
         let u = clock();
-        if interactive {
+        if interactive && !matches!(VIEW, "nohud" | "sky" | "faronly" | "nearonly") {
             game::hud(
                 session.as_ref().unwrap(),
                 frames.last().copied().unwrap_or(16667),
                 submitted.0,
                 &mut line,
             );
-        } else if MODE != "overlap" {
+        } else if !interactive && MODE != "overlap" {
             cpu_task(id);
         }
         let v = clock();
         sceDisplayWaitVblankStart();
         let w = clock();
         sceGuSwapBuffers();
+        let next = sceDisplayGetVcount();
+        let difference = next.wrapping_sub(blank_count);
+        vblanks = vblanks.wrapping_add(difference);
+        missed = missed.wrapping_add(difference.saturating_sub(1));
+        blank_count = next;
         cpu_us += t.wrapping_sub(prev) + v.wrapping_sub(u);
         sync_us += u.wrapping_sub(t);
         blank_us += w.wrapping_sub(v);
@@ -436,6 +473,17 @@ unsafe fn benchmark() {
         writeln!(
             line,
             "PV {RUN} PARTS {sim_us} {terrain} {meshing} {seams} {submit}"
+        )
+        .unwrap();
+        emit(&line);
+    }
+    if interactive {
+        let [f, v, c, h, q] = totals;
+        let [m, t, w] = ge::counters();
+        line.clear();
+        writeln!(
+            line,
+            "PV {RUN} DETAIL {f} {v} {c} {m} {t} {w} {h} {q} {max_pending} {vblanks} {missed}"
         )
         .unwrap();
         emit(&line);

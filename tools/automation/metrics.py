@@ -11,7 +11,7 @@ GE_FIELDS = ("vertices", "triangles", "faces", "draw_calls", "display_list_bytes
              "texture_bytes", "mesh_us", "cpu_us", "ge_wait_us", "vblank_us")
 
 
-def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7):
+def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7, view="full", radius=6, far=512):
     prefix = f"PV {run} "
     rows = [s[len(prefix):].split() for s in text.splitlines() if s.startswith(prefix)]
     if not rows or rows[0] != ["START", build, revision]:
@@ -23,7 +23,7 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         if rows[1][:3] != ["GE", scenario, mode]:
             raise ValueError("wrong geometry workload")
         geom = dict(zip(GE_FIELDS, map(int, rows.pop(1)[3:]), strict=True))
-        if (min(geom.values()) < 0 or not geom["draw_calls"] or not geom["vertices"]
+        if (min(geom.values()) < 0 or (view != "sky" and (not geom["draw_calls"] or not geom["vertices"]))
                 or geom["vram_bytes"] > 2**21 or geom["display_list_bytes"] > 131072
                 or geom["recorded_list_bytes"] > 32768
                 or sum(geom[k] for k in GE_FIELDS[-3:]) > result["elapsed_us"]):
@@ -43,8 +43,8 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
             raise ValueError("missing LOD")
         lod = dict(zip(("distance_m", "radius", "lod_bytes", "switches", "peak_fallback", "tiles"),
                        map(int, rows.pop(1)[1:]), strict=True))
-        if (min(lod.values()) < 0 or lod["radius"] != (8 if mode == "wide" else 6)
-                or lod["distance_m"] != {"far": 512, "wide": 512, "km": 1024}.get(mode, 256 if scenario=="horizon" else 512)):
+        if (min(lod.values()) < 0 or lod["radius"] != (8 if mode == "wide" else radius)
+                or lod["distance_m"] != {"far": 512, "wide": 512, "km": 1024}.get(mode, 256 if scenario=="horizon" else far)):
             raise ValueError("wrong LOD profile")
         result.update(lod)
     if scenario in ("walk", "pause", "glide", "build"):
@@ -82,6 +82,13 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         if min(parts.values()) < 0 or sum(parts.values()) > result["cpu_us"]:
             raise ValueError("inconsistent profile")
         result.update(parts)
+    detail = ("sum_faces", "sum_vertices", "sum_calls", "matrix_sets", "texture_sets",
+              "writeback_bytes", "sum_fallback", "sum_pending", "peak_pending", "vblanks", "missed_vblanks")
+    if rows[1][:1] == ["DETAIL"]:
+        stats = dict(zip(detail, map(int, rows.pop(1)[1:]), strict=True))
+        if min(stats.values()) < 0 or stats["sum_pending"] < stats["peak_pending"]:
+            raise ValueError("inconsistent rendering counters")
+        result.update(stats)
     samples = []
     for row in rows[1:-1]:
         if row[:1] != ["US"] or len(row) < 2:
@@ -96,7 +103,7 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         if result[field] < 0:
             result[field] = None
     if scenario != "hello":
-        for k in GE_FIELDS[-3:]:
+        for k in GE_FIELDS[-3:] + tuple(k for k in detail[:8] if k in result):
             result[k + "_per_frame"] = result[k] / n
     result["frames_50ms"] = sum(us >= 50_000 for us in samples)
     result["slow_fraction"] = result["frames_50ms"] / n

@@ -16,6 +16,9 @@ if [[ $target == standalone ]]; then
     [[ $language == cpp ]] || { echo "standalone requires cpp" >&2; exit 2; }
     PV_BASELINE=1
 fi
+export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}
+[[ $FC_VIEW =~ ^(full|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
+[[ $FC_RADIUS =~ ^(4|6|8)$ && $FC_FAR =~ ^(512|1024)$ ]] || exit 2
 export FC_SEED=${FC_SEED:-7}
 export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
 if [[ $FC_SCENE != hello ]]; then

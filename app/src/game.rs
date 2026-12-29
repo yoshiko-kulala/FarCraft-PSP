@@ -72,15 +72,20 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             stream.dirty_sections(k, mask);
         }
     }
-    scene.update(
-        p.base,
-        [s, -c],
-        [p.velocity[0] / speed, p.velocity[2] / speed],
-        true,
-        &game.edits,
-        Some((game.origin, &game.tile)),
-    );
+    if crate::VIEW != "fixed" {
+        scene.update(
+            p.base,
+            [s, -c],
+            [p.velocity[0] / speed, p.velocity[2] / speed],
+            true,
+            &game.edits,
+            Some((game.origin, &game.tile)),
+        );
+    }
     let metrics = scene.frame(p.eye(), p.yaw, p.pitch);
+    if matches!(crate::VIEW, "nohud" | "sky" | "faronly" | "nearonly") {
+        return metrics;
+    }
     if game.building {
         outline(game);
     }
