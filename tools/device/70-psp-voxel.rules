@@ -1,0 +1,2 @@
+# Active local seat only. Match the PSPLink USB device, never mass storage.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="054c", ATTR{idProduct}=="01c9", TAG+="uaccess"
