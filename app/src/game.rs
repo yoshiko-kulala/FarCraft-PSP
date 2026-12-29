@@ -43,7 +43,12 @@ unsafe fn actors(game: &Game) {
             y as f32 + 0.5,
             (z - b * 16) as f32 + 0.5,
         ];
-        cuboid(center, [0.45; 3], body.item);
+        let (scale, id) = match body.kind {
+            farcraft::rail::RIDE => ([0.48, 0.33, 0.48], 12),
+            farcraft::rail::HAUL => ([0.48, 0.36, 0.48], 14),
+            _ => ([0.45; 3], body.item),
+        };
+        cuboid(center, scale, id);
     }
 }
 unsafe fn cuboid(center: [f32; 3], scale: [f32; 3], id: u8) {
@@ -192,7 +197,9 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
         label(
             23,
             17,
-            if game.building {
+            if game.rider().is_some() {
+                "CART  UP OUT\0"
+            } else if game.building {
                 "BUILD\0"
             } else if p.mode == Mode::Glide {
                 "GLIDE\0"

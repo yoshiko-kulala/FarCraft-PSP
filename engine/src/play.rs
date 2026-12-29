@@ -150,6 +150,9 @@ impl Game {
         }
     }
     pub fn modify(&mut self, cell: edit::Cell, m: u8) -> bool {
+        if crate::rail::track(self.block(cell)) && self.occupied(crate::dynamics::above(cell)) {
+            return false;
+        }
         if self.edits.get(cell) == Some(crate::motion::HEAD)
             || self.sim.node(cell).is_some_and(|n| {
                 matches!(n.kind, crate::motion::GRIP | crate::motion::RAM) && n.flags & 1 != 0
@@ -323,6 +326,16 @@ impl Game {
                 | ((pad.keys & TRIANGLE) << 2)
                 | ((pad.keys & CROSS) >> 2);
         }
+        if self.rider().is_some() {
+            if pressed & UP != 0 {
+                self.board([0; 3]);
+            }
+            self.ticks = self.ticks.wrapping_add(1);
+            if self.ticks % 6 == 0 {
+                self.dynamics();
+            }
+            return;
+        }
         let key = self.player.base.map(|v| v * 16);
         if key != self.origin && self.player.pos[1] < (crate::terrain::HEIGHT + 10) as f32 {
             self.tile.generate(self.terrain, key[0], key[1]);
@@ -387,7 +400,12 @@ impl Game {
                         } else {
                             (hit.adjacent, self.bag.bar[self.material])
                         };
-                        if self.modify(cell, m) {
+                        let success = if matches!(m, crate::rail::CART | crate::rail::CARGO) {
+                            self.launch_cart(hit.cell, m)
+                        } else {
+                            self.modify(cell, m)
+                        };
+                        if success {
                             self.edit_count += 1;
                             self.hit = edit::ray(
                                 &Local {

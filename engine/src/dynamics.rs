@@ -52,6 +52,7 @@ pub fn dynamic(id: u8) -> bool {
         || crate::fluid::liquid(id)
         || crate::pulse::circuit(id)
         || crate::motion::machine(id)
+        || crate::rail::track(id)
 }
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Default)]
 pub struct Node {
@@ -258,6 +259,10 @@ impl Game {
         debug_assert!(ok);
     }
     fn step_body(&mut self, b: &mut Body) -> bool {
+        if matches!(b.kind, crate::rail::RIDE | crate::rail::HAUL) {
+            self.trolley(b);
+            return true;
+        }
         let q = below(b.cell);
         if self.player.overlaps(q)
             || self
@@ -439,8 +444,12 @@ impl Sim {
                     || b.face >= 4
                     || b.item >= 64
                     || b.count > 999
-                    || b.kind != FALL
-                    || !matches!(b.item, 4 | GRAVEL)
+                    || match b.kind {
+                        FALL => !matches!(b.item, 4 | GRAVEL),
+                        crate::rail::RIDE => b.flags > 1 || b.item != 0 || b.count != 0,
+                        crate::rail::HAUL => (b.count == 0) != (b.item == 0),
+                        _ => true,
+                    }
                 {
                     return Err(Invalid);
                 }

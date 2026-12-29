@@ -1,0 +1,196 @@
+use crate::{dynamics::*, edit::Cell, play::Game, pulse::ahead, simulation::Mode};
+pub const RAIL: u8 = 34;
+pub const RUSH: u8 = 35;
+pub const DETECT: u8 = 36;
+pub const SWITCH: u8 = 37;
+pub const CART: u8 = 38;
+pub const CARGO: u8 = 39;
+pub const RIDE: u8 = 2;
+pub const HAUL: u8 = 3;
+pub fn track(m: u8) -> bool {
+    matches!(m, RAIL..=SWITCH)
+}
+impl Game {
+    fn vehicle(&self, p: Cell) -> Option<Body> {
+        self.sim
+            .regions
+            .get(&chunk(p))?
+            .bodies
+            .values()
+            .find(|b| b.cell == p && matches!(b.kind, RIDE | HAUL))
+            .copied()
+    }
+    pub fn launch_cart(&mut self, rail: Cell, kind: u8) -> bool {
+        let p = above(rail);
+        if !track(self.block(rail))
+            || self.occupied(p)
+            || self.block(p) != 0
+            || !matches!(kind, CART | CARGO)
+        {
+            return false;
+        }
+        self.sim.spawn(Body {
+            cell: p,
+            kind: if kind == CART { RIDE } else { HAUL },
+            face: self.bag.facing,
+            ..Default::default()
+        })
+    }
+    pub fn rider(&self) -> Option<Body> {
+        if self.sim.bodies == 0 {
+            return None;
+        }
+        self.sim
+            .regions
+            .get(&self.player.base)?
+            .bodies
+            .values()
+            .find(|b| b.kind == RIDE && b.flags & 1 != 0)
+            .copied()
+    }
+    fn seat(&mut self, [x, y, z]: Cell) {
+        self.player.switch(Mode::Walk);
+        self.player.velocity = [0.; 3];
+        self.player.base = chunk([x, y, z]);
+        self.player.pos = [
+            x.rem_euclid(16) as f32 + 0.5,
+            y as f32,
+            z.rem_euclid(16) as f32 + 0.5,
+        ];
+    }
+    pub fn board(&mut self, p: Cell) -> bool {
+        let here = self.rider();
+        let Some(cart) = here.or_else(|| self.vehicle(above(p))) else {
+            return false;
+        };
+        if cart.kind != RIDE || (here.is_none() && self.block(above(cart.cell)) != 0) {
+            return false;
+        }
+        let Some(b) = self
+            .sim
+            .regions
+            .get_mut(&chunk(cart.cell))
+            .and_then(|r| r.bodies.get_mut(&cart.id))
+        else {
+            return false;
+        };
+        b.flags ^= 1;
+        if here.is_none() {
+            self.seat(cart.cell);
+            self.building = false;
+            self.hit = None;
+        }
+        true
+    }
+    pub(crate) fn trolley(&mut self, b: &mut Body) {
+        if b.wait != 0 {
+            b.wait -= 1;
+            return;
+        }
+        let p = below(b.cell);
+        let rail = self.block(p);
+        if !track(rail) {
+            return;
+        }
+        let f = b.face;
+        let mut options = [f, (f + 1) % 4, (f + 3) % 4, (f + 2) % 4];
+        if rail == SWITCH && self.power(p) > 0 {
+            if let Some(n) = self.sim.node(p) {
+                let index = options.iter().position(|&i| i == n.face).unwrap();
+                options.swap(0, index);
+            }
+        }
+        let rider = b.kind == RIDE && b.flags & 1 != 0;
+        for d in options {
+            let front = ahead(p, d);
+            for rail in [front, above(front), below(front)] {
+                if !valid(rail) || !track(self.block(rail)) {
+                    continue;
+                }
+                let q = above(rail);
+                if !valid(q)
+                    || self.block(q) != 0
+                    || self.vehicle(q).is_some()
+                    || (!rider && self.player.overlaps(q))
+                    || (rider && self.block(above(q)) != 0)
+                {
+                    return;
+                }
+                let back = (d + 2) % 4 == f;
+                b.wait = if back {
+                    4
+                } else if self.block(rail) == RUSH && self.power(rail) > 0 {
+                    0
+                } else {
+                    1
+                };
+                b.face = d;
+                b.cell = q;
+                if rider {
+                    self.seat(q);
+                }
+                return;
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{pulse::LEVER, save, terrain::Terrain};
+    #[test]
+    fn turns_slopes_and_fork() {
+        let mut g = Game::new(Terrain::islands(7));
+        for p in [
+            [14, 81, 1],
+            [15, 82, 1],
+            [16, 82, 1],
+            [17, 82, 1],
+            [16, 82, 0],
+            [16, 81, -1],
+        ] {
+            g.modify(
+                p,
+                if p[0] == 16 && p[2] == 1 {
+                    SWITCH
+                } else {
+                    RAIL
+                },
+            );
+        }
+        g.modify([16, 82, 2], LEVER);
+        g.interact([16, 82, 2]);
+        g.bag.facing = 1;
+        assert!(g.launch_cart([14, 81, 1], CARGO));
+        for _ in 0..7 {
+            g.dynamics();
+        }
+        assert_eq!(g.sim.active([0, 0]).next().unwrap().cell, [16, 82, -1]);
+    }
+    #[test]
+    fn long_ride_reverses_and_loads() {
+        let mut g = Game::new(Terrain::islands(7));
+        for x in 0..=320 {
+            assert!(g.modify([x, 91, 1], if x == 17 { DETECT } else { RAIL }));
+        }
+        g.bag.facing = 1;
+        g.launch_cart([0, 91, 1], CART);
+        assert!(g.board([0, 91, 1]));
+        let mut detected = false;
+        let mut far = 0;
+        for i in 0..1290 {
+            g.dynamics();
+            far = far.max(g.player.xyz()[0]);
+            detected |= g.power([17, 91, 2]) > 0;
+            if i == 326 {
+                let bytes = save::encode(&g, 1);
+                save::decode(&bytes).unwrap().restore(&mut g);
+            }
+        }
+        assert!(detected);
+        assert_eq!(far, 320);
+        assert!(g.player.xyz()[0] < 4);
+        assert!(g.board([0; 3]));
+        assert!(g.rider().is_none());
+    }
+}

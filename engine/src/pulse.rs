@@ -15,7 +15,7 @@ pub const CLOCK: u8 = 28;
 pub const MEMORY: u8 = 29;
 pub const COMPARE: u8 = 30;
 pub fn circuit(id: u8) -> bool {
-    (WIRE..=COMPARE).contains(&id)
+    (WIRE..=COMPARE).contains(&id) || id == crate::rail::DETECT
 }
 pub fn ahead(p: Cell, face: u8) -> Cell {
     plus(p, DIRECTIONS[face as usize])
@@ -32,6 +32,9 @@ fn on(v: bool) -> u8 {
 }
 impl Game {
     pub fn interact(&mut self, p: Cell) -> bool {
+        if crate::rail::track(self.block(p)) {
+            return self.board(p);
+        }
         let Some(n) = self.sim.node(p) else {
             return false;
         };
@@ -83,7 +86,7 @@ impl Game {
                 n.setting = n.setting.saturating_sub(1);
                 on(repeat)
             }
-            PLATE => {
+            PLATE | crate::rail::DETECT => {
                 repeat = true;
                 on(self.occupied(above(p)))
             }

@@ -7,7 +7,10 @@ fn main() {
         let bytes = std::fs::read(path).unwrap();
         save::decode(&bytes).unwrap().restore(&mut g);
         assert_eq!(bytes, save::encode(&g, 2));
-        assert_eq!(g.sim.bodies, 0);
+        assert_eq!(g.sim.bodies, 1);
+        let vehicle = g.sim.active(g.player.base).next().unwrap();
+        assert_eq!(vehicle.kind, farcraft::rail::HAUL);
+        assert!(vehicle.cell[0] > 2 && vehicle.cell[0] <= 14);
         for x in 4..13 {
             // The last two supports in the fall path are the lever and grip.
             let height = if matches!(x, 10 | 11) { 83 } else { 81 };
@@ -53,5 +56,17 @@ fn main() {
     assert!(g.modify([10, 82, 1], farcraft::pulse::LEVER));
     assert!(g.interact([10, 82, 1]));
     assert!(g.modify([11, 82, 0], 10));
+    for x in 2..=14 {
+        g.modify(
+            [x, 81, -2],
+            if x == 6 {
+                farcraft::rail::DETECT
+            } else {
+                farcraft::rail::RAIL
+            },
+        );
+    }
+    g.bag.facing = 1;
+    assert!(g.launch_cart([2, 81, -2], farcraft::rail::CARGO));
     std::fs::write(&args[1], save::encode(&g, 1)).unwrap();
 }

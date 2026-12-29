@@ -18,6 +18,7 @@ pub mod meshing;
 pub mod motion;
 pub mod play;
 pub mod pulse;
+pub mod rail;
 pub mod render;
 pub mod save;
 pub mod simulation;
