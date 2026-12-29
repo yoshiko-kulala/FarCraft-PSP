@@ -31,3 +31,6 @@ pub mod trial;
 pub mod voxel;
 pub mod wild;
 pub mod world;
+
+#[cfg(feature = "me-lab")]
+pub mod rings;

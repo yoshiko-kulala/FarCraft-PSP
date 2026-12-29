@@ -54,7 +54,7 @@ pub struct Horizon {
     anchor: Key,
     last: Option<(Key, u32)>,
 }
-fn sample(t: Terrain, x: i32, z: i32) -> (i16, u16) {
+pub(crate) fn sample(t: Terrain, x: i32, z: i32) -> (i16, u16) {
     let c = t.ground(x, z);
     let m = c.visible();
     let light = if c.ground as i32 <= SEA {
@@ -304,7 +304,7 @@ impl Horizon {
             }
         }
     }
-    fn patch_index(&self, [a, b]: Key) -> usize {
+    pub(crate) fn patch_index(&self, [a, b]: Key) -> usize {
         let side = 2 * self.radius + 1;
         (b.rem_euclid(side) * side + a.rem_euclid(side)) as usize
     }

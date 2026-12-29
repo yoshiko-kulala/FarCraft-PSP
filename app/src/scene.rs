@@ -18,6 +18,10 @@ pub struct Scene {
     pub timing: [u32; 3],
     #[cfg(feature = "lab")]
     pub flags: u8,
+    #[cfg(feature = "lab")]
+    pub rings: Option<farcraft::rings::Rings>,
+    #[cfg(feature = "lab")]
+    view_cache: Option<([u32; 10], ([u64; 5], [u64; 71]))>,
     order: Vec<Key>,
     near: Vec<farcraft::clip::Near>,
     pub horizon: Option<Horizon>,
@@ -64,6 +68,10 @@ impl Scene {
             timing: [0; 3],
             #[cfg(feature = "lab")]
             flags: 0,
+            #[cfg(feature = "lab")]
+            rings: None,
+            #[cfg(feature = "lab")]
+            view_cache: None,
             chunks: Vec::new(),
             order: Vec::new(),
             near: Vec::with_capacity(farcraft::clip::MAX_VERTICES),
@@ -111,6 +119,11 @@ impl Scene {
         self.stream = None;
         self.marks = Default::default();
         self.horizon = None;
+        #[cfg(feature = "lab")]
+        {
+            self.rings = None;
+            self.view_cache = None;
+        }
         let mut stream = Stream::new(t, r, 8 << 20);
         stream.focus(center, [0., -1.], [0.; 2]);
         #[cfg(feature = "lab")]
@@ -140,7 +153,7 @@ impl Scene {
         self.upload();
     }
     pub unsafe fn extend(&mut self, distance: i32, cull: bool) {
-        self.cull = cull;
+        self.cull = cull && self.options() & 2 == 0;
         let mut h = if (matches!(crate::RENDER, "seams" | "balanced") || self.options() & 64 != 0)
             && cull
         {
@@ -187,6 +200,20 @@ impl Scene {
                 |v| ge::writeback(v),
                 |v| ge::writeback(v),
             );
+            if self.flags & 4 != 0 {
+                let rings = self.rings.get_or_insert_with(Default::default);
+                rings.update(
+                    stream,
+                    h,
+                    self.view.height,
+                    |v| ge::writeback(v),
+                    |v| ge::writeback(v),
+                );
+                l.stats.peak_bytes = l
+                    .stats
+                    .peak_bytes
+                    .max(l.buffer_bytes() + stream.bytes() + h.bytes() + rings.bytes());
+            }
             if self.marks.update(stream, edits, editing) {
                 ge::writeback(&self.marks.vertices);
             }
@@ -326,25 +353,51 @@ impl Scene {
         {
             let before = crate::clock();
             if let (Some(h), Some(s)) = (&self.horizon, &self.stream) {
-                for (i, (x, z, m)) in self.meshes().enumerate() {
-                    if !self.cull || frustum.intersects(x, z, 16, [0, m.height]) {
-                        visible.0[i / 64] |= 1 << (i % 64);
+                let tag = [
+                    eye[0].to_bits(),
+                    eye[1].to_bits(),
+                    eye[2].to_bits(),
+                    yaw.to_bits(),
+                    pitch.to_bits(),
+                    s.center[0] as u32,
+                    s.center[1] as u32,
+                    s.stats.generated,
+                    h.updates,
+                    h.changes,
+                ];
+                if let Some((_, cached)) = self
+                    .view_cache
+                    .filter(|(old, _)| self.flags & 128 != 0 && *old == tag)
+                {
+                    visible = cached;
+                } else {
+                    for (i, (x, z, m)) in self.meshes().enumerate() {
+                        if !self.cull || frustum.intersects(x, z, 16, [0, m.height]) {
+                            visible.0[i / 64] |= 1 << (i % 64);
+                        }
                     }
-                }
-                for (i, p) in h.patches.iter().enumerate() {
-                    if p.mask == u16::MAX {
-                        continue;
+                    for (i, p) in h.patches.iter().enumerate() {
+                        if p.mask == u16::MAX {
+                            continue;
+                        }
+                        let [x, z] = p.key.unwrap();
+                        if !self.cull
+                            || frustum.intersects(
+                                x * 64 - s.center[0] * 16,
+                                z * 64 - s.center[1] * 16,
+                                64,
+                                if self.rings.is_some() {
+                                    [0, 96]
+                                } else {
+                                    p.heights
+                                },
+                            )
+                        {
+                            visible.1[i / 64] |= 1 << (i % 64);
+                        }
                     }
-                    let [x, z] = p.key.unwrap();
-                    if !self.cull
-                        || frustum.intersects(
-                            x * 64 - s.center[0] * 16,
-                            z * 64 - s.center[1] * 16,
-                            64,
-                            p.heights,
-                        )
-                    {
-                        visible.1[i / 64] |= 1 << (i % 64);
+                    if self.flags & 128 != 0 {
+                        self.view_cache = Some((tag, visible));
                     }
                 }
             }
@@ -462,16 +515,16 @@ impl Scene {
         sceGuDisable(GuState::Texture2D);
         if let Some(h) = self.horizon.as_ref().filter(|_| crate::VIEW != "nearonly") {
             let s = self.stream.as_ref().unwrap();
-            let mut submit = |v: &[FarVertex], full: bool| {
+            let mut submit = |v: &[FarVertex], full: bool, indices: &[u16], quads: usize| {
                 if full {
                     crate::graphics::draw(
                         GuPrimitive::TriangleStrip,
                         VertexType::COLOR_5650 | VertexType::VERTEX_16BIT | VertexType::INDEX_16BIT,
-                        h.strip.len() as i32,
-                        h.strip.as_ptr().cast(),
+                        indices.len() as i32,
+                        indices.as_ptr().cast(),
                         v.as_ptr().cast(),
                     );
-                    faces += v.len() / 4;
+                    faces += quads;
                     calls += 1;
                     return;
                 }
@@ -505,6 +558,12 @@ impl Scene {
                     MatrixMode::Model,
                     camera::model(2048., [x as f32, 0., z as f32]),
                 );
+                #[cfg(feature = "lab")]
+                if let Some(rings) = self.rings.as_ref().filter(|_| p.mask == 0) {
+                    let (vertices, indices, quads) = rings.patch(h, i);
+                    submit(vertices, true, indices, quads);
+                    continue;
+                }
                 let mut bits = !p.mask;
                 while bits != 0 {
                     let begin = bits.trailing_zeros() as usize;
@@ -512,19 +571,21 @@ impl Scene {
                     submit(
                         &h.patch(i)[begin * h.count..(begin + len) * h.count],
                         p.mask == 0,
+                        &h.strip,
+                        h.count * 4,
                     );
                     bits &= !((((1u32 << len) - 1) << begin) as u16);
                 }
             }
             ge::matrix(MatrixMode::Model, camera::model(2048., [0.; 3]));
-            submit(&self.marks.vertices, false);
+            submit(&self.marks.vertices, false, &[], 0);
             if self.cull {
                 if matches!(crate::RENDER, "seams" | "balanced") || self.options() & 64 != 0 {
                     ge::matrix(MatrixMode::Model, camera::model(2048., h.shift(s.center)));
                 }
-                h.visible_skirts(&frustum, |v| submit(v, false));
+                h.visible_skirts(&frustum, |v| submit(v, false, &[], 0));
             } else {
-                submit(&h.skirts, false);
+                submit(&h.skirts, false, &[], 0);
             }
         }
         self.vertex_count += faces * 4;
