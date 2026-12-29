@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""Build and run a single timed probe at a time, with no launch retries."""
+import argparse
+import base64
+import csv
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import struct
+import subprocess
+import sys
+import tempfile
+from time import monotonic, sleep
+
+from metrics import check_power, parse
+
+ROOT = Path(__file__).resolve().parents[2]
+LOCAL = ROOT / ".local"
+sys.path.insert(0, str(ROOT / "tools/device"))
+from link import Link
+from status import mode
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True, timeout=5).strip()
+
+
+def verify(folder):
+    pbp = (folder / "EBOOT.PBP").read_bytes()
+    prx = (folder / "pvhello.prx").read_bytes()
+    if len(prx) < 52 or prx[:6] != b"\x7fELF\x01\x01" or prx[16:20] != b"\xa0\xff\x08\0":
+        raise ValueError("expected a little-endian MIPS PRX")
+    offsets = struct.unpack_from("<8I", pbp, 8)
+    if (pbp[:4] != b"\0PBP" or offsets[0] < 40 or list(offsets) != sorted(offsets)
+            or offsets[7] > len(pbp) or pbp[offsets[6]:offsets[7]] != prx):
+        raise ValueError("invalid PBP or different embedded PRX")
+    return prx
+
+
+def stage(prx):
+    host = LOCAL / "hostfs"
+    host.mkdir(exist_ok=True, mode=0o700)
+    if host.is_symlink() or host.stat().st_mode & 0o077:
+        raise RuntimeError("HostFS must be a private directory")
+    manifest = b'{"builds":[{"id":"hello","path":"hello.prx"}]}\n'
+    for dest, data in ((host / "hello.prx", prx), (LOCAL / "launch.json", manifest)):
+        with tempfile.NamedTemporaryFile(dir=LOCAL, delete=False) as tmp:
+            tmp.write(data)
+        os.replace(tmp.name, dest)
+
+
+def modules(link):
+    result = link.call("psp_list_modules")
+    if result["partial"]:
+        raise RuntimeError("partial module list")
+    return {m["uid"]: m["name"].strip() for m in result["modules"]}
+
+
+def check_idle(link):
+    if "PVHello" in modules(link).values() or link.call("psp_get_exceptions")["exceptions"]:
+        raise RuntimeError("device not idle or exception pending")
+
+
+def snapshot(link, path):
+    reply = link.request("tools/call", {"name": "psp_screenshot", "arguments": {}}, 20)
+    if reply["isError"]:
+        raise RuntimeError(str(reply["structuredContent"]))
+    path.write_bytes(base64.b64decode(reply["content"][1]["data"], validate=True))
+
+
+def device(row, folder, prx, history):
+    if mode() != ["psplink"]:
+        raise RuntimeError("expected one PSPLink Type B")
+    # Stage only when the previous client has released the bridge.
+    with (LOCAL / "client.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        stage(prx)
+    run = row["run_id"]
+    with Link() as link, (folder / "stdout.log").open("w", buffering=1) as log:
+        row["bridge"] = link.call("psp_status")["version"]
+        row["firmware"] = link.call("psp_info")["firmware"]
+        power = link.call("psp_device_info")
+        row.update(model_id=power["modelId"], battery_before=power["batteryPercent"],
+                   voltage_before_mv=power["batteryMillivolts"])
+        check_power(power, history)
+        check_idle(link)
+        before = link.call("psp_memory_info")
+        row.update(partition_bytes=before["sizeBytes"], free_before=before["totalFreeBytes"],
+                   largest_before=before["maxFreeBlockBytes"])
+        cursor = link.call("psp_get_logs", stream="stdout")["nextCursor"]
+        started = monotonic()
+        row["phase"] = "launch"
+        row["uid"] = link.call("psp_launch", id="hello", timeout=18)["uid"]
+        row["phase"] = "startup"
+        first = link.call("psp_wait_for_output", stream="stdout", cursor=cursor,
+                          literal=f"PV {run} START", timeout_ms=5000, timeout=8)
+        log.write(first["text"])
+        if not first["matched"] or first["droppedBytes"]:
+            raise RuntimeError("startup log missing")
+        row["launch_ms"] = (monotonic() - started) * 1000
+        if row["capture"]:
+            sleep(0.2)
+            snapshot(link, folder / "screen.png")
+        # No device polling in the timed loop. The MCP server drains stdout locally.
+        row["phase"] = "measurement"
+        cursor = first["nextCursor"]
+        text = first["text"]
+        deadline = started + row["duration_s"] + 12
+        while not any(s.startswith(f"PV {run} END ") and s.endswith("\n")
+                      for s in text.splitlines(keepends=True)):
+            if monotonic() > deadline:
+                raise TimeoutError("no complete END record")
+            chunk = link.call("psp_get_logs", stream="stdout", cursor=cursor, timeout=4)
+            log.write(chunk["text"])
+            text += chunk["text"]
+            cursor = chunk["nextCursor"]
+            if chunk["droppedBytes"] or len(text) > 65536:
+                raise ValueError("stdout overflow")
+            if not chunk["text"]:
+                sleep(0.08)
+        row["phase"] = "shutdown"
+        deadline = monotonic() + 6
+        while True:
+            after = link.call("psp_memory_info")
+            row.update(free_after=after["totalFreeBytes"], largest_after=after["maxFreeBlockBytes"])
+            if (row["uid"] not in modules(link) and row["free_after"] >= row["free_before"]
+                    and row["largest_after"] >= row["largest_before"]):
+                break
+            if monotonic() > deadline:
+                raise RuntimeError("module or memory not released")
+            sleep(.15)
+        check_idle(link)
+        power = link.call("psp_device_info")
+        row.update(battery_after=power["batteryPercent"], voltage_after_mv=power["batteryMillivolts"],
+                   power_after=power["externalPower"], charging_after=power["charging"],
+                   temperature_after_c=power["batteryCelsius"])
+        check_power(power, history)
+
+
+def emulate(row, folder, output):
+    home = LOCAL / "emulator"
+    home.mkdir(exist_ok=True)
+    exe = LOCAL / "squashfs-root/bin/PPSSPPHeadless"
+    cmd = [exe, "--graphics=software", f"--memstick={home}", output / "EBOOT.PBP"]
+    if row["capture"]:
+        cmd.append(f"--screenshot-save={folder / 'screen.png'}")
+    row["emulator"] = "PPSSPPHeadless v2.0.2"
+    with (folder / "stdout.log").open("wb") as log:
+        subprocess.run(cmd, env=dict(os.environ, HOME=str(home)), cwd=output,
+                       stdout=log, stderr=subprocess.STDOUT, check=True,
+                       timeout=row["duration_s"] * 4 + 15)
+
+
+def run_one(row, folder, history):
+    lang = row["language"]
+    output = ROOT / "build" / lang
+    row["phase"] = "build"
+    start = monotonic()
+    with (folder / "build.log").open("wb") as log:
+        subprocess.run([ROOT / "tools/setup/build.sh", lang, row["target"], str(row["duration_s"])],
+                       cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=300, check=True,
+                       env=dict(os.environ, PV_RUN=row["run_id"], PV_BUILD=row["build_id"],
+                                PV_CAPTURE=str(int(row["capture"]))))
+    row["build_ms"] = (monotonic() - start) * 1000
+    prx = verify(output)
+    row["prx_sha256"] = hashlib.sha256(prx).hexdigest()
+    row["phase"] = "connection"
+    if row["target"] == "psp":
+        device(row, folder, prx, history)
+    else:
+        row["phase"] = "emulation"
+        emulate(row, folder, output)
+    row["phase"] = "results"
+    if row["capture"]:
+        header = (folder / "screen.png").read_bytes()[:24]
+        size = (480 if row["target"] == "psp" else 512, 272)  # Headless includes row padding.
+        if header[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", header[16:]) != size:
+            raise ValueError("invalid screenshot format or size")
+    row.update(parse((folder / "stdout.log").read_text(), row["run_id"], row["build_id"],
+                     row["git"][:12], row["duration_s"]))
+    row.update(phase="done", result="ok")
+
+
+def save(batch, rows, planned):
+    row = rows[-1]
+    (batch / row["run_id"] / "result.json").write_text(json.dumps(row, indent=2) + "\n")
+    keys = list(dict.fromkeys(k for r in rows for k in r))
+    with (batch / "results.csv").open("w", newline="") as f:
+        writer = csv.DictWriter(f, keys)
+        writer.writeheader()
+        writer.writerows(rows)
+    success = sum(r["result"] == "ok" for r in rows)
+    summary = dict(planned=planned, attempted=len(rows), success=success,
+                   success_rate=success / len(rows), runs=rows)
+    (batch / "results.json").write_text(json.dumps(summary, indent=2) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--target", choices=["psp", "ppsspp"], required=True)
+    parser.add_argument("--language", choices=["cpp", "rust"], default="rust")
+    parser.add_argument("--scenario", choices=["hello"], default="hello")
+    parser.add_argument("--duration", type=int, default=10)
+    parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--capture", action="store_true")
+    args = parser.parse_args()
+    if not 1 <= args.duration <= 60 or args.repeat < 1:
+        parser.error("duration 1..60 seconds, repeat >= 1")
+    os.umask(0o077)
+    LOCAL.mkdir(exist_ok=True)
+    lock = (LOCAL / "batch.lock").open("a")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    batch = ROOT / "results" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-")
+                               + secrets.token_hex(3))
+    batch.mkdir(parents=True)
+    print(batch, flush=True)
+    history, rows = [], []
+    revision = git("rev-parse", "HEAD")
+    dirty = bool(git("status", "--porcelain"))
+    for i in range(args.repeat):
+        run = secrets.token_hex(8)
+        folder = batch / run
+        folder.mkdir()
+        row = dict(utc=datetime.now(timezone.utc).isoformat(), run_id=run, git=revision,
+                   dirty=dirty, target=args.target, language=args.language, scenario=args.scenario,
+                   build_id=f"{args.language}-{run[:12]}", profile="release", capture=args.capture,
+                   duration_s=args.duration, result="failed", reason="", phase="preflight",
+                   sdk="pspdev-v20261203" if args.language == "cpp" else
+                   "rust-psp-dced052 / nightly-2026-12-15")
+        rows.append(row)
+        try:
+            if git("rev-parse", "HEAD") != revision:
+                raise RuntimeError("HEAD changed during batch")
+            run_one(row, folder, history)
+        except (Exception, KeyboardInterrupt) as error:
+            row["reason"] = f"{type(error).__name__} {error}"
+            if args.target == "psp" and row["phase"] in ("launch", "startup", "measurement", "shutdown"):
+                # Observe only. The device may have started even without a reply.
+                with (folder / "recovery.log").open("w") as log:
+                    try:
+                        subprocess.run([sys.executable, ROOT / "tools/device/status.py", "--live"],
+                                       stdout=log, stderr=subprocess.STDOUT, timeout=15)
+                    except (OSError, subprocess.TimeoutExpired) as exc:
+                        print(exc, file=log)
+        finally:
+            save(batch, rows, args.repeat)
+        print(i + 1, run, row["result"], row["reason"] or f'{row["fps"]:.2f} fps',
+              row.get("battery_after"), flush=True)
+        if row["result"] != "ok":
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

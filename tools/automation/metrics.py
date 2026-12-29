@@ -1,0 +1,49 @@
+"""Parse the per-run stdout protocol shared by the two PSP probes."""
+import math
+from statistics import median
+
+FIELDS = ("frames", "elapsed_us", "free_bytes", "largest_bytes", "cpu_mhz", "bus_mhz",
+          "battery_pct", "external_power", "charging", "temperature_c")
+
+
+def parse(text, run, build, revision, seconds):
+    prefix = f"PV {run} "
+    rows = [s[len(prefix):].split() for s in text.splitlines() if s.startswith(prefix)]
+    if not rows or rows[0] != ["START", build, revision]:
+        raise ValueError("missing START or incorrect binary")
+    if rows[-1][:1] != ["END"] or len(rows[-1]) != len(FIELDS) + 1:
+        raise ValueError("missing END")
+    result = dict(zip(FIELDS, map(int, rows[-1][1:]), strict=True))
+    samples = []
+    for row in rows[1:-1]:
+        if row[:1] != ["US"] or len(row) < 2:
+            raise ValueError("unexpected or duplicate record")
+        samples.extend(map(int, row[1:]))
+    n = len(samples)
+    if not n or min(samples) <= 0 or n != result["frames"] or sum(samples) != result["elapsed_us"]:
+        raise ValueError("incomplete frame data")
+    if result["elapsed_us"] < seconds * 1_000_000:
+        raise ValueError("measurement shorter than requested")
+    for field in FIELDS[4:]:
+        if result[field] < 0:
+            result[field] = None
+    samples.sort()
+    slow = samples[-math.ceil(n / 100):]
+    result.update(fps=n * 1e6 / sum(samples), low_1pct_fps=len(slow) * 1e6 / sum(slow),
+                  median_ms=median(samples) / 1000, max_ms=samples[-1] / 1000)
+    for p in (95, 99):
+        result[f"p{p}_ms"] = samples[math.ceil(n * p / 100) - 1] / 1000
+    return result
+
+
+def check_power(power, history):
+    pct = power.get("batteryPercent")
+    temp = power.get("batteryCelsius")
+    if not power.get("externalPower") or pct is None or pct < 10:
+        raise RuntimeError("external power absent or insufficient battery")
+    if temp is not None and temp >= 45:
+        raise RuntimeError("temperature threshold reached")
+    if not history or history[-1] != pct:
+        history.append(pct)
+    if len(history) >= 3 and history[-3] > history[-2] > history[-1]:
+        raise RuntimeError("battery continues to discharge")
