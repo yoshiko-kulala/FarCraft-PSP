@@ -1,0 +1,118 @@
+# PSP go での実機接続
+
+## 初回配置
+
+検証機は PSP-N1000、使用者申告の 6.61 LME-2.3。MCP の devkitVersion は
+0x06060110 で、これだけから CFW の種類は判定できない。実機で内蔵ストレージから
+PSPLink v4.0.1 を起動できた。別機種・別 CFW での保証はない。
+
+| USB | 識別子 | 用途 |
+|---|---|---|
+| Type A | 054c:0381 | USB マスストレージ。今回は SS が内蔵 14.7 GiB の FAT、MS は媒体なし |
+| Type B | 054c:01c9 | PSPLink。libusb と usbhostfs_pc を使う。ストレージとしてマウントしない |
+
+PSP go の内蔵は ef0:、Memory Stick Micro は ms0:。CFW でのパス変換に依存しない。
+[ストレージの説明](https://docs.libretro.com/guides/install-psp/) と
+[EFAWARE の議論](https://github.com/pspdev/pspdev/issues/128) を参照。
+PSPLink の [bootstrap](https://github.com/pspdev/psplinkusb/blob/48569aaabd685356cefe653d0b54d62d5b892f5f/bootstrap/main.c)
+は起動パスから隣の psplink.prx を解決する。
+
+1. [開発環境](../development/setup.md) を準備する。Ubuntu で次を一度実行する。
+   ルールは Type B の対話セッションだけに uaccess を付ける。既存ルールは先に確認する。
+
+   ```bash
+   udevadm verify tools/device/70-psp-voxel.rules
+   sudo install -m 0644 tools/device/70-psp-voxel.rules /etc/udev/rules.d/
+   sudo udevadm control --reload-rules
+   ```
+
+2. PSP の「設定」→「USB接続」。PC で `lsblk -o NAME,MODEL,SIZE,FSTYPE,MOUNTPOINT`
+   を見て SS 側のマウント先を確認し、次の MOUNT に設定する。PSP/GAME/PVLINK が
+   既にあれば中止する仕様。自動更新、既存ファイルの削除や上書きはしない。
+
+   ```bash
+   read -r -p '内蔵ストレージのマウント先 ' MOUNT
+   python3 tools/device/install_link.py "$MOUNT"
+   ```
+
+3. OS の「ファイル」から安全に取り外し、PSP の USB 接続を終了する。
+   ケーブルを挿したまま「ゲーム」→「本体メモリー」→「PSPLink v4.0.1」。
+   「USB接続」へ戻す必要はない。初回の XMB 操作は手動。自動起動プラグインは使わない。
+4. PC の端末 A で `./tools/device/bridge.sh` を起動し、接続したら開いたままにする。
+   別端末 B で以下を実行する。
+
+   ```bash
+   python3 tools/device/status.py
+   python3 tools/device/status.py --live
+   python3 tools/automation/run_benchmark.py --target psp --language rust --duration 10
+   ```
+
+5. 終了時は実行中の PRX がないことを確認し、PSPLink 待機画面で PS ボタンを押す。
+   ブリッジは端末 A で Ctrl+C。RemoteJoy が残っている場合は先に下記のリセットを行う。
+
+## ホスト側の境界
+
+[公式の手順](https://pspdev.github.io/debugging) と
+[開発ループの先行例](https://github.com/stjanovitz/tilefinch/blob/main/docs/engineering/PSPLINK_DEV_LOOP.md)
+を参考に、全ドライブの基準を .local/hostfs に固定した。専用フォルダー内に秘密情報、
+シンボリックリンク、他プロジェクトを置かない。実機・自作 PRX・ローカル利用者は信頼できるものに限る。
+ブリッジは 127.0.0.1 の 12000〜12007、MCP は標準入出力。外部バインドの -g は禁止。
+HostFS は汎用の隔離環境ではない。管理者権限で起動しない。
+
+`./tools/device/codex.sh` はこの起動だけ Codex CLI に psplink を追加する。
+`./tools/device/codex.sh mcp get psplink` で設定を検査できる。
+グローバル設定と起動済みのセッションは変更しない。ホストの自動評価は同じ MCP 実行ファイルを
+Python から直接呼ぶ。Codex・自動評価・pspsh は一つずつ使用する。
+標準の起動対象は自動評価で検証・配置した直近の hello.prx のみ。
+manifest は .local/launch.json に置き、HostFS に含めない。ビルド直後の非常駐用 PBP や
+第三者の PRX を流用しない。pspsh の例は以下のとおり。
+
+```bash
+source tools/setup/env.sh
+timeout 10 flock -n .local/client.lock pspsh -h "$LOCAL/pspsh.hist" -p 12000 -t 5000 -e "ver"
+```
+
+## MCP の確認範囲
+
+[固定した版の仕様](https://github.com/pspdev/psplinkusb/tree/48569aaabd685356cefe653d0b54d62d5b892f5f/mcp)
+に基づき、上流の模擬接続試験と、PSP go への実際の呼び出しを別々に実施した。
+
+| ツール | 実機での結果 |
+|---|---|
+| psp_status、psp_info、psp_device_info | バージョン、モデル ID、電源、クロックを取得。温度は null |
+| psp_memory_info、psp_monitor_memory | パーティション 2 のサイズ、空き、最大連続空きと時系列を取得 |
+| psp_list_modules、psp_list_threads、psp_module_info、psp_get_exceptions | 起動中の UID と名前、スレッド数、例外なしを確認。例外発生時の復旧は未試験 |
+| psp_launch、psp_get_logs、psp_wait_for_output | manifest 経由の host0: 起動、標準出力、実行 ID による待機に成功 |
+| psp_stop_module、psp_unload_module | 自作 PVLifecycle のみ停止・解放。空きメモリとモジュール一覧が復帰 |
+| psp_screenshot、psp_capture_video | 480×272 PNG と 240×136 YUV4MPEG2 5 フレームを取得 |
+| psp_press、psp_analog、psp_sequence、psp_release | 送信に成功。×、□、アナログの変化は受信側でも確認。解除には受信確認がない |
+| psp_reset | 2 回の独立した試験でいずれも応答タイムアウト。再送せず、再接続とメモリ構成の変化を別途確認 |
+
+`source tools/setup/env.sh && python3 tools/device/test_lifecycle.py` で専用の停止試験を行う。
+停止対象を UID と名前で確認する。通常の計測 PRX は終了時に自分自身を解放する。
+
+入力と録画は独立したデバッグ試験 `python3 tools/device/check_input.py` で実行する。
+同じ版の RemoteJoy を HostFS から一時的に起動する。既存プラグインの変更は不要。
+**フックの動作中に RemoteJoy をアンロードしない。** 入力が残った疑いがあれば
+psp_release を送り、アプリ終了後に psp_reset を一度だけ実行する。明示的に状態確認するまで
+再送しない。リセット後は MCP セッションを開き直し、モジュール一覧とメモリを確認する。
+この試験中のフレーム時間を性能値として採用しない。
+
+## 通常起動との比較
+
+```bash
+./tools/setup/build.sh cpp standalone 10
+python3 tools/device/install_link.py "$MOUNT" --baseline
+```
+
+新規の PSP/GAME/PVPROBE に EBOOT.PBP だけを配置する。XMB から「PSP Voxel Probe」を起動し、
+終了後に再度 Type A で接続する。測定後に専用の RESULT.TXT を排他的に新規作成する。
+既存結果を上書きしない。保存できなかった場合は画面上の FREE / MAX を確認する。
+
+```bash
+python3 tools/automation/import_baseline.py "$MOUNT"
+```
+
+別の standalone ビルドで置き換える前に取り込む。PC と PSP の PBP が同一で、
+結果の実行 ID がその PRX に含まれる場合のみ results/ に保存する。
+時刻は PC の取得日時。PSP 本体の時計は変更しない。
