@@ -758,3 +758,46 @@ fn partial_light_updates_match_every_vertex_after_seam_edits() {
         }
     }
 }
+
+#[test]
+fn lit_edit_between_submission_and_publish_invalidates_the_staged_mesh() {
+    use crate::{benchmark::workshop, play::Game};
+    let terrain = Terrain::islands(7);
+    let mut g = Game::new(terrain);
+    workshop(&mut g);
+    let mut stream = Stream::new(terrain, 1, 8 << 20);
+    let focus = |s: &mut Stream| s.focus([0, 0], [0., -1.], [0.; 2]);
+    focus(&mut stream);
+    while stream.pending() != 0 {
+        stream.step_with(&g.edits);
+    }
+    let ptr = stream.slots[0].mesh.vertices.as_ptr();
+    let original = stream.slots[0].mesh.vertices.clone();
+    let mut change = |s: &mut Stream, p, m| {
+        assert!(g.modify(p, m));
+        for (key, mask) in g.pending.drain(..) {
+            s.dirty_sections(key, mask);
+        }
+        focus(s);
+        assert!(!s.ready());
+        assert!(s.publish(&g.edits).is_none());
+        for _ in 0..7 {
+            s.prepare(&g.edits, None);
+            assert_eq!(s.slots[0].mesh.vertices.as_ptr(), ptr);
+            assert_eq!(s.slots[0].mesh.vertices, original);
+        }
+        assert!(s.ready());
+    };
+    // Discard the prepared view before it is visible, then switch off
+    // a lamp in a different section of the same chunk.
+    change(&mut stream, [8, 78, 7], 0);
+    change(&mut stream, [9, 85, 9], 0);
+    assert_eq!(stream.publish(&g.edits), Some(0));
+    let mut rebuilt = Stream::new(terrain, 1, 8 << 20);
+    focus(&mut rebuilt);
+    while rebuilt.pending() != 0 {
+        rebuilt.step_with(&g.edits);
+    }
+    assert!(rebuilt.slots[0].mesh.vertices == stream.slots[0].mesh.vertices);
+    assert_ne!(stream.slots[0].mesh.vertices, original);
+}

@@ -31,6 +31,8 @@ cd FarCraft-PSP
 
 通常版では PEARL を並べた部屋での建築時に、周囲の影の更新を効率化しました。`FC_LIGHTING=classic ./tools/setup/demo.sh 7` で従来の照明処理と比較できます。短時間の PSPLink 版は従来の設定です。
 
+`FC_LIGHTING=deferred ./tools/setup/demo.sh 7` で、GE の描画中に編集したメッシュを生成する試作を選べます。既定は `local` です。PPSSPP で 10 秒間に照明を 40 回編集したとき、試作は 600 回の VBlank で 600 枚を描画しました。別の固定速度の録画で一部の表示が 1 枚遅れました。実機性能は未確認です。
+
 通常版では大きな島での建築時に、長く連なる編集記録を 1 件ずつまとめて移動します。`FC_EDIT_SHIFT=bytes ./tools/setup/demo.sh 7` で以前の処理と比較できます。
 
 通常版では 1 人プレイと部屋のホストで、外から見る車両の移動を滑らかにしました。建築中とゲストには判定に使うマスをそのまま表示します。`FC_CARTS=step ./tools/setup/demo.sh 7` で以前の車外表示に戻せます。

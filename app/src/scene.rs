@@ -266,7 +266,9 @@ impl Scene {
         stream.focus(center, forward, motion);
         // A nearby edit gets at most one completed chunk or 8 ms of work.
         let editing = self.edit_started.is_some();
-        let overlap = self.horizon.is_some() && !editing;
+        // An edited mesh may be prepared privately after submission. The
+        // preceding wait has retired the old mesh before this publish.
+        let overlap = self.horizon.is_some() && (!editing || background_edit());
         if overlap {
             if let Some(i) = stream.publish(edits) {
                 detail_upload(&mut self.copies, stream, i);
@@ -363,13 +365,15 @@ impl Scene {
     }
     pub fn prepare_step(&mut self, edits: &Edits, cache: Option<(Key, &farcraft::terrain::Tile)>) {
         let s = self.stream.as_mut().unwrap();
-        if self.edit_started.is_some() || !s.preparing() {
+        if (self.edit_started.is_some() && !background_edit()) || !s.preparing() {
             return;
         }
         let start = crate::clock();
         let budget = env!("FC_BUDGET").parse::<u32>().unwrap() * 1000;
         let sliced = s.path == farcraft::stream::Path::Sliced;
-        let budget = if crate::RENDER == "adaptive" {
+        let budget = if self.edit_started.is_some() && crate::SCENE == "play" {
+            budget.min(8000)
+        } else if crate::RENDER == "adaptive" {
             let slack = 15_500u32.saturating_sub(start.wrapping_sub(self.frame_start));
             // Never starve an old frontier under sustained pressure.
             let floor = match s.pending() {
@@ -759,4 +763,12 @@ impl Scene {
                     * size_of::<FarVertex>()
             })
     }
+}
+
+// Publish only on the next call to update, after the GE fence. Keep
+// synchronous updates for the short PSPLink build and the default PBP.
+fn background_edit() -> bool {
+    env!("PV_LINK") == "0"
+        && (matches!(crate::RENDER, "late" | "relight")
+            || (crate::SCENE == "play" && env!("FC_LIGHTING") == "deferred"))
 }

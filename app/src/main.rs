@@ -92,7 +92,7 @@ unsafe fn benchmark() {
     let panorama = SCENE == "panorama" || stream;
     let mut landscape = panorama.then(scene::Scene::new);
     let seed = env!("FC_SEED").parse::<u32>().unwrap();
-    let world = if matches!(VIEW, "geology" | "underground" | "workshop") {
+    let world = if matches!(VIEW, "geology" | "underground" | "workshop" | "relamp") {
         farcraft::terrain::Terrain::islands(seed)
     } else {
         farcraft::terrain::Terrain::classic(seed)
@@ -109,6 +109,8 @@ unsafe fn benchmark() {
             g.edits = farcraft::benchmark::archive();
         } else if VIEW == "workshop" {
             farcraft::benchmark::workshop(g);
+        } else if VIEW == "relamp" {
+            farcraft::benchmark::relamp(g);
         }
     }
     if SCENE == "glide" {
@@ -124,7 +126,7 @@ unsafe fn benchmark() {
     let mut sim_us = 0;
     if stream {
         let scene = landscape.as_mut().unwrap();
-        if VIEW == "workshop" {
+        if matches!(VIEW, "workshop" | "relamp") {
             let g = session.as_ref().unwrap();
             scene.preload_with(
                 world,
@@ -289,7 +291,9 @@ unsafe fn benchmark() {
                 g.paused = true;
             }
             g.advance(elapsed - last_us, |tick| {
-                if SCENE == "build" {
+                if VIEW == "relamp" {
+                    farcraft::benchmark::lamp_input(tick)
+                } else if SCENE == "build" {
                     farcraft::input::Input::build(tick)
                 } else if SCENE == "glide"
                     || matches!(VIEW, "still" | "spin" | "underground" | "fixed")
@@ -549,6 +553,10 @@ unsafe fn benchmark() {
             } else if VIEW == "workshop" {
                 line.clear();
                 writeln!(line, "PV {RUN} WORKSHOP {initial_changes}").unwrap();
+                emit(&line);
+            } else if VIEW == "relamp" {
+                line.clear();
+                writeln!(line, "PV {RUN} RELAMP {initial_changes}").unwrap();
                 emit(&line);
             }
 

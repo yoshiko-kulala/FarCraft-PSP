@@ -11,6 +11,8 @@ lamp-columns = []
 lamp-roofs = []
 lamp-reach = []
 lamp-grid = ["lamp-columns"]
+lamp-retain = ["lamp-grid"]
+lamp-stride = ["lamp-grid"]
 equipment = []
 shade-table = []
 

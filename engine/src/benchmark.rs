@@ -311,3 +311,52 @@ fn workshop_lamp_count_and_build_actions() {
     }
     assert!(g.edit_count >= 2);
 }
+
+/// Creative mode, one real controller press per quarter second.
+/// Alternate adding and recovering a PEARL above the same floor tile.
+pub fn relamp(g: &mut crate::play::Game) {
+    workshop(g);
+    g.bag.bar[0] = crate::light::PEARL;
+}
+
+pub fn lamp_input(tick: u32) -> crate::input::Input {
+    use crate::input::{Input, DOWN, L, R};
+    let keys = match tick % 30 {
+        _ if tick == 0 => DOWN,
+        4 => R,
+        19 => L,
+        _ => 0,
+    };
+    Input {
+        keys,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn forty_edits_on_the_same_lamp() {
+    use crate::{light::PEARL, play::Game, terrain::Terrain};
+    let mut g = Game::new(Terrain::islands(7));
+    relamp(&mut g);
+    let before = g.edits.clone();
+    let mut cell = None;
+    for tick in 0..600 {
+        g.tick(lamp_input(tick));
+        if tick % 30 == 4 {
+            assert_eq!(g.edits.0.len(), 641);
+            let p = g
+                .edits
+                .0
+                .iter()
+                .find(|v| before.get(v.cell) != Some(v.material))
+                .unwrap()
+                .cell;
+            assert_eq!(g.block(p), PEARL);
+            assert_eq!(*cell.get_or_insert(p), p);
+        }
+        if tick % 30 == 19 {
+            assert_eq!(g.edits, before);
+        }
+    }
+    assert_eq!(g.edit_count, 40);
+}

@@ -243,7 +243,7 @@ def save(batch, rows, planned):
 SCENES = ("hello", "triangle", "islands", "grid", "flat", "ridge", "caves", "checker", "arch", "panorama", "stream", "horizon", "walk", "pause", "glide", "build")
 MODES = ("baseline", "rgb565", "i8", "i16", "indexed", "strip", "small", "reuse", "overlap",
          "rgba", "clut4", "clut8", "swizzle", "vram", "flush")
-LIGHTING = ("lamps", "roofs", "lit", "reach", "lightwork", "litmask")
+LIGHTING = ("lamps", "roofs", "lit", "reach", "lightwork", "litmask", "retain", "stride", "strata", "late", "relight")
 FLIGHTS = ("summit", "high", "forest", "dive", "turn", "coast", "frontier")
 LOD_MODES = ("unculled", "far", "wide", "km")
 MESH_MODES = ("all", "visible", "greedy", "binary")
@@ -261,7 +261,7 @@ def main():
     parser.add_argument("--partition-mib", type=int, choices=range(1, 65), metavar="N",
                         help="require this PSP user partition size before launch")
     parser.add_argument("--capture", action="store_true")
-    parser.add_argument("--view", choices=("full","archive","workshop","geology","underground","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
+    parser.add_argument("--view", choices=("full","archive","workshop","relamp","geology","underground","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
     profiles = {"performance": (4, 512), "balanced": (6, 512), "quality": (8, 512), "extreme": (6, 1024)}
     parser.add_argument("--terrain", choices=profiles, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
@@ -288,8 +288,8 @@ def main():
         parser.error("command list diagnostics require PPSSPP and --view fixed")
     if args.view in ("geology","underground") and args.target!="ppsspp":
         parser.error("geology diagnostic requires PPSSPP")
-    if args.view == "workshop" or args.renderer in LIGHTING:
-        if (args.target != "ppsspp" or args.scenario != "build" or args.view != "workshop"
+    if args.view in ("workshop", "relamp") or args.renderer in LIGHTING:
+        if (args.target != "ppsspp" or args.scenario != "build" or args.view not in ("workshop", "relamp")
                 or args.renderer not in ("stable", *LIGHTING)):
             parser.error("lighting experiments require the workshop build in PPSSPP")
     elif args.view == "archive":

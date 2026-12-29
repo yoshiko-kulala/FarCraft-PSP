@@ -189,6 +189,12 @@ class AutomationTest(unittest.TestCase):
         workshop = raw.replace("ARCHIVE 65024", "WORKSHOP 640").replace("65026", "642").replace("650332", "6492")
         row = parse(workshop, "abc", "build", "head", 1, "build", view="workshop", renderer="lamps")
         self.assertEqual((row["initial_changes"], row["changes"]), (640, 642))
+        relamp = workshop.replace("WORKSHOP", "RELAMP").replace("642", "640").replace("6492", "6472")
+        self.assertEqual(measure(relamp, "relamp")["edits"], 4)
+        for invalid in (relamp.replace("EDIT 4", "EDIT 2"),
+                        relamp.replace("4 640", "4 641").replace("6472", "6482")):
+            with self.assertRaises(ValueError):
+                measure(invalid, "relamp")
         for invalid in (raw, workshop.replace("640", "639"), workshop.replace("642", "650"), workshop.replace("6492", "6500")):
             with self.assertRaises(ValueError):
                 parse(invalid, "abc", "build", "head", 1, "build", view="workshop", renderer="lamps")
@@ -315,7 +321,10 @@ class AutomationTest(unittest.TestCase):
         from contextlib import redirect_stderr
         from io import StringIO
         for target, scene, view, renderer in [("psp", "build", "workshop", "stable"),
-                ("psp", "build", "workshop", "lamps"), ("ppsspp", "walk", "workshop", "lamps"),
+                ("psp", "build", "workshop", "retain"), ("psp", "build", "workshop", "stride"),
+                ("psp", "build", "workshop", "late"), ("psp", "build", "workshop", "relight"),
+                ("psp", "build", "relamp", "relight"), ("ppsspp", "walk", "relamp", "stable"),
+                ("psp", "build", "workshop", "strata"), ("psp", "build", "workshop", "lamps"), ("ppsspp", "walk", "workshop", "lamps"),
                 ("ppsspp", "build", "full", "lamps"), ("ppsspp", "build", "workshop", "words")]:
             argv = ["run_benchmark.py", "--target", target, "--scenario", scene,
                     "--view", view, "--renderer", renderer]

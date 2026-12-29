@@ -19,9 +19,9 @@ fi
 export FC_CLIP=${FC_CLIP:-standard}
 [[ $FC_CLIP == standard || ( $FC_CLIP =~ ^(ge|overlap)$ && $target == ppsspp && $language == rust ) ]] || exit 2
 export FC_RENDER=${FC_RENDER:-stable} FC_BUDGET=${FC_BUDGET:-14}
-[[ $FC_RENDER =~ ^(stable|carts|lamps|roofs|lit|reach|lightwork|litmask|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
+[[ $FC_RENDER =~ ^(stable|carts|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
 export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}
-[[ $FC_VIEW =~ ^(full|archive|workshop|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
+[[ $FC_VIEW =~ ^(full|archive|workshop|relamp|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
 [[ $FC_RADIUS =~ ^(4|6|8)$ && $FC_FAR =~ ^(512|1024)$ ]] || exit 2
 if [[ $FC_VIEW =~ ^(geology|underground)$ && $target != ppsspp ]]; then exit 2; fi
 if [[ $FC_RENDER =~ ^(linear|direct|buffered|pipeline)$ ]]; then
@@ -33,9 +33,9 @@ if [[ $FC_RENDER =~ ^(paced|staged|ahead)$ ]]; then
 fi
 export FC_SEED=${FC_SEED:-7}
 export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
-if [[ $FC_VIEW == workshop || $FC_RENDER =~ ^(lamps|roofs|lit|reach|lightwork|litmask)$ || ( $FC_SCENE == movie && $FC_MODE == workshop ) ]]; then
-    [[ $target == ppsspp && $language == rust && $FC_RENDER =~ ^(stable|lamps|roofs|lit|reach|lightwork|litmask)$ &&
-       ( ( $FC_SCENE == build && $FC_VIEW == workshop ) || ( $FC_SCENE == movie && $FC_MODE == workshop ) ) ]] || exit 2
+if [[ $FC_VIEW =~ ^(workshop|relamp)$ || $FC_RENDER =~ ^(lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight)$ || ( $FC_SCENE == movie && $FC_MODE =~ ^(workshop|relamp)$ ) ]]; then
+    [[ $target == ppsspp && $language == rust && $FC_RENDER =~ ^(stable|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight)$ &&
+       ( ( $FC_SCENE == build && $FC_VIEW =~ ^(workshop|relamp)$ ) || ( $FC_SCENE == movie && $FC_MODE =~ ^(workshop|relamp)$ ) ) ]] || exit 2
 fi
 if [[ $FC_VIEW == archive ]]; then
     [[ $target == ppsspp && $FC_SCENE == build && $FC_RENDER =~ ^(stable|ranges|words)$ ]] || exit 2
@@ -52,7 +52,7 @@ if [[ $FC_RENDER == carts ]]; then
     [[ $target == ppsspp && $FC_SCENE == movie && $language == rust && $FC_MODE =~ ^(depot|shuttle)$ ]] || exit 2
 fi
 export FC_LIGHTING=${FC_LIGHTING:-local}
-[[ $FC_LIGHTING =~ ^(classic|local)$ ]] || exit 2
+[[ $FC_LIGHTING =~ ^(classic|local|deferred)$ ]] || exit 2
 export FC_EDIT_SHIFT=${FC_EDIT_SHIFT:-words}
 [[ $FC_EDIT_SHIFT =~ ^(bytes|words)$ ]] || exit 2
 export FC_CARTS=${FC_CARTS:-smooth}
@@ -78,7 +78,7 @@ if [[ $FC_SCENE != hello ]]; then
         { echo "invalid scene or language" >&2; exit 2; }
     [[ $FC_SEED =~ ^[0-9]{1,10}$ ]] && ((10#$FC_SEED <= 4294967295)) || exit 2
     if [[ $FC_SCENE =~ ^(movie|save)$ && $target != ppsspp ]]; then exit 2; fi
-    if [[ $FC_SCENE == movie && $FC_MODE =~ ^(walk|geology|underground|build|archive|rail|railstep|depot|shuttle|workshop|herd12|herd24|herd48|items96|items192|mixed192)$ ]]; then
+    if [[ $FC_SCENE == movie && $FC_MODE =~ ^(walk|geology|underground|build|archive|rail|railstep|depot|shuttle|workshop|relamp|herd12|herd24|herd48|items96|items192|mixed192)$ ]]; then
         [[ ! $FC_RENDER =~ ^(paced|staged|ahead)$ ]] || exit 2
     elif [[ $FC_SCENE =~ ^(movie|glide)$ ]]; then
         [[ $FC_MODE =~ ^(summit|high|forest|dive|turn|coast|frontier)$ ]] || exit 2
@@ -130,19 +130,28 @@ else
         if [[ $FC_RENDER == words || ( $FC_SCENE == play && $target == ppsspp && $FC_EDIT_SHIFT == words ) ]]; then
             features+=(--features farcraft/edit-words)
         fi
-        if [[ $FC_RENDER =~ ^(lamps|lit|lightwork|litmask)$ ]]; then
+        if [[ $FC_RENDER =~ ^(lamps|lit|lightwork|litmask|retain|stride|strata|late|relight)$ ]]; then
             features+=(--features farcraft/lamp-columns)
         fi
-        if [[ $FC_RENDER =~ ^(roofs|lit|lightwork|litmask)$ ]]; then
+        if [[ $FC_RENDER =~ ^(roofs|lit|lightwork|litmask|retain|stride|strata|late|relight)$ ]]; then
             features+=(--features farcraft/lamp-roofs)
         fi
-        if [[ $FC_RENDER =~ ^(reach|lightwork|litmask)$ ]]; then
+        if [[ $FC_RENDER =~ ^(reach|lightwork|litmask|retain|stride|strata|late|relight)$ ]]; then
             features+=(--features farcraft/lamp-reach)
         fi
-        if [[ $FC_RENDER == litmask ]]; then
+        if [[ $FC_RENDER =~ ^(litmask|retain|stride|strata|late|relight)$ ]]; then
             features+=(--features farcraft/lamp-grid)
-        elif [[ $FC_SCENE == play && $target == ppsspp && $FC_LIGHTING == local ]]; then
+        elif [[ $FC_SCENE == play && $target == ppsspp && $FC_LIGHTING != classic ]]; then
             features+=(--features farcraft/lamp-grid,farcraft/lamp-roofs,farcraft/lamp-reach)
+            if [[ $FC_LIGHTING == deferred ]]; then
+                features+=(--features farcraft/lamp-retain,farcraft/lamp-stride)
+            fi
+        fi
+        if [[ $FC_RENDER =~ ^(retain|strata|relight)$ ]]; then
+            features+=(--features farcraft/lamp-retain)
+        fi
+        if [[ $FC_RENDER =~ ^(stride|strata|relight)$ ]]; then
+            features+=(--features farcraft/lamp-stride)
         fi
         cargo psp --release --locked "${features[@]}"
         cp target/mipsel-sony-psp/release/farcraft-psp.prx "$out/farcraft-psp.prx"

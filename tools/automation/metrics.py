@@ -86,12 +86,17 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
             raise ValueError("missing editing counters")
         edits, changes, batches, worst = map(int, rows.pop(1)[1:])
         initial = 0
-        if view in ("archive", "workshop"):
+        if view in ("archive", "workshop", "relamp"):
             expected = "65024" if view == "archive" else "640"
             if rows[1] != [view.upper(), expected]:
                 raise ValueError(f"missing or inconsistent initial {view}")
             initial = int(rows.pop(1)[1])
             result["initial_changes"] = initial
+            if view == "relamp":
+                # Place and remove at ticks 4 and 19 of each 30 tick period.
+                expected = (result["ticks"] + 10) // 15
+                if edits != expected or changes != initial + (expected % 2):
+                    raise ValueError("lamp replay skipped an edit or changed a different number of cells")
         if not 0 < batches <= edits or abs(changes - initial) > edits or changes < 0 or worst <= 0 or result["rejected"]:
             raise ValueError("invalid edit or mesh replacement")
         result.update(edits=edits, changes=changes, edit_batches=batches, edit_max_us=worst)

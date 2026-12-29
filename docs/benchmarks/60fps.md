@@ -237,3 +237,18 @@ python3 tools/automation/check_demo.py --group workshop
 比較対象の録画先を left、right に指定する。各フレームを同時刻で比較し、追加で連続する同一画像をまとめた後の表示順と画素を検査する。後者は静止視点で更新時刻の違いを調べるための検査。fps とフレーム数は別途記録した VSync ありの数値を使う。[結果](optimization-history.md#光源を並べた作業場)。
 
 `compare.py` に `--check-building` を指定すると、両方が同じ建築条件であること、経過 tick・座標・編集回数・変更総数・保存サイズ・保存形式・復元成功・最終 PNG を検査する。描画総量の同一性とセーブの全バイト比較は別に検査する。
+
+## 夜の連続建築
+
+`workshop` は 10 秒でも最初の床 2 マスを掘ると照準が空に向く。継続的に照明を更新する場合の速度は別に検査する。`relamp` では同じ部屋の床に PEARL を設置して撤去する。通常の建築用 R と L を 15 tick ごとに交互に押す。10 秒で設置と撤去を各 20 回。背景、描画距離、時刻と入力をそろえてソフトウェア描画で比較する。
+
+```sh
+source tools/setup/env.sh
+for mode in litmask relight
+do
+  python3 tools/automation/run_benchmark.py --target ppsspp --scenario build --view relamp --renderer "$mode" --duration 10 --budget-ms 8 --capture
+  FC_BUDGET=8 python3 tools/automation/record.py relamp --renderer "$mode" --duration 3 --keep-source
+done
+```
+
+各記録ディレクトリを指定して `compare.py --check-building`、録画は `frame_diff.py --transitions` で検査する。作業場の床 2 マスの条件は `--view workshop`。14 ms 設定で litmask、retain、stride、strata、late、relight を各 2 秒。relight のみ追加で 2 / 4 / 6 / 8 ms を検査する。試験に使う 8 ms はメッシュの工程間で確認する目安。単一工程の実行時間を制限しない。実機には展開していない。

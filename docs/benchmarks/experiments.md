@@ -613,3 +613,9 @@ PC で負座標からの段差、設置方向と車両の向きの違い、レ�
 ## 建築と旋回の同時押し
 
 [4 台の記録](../development/multiplayer.md#旋回中の同時建築)。初回は確定前の面に移ったため不受理。再度旋回したときは確認した面の内部に留まり 4 人分の設置を受理した。角度の変化、押下、建築回数の増加を個別に記録し、誤った時刻や席を含む記録が検査を通過しないことも PC で検証。通常版の入力判定と通信パケットは変更していない。
+
+## 夜の連続建築と通常操作
+
+[PEARL 連続更新の測定](optimization-history.md#pearl-を-20-回設置し-20-回撤去)と別に、`FC_LIGHTING=deferred python3 tools/automation/check_demo.py --group workshop --group foundry --group archive --group controls` で通常版を検査。PPSSPP で正常終了 8 回、画像 30 枚。PC と照明 32 灯の保存 6,467 B、変更 65,026 件の保存 650,338 B、7 設備 276 tick の保存が一致。持ち物の復元とゲーム内の計測も確認。
+
+診断用の入力の追加と旧版の録画ビルドが重なり、最初の retain は関数を参照できずコンパイルに失敗した。ビルドを分けて retain、stride、strata、late を再録画。初めの 3 条件は litmask と全 90 枚の表示画素が一致し、late は relight と同様に 2 枚が異なった。切り替わる 7 画面の内容と順序はすべて一致。実機への転送は行っていない。

@@ -24,6 +24,8 @@ The PBP adds 15 original patterns to distinguish rails, crates and machinery. Ru
 
 Rooms with many PEARL lights update nearby shadows when you build. To compare the original lighting code, use `FC_LIGHTING=classic ./tools/setup/demo.sh 7`. The short PSPLink build keeps the earlier settings.
 
+Use `FC_LIGHTING=deferred ./tools/setup/demo.sh 7` to try building edited meshes while the GE draws. The default is `local`. In a 10-second PPSSPP test with 40 lamp edits the experimental renderer presented 600 frames over 600 VBlanks. A separate fixed-rate recording showed some changes one frame later. Hardware performance remains unverified.
+
 When building on large islands, the PBP shifts long runs of edits one record at a time. Use `FC_EDIT_SHIFT=bytes ./tools/setup/demo.sh 7` to compare the earlier implementation.
 
 The PBP smooths cart movement in single player and for the room host. Build mode and guests see the exact occupied cell. Use `FC_CARTS=step ./tools/setup/demo.sh 7` for the previous exterior view.

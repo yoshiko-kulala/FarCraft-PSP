@@ -91,7 +91,7 @@ def cart_metrics(log, frames, renderer):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("route", choices=(*FLIGHTS, "archive", "workshop", "walk", "build", "geology", "underground", "rail", "railstep", *DEPOTS, "herd12", "herd24", "herd48", *YARDS))
+    parser.add_argument("route", choices=(*FLIGHTS, "archive", "workshop", "relamp", "walk", "build", "geology", "underground", "rail", "railstep", *DEPOTS, "herd12", "herd24", "herd48", *YARDS))
     parser.add_argument("--duration", type=int, choices=range(1, 16), default=6)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
@@ -99,9 +99,9 @@ def main():
     parser.add_argument("--renderer", choices=("stable", *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     args = parser.parse_args()
-    if args.route == "workshop" and args.renderer not in ("stable", *LIGHTING):
+    if args.route in ("workshop", "relamp") and args.renderer not in ("stable", *LIGHTING):
         parser.error("choose a lighting renderer for the workshop")
-    if args.renderer in LIGHTING and args.route != "workshop":
+    if args.renderer in LIGHTING and args.route not in ("workshop", "relamp"):
         parser.error("select the workshop for lamp columns")
     if args.route == "archive" and args.renderer not in ("stable", "ranges", "words"):
         parser.error("use stable, ranges or words to replay the archive build")

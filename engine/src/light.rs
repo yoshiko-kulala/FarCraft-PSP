@@ -84,6 +84,8 @@ pub struct Field {
     values: Vec<u8>,
     todo: Vec<u16>,
     columns: Vec<Option<Column>>,
+    #[cfg(feature = "lamp-retain")]
+    origin: Option<(Terrain, Key)>,
     base: Cell,
 }
 pub fn lamps(e: &Edits, [a, b]: Key, mut visit: impl FnMut(Cell)) {
@@ -105,6 +107,18 @@ impl Field {
         let [a, b, c] = self.base;
         let (u, v, w) = (x - a, y - b, z - c);
         (((u | v | w) as u32) < 32).then(|| (u + 32 * w + 1024 * v) as usize)
+    }
+    // Return the source itself for a missing neighbour. Its light is
+    // already nonzero and it cannot be enqueued a second time.
+    fn adjacent(p: usize) -> [usize; 6] {
+        [
+            p - usize::from(p & 31 != 0),
+            p + usize::from(p & 31 != 31),
+            p - (usize::from(p >= 1024) << 10),
+            p + (usize::from(p < 31 * 1024) << 10),
+            p - (usize::from(p & 992 != 0) << 5),
+            p + (usize::from(p & 992 != 992) << 5),
+        ]
     }
     fn fill(&mut self, t: Terrain, e: &Edits, k: Key, y: i32) {
         self.propagate::<{ cfg!(feature = "lamp-columns") }, { cfg!(feature = "lamp-grid") }>(
@@ -131,10 +145,16 @@ impl Field {
             }
         });
         if CACHE && !self.todo.is_empty() {
-            // Column candidates depend on the current tile and terrain seed.
-            // Reuse the allocation, never the previous flood's contents.
-            self.columns.clear();
-            self.columns.resize(32 * 32, None);
+            // Only natural columns survive between sections. All overrides,
+            // light levels and flood obstacles are rebuilt even on a hit.
+            #[cfg(feature = "lamp-retain")]
+            let reuse = self.origin.replace((t, [a, b])) == Some((t, [a, b]));
+            #[cfg(not(feature = "lamp-retain"))]
+            let reuse = false;
+            if !reuse {
+                self.columns.clear();
+                self.columns.resize(32 * 32, None);
+            }
         }
         // The low nibble is always the final light level. Nonzero flags
         // above it distinguish transparent edits from opaque obstacles.
@@ -174,15 +194,23 @@ impl Field {
                 y + (p >> 10) as i32,
                 z + ((p >> 5) & 31) as i32,
             );
-            for cell in [
+            let adjacent = Self::adjacent(p);
+            for (side, cell) in [
                 [x - 1, y, z],
                 [x + 1, y, z],
                 [x, y - 1, z],
                 [x, y + 1, z],
                 [x, y, z - 1],
                 [x, y, z + 1],
-            ] {
-                let Some(j) = self.index(cell) else {
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let j = if cfg!(feature = "lamp-stride") {
+                    adjacent[side]
+                } else if let Some(j) = self.index(cell) {
+                    j
+                } else {
                     continue;
                 };
                 if self.values[j] != 0 {
@@ -361,6 +389,57 @@ fn merged_roofs_match_removing_crests_trees_and_tall_builds() {
                 ceilings::<true>(t, &edits, k, &tile),
                 ceilings::<false>(t, &edits, k, &tile)
             );
+        }
+    }
+}
+
+#[test]
+fn flood_steps_never_wrap_on_the_halo() {
+    let field = Field::default();
+    for p in 0usize..32768 {
+        let x = (p & 31) as i32;
+        let z = (p >> 5 & 31) as i32;
+        let y = (p >> 10) as i32;
+        let cells = [
+            [x - 1, y, z],
+            [x + 1, y, z],
+            [x, y - 1, z],
+            [x, y + 1, z],
+            [x, y, z - 1],
+            [x, y, z + 1],
+        ];
+        assert_eq!(
+            Field::adjacent(p),
+            cells.map(|cell| field.index(cell).unwrap_or(p))
+        );
+    }
+}
+
+#[test]
+fn retained_columns_do_not_keep_lamps_or_edit_overrides() {
+    let mut cache = Field::default();
+    let mut reference = Field::default();
+    for (t, k) in [
+        (Terrain::islands(7), [-1, 0]),
+        (Terrain::islands(130), [-1, 0]),
+        (Terrain::classic(130), [-1, 0]),
+        (Terrain::classic(130), [0, 0]),
+    ] {
+        let mut edits = Edits::default();
+        let x = k[0] * 16 + 7;
+        for m in [PEARL, 3, 5, 0, PEARL, 0] {
+            edits.set(t, [x, 31, 1], PEARL);
+            edits.set(t, [x, 32, 1], m);
+            for y in [16, 32, 80] {
+                cache.propagate::<true, true>(t, &edits, k, y);
+                reference.propagate::<false, false>(t, &edits, k, y);
+                assert_eq!(cache.todo, reference.todo);
+                assert!(cache
+                    .values
+                    .iter()
+                    .map(|v| v & 15)
+                    .eq(reference.values.iter().copied()));
+            }
         }
     }
 }
