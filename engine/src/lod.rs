@@ -24,6 +24,7 @@ pub struct Horizon {
     pub distance: i32,
     pub patches: Vec<Patch>,
     pub geometry: Vec<FarVertex>,
+    pub strip: Vec<u16>,
     pub skirts: Vec<FarVertex>,
     pub count: usize,
     pub changes: u32,
@@ -52,6 +53,26 @@ fn sample(t: Terrain, x: i32, z: i32) -> (i16, u16) {
     };
     (((c.surface() + 1) * 16) as i16, rgb565(shade(m, light)))
 }
+// A full patch has a regular grid. Reference one of the identical copies at
+// each corner, retaining the same diagonal as the masked quad path.
+fn strip_indices(n: usize) -> Vec<u16> {
+    let w = 4 * n;
+    let mut indices = Vec::with_capacity(2 * w * (w + 1) + 2 * (w - 1));
+    for z in 0..w {
+        for x in 0..=w {
+            let col = x.min(w - 1);
+            let tile = z / n * 4 + col / n;
+            let cell = tile * n * n + z % n * n + col % n;
+            let top = (cell * 4 + x - col) as u16;
+            if x == 0 && z != 0 {
+                indices.push(*indices.last().unwrap());
+                indices.push(top);
+            }
+            indices.extend([top, top + 2]);
+        }
+    }
+    indices
+}
 impl Horizon {
     pub fn new(distance: i32) -> Self {
         assert!(matches!(distance, 256 | 512 | 1024));
@@ -67,6 +88,7 @@ impl Horizon {
             count,
             patches: vec![Patch::default(); len],
             geometry: vec![FarVertex::default(); len * 16 * count],
+            strip: strip_indices((16 / step) as usize),
             skirts: Vec::with_capacity(8192),
             changes: 0,
             fallback: 0,
@@ -78,6 +100,7 @@ impl Horizon {
     pub fn bytes(&self) -> usize {
         (self.geometry.capacity() + self.skirts.capacity()) * size_of::<FarVertex>()
             + self.patches.capacity() * size_of::<Patch>()
+            + self.strip.capacity() * 2
     }
     pub fn patch(&self, i: usize) -> &[FarVertex] {
         &self.geometry[i * 16 * self.count..(i + 1) * 16 * self.count]
@@ -302,4 +325,33 @@ fn conservative_culling() {
     assert!(!visible(&m, 0, 16, 16, 512.));
     assert!(!visible(&m, 200, -20, 16, 512.));
     assert!(visible(&m, 0, -520, 16, 512.));
+}
+
+#[test]
+fn full_patch_strip_preserves_shapes_colors_and_diagonals() {
+    for d in [256, 512, 1024] {
+        let mut h = Horizon::new(d);
+        h.rebuild(Terrain(73), [-3, 7], 0);
+        let v = h.patch(0);
+        let key = |a: &FarVertex| (a.xyz, a.color);
+        let mut a = Vec::new();
+        for quad in v.chunks_exact(4) {
+            for tri in [[0, 1, 2], [2, 1, 3]] {
+                let mut points = tri.map(|i| key(&quad[i]));
+                points.sort();
+                a.push(points);
+            }
+        }
+        let mut b = Vec::new();
+        for tri in h.strip.windows(3) {
+            let mut points = [0, 1, 2].map(|i| key(&v[tri[i] as usize]));
+            points.sort();
+            if points[0] != points[1] && points[1] != points[2] {
+                b.push(points);
+            }
+        }
+        a.sort();
+        b.sort();
+        assert_eq!(a, b);
+    }
 }

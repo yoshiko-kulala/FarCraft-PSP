@@ -19,6 +19,7 @@ pub struct Scene {
     pub late: u32,
     pub gaps: u32,
     pub worst_step: u32,
+    front_us: u32,
     pub edit_started: Option<u32>,
     pub edit_worst: u32,
     pub edit_batches: u32,
@@ -46,6 +47,7 @@ impl Scene {
             late: 0,
             gaps: 0,
             worst_step: 0,
+            front_us: 0,
             edit_started: None,
             edit_worst: 0,
             edit_batches: 0,
@@ -91,6 +93,7 @@ impl Scene {
         self.cull = cull;
         let mut h = Horizon::new(distance);
         h.sync(self.stream.as_ref().unwrap(), |v| ge::writeback(v));
+        ge::writeback(&h.strip);
         self.horizon = Some(h);
     }
     pub unsafe fn update(
@@ -107,9 +110,15 @@ impl Scene {
         stream.focus(center, forward, motion);
         // A nearby edit gets at most one completed chunk or 8 ms of work.
         let editing = self.edit_started.is_some();
+        let overlap = cache.is_some() && !editing;
+        if overlap {
+            if let Some(i) = stream.publish(edits) {
+                ge::writeback(&stream.slots[i].mesh.vertices);
+            }
+        }
         let budget = if editing { 8000 } else { 4000 };
         let mut n = 0;
-        while stream.pending() > 0 {
+        while !overlap && stream.pending() > 0 {
             if let Some(i) = stream.step_cached(edits, cache) {
                 ge::writeback(&stream.slots[i].mesh.vertices);
                 if editing {
@@ -132,13 +141,31 @@ impl Scene {
                 self.edit_worst = self.edit_worst.max(crate::clock().wrapping_sub(start));
             }
         }
-        self.worst_step = self.worst_step.max(crate::clock().wrapping_sub(t));
+        self.front_us = crate::clock().wrapping_sub(t);
+        self.worst_step = self.worst_step.max(self.front_us);
         if stream.pending() > 0 {
             self.late += 1;
         }
         if !stream.has(center) {
             self.gaps += 1;
         }
+    }
+    /// One private mesh at most, between GU submission and the finish fence.
+    pub fn prepare_next(&mut self, g: &farcraft::play::Game) {
+        let s = self.stream.as_mut().unwrap();
+        if self.edit_started.is_some() || s.pending() == 0 {
+            return;
+        }
+        let start = crate::clock();
+        for _ in 0..7 {
+            s.prepare(&g.edits, Some((g.origin, &g.tile)));
+            if s.ready() || crate::clock().wrapping_sub(start) >= 14_000 {
+                break;
+            }
+        }
+        self.worst_step = self
+            .worst_step
+            .max(self.front_us + crate::clock().wrapping_sub(start));
     }
     fn meshes(&self) -> impl Iterator<Item = (i32, i32, &Mesh)> {
         let fixed = self.chunks.iter().map(|(x, z, m)| (*x, *z, m));
@@ -235,7 +262,19 @@ impl Scene {
         sceGuDisable(GuState::Texture2D);
         if let Some(h) = &self.horizon {
             let s = self.stream.as_ref().unwrap();
-            let mut submit = |v: &[FarVertex]| {
+            let mut submit = |v: &[FarVertex], full: bool| {
+                if full {
+                    sceGuDrawArray(
+                        GuPrimitive::TriangleStrip,
+                        VertexType::COLOR_5650 | VertexType::VERTEX_16BIT | VertexType::INDEX_16BIT,
+                        h.strip.len() as i32,
+                        h.strip.as_ptr().cast(),
+                        v.as_ptr().cast(),
+                    );
+                    faces += v.len() / 4;
+                    calls += 1;
+                    return;
+                }
                 for part in v.chunks(BATCH * 4) {
                     sceGuDrawArray(
                         GuPrimitive::Triangles,
@@ -265,18 +304,21 @@ impl Scene {
                 while bits != 0 {
                     let begin = bits.trailing_zeros() as usize;
                     let len = (bits >> begin).trailing_ones() as usize;
-                    submit(&h.patch(i)[begin * h.count..(begin + len) * h.count]);
+                    submit(
+                        &h.patch(i)[begin * h.count..(begin + len) * h.count],
+                        p.mask == 0,
+                    );
                     bits &= !((((1u32 << len) - 1) << begin) as u16);
                 }
             }
             ge::matrix(MatrixMode::Model, camera::model(2048., [0.; 3]));
-            submit(&h.skirts);
+            submit(&h.skirts, false);
         }
         sceGuDisable(GuState::Fog);
         (faces, calls)
     }
     pub fn index_bytes(&self) -> usize {
-        self.indices.len() * 2
+        self.indices.len() * 2 + self.horizon.as_ref().map_or(0, |h| h.strip.len() * 2)
     }
     pub fn vertex_bytes(&self) -> usize {
         self.meshes()

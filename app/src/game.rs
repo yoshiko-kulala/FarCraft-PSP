@@ -253,6 +253,7 @@ pub unsafe fn run() {
         }
         let (faces, _) = frame(&mut game, &mut scene);
         sceGuFinish();
+        scene.prepare_next(&game);
         ge::wait();
         hud(&game, us, faces, &mut line);
         sceDisplayWaitVblankStart();
@@ -285,6 +286,7 @@ pub unsafe fn movie() {
         g.advance(33334, |_| Input::default());
         let (faces, _) = frame(&mut g, &mut scene);
         sceGuFinish();
+        scene.prepare_next(&g);
         ge::wait();
         hud(&g, 33334, faces, &mut line);
         sceDisplayWaitVblankStart();
