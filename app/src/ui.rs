@@ -164,6 +164,9 @@ pub unsafe fn text(g: &Game, line: &mut String) {
             Some(Notice::Stopped) => "TEST CANCELLED\0",
             Some(Notice::Power) => "CHECK POWER AND TEMPERATURE\0",
             Some(Notice::Memory) => "NOT ENOUGH FREE MEMORY\0",
+            _ if env!("PV_LINK") == "0" && g.selected == 0 && g.bag.creative => {
+                "AD HOC   SQUARE HOST   TRIANGLE FIND\0"
+            }
             _ => "UP / DOWN   CHOOSE     X   OK\0",
         },
     );

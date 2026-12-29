@@ -4,7 +4,7 @@
 
 Explore the Tideglass islands on a PlayStation Portable. Walk through forests, glide over river valleys, and build with a nine-slot hotbar. New islands include palm-lined beaches, twin desert spires and mineral veins below the caves. FarCraft PSP is an original Rust voxel sandbox demo for the 64 MB PSP-2000, PSP-3000 and PSP go.
 
-The demo runs in PPSSPP. A PSP go booted the demo from the XMB and displayed terrain. Short PSPLink runs exercised walking, gliding, building and in-memory save recovery. A five-second flight at 200 m altitude and 30 m/s with a 512 m horizon averaged 29.08 fps on that PSP go. File recovery was tested on the host and in PPSSPP. Saving to the PSP go’s internal storage remains unverified. No firmware, game assets or prebuilt executables are included.
+The current build is tested in PPSSPP. A PSP go booted an earlier demo from the XMB and displayed terrain. Short PSPLink runs exercised walking, gliding, building and in-memory save recovery. A five-second flight at 200 m altitude and 30 m/s with a 512 m horizon averaged 29.08 fps on that PSP go. File recovery was tested on the host and in PPSSPP. Saving to the PSP go’s internal storage remains unverified. No firmware, game assets or prebuilt executables are included.
 
 ## Build and play
 
@@ -39,7 +39,22 @@ On a PSP go in USB storage mode, identify the internal **SS** volume with `lsblk
 
 **Save manually before exiting.** In the pause menu select SAVE WORLD. Wait for SAVED AND VERIFIED. On the next launch select WORLD, choose a slot with ← / → and press × twice. Loading discards unsaved changes. The demo keeps two generations in `PSP/FARCRAFT_DEV/` on internal storage when available, otherwise on the memory stick. Each of the three slots has its own two generations. In WORLD, press △ to cycle through six seeds and □ twice to start in an empty slot. Save to keep the new island. The current limit is 65,536 changed cells.
 
-FLIGHT TEST runs a separate five-second route at 200 m altitude and 30 m/s with a 512 m horizon. Use external power, supervise the console and stop with START if necessary. Check battery and temperature before any device test. Water is static and distant terrain omits player edits until the detailed chunks return.
+FLIGHT TEST runs a separate five-second route at 200 m altitude and 30 m/s with a 512 m horizon. Use external power, supervise the console and stop with START if necessary. Check battery and temperature before any device test. Placed water and lava flow. Natural seas are still. Distant trees and buildings have limited detail.
+
+### Shared islands and machinery
+
+Turn grass and soil into irrigated fields, then link harvesters to collection pipes. Power gates and movable blocks with traces, timers and pressure plates. Cargo carts shuttle items between chests. Tuft and Keel leave plumes for a sail. Choose survival to mine, refine ore, craft gear, eat and set a camp. In creative mode you can fly freely and build without spending resources.
+
+| Action | Controls |
+|---|---|
+| Creative / survival | Highlight the second pause item and press △ |
+| Craft, drop, page through items | START, □, L / R in the backpack |
+| Operate a machine or board a cart | Face the machine or rail in build mode and press up |
+| Attack | Left while exploring |
+| Race 100 m | Highlight FLIGHT TEST and press △. Survival requires a SAIL and consumes one BOOST per burst |
+| Local co-op in PPSSPP | In creative mode pause on RESUME. □ hosts, △ searches, × joins, START leaves |
+
+The experimental ad hoc room supports one host and up to three guests. Use only with trusted peers. Guest edits stay with the host. Guests return to their own island on exit. The PSPLink build excludes the room. Two PPSSPP processes have built together on isolated loopback. Physical multiplayer is untested.
 
 ## Verify without a console
 
@@ -47,14 +62,17 @@ FLIGHT TEST runs a separate five-second route at 200 m altitude and 30 m/s with 
 source tools/setup/env.sh
 (cd engine && cargo test --locked --release)
 python3 -m unittest discover -s tests -v
+cargo run --manifest-path engine/Cargo.toml --locked --release --example foundry
+cargo run --manifest-path engine/Cargo.toml --locked --example crew
 python3 tools/automation/check_demo.py
+unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py
 python3 tools/automation/check_saves.py --changes 65536
 python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode high --duration 5 --repeat 3
 ```
 
 The replay drives the normal PBP through building, saving, relaunching, loading, flight and exit. Results stay in `results/`. The original Rust and C++ probes are available with `--scenario hello --language rust` or `--language cpp`. The PSP go ran 100 consecutive one-second Rust triangle probes. Emulator timing cannot establish console performance.
 
-[Roadmap](ROADMAP.md) · [Progress](docs/development/progress.md) · [Measurements](docs/benchmarks/scoreboard.md) · [Experiments](docs/benchmarks/experiments.md) · [Hardware tests](docs/benchmarks/phase-0.md) · [Known issues](docs/development/known-issues.md) · [Changelog](CHANGELOG.md)
+[Roadmap](ROADMAP.md) · [Progress](docs/development/status.md) · [Rendering experiments](docs/benchmarks/60fps.md) · [Automation](docs/benchmarks/foundry.md) · [Measurements](docs/benchmarks/scoreboard.md) · [Experiments](docs/benchmarks/experiments.md) · [Hardware tests](docs/benchmarks/phase-0.md) · [Known issues](docs/development/known-issues.md) · [Changelog](CHANGELOG.md)
 
 ## License
 

@@ -28,11 +28,23 @@ struct Corner {
 }
 // Vertices live in this frame's fenced command list. Leave space for UI and debug.
 unsafe fn actors(game: &Game) {
-    if game.sim.bodies == 0 {
+    if game.sim.bodies == 0 && game.visitors.is_empty() {
         return;
     }
     let [a, b] = game.player.base;
     ge::matrix(MatrixMode::Model, camera::model(1., [0.; 3]));
+    for &[x, y, z] in &game.visitors {
+        let (x, y, z) = (
+            (x - a * 16) as f32 + 0.5,
+            y as f32,
+            (z - b * 16) as f32 + 0.5,
+        );
+        cuboid([x, y + 0.91, z], [0.31, 0.40, 0.21], 10);
+        cuboid([x, y + 1.52, z], [0.26, 0.24, 0.26], 11);
+        for dx in [-0.15, 0.15] {
+            cuboid([x + dx, y + 0.25, z], [0.115, 0.25, 0.14], 12);
+        }
+    }
     for body in game.sim.active([a, b]) {
         if sceGuCheckList() > 100 * 1024 {
             break;
@@ -414,6 +426,31 @@ pub unsafe fn run() {
         let us = now.wrapping_sub(previous);
         previous = now;
         let input = read();
+        let pressed = input.keys & !game.old;
+        if env!("PV_LINK") == "0"
+            && game.paused
+            && game.selected == 0
+            && game.bag.creative
+            && pressed & (farcraft::input::SQUARE | farcraft::input::TRIANGLE) != 0
+        {
+            crate::adhoc::run(
+                &mut game,
+                &mut scene,
+                &mut line,
+                pressed & farcraft::input::SQUARE != 0,
+            );
+            previous = clock();
+            game.old = read().keys;
+            game.notice = None;
+            // Draw the menu again before sleeping on an idle input.
+            let (faces, _) = frame(&mut game, &mut scene);
+            sceGuFinish();
+            ge::wait();
+            hud(&game, us, faces, &mut line);
+            sceDisplayWaitVblankStart();
+            sceGuSwapBuffers();
+            continue;
+        }
         let idle = (game.paused || game.panel) && input.keys == game.old;
         game.advance(us, |_| input);
         if idle && game.action.is_none() {

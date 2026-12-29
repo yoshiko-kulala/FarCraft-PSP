@@ -98,7 +98,7 @@ fn main() {
         }
         if step == 63 {
             assert!(g.edits.0.iter().any(|v| v.material == 10));
-            assert_ne!(h.poses().nth(1).unwrap().xyz()[0], g.player.xyz()[0]);
+            assert_ne!(h.poses().nth(1).unwrap().xyz()[0], g.player.xyz()[0] - 4);
             assert_eq!(
                 farcraft::save::decode(h.state(0).unwrap()).unwrap().bag.bar[0],
                 11

@@ -66,3 +66,10 @@ binary used for testing includes GPL components and is not distributed here.
 [Aether](https://github.com/AetherEngine/Aether) were read to compare
 rendering architectures. No source, binaries or assets from those projects
 are included or linked. See the [research notes](docs/research/crosscraft-analysis.md).
+
+## Ad hoc transport
+
+The PBP uses the existing rust-psp dependency's network imports and MIPS
+calling-convention adapters. PPSSPP remains an external test tool. The
+repository contains no firmware modules, networking server binaries or
+device configuration.

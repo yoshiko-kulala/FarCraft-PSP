@@ -63,17 +63,23 @@ impl Host {
     }
     pub fn tick(&mut self, g: &mut Game, pad: Input) {
         self.frames = self.frames.wrapping_add(1);
-        g.visitors = self.poses().map(|p| p.xyz()).collect();
+        g.visitors.clear();
+        g.visitors.extend(self.poses().map(|p| p.xyz()));
         g.tick(Input {
             keys: pad.keys & !START,
             ..pad
         });
         for i in 0..SEATS {
+            if !self.active(i) {
+                continue;
+            }
             let age = self.frames.wrapping_sub(self.seats[i].last);
             if age > TIMEOUT {
                 self.leave(i);
                 continue;
             }
+            let mut other = core::mem::take(&mut self.seats[i].visitor.as_mut().unwrap().visitors);
+            other.clear();
             let others = core::iter::once(g.player.xyz()).chain(
                 self.seats.iter().enumerate().filter_map(|(j, s)| {
                     if j != i {
@@ -83,7 +89,7 @@ impl Host {
                     }
                 }),
             );
-            let other: Vec<_> = others.collect();
+            other.extend(others);
             let s = &mut self.seats[i];
             if let Some(v) = s.visitor.as_mut() {
                 v.visitors = other;
@@ -100,7 +106,8 @@ impl Host {
                 share(g, v);
             }
         }
-        g.visitors = self.poses().map(|p| p.xyz()).collect();
+        g.visitors.clear();
+        g.visitors.extend(self.poses().map(|p| p.xyz()));
     }
     pub fn reply(&mut self, g: &mut Game, id: usize, mut r: &[u8]) -> Option<Vec<u8>> {
         if !g.bag.creative || u32::read(&mut r).ok()? != MAGIC {
@@ -125,7 +132,15 @@ impl Host {
                 edits: &g.edits,
                 origin: g.origin,
             };
+            // Start beside the host. Keep a clear view even when the guest descends.
+            let side = if guest.player.pos[0] < 8. { 1. } else { -1. };
             for dy in [2., 4., 6., 0.] {
+                guest.player.pos[0] = g.player.pos[0]
+                    + if dy == 0. {
+                        0.
+                    } else {
+                        (2 + id * 2) as f32 * side
+                    };
                 guest.player.pos[1] = (g.player.pos[1] + dy).min(380.);
                 if !guest.player.blocked(&world, guest.player.pos) {
                     break;
@@ -311,7 +326,38 @@ impl Client {
         }
         let prev = core::mem::take(&mut g.edits);
         let pending = core::mem::take(&mut g.pending);
-        snap.restore(g);
+        // Do not regenerate a full terrain tile on every incoming snapshot.
+        let origin = snap.player.base.map(|x| x * 16);
+        if g.origin != origin
+            || g.terrain.seed != snap.terrain.seed
+            || g.terrain.islands != snap.terrain.islands
+        {
+            g.tile.generate(snap.terrain, origin[0], origin[1]);
+        }
+        g.origin = origin;
+        g.terrain = snap.terrain;
+        g.player = snap.player;
+        g.edits = snap.edits;
+        g.sim = snap.sim;
+        g.life = snap.life;
+        g.bag = snap.bag;
+        g.material = snap.material;
+        g.building = snap.building;
+        g.sun_offset = snap.sun_offset;
+        g.ticks = snap.ticks;
+        g.hit = if g.building {
+            edit::ray(
+                &crate::play::Local {
+                    terrain: g.terrain,
+                    tile: &g.tile,
+                    edits: &g.edits,
+                    origin: g.origin,
+                },
+                g.player,
+            )
+        } else {
+            None
+        };
         g.pending = pending;
         g.paused = false;
         g.visitors = visitors;

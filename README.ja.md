@@ -5,7 +5,7 @@
 Tideglass 諸島の森を歩き、川沿いの谷を滑空し、9 枠のホットバーで建築する技術デモです。新規ワールドにはヤシの砂浜、砂漠の双峰、地下の鉱脈があります。
 Rust で独自に開発したボクセルエンジンを使い、64 MB の PSP-2000、PSP-3000、PSP go を対象にしています。
 
-PPSSPP でデモを確認しました。PSP go では XMB から地形を表示し、PSPLink で歩行、滑空、建築、RAM 内の復元を検証しました。
+PPSSPP でデモを確認しました。PSP go では以前の版で XMB から地形を表示し、PSPLink で歩行、滑空、建築、RAM 内の復元を検証しました。
 高度 200 m、30 m/s、遠景 512 m の 5 秒間の滑空は実機で平均 29.08 fps でした。
 ファイルの復旧は PC と PPSSPP で確認済みです。PSP go の本体メモリーへの保存は未検証です。
 ファームウェア、市販素材、ビルド済み実行ファイルは同梱していません。
@@ -54,7 +54,22 @@ USB 接続を終了して **ゲーム → 本体メモリー → FarCraft PSP** 
 
 FLIGHT TEST は別のワールドで高度 200 m、30 m/s、遠景 512 m の経路を 5 秒間飛びます。
 給電、残量、発熱を点検して外部給電下で見守り、必要なら START で中止してください。
-水面は固定で、遠くの建築物は詳細地形の範囲に戻ると再現されます。[詳しい操作](docs/controls.md)
+設置した水や溶岩は流れ、自然の海は静水です。遠くの樹木や建築物は簡略表示します。[詳しい操作](docs/controls.md)
+
+### 設備と共同探索
+
+草と土から畑を作り、水を引き、収穫機と回収管をつなぎます。配線やタイマー、感圧板で扉や可動ブロックを操作できます。貨車は箱の間で荷物を運びます。Tuft と Keel の羽根から滑空装備を作れます。サバイバルでは採掘、精錬、道具作り、食事、復帰地点の設定ができます。無限資源モードでは自由に飛行し、資源を消費せずに建築できます。
+
+| 操作 | ボタン |
+|---|---|
+| 無限資源とサバイバル | ポーズの 2 行目で △ |
+| 製作、落とす、ページ移動 | 持ち物画面で START、□、L / R |
+| 設備の使用、乗車 | 建築中に対象や線路を狙って方向キー上 |
+| 攻撃 | 探索中に方向キー左 |
+| 100 m 競技 | FLIGHT TEST で △。サバイバルは SAIL が必要で、加速時に BOOST を消費 |
+| PPSSPP で共同探索 | 無限資源のポーズで RESUME を選択。□ で開設、△ で検索、× で参加、START で退出 |
+
+実験中のアドホック通信はホスト 1 人とゲスト最大 3 人向けです。信頼できる相手だけで使用してください。共同編集はホスト側に残り、ゲストは退出時に自分の島へ戻ります。PSPLink 版では通信を開始できません。隔離したループバックで PPSSPP 2 台の共同建築を確認しました。複数実機での通信は未検証です。
 
 ## 実機なしで検証する
 
@@ -62,7 +77,10 @@ FLIGHT TEST は別のワールドで高度 200 m、30 m/s、遠景 512 m の経�
 source tools/setup/env.sh
 (cd engine && cargo test --locked --release)
 python3 -m unittest discover -s tests -v
+cargo run --manifest-path engine/Cargo.toml --locked --release --example foundry
+cargo run --manifest-path engine/Cargo.toml --locked --example crew
 python3 tools/automation/check_demo.py
+unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py
 python3 tools/automation/check_saves.py --changes 65536
 python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode high --duration 5 --repeat 3
 ```
@@ -72,7 +90,7 @@ python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mod
 または `--language cpp` を使います。PSP go で 1 秒の Rust 三角形試験を 100 回連続で完走しました。
 エミュレーター上の時間から実機性能は判断できません。
 
-[計画](ROADMAP.md) ・ [進捗](docs/development/progress.md) ・ [性能比較](docs/benchmarks/scoreboard.md) ・ [実験記録](docs/benchmarks/experiments.md) ・ [実機試験](docs/benchmarks/phase-0.md) ・ [残課題](docs/development/known-issues.md) ・ [変更履歴](CHANGELOG.md)
+[計画](ROADMAP.md) ・ [進捗](docs/development/status.md) ・ [描画研究](docs/benchmarks/60fps.md) ・ [設備試験](docs/benchmarks/foundry.md) ・ [性能比較](docs/benchmarks/scoreboard.md) ・ [実験記録](docs/benchmarks/experiments.md) ・ [実機試験](docs/benchmarks/phase-0.md) ・ [残課題](docs/development/known-issues.md) ・ [変更履歴](CHANGELOG.md)
 
 ## ライセンス
 
