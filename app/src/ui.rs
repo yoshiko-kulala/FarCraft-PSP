@@ -166,7 +166,24 @@ pub unsafe fn text(g: &Game, line: &mut String) {
     label(48, 145, line);
     label(48, 165, "FLIGHT TEST    5 S\0");
     label(48, 185, "EXIT\0");
-    if let Some(Notice::Trial(t)) = g.notice {
+    if let Some(Notice::Choose(records)) = g.notice {
+        label(252, 43, "SAVE CONFLICT\0");
+        for (i, record) in records.iter().enumerate() {
+            let y = 67 + 53 * i as i32;
+            let file = (b'A' + (2 * g.target + i) as u8) as char;
+            let key = if i == 0 { 'X' } else { 'R' };
+            line.clear();
+            write!(line, "{key}   LOAD {file}.FCS\0").unwrap();
+            label(252, y, line);
+            line.clear();
+            write!(line, "    SEED {}\0", record.seed).unwrap();
+            label(252, y + 15, line);
+            line.clear();
+            write!(line, "    TICK {}\0", record.ticks).unwrap();
+            label(252, y + 30, line);
+        }
+        label(252, 181, "SAVE TO EMPTY SLOT\0");
+    } else if let Some(Notice::Trial(t)) = g.notice {
         label(252, 43, "FLIGHT REPORT\0");
         line.clear();
         write!(line,"AVG  {}.{} FPS\n\n1%   {}.{} FPS\n\nP99  {}.{} MS\n\nGAPS {}    LOD {}\n\nMESH {} KIB\0",
@@ -217,7 +234,9 @@ pub unsafe fn text(g: &Game, line: &mut String) {
             Some(Notice::Created) => "NEW WORLD. SAVE TO KEEP IT\0",
             Some(Notice::Saved) => "SAVED AND VERIFIED\0",
             Some(Notice::Loaded) => "WORLD LOADED\0",
-            Some(Notice::Conflict) => "SAVE CONFLICT   COPY ONLY\0",
+            Some(Notice::Choose(_)) => "CHOOSE A FILE   D-PAD CANCEL\0",
+            Some(Notice::Conflict(farcraft::save::Branch::First)) => "FIRST LOADED   COPY ONLY\0",
+            Some(Notice::Conflict(farcraft::save::Branch::Second)) => "SECOND LOADED   COPY ONLY\0",
             Some(Notice::Recovered) => "USED VALID BACKUP\0",
             Some(Notice::ConfirmSave(_)) => "X AGAIN TO REPLACE SAVE\0",
             Some(Notice::ConfirmLoad) => "X AGAIN TO REPLACE WORLD\0",

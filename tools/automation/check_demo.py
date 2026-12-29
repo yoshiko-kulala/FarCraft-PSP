@@ -158,24 +158,29 @@ def main():
                 if (path.read_bytes() if path.exists() else None) != value:
                     raise ValueError(f"unexpected generation after reload and copy in {path.name}")
             print("all three slots match after copying a fresh and a loaded world", flush=True)
-            # Two independently valid v2 records share a number. Load the first,
-            # try to update twice, then explicitly copy into a vacant slot.
-            root = Path(tmp) / "conflict/PSP"
-            branch_dir = root / "FARCRAFT_DEV"
-            branch_dir.mkdir(parents=True)
+            # Two valid v2 records share a number. Cancel once, then choose
+            # each side in its own directory and compare all files byte for byte.
             other = bytearray(source)
             other[60] ^= 1
             struct.pack_into("<I", other, len(other) - 4, zlib.crc32(other[:-4]))
-            (branch_dir / "A.FCS").write_bytes(source)
-            (branch_dir / "B.FCS").write_bytes(other)
-            run("conflict", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
-                             (4.3, CROSS), (4.6, CROSS), (8.4, UP), (8.7, CROSS), (9.1, CROSS),
-                             (9.6, 32), (9.9, CROSS), (10.5, START), (10.8, START), (11.1, UP),
-                             (11.4, CROSS)],
-                [(8.2, "same-generation"), (9.4, "origin-protected"), (10.3, "branch-copy")], 13)
-            contents = {f.name: f.read_bytes() for f in branch_dir.iterdir()}
-            if contents != {"A.FCS": source, "B.FCS": other, "C.FCS": source}:
-                raise ValueError("failed to preserve and copy conflicting generations")
+            for key, selected, suffix in [(CROSS, source, ""), (R, other, "-second")]:
+                root = Path(tmp) / f"conflict{suffix}/PSP"
+                branch_dir = root / "FARCRAFT_DEV"
+                branch_dir.mkdir(parents=True)
+                (branch_dir / "A.FCS").write_bytes(source)
+                (branch_dir / "B.FCS").write_bytes(other)
+                run(f"conflict{suffix}",
+                    [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                     (4.3, CROSS), (4.6, CROSS), (5.2, 32), (5.6, CROSS), (5.9, CROSS),
+                     (6.5, key), (10.3, UP), (10.6, CROSS), (11, CROSS),
+                     (11.5, 32), (11.8, CROSS), (12.4, START), (12.7, START),
+                     (13, UP), (13.3, CROSS)],
+                    [(5.4, "choice-cancel" + suffix), (6.3, "choose-file" + suffix),
+                     (10.1, "same-generation" + suffix), (11.3, "origin-protected" + suffix),
+                     (12.2, "branch-copy" + suffix)], 15)
+                contents = {f.name: f.read_bytes() for f in branch_dir.iterdir()}
+                if contents != {"A.FCS": source, "B.FCS": other, "C.FCS": selected}:
+                    raise ValueError(f"failed to preserve and copy conflicting generations {key}")
             root = Path(tmp) / "PSP"
         if "race" in groups:
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",

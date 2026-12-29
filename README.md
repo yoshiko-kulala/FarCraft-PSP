@@ -49,7 +49,7 @@ On a PSP go in USB storage mode, identify the internal **SS** volume with `lsblk
 
 **Save manually before exiting.** In the pause menu select SAVE WORLD and press ×. If a fresh game would replace a saved world, SLOT IN USE asks for a second ×. Press START to cancel or use ← / → on the save row to select SAVE COPY. A copy requires an empty slot. Once SAVED AND VERIFIED appears, future saves go to that slot and the original stays intact.
 
-If SAVE CONFLICT appears, both records have the same generation number but different content. The game loads the first and protects both. Use SAVE COPY to continue in a vacant slot.
+If SAVE CONFLICT appears, two valid files with the same generation number differ. Check the file names, seeds and simulation ticks. Press X to load the first file or R to load the second. The D-pad cancels the choice. Both originals stay protected. Use SAVE COPY to continue in an empty slot.
 
 On the next launch select WORLD, choose a slot with ← / → and press × twice. Loading discards unsaved changes. The demo keeps two generations in `PSP/FARCRAFT_DEV/` on internal storage when available, otherwise on the memory stick. Each of the three slots has its own two generations. In WORLD, press △ to cycle through six seeds and □ twice to start in an empty slot. Save to keep the new island. The current limit is 65,536 changed cells.
 

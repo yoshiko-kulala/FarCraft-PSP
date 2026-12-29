@@ -334,12 +334,34 @@ pub(crate) fn decode_for(v: &[u8], peers: Option<&[crate::edit::Cell]>) -> Resul
 pub enum LoadState {
     Clean,
     Recovered(Error),
-    Conflict,
+    Conflict([Revision; 2]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Branch {
+    First,
+    Second,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub records: [Revision; 2],
+    pub branch: Branch,
 }
 
 /// Read the first record on a tie. Distinguish exact duplicates from a
 /// fork, even if the two records happen to have the same checksum.
 pub fn newest(slots: [Option<&[u8]>; 2]) -> Result<(usize, Snapshot, LoadState), Error> {
+    select(slots, None)
+}
+
+/// Revalidate both records on selection. A changed pair must not silently
+/// turn an explicit choice into a regular load or a backup recovery.
+pub fn select(
+    slots: [Option<&[u8]>; 2],
+    choice: Option<Choice>,
+) -> Result<(usize, Snapshot, LoadState), Error> {
+    let prefer_second = choice.is_some_and(|c| c.branch == Branch::Second);
     let mut best: Option<(usize, Snapshot)> = None;
     let mut failure = None;
     let mut conflict = false;
@@ -351,7 +373,9 @@ pub fn newest(slots: [Option<&[u8]>; 2]) -> Result<(usize, Snapshot, LoadState),
                     if current.sequence == s.sequence && slots[*index] != v {
                         conflict = true;
                     }
-                    if current.sequence >= s.sequence {
+                    if current.sequence > s.sequence
+                        || (current.sequence == s.sequence && !prefer_second)
+                    {
                         continue;
                     }
                 }
@@ -362,19 +386,32 @@ pub fn newest(slots: [Option<&[u8]>; 2]) -> Result<(usize, Snapshot, LoadState),
     }
     let (i, s) = best.ok_or(failure.unwrap_or(Error::Empty))?;
     let state = if conflict {
-        LoadState::Conflict
+        let [a, b] = slots;
+        let mut pair = [
+            Revision::from_verified(a.ok_or(Error::Invalid)?)?,
+            Revision::from_verified(b.ok_or(Error::Invalid)?)?,
+        ];
+        for revision in &mut pair {
+            revision.copy_only = true;
+        }
+        LoadState::Conflict(pair)
     } else if let Some(error) = failure {
         LoadState::Recovered(error)
     } else {
         LoadState::Clean
     };
+    if let Some(choice) = choice {
+        if state != LoadState::Conflict(choice.records) {
+            return Err(Error::Protected);
+        }
+    }
     Ok((i, s, state))
 }
 
 pub fn destination(slots: [Option<&[u8]>; 2]) -> Result<(usize, u32), Error> {
     match newest(slots) {
         Ok((i, s, state)) => {
-            if state == LoadState::Conflict
+            if matches!(state, LoadState::Conflict(_))
                 || state == LoadState::Recovered(Error::Version)
                 || slots[1 - i].is_some_and(|v| !v.starts_with(TAG) && !v.starts_with(EXT))
             {
@@ -393,6 +430,9 @@ pub fn destination(slots: [Option<&[u8]>; 2]) -> Result<(usize, u32), Error> {
 pub struct Revision {
     pub sequence: u32,
     checksum: u32,
+    pub seed: u32,
+    pub ticks: u32,
+    copy_only: bool,
 }
 impl Revision {
     pub fn from_verified(record: &[u8]) -> Result<Self, Error> {
@@ -401,6 +441,9 @@ impl Revision {
         }
         Ok(Self {
             sequence: u32::from_le_bytes(record[8..12].try_into().unwrap()),
+            seed: u32::from_le_bytes(record[12..16].try_into().unwrap()),
+            ticks: u32::from_le_bytes(record[60..64].try_into().unwrap()),
+            copy_only: false,
             checksum: u32::from_le_bytes(record[record.len() - 4..].try_into().unwrap()),
         })
     }
@@ -418,6 +461,9 @@ pub fn plan(
     same_slot: bool,
     expected: Option<Revision>,
 ) -> Result<Plan, Error> {
+    if same_slot && expected.is_some_and(|v| v.copy_only) {
+        return Err(Error::Protected);
+    }
     if slots == [None, None] {
         return if same_slot && expected.is_some() {
             Err(Error::Protected)
@@ -453,7 +499,35 @@ fn conflicting_valid_generations_are_copy_only() {
             let slots = [Some(left.as_slice()), Some(right.as_slice())];
             let stamp = Revision::from_verified(left).unwrap();
             let (index, selected, state) = newest(slots).unwrap();
-            assert_eq!((index, state), (0, LoadState::Conflict));
+            assert_eq!(index, 0);
+            let LoadState::Conflict(records) = state else {
+                panic!("fork missed")
+            };
+            for (i, branch) in [Branch::First, Branch::Second].into_iter().enumerate() {
+                let choice = Some(Choice { records, branch });
+                let (chosen, snapshot, status) = select(slots, choice).unwrap();
+                assert_eq!((chosen, status), (i, state));
+                assert_eq!(snapshot.ticks, records[i].ticks);
+                let mut restored = Game::new(terrain);
+                snapshot.restore(&mut restored);
+                assert_eq!(encode(&restored, 3), slots[i].unwrap());
+                assert_eq!(
+                    plan([None, None], false, Some(records[i])),
+                    Ok(Plan::Write(0, 1))
+                );
+                // Protection survives a missing sibling or an externally replaced pair.
+                let mut missing = slots;
+                missing[1 - i] = None;
+                assert_eq!(plan(missing, true, Some(records[i])), Err(Error::Protected));
+                for changed in [
+                    missing,
+                    [slots[1], slots[0]],
+                    [slots[i], slots[i]],
+                    [slots[i], Some(&b"broken"[..])],
+                ] {
+                    assert_eq!(select(changed, choice).unwrap_err(), Error::Protected);
+                }
+            }
             assert_eq!(selected.ticks, decode(left).unwrap().ticks);
             assert_eq!(destination(slots), Err(Error::Protected));
             assert_eq!(plan(slots, true, None), Err(Error::Protected));

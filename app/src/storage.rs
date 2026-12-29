@@ -120,11 +120,17 @@ pub unsafe fn vacant(world: usize) -> Result<(), Error> {
     }
     Ok(())
 }
-pub unsafe fn load(world: usize) -> Result<(Snapshot, LoadState, Revision), Error> {
+pub unsafe fn load(
+    world: usize,
+    choice: Option<save::Choice>,
+) -> Result<(Snapshot, LoadState, Revision), Error> {
     let s = open(false, world)?;
     let slots = [read(s.files[0])?, read(s.files[1])?];
-    let (i, snapshot, state) = save::newest(slots.each_ref().map(|s| s.as_deref()))?;
-    let revision = Revision::from_verified(slots[i].as_deref().ok_or(Error::Invalid)?)?;
+    let (i, snapshot, state) = save::select(slots.each_ref().map(|s| s.as_deref()), choice)?;
+    let revision = match state {
+        LoadState::Conflict(records) => records[i],
+        _ => Revision::from_verified(slots[i].as_deref().ok_or(Error::Invalid)?)?,
+    };
     Ok((snapshot, state, revision))
 }
 pub enum Outcome {
@@ -191,7 +197,7 @@ pub unsafe fn probe() {
     let mut game = Game::new(Terrain::classic(7));
     let now = clock();
     let mut revision = None;
-    match load(0) {
+    match load(0, None) {
         Ok((s, state, stamp)) => {
             revision = Some(stamp);
             emit(&format!(
@@ -200,7 +206,7 @@ pub unsafe fn probe() {
                 match state {
                     LoadState::Clean => 0,
                     LoadState::Recovered(_) => 1,
-                    LoadState::Conflict => 2,
+                    LoadState::Conflict(_) => 2,
                 },
                 s.edits.0.len(),
                 clock().wrapping_sub(now)

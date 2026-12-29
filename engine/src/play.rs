@@ -32,7 +32,7 @@ impl Blocks for Local<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Save,
-    Load,
+    Load(Option<crate::save::Choice>),
     Create,
     Benchmark,
 }
@@ -49,7 +49,8 @@ pub enum Notice {
     Saved,
     Loaded,
     Recovered,
-    Conflict,
+    Choose([crate::save::Revision; 2]),
+    Conflict(crate::save::Branch),
     Failed(crate::save::Error),
 }
 /// The host derives these targets from its own world snapshots. An empty
@@ -367,6 +368,20 @@ impl Game {
             return;
         }
         if self.paused {
+            if let Some(Notice::Choose(records)) = self.notice {
+                if pressed & (UP | DOWN | LEFT | RIGHT) != 0 {
+                    // Discard the pending choice before moving between slots.
+                    self.notice = None;
+                    return;
+                }
+                let branch = match pressed {
+                    CROSS => crate::save::Branch::First,
+                    R => crate::save::Branch::Second,
+                    _ => return,
+                };
+                self.action = Some(Action::Load(Some(crate::save::Choice { records, branch })));
+                return;
+            }
             if pressed & (UP | DOWN | LEFT | RIGHT) != 0 {
                 self.notice = None;
             }
@@ -463,7 +478,7 @@ impl Game {
                     3 => self.action = Some(Action::Save),
                     4 => {
                         if self.notice == Some(Notice::ConfirmLoad) {
-                            self.action = Some(Action::Load)
+                            self.action = Some(Action::Load(None))
                         } else {
                             self.notice = Some(Notice::ConfirmLoad);
                         }
@@ -746,7 +761,52 @@ fn load_needs_a_second_press_and_navigation_cancels_it() {
         });
         g.tick(Input::default());
     }
-    assert_eq!(g.action, Some(Action::Load));
+    assert_eq!(g.action, Some(Action::Load(None)));
+}
+
+#[test]
+fn fork_selection_requires_a_fresh_press_and_can_be_cancelled() {
+    use crate::save::{self, Branch, Choice, LoadState};
+    let mut g = Game::new(Terrain::islands(7));
+    let a = save::encode(&g, 1);
+    g.ticks += 1;
+    let b = save::encode(&g, 1);
+    let (_, _, LoadState::Conflict(records)) = save::newest([Some(&a), Some(&b)]).unwrap() else {
+        panic!("expected a fork");
+    };
+    g.paused = true;
+    g.selected = 4;
+    let press = |game: &mut Game, keys| {
+        game.tick(Input {
+            keys,
+            ..Input::default()
+        });
+        game.tick(Input::default());
+    };
+    for (key, branch) in [(CROSS, Branch::First), (R, Branch::Second)] {
+        g.notice = Some(Notice::Choose(records));
+        g.old = key;
+        press(&mut g, key);
+        press(&mut g, CROSS | R);
+        press(&mut g, SQUARE);
+        assert!(g.action.is_none());
+        press(&mut g, key);
+        assert_eq!(
+            g.action.take(),
+            Some(Action::Load(Some(Choice { records, branch })))
+        );
+    }
+    for key in [LEFT, RIGHT, UP, DOWN, RIGHT | CROSS] {
+        g.notice = Some(Notice::Choose(records));
+        press(&mut g, key);
+        press(&mut g, R);
+        assert_eq!(g.notice, None);
+        assert_eq!(g.target, 0);
+        assert!(g.action.is_none());
+    }
+    g.notice = Some(Notice::Choose(records));
+    press(&mut g, START);
+    assert!(!g.paused && g.notice.is_none() && g.action.is_none());
 }
 
 #[test]

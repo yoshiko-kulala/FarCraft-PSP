@@ -886,7 +886,10 @@ pub unsafe fn run() {
                     }
                     Err(e) => Notice::Failed(e),
                 },
-                Action::Load => match crate::storage::load(game.target) {
+                Action::Load(choice) => match crate::storage::load(game.target, choice) {
+                    Ok((_, LoadState::Conflict(records), _)) if choice.is_none() => {
+                        Notice::Choose(records)
+                    }
                     Ok((s, state, stamp)) => {
                         revision = Some(stamp);
                         crate::ui::loading("RESTORING WORLD...\0");
@@ -896,10 +899,10 @@ pub unsafe fn run() {
                         game.old = input.keys;
                         scene.preload_with(game.terrain, game.player.base, 6, &game.edits);
                         scene.extend(512, true);
-                        match state {
-                            LoadState::Clean => Notice::Loaded,
-                            LoadState::Recovered(_) => Notice::Recovered,
-                            LoadState::Conflict => Notice::Conflict,
+                        match choice {
+                            Some(choice) => Notice::Conflict(choice.branch),
+                            None if matches!(state, LoadState::Recovered(_)) => Notice::Recovered,
+                            None => Notice::Loaded,
                         }
                     }
                     Err(e) => Notice::Failed(e),
