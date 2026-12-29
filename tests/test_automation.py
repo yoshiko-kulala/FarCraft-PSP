@@ -52,6 +52,19 @@ class AutomationTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, f"byte {i}"):
                     validate_worlds([state, damaged])
 
+    def test_four_builder_strokes_must_include_each_seat_and_all_three_stages(self):
+        from check_adhoc import joint_strokes
+        wall = "".join(f"FC ROOM EDITS {n} BODIES 0\n" for n in [45, 46, 49, 45, 48, 49])
+        log = wall + "FC STROKE 10 1\nFC STROKE 11 14\nFC STROKE 24 15\nFC STROKE 60 3\nFC STROKE 63 12\n"
+        self.assertEqual(joint_strokes(log, True),
+                         [[10, 24, 60], [11, 24, 60], [11, 24, 63], [11, 24, 63]])
+        self.assertEqual(joint_strokes(wall, False), [])
+        for bad in (log.replace("11 14", "11 6"), log.replace("11 14", "11 16"),
+                    log.replace("11 14", "10 14"), log.replace("63 12", "70 12"),
+                    log.replace("49 BODIES", "47 BODIES"), log.replace("46 BODIES", "50 BODIES")):
+            with self.assertRaises(RuntimeError):
+                joint_strokes(bad, True)
+
     def test_ride_requires_cross_chunk_travel_for_each_guest(self):
         from check_adhoc import validate_worlds
         from contextlib import redirect_stdout

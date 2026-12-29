@@ -100,3 +100,27 @@ unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --r
 乗車中の仮セーブをホストだけが読み込み、ゲスト 3 人が途中参加する。乗用車は X=14〜47 の区間を往復し、2 台の貨車は側線に留まる。PC で同じ tick まで進めて乗用車と乗員の位置、車両数、両方の貨車の積荷を調べる。共有状態の全バイトを端末別に照合し、各端末で異なる 4 地点以上とチャンク境界越えを要求する。
 
 案内修正後の追試で 4 台が正常終了。全員の受信記録に X=17、34、46、41、36、31 が含まれた。ホスト側の終了は 697 tick。終了時を含む 45 件の共有状態が PC と同じだった。参加者自身が乗車する操作は未対応。
+
+## 4 人の同時編集
+
+```sh
+source tools/setup/env.sh
+cargo test --release --locked --manifest-path engine/Cargo.toml --example joint
+cargo build --release --locked --manifest-path engine/Cargo.toml --example joint
+FC_ROOM_TRACE=1 FC_SCENE=play ./tools/setup/build.sh rust ppsspp 1
+unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --joint --players 4
+unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --joint --players 4 --delay-ms 12
+```
+
+ホストが木と石で組んだ 9×5 の壁を読み込む。4 人が外側の別々のセルに向かって方向キー下で建築に入り、R で EMBER を設置、L で撤去、右で材料を変え、R で MEADOW を設置する。時刻の基準はホストの 60 Hz。4 人に同時に入力し、各段階で最初と最後の受理時刻の差を記録する。PC では同一 tick と時刻をずらしたケースを検査する。エミュレーターの受入条件は各段階 6 tick 以内。これは試験の許容幅で、通信時間の保証には使わない。
+
+PPSSPP の記録版はホストが受け付けた建築数を操作の前後で調べ、各 tick の成功者を 4 ビットで出力する。通常版の通信パケットは変更しない。全端末で変更セル数が 45 → 49 → 45 → 49 を通り、全員が各 3 回の建築に成功したか確認する。PC は初期配置と受理時刻から各参加者のボタン入力を作り直して、通常の建築処理を通す。設置する座標や素材を PPSSPP のログから受け取らない。
+
+PPSSPP 4 台で両条件とも各 12 操作と終了を確認した。最初に同時押しした段階はホストの tick 356、ゲストは 357〜358。撤去は 428〜430、再設置は 548〜550。下表は変更を観測したフレームと退出時の共有データ。全て PC とバイト単位で一致した。ゲストでは通信周期によって途中の変更がまとめて反映される。
+
+| 追加遅延 | 記録 | 異なる tick 数 | 合計 B | 各操作で 4 人が反映されるまでの幅 |
+|---|---:|---:|---:|---|
+| なし | 32 | 16 | 16,232 | 2 / 2 / 2 tick |
+| 12 ms | 35 | 17 | 17,780 | 2 / 2 / 2 tick |
+
+12 ms 付きの設置でホストの変更セル数は 45 → 46 → 48 → 49。参加者の画面では 45 → 46 → 49 または 45 → 48 → 49 と推移した。全員の入力を同じ tick に処理したのは PC の試験。同一セルへの競合と、実機間の遅延は未検証。

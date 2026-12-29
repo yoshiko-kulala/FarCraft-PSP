@@ -276,7 +276,24 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
             }
             acc += us.min(250000) * 60;
             while acc >= 1000000 {
-                host.tick(g, input);
+                if tracing {
+                    let before = host.building_counts(g);
+                    host.tick(g, input);
+                    let after = host.building_counts(g);
+                    let mut applied = 0u8;
+                    for i in 0..=SEATS {
+                        if after[i].wrapping_sub(before[i]) == 1 {
+                            applied |= 1 << i;
+                        }
+                    }
+                    if applied != 0 {
+                        line.clear();
+                        writeln!(line, "FC STROKE {} {}", g.ticks, applied).unwrap();
+                        emit(line);
+                    }
+                } else {
+                    host.tick(g, input);
+                }
                 acc -= 1000000;
             }
             for (i, v) in addresses.iter_mut().enumerate() {
@@ -353,6 +370,13 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
             line.clear();
             writeln!(line, "FC ROOM EDITS {seen} BODIES {}", view.sim.bodies).unwrap();
             emit(line);
+            if tracing && view.sim.nodes == 0 {
+                line.clear();
+                writeln!(line, "FC STAGE {} {}", view.ticks, seen).unwrap();
+                emit(line);
+                trace_world(view, line);
+                traced = Some(view.ticks);
+            }
         }
         if players > 1 && view.ticks / 60 != meter {
             meter = view.ticks / 60;

@@ -52,7 +52,7 @@ def read_worlds(log, flow):
         if len(raw) != min(160, total - offset):
             raise RuntimeError("incomplete world trace chunk")
         data.extend(raw)
-    if not final or final[0] < flow[-1][0] or set(worlds) != {final[0], *(row[0] for row in flow)}:
+    if not final or not flow or final[0] < flow[-1][0] or set(worlds) != {final[0], *(row[0] for row in flow)}:
         raise RuntimeError("missing snapshot at sample or exit")
     for tick, data in worlds.items():
         if len(data) != totals[tick] or int.from_bytes(data[:4], "little") != tick:
@@ -62,10 +62,11 @@ def read_worlds(log, flow):
     return worlds
 
 
-def validate_worlds(peers, example='foundry'):
+def validate_worlds(peers, example="foundry", plan=()):
     ticks = sorted(set().union(*peers))
+    steps = [",".join(map(str, row)) for row in plan]
     output = subprocess.check_output(
-        [ROOT / "engine/target/release/examples" / example, "--world-trace", *map(str, ticks)], text=True)
+        [ROOT / "engine/target/release/examples" / example, "--world-trace", *steps, *map(str, ticks)], text=True)
     expected, seats = {}, {}
     for line in output.splitlines():
         if line.startswith("SEAT "):
@@ -92,10 +93,40 @@ def validate_worlds(peers, example='foundry'):
           flush=True)
 
 
+def joint_strokes(log, host):
+    # Accepted actions at host ticks distinguish concurrent input from a
+    # single player producing the same number of edits over time.
+    counts = [int(line.split()[3]) for line in log.splitlines() if line.startswith("FC ROOM EDITS ")]
+    # One video frame can span multiple simulation ticks.
+    peaks = [n for n in counts if n in (45, 49)]
+    if peaks != [45, 49, 45, 49] or not all(45 <= c <= 49 for c in counts):
+        raise RuntimeError(f"missing wall stage {counts}")
+    if not host:
+        return []
+    ticks = [[] for _ in range(4)]
+    previous = 0
+    for line in log.splitlines():
+        if line.startswith("FC STROKE "):
+            tick, mask = map(int, line.split()[2:])
+            if tick <= previous or not 0 < mask < 16:
+                raise RuntimeError("invalid edit event")
+            previous = tick
+            for seat in range(4):
+                if mask & (1 << seat):
+                    ticks[seat].append(tick)
+    if any(len(accepted) != 3 for accepted in ticks):
+        raise RuntimeError(f"missing participant edits {ticks}")
+    spans = [max(group) - min(group) for group in zip(*ticks)]
+    if max(spans) > 6:
+        raise RuntimeError(f"joint actions too far apart {ticks}")
+    return ticks
+
+
 def main():
     parser = argparse.ArgumentParser()
     layouts = parser.add_mutually_exclusive_group()
     layouts.add_argument("--foundry", action="store_true")
+    layouts.add_argument("--joint", action="store_true", help="four builders work on the same wall")
     layouts.add_argument("--ride", action="store_true", help="join a moving passenger cart and verify all world bytes")
     layouts.add_argument("--rejoin", action="store_true", help="host leaves and opens the same island again")
     layouts.add_argument("--choose", action="store_true", help="second host joins discovery later")
@@ -105,10 +136,14 @@ def main():
     parser.add_argument("--exact", action="store_true", help="compare all edited cells and simulation bytes")
     options = parser.parse_args()
     fixture = "ride" if options.ride else "foundry" if options.foundry else None
-    if options.ride:
+    if options.joint:
+        if options.players != 4:
+            parser.error("--joint requires --players 4")
+        fixture = "joint"
+    if options.ride or options.joint:
         options.exact = True
     if options.exact and not fixture:
-        parser.error("--exact requires --foundry or --ride")
+        parser.error("--exact requires --foundry, --joint or --ride")
     folder = "trace-ppsspp" if options.exact else "demo-ppsspp"
     pbp = ROOT / "build" / folder / "EBOOT.PBP"
     if not pbp.is_file():
@@ -162,8 +197,13 @@ def main():
                         keys="2.8:8:0.1,3.1:64:0.1,3.4:64:0.1,3.7:64:0.1,4:64:0.1,4.3:32:0.1,4.6:16384:0.1,4.9:16384:0.1,8.4:8:0.1,8.8:8:0.1,9.2:32768:0.1"
                     else:
                         keys="8.8:8:0.1,9.2:4096:0.1,14:16384:0.15,18:256:0.3"
+                    if options.joint:
+                        if role != "host":
+                            keys = "8.8:8:0.1,9.2:4096:0.1,14:16384:0.15"
+                        keys += ",17.3:64:0.12,18.3:512:0.11,19.5:256:0.11,20.5:32:0.12,21.5:512:0.11"
                     keys+=",24:8:0.1,28:16:0.1,28.4:16384:0.1"
-                    screens=",".join(f"{t}:{dest}/{role}-{t}.png" for t in [13, 15, 19, 23])
+                    moments = [16, 19, 20, 23] if options.joint else [13, 15, 19, 23]
+                    screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
                 if options.rejoin:
                     # Host leaves after the first edit and returns after the guest
                     # has exhausted its 3-second silence deadline.
@@ -192,7 +232,7 @@ def main():
                 if process.poll() is None:
                     process.terminate()
                     process.wait(timeout=10)
-        flows, worlds = [], []
+        flows, worlds, plan = [], [], []
         for role in roles:
             log = (dest / f"{role}.log").read_text(errors="replace")
             if "TIMEOUT" in log.splitlines():
@@ -228,14 +268,28 @@ def main():
                 flows.append([list(map(int,line.split()[3:])) for line in log.splitlines() if line.startswith("FC ROOM LIVE ")])
                 # LIVE counts wildlife too. Verify the cars by comparing the
                 # complete simulation with the replay at the same tick.
-                if not flows[-1]:
+                if options.joint:
+                    rows = joint_strokes(log, role == "host")
+                    if rows:
+                        plan = rows
+                        spans = [max(group) - min(group) for group in zip(*plan)]
+                        print(f"Host tick spans per stroke {spans}", flush=True)
+                    flows[-1] = [list(map(int, line.split()[2:])) for line in log.splitlines()
+                                 if line.startswith("FC STAGE ")]
+                    if len(flows[-1]) != log.count("FC ROOM EDITS "):
+                        raise RuntimeError("missing wall observations")
+                elif not flows[-1]:
                     raise RuntimeError("incomplete world updates")
                 if options.exact:
                     worlds.append(read_worlds(log, flows[-1]))
+                    if options.joint:
+                        for tick, n in flows[-1]:
+                            if int.from_bytes(worlds[-1][tick][13:17], "little") != n:
+                                raise RuntimeError("wrong wall size in trace")
         if options.foundry:
             validate_flows(flows)
         if options.exact:
-            validate_worlds(worlds, fixture)
+            validate_worlds(worlds, fixture, plan)
         if any(codes):
             raise RuntimeError(codes)
 
