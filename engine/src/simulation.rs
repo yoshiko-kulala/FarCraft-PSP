@@ -19,6 +19,7 @@ impl Blocks for Terrain {
 pub enum Mode {
     Walk,
     Fly,
+    Glide,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Player {
@@ -138,6 +139,10 @@ impl Player {
             self.yaw -= core::f32::consts::TAU * self.yaw.signum();
         }
         self.pitch = (self.pitch + pad.axis(TRIANGLE, CROSS) * turn * 0.77).clamp(-1.5, 1.5);
+        if self.mode == Mode::Glide {
+            self.steer(w, pad);
+            return;
+        }
         let (s, c) = libm::sincosf(self.yaw);
         let [x, z] = pad.stick();
         let speed = if self.mode == Mode::Fly {
@@ -160,7 +165,7 @@ impl Player {
         }
         self.integrate(w);
     }
-    fn integrate(&mut self, w: &impl Blocks) {
+    pub(crate) fn integrate(&mut self, w: &impl Blocks) {
         // Steps no longer than 0.25 m prevent high-speed tunnelling.
         let n = libm::ceilf(self.velocity.iter().map(|v| v.abs()).fold(0., f32::max) * DT * 4.)
             .max(1.) as usize;

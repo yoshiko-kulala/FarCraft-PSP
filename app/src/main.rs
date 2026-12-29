@@ -79,7 +79,7 @@ unsafe fn benchmark() {
     let mut frames = Vec::with_capacity(4096);
     let duration = env!("PV_SECONDS").parse::<u32>().unwrap() * 1_000_000;
     let build_start = clock();
-    let interactive = matches!(SCENE, "walk" | "pause");
+    let interactive = matches!(SCENE, "walk" | "pause" | "glide");
     let lod = SCENE == "horizon" || interactive;
     let stream = SCENE == "stream" || lod;
     let panorama = SCENE == "panorama" || stream;
@@ -87,12 +87,15 @@ unsafe fn benchmark() {
     let seed = env!("FC_SEED").parse::<u32>().unwrap();
     let mut session =
         interactive.then(|| farcraft::play::Game::new(farcraft::terrain::Terrain(seed)));
+    if SCENE == "glide" {
+        session.as_mut().unwrap().route(MODE);
+    }
     let mut last_us = 0;
     if stream {
         let scene = landscape.as_mut().unwrap();
         scene.preload(
             farcraft::terrain::Terrain(seed),
-            [0, 0],
+            session.as_ref().map_or([0, 0], |g| g.player.base),
             if MODE == "wide" { 8 } else { 6 },
         );
         if lod {
@@ -218,7 +221,13 @@ unsafe fn benchmark() {
             if SCENE == "pause" {
                 g.paused = true;
             }
-            g.advance(elapsed - last_us, farcraft::input::Input::demo);
+            g.advance(elapsed - last_us, |tick| {
+                if SCENE == "glide" {
+                    farcraft::input::Input::default()
+                } else {
+                    farcraft::input::Input::demo(tick)
+                }
+            });
             last_us = elapsed;
             submitted = game::frame(g, landscape.as_mut().unwrap());
         } else if stream {
@@ -348,6 +357,17 @@ unsafe fn benchmark() {
         )
         .unwrap();
         emit(&line);
+        if SCENE == "glide" {
+            line.clear();
+            writeln!(
+                line,
+                "PV {RUN} AIR {} {}",
+                (g.player.airspeed() * 100.) as i32,
+                (g.player.mode == farcraft::simulation::Mode::Glide) as u8
+            )
+            .unwrap();
+            emit(&line);
+        }
     }
     for chunk in frames.chunks(24) {
         line.clear();
@@ -372,7 +392,9 @@ unsafe fn matrix_setup(b: &Batch) {
 }
 fn psp_main() {
     unsafe {
-        if SCENE == "play" {
+        if SCENE == "movie" && env!("PV_LINK") == "0" {
+            game::movie();
+        } else if SCENE == "play" {
             game::run();
         } else {
             benchmark();

@@ -38,6 +38,10 @@ pub unsafe fn frame(game: &Game, scene: &mut Scene) -> (usize, usize) {
         sky::rect(239, 131, 3, 11, 0xff382819);
         sky::rect(236, 136, 9, 1, 0xffffffff);
         sky::rect(240, 132, 1, 9, 0xffffffff);
+        if p.mode == Mode::Glide {
+            sky::rect(12, 244, 246, 18, 0xff322318);
+            sky::rect(15, 249, (p.airspeed() * 2.3) as i32, 7, 0xff80e5ff);
+        }
         if game.debug {
             sky::rect(12, 34, 260, 38, 0xff322318);
         }
@@ -73,12 +77,25 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
         label(
             23,
             17,
-            if p.mode == Mode::Fly {
+            if p.mode == Mode::Glide {
+                "GLIDE\0"
+            } else if p.mode == Mode::Fly {
                 "FREE FLIGHT\0"
             } else {
                 "EXPLORE\0"
             },
         );
+        if p.mode == Mode::Glide {
+            line.clear();
+            write!(
+                line,
+                "{} M/S   {} M\0",
+                p.airspeed() as i32,
+                p.pos[1] as i32
+            )
+            .unwrap();
+            label(136, 249, line);
+        }
         if game.debug {
             let [x, y, z] = p.xyz();
             line.clear();
@@ -119,5 +136,41 @@ pub unsafe fn run() {
         sceDisplayWaitVblankStart();
         sceGuSwapBuffers();
     }
+    sceGuTerm();
+}
+
+// Headless PPSSPP only. A fixed step per frame keeps file I/O out of timing trials.
+pub unsafe fn movie() {
+    let path = c"ms0:/FCFRAMES.RAW";
+    let fd = sceIoOpen(
+        path.as_ptr().cast(),
+        IoOpenFlags::WR_ONLY | IoOpenFlags::CREAT | IoOpenFlags::EXCL,
+        0o600,
+    );
+    if fd.0 < 0 {
+        return;
+    }
+    let t = Terrain(env!("FC_SEED").parse().unwrap());
+    let mut g = Game::new(t);
+    g.route(env!("FC_MODE"));
+    ge::init(false);
+    let mut scene = Scene::new();
+    scene.preload(t, g.player.base, 6);
+    scene.extend(512, true);
+    let mut line = String::with_capacity(128);
+    for i in 0..env!("PV_SECONDS").parse::<usize>().unwrap() * 30 {
+        g.advance(33334, |_| Input::default());
+        let (faces, _) = frame(&g, &mut scene);
+        sceGuFinish();
+        ge::wait();
+        hud(&g, 33334, faces, &mut line);
+        sceDisplayWaitVblankStart();
+        sceGuSwapBuffers();
+        let base = sceGeEdramGetAddr().add((i % 2) * 512 * 272 * 4);
+        if sceIoWrite(fd, base.cast(), 512 * 272 * 4) != 512 * 272 * 4 {
+            break;
+        }
+    }
+    sceIoClose(fd);
     sceGuTerm();
 }

@@ -27,6 +27,7 @@ pub struct Game {
     pub quit: bool,
     pub ticks: u32,
     pub selected: usize,
+    pub route_name: Option<&'static str>,
     pub old: u16,
     pub tile: Tile,
     pub origin: [i32; 2],
@@ -52,11 +53,17 @@ impl Game {
             quit: false,
             ticks: 0,
             selected: 0,
+            route_name: None,
             old: 0,
             tile,
             origin: [0; 2],
             acc: 0,
         }
+    }
+    pub fn route(&mut self, route: &'static str) {
+        self.route_name = Some(route);
+        self.player.launch_route(self.terrain, route);
+        self.ticks = 0;
     }
     pub fn advance(&mut self, us: u32, mut input: impl FnMut(u32) -> Input) {
         self.acc += us.min(250_000) * 60;
@@ -119,7 +126,18 @@ impl Game {
             tile: &self.tile,
             origin: key,
         };
-        self.player.tick(&blocks, pad, pressed);
+        if let Some(name) = self.route_name {
+            self.player.auto(&blocks, name, self.ticks);
+        } else {
+            if pressed & UP != 0 {
+                if self.player.mode == Mode::Glide {
+                    self.player.switch(Mode::Walk);
+                } else {
+                    self.player.glide();
+                }
+            }
+            self.player.tick(&blocks, pad, pressed);
+        }
         self.ticks = self.ticks.wrapping_add(1);
     }
 }

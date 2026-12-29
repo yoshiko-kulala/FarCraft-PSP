@@ -1,0 +1,46 @@
+"""Encode original PSP frames from an isolated PPSSPP run. Requires optional FFmpeg."""
+import argparse
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+
+from run_benchmark import FLIGHTS, LOCAL, ROOT, verify
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("route", choices=FLIGHTS)
+    parser.add_argument("--duration", type=int, choices=range(1, 16), default=6)
+    parser.add_argument("--seed", type=int, default=7)
+    args = parser.parse_args()
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        parser.error("add FFmpeg to PATH to record a video")
+    os.umask(0o077)
+    dest = ROOT / "results/videos" / f"{args.route}-{secrets.token_hex(4)}"
+    dest.mkdir(parents=True)
+    print(dest, flush=True)
+    folder = ROOT / "build/movie"
+    with (dest / "build.log").open("wb") as log:
+        subprocess.run([ROOT / "tools/setup/build.sh", "rust", "ppsspp", str(args.duration)],
+                       env=dict(os.environ, FC_MODE=args.route, FC_SCENE="movie", FC_SEED=str(args.seed)),
+                       stdout=log, stderr=subprocess.STDOUT, check=True)
+    verify(folder, "farcraft-psp.prx")
+    with TemporaryDirectory(dir=LOCAL) as tmp, (dest / "run.log").open("wb") as log:
+        subprocess.run([LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software",
+                        f"--memstick={tmp}", folder / "EBOOT.PBP"], env=dict(os.environ, HOME=tmp),
+                       cwd=tmp, stdout=log, stderr=subprocess.STDOUT, timeout=60+30*args.duration, check=True)
+        raw = Path(tmp) / "FCFRAMES.RAW"
+        if raw.stat().st_size != 512*272*4*30*args.duration:
+            raise ValueError("incomplete recording")
+        subprocess.run([ffmpeg, "-v", "error", "-n", "-f", "rawvideo", "-pixel_format", "rgba",
+                        "-video_size", "512x272", "-framerate", "30", "-i", raw, "-vf", "crop=480:272:0:0",
+                        "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", "-movflags",
+                        "+faststart", dest / "glide.mp4"], check=True)
+
+
+if __name__ == "__main__":
+    main()

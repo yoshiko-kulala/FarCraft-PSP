@@ -64,7 +64,7 @@ fn clip(mut points: [Near; 10], out: &mut Vec<Near>) {
 }
 pub fn repair(out: &mut Vec<Near>, v: &[Vertex], x: i32, z: i32, eye: [f32; 3], m: &Mat) {
     // Only the local 3x3 neighborhood can touch the camera.
-    if x.abs() > 16 || z.abs() > 16 {
+    if eye[1] > crate::terrain::HEIGHT as f32 + 18. || x.abs() > 16 || z.abs() > 16 {
         return;
     }
     for f in v.chunks_exact(4) {
