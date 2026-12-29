@@ -3,7 +3,8 @@ use farcraft::camera::{self, Mat};
 use psp::sys::*;
 
 // All lists are written through the uncached GU alias. Wait before reuse.
-static mut LIST: psp::Align16<[u32; 32768]> = psp::Align16([0; 32768]);
+const LIST_WORDS: usize = if cfg!(feature = "lab") { 131072 } else { 32768 };
+static mut LIST: psp::Align16<[u32; LIST_WORDS]> = psp::Align16([0; LIST_WORDS]);
 static mut CALL: psp::Align16<[u32; 8192]> = psp::Align16([0; 8192]);
 // Written only by the rendering thread. Counts exclude preload and readback.
 static mut COUNTERS: [u32; 3] = [0; 3];

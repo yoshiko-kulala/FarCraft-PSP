@@ -11,6 +11,7 @@ use farcraft_me::{
 use psp::sys::*;
 #[path = "../../../psp-me-sys/ppsspp.rs"]
 mod ppsspp;
+type WireTask = Task;
 #[cfg(feature = "stream")]
 mod stream;
 psp::module!("ME_Rust", 1, 0);

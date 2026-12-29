@@ -1,5 +1,8 @@
 #![no_std]
 #![no_main]
+#![cfg_attr(feature = "me-game", feature(asm_experimental_arch))]
+#[cfg(feature = "lab")]
+mod lab;
 extern crate alloc;
 mod game;
 mod graphics;
@@ -512,19 +515,33 @@ unsafe fn matrix_setup(b: &Batch) {
 }
 fn psp_main() {
     unsafe {
-        if SCENE == "save" && env!("PV_LINK") == "0" {
-            storage::probe();
-        } else if SCENE == "movie" && env!("PV_LINK") == "0" {
-            game::movie();
-        } else if SCENE == "play" {
-            game::run();
-        } else {
-            benchmark();
-        }
-        if env!("PV_LINK") == "1" {
-            sceKernelSelfStopUnloadModule(1, 0, ptr::null_mut());
-        } else {
+        #[cfg(feature = "lab")]
+        {
+            if lab::emulator() {
+                if let Some(plan) = lab::plan() {
+                    lab::run(plan);
+                } else {
+                    game::run();
+                }
+            }
             sceKernelExitGame();
+        }
+        #[cfg(not(feature = "lab"))]
+        {
+            if SCENE == "save" && env!("PV_LINK") == "0" {
+                storage::probe();
+            } else if SCENE == "movie" && env!("PV_LINK") == "0" {
+                game::movie();
+            } else if SCENE == "play" {
+                game::run();
+            } else {
+                benchmark();
+            }
+            if env!("PV_LINK") == "1" {
+                sceKernelSelfStopUnloadModule(1, 0, ptr::null_mut());
+            } else {
+                sceKernelExitGame();
+            }
         }
     }
 }

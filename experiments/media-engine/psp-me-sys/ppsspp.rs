@@ -1,11 +1,12 @@
 //! Exclusive to the PPSSPP experiment. This transport assumes emulated coherent RAM.
 //! No device build, no Sony image and no kernel-mode loader.
+use super::WireTask as Task;
 use alloc::boxed::Box;
 use core::{
     arch::asm,
     ptr::{addr_of_mut, null_mut, read_volatile, write_volatile},
 };
-use farcraft_me::{worker::Task, Backend, Error, Job, Reply, Ticket};
+use farcraft_me::{Backend, Error, Job, Reply, Ticket};
 use psp::sys::*;
 
 const BOOT: usize = 0xbfc00040;
@@ -105,6 +106,7 @@ impl Me {
         for i in 0..8 {
             set(i, 0)
         }
+        core::ptr::write_bytes(addr_of_mut!(STACK.0).cast::<u8>(), 0x5a, 65536);
         set(0, addr_of_mut!(STACK.0) as u32 + 65536 - 32);
         set(1, me_entry as *const () as u32);
         sceKernelDcacheWritebackInvalidateAll();
@@ -169,4 +171,14 @@ impl Backend<Box<Task>> for Me {
         }
         self.stopped
     }
+}
+
+/// Sample only after confirmed STOP and reset hold.
+#[allow(dead_code)]
+pub unsafe fn stack_high_water() -> usize {
+    let p = addr_of_mut!(STACK.0).cast::<u8>();
+    65536
+        - (0..65536)
+            .take_while(|&i| p.add(i).read_volatile() == 0x5a)
+            .count()
 }

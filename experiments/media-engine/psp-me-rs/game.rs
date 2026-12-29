@@ -240,6 +240,9 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
     pub fn pending(&self) -> usize {
         self.active.is_some() as usize
     }
+    pub fn inflight_chunk(&self) -> Option<Key> {
+        self.active.filter(|a| !a.far).map(|a| a.key)
+    }
     pub fn buffer_bytes(&self) -> usize {
         self.batch * size_of::<Far>()
             + size_of::<Packet>()
@@ -419,7 +422,12 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
         let lead = dot(v.motion);
         let look = dot(v.forward);
         let eta = (range * 16) as f32 / v.speed.max(1.);
-        let pressure = self.pending() as f32 + self.avg_us as f32 / 16667.;
+        // A/B replays must not change publication order with measured latency.
+        let pressure = if self.lockstep {
+            0.
+        } else {
+            self.pending() as f32 + self.avg_us as f32 / 16667.
+        };
         let class = if range <= 1 && !s.has(k) {
             0
         } else if s.dirty_key(k) {
@@ -502,6 +510,33 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
         i
     }
     /// Called after focus and the previous GE fence. At most one new near publication.
+    fn tight(&self, s: &Stream) -> bool {
+        s.bytes() > 7 << 20 || (self.stats.bytes > 4 << 20 && self.avg_us > 50_000)
+    }
+    fn next_key(&self, s: &Stream, v: View) -> Option<Key> {
+        // The inline path swap-removes and the fused path retains. Resolve equal
+        // priorities by position, independently of either queue's physical order.
+        s.candidates()
+            .iter()
+            .copied()
+            .min_by_key(|&k| (self.priority(s, k, v), k))
+    }
+    fn launch(&mut self, s: &Stream, e: &Edits, k: Key) -> bool {
+        let Some(mut p) = self.near.take() else {
+            return false;
+        };
+        p.terrain = s.terrain;
+        p.key = k;
+        p.revision = s.revision;
+        if let Payload::Fused(f) = &mut p.data {
+            f.snapshot(k, e);
+        }
+        if let Err(p) = self.send(p, false) {
+            self.near = Some(p);
+            return false;
+        }
+        true
+    }
     pub fn near(&mut self, s: &mut Stream, e: &Edits, v: View, loading: bool) -> Option<usize> {
         self.last_chunk = None;
         let depth = s.pending();
@@ -518,12 +553,9 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
             result = self.finish_near(s, e, wait);
         }
         if result.is_none() {
-            let k = *s
-                .candidates()
-                .iter()
-                .min_by_key(|&&k| self.priority(s, k, v))?;
+            let k = self.next_key(s, v)?;
             let urgent = self.priority(s, k, v).0 <= 1;
-            let tight = s.bytes() > 7 << 20 || (self.stats.bytes > 4 << 20 && self.avg_us > 50_000);
+            let tight = self.tight(s);
             if let Some(a) = self.active {
                 if urgent || self.blocked || (self.timer.now)() - a.start > 100_000 {
                     result = self.inline(s, k, e, None, true);
@@ -533,21 +565,10 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
                 || (!loading && !wait && (urgent || tight))
             {
                 result = self.inline(s, k, e, None, self.mode != Mode::Cpu);
+            } else if self.launch(s, e, k) {
+                result = self.finish_near(s, e, wait);
             } else {
-                let mut p = self.near.take()?;
-                p.terrain = s.terrain;
-                p.key = k;
-                p.revision = s.revision;
-                if let Payload::Fused(f) = &mut p.data {
-                    f.snapshot(k, e);
-                }
-                match self.send(p, false) {
-                    Ok(()) => result = self.finish_near(s, e, wait),
-                    Err(p) => {
-                        self.near = Some(p);
-                        result = self.inline(s, k, e, None, true);
-                    }
-                }
+                result = self.inline(s, k, e, None, true);
             }
         }
         if let Some(i) = result {
@@ -589,6 +610,19 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
         h.sync(s, &mut upload_far);
         self.stats.cpu_far += h.updates - old;
         self.stats.fallback += h.updates - old;
+        // Keep the next independent snapshot in flight while the SC draws.
+        if !self.lockstep
+            && !self.blocked
+            && self.mode != Mode::Cpu
+            && self.pending() == 0
+            && !self.tight(s)
+        {
+            if let Some(k) = self.next_key(s, v) {
+                if self.priority(s, k, v).0 > 1 {
+                    self.launch(s, e, k);
+                }
+            }
+        }
         self.stats.peak_bytes = self
             .stats
             .peak_bytes

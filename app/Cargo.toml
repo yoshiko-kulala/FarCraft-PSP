@@ -9,3 +9,12 @@ license = "MIT"
 psp = { path = "../.local/src/overdrivenpotato-rust-psp/psp" }
 farcraft = { path = "../engine" }
 libm = "=0.2.16"
+
+[features]
+lab = ["dep:farcraft-me"]
+me-game = ["lab"]
+
+[dependencies.farcraft-me]
+path = "../experiments/media-engine"
+features = ["game"]
+optional = true

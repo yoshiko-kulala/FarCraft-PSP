@@ -1,0 +1,322 @@
+//! PPSSPP ONLY. All I/O and graphics stay on the main CPU.
+use super::{clock, emit, game, graphics as ge, scene::Scene, storage, ui};
+use alloc::{format, string::String};
+use core::ptr;
+use farcraft::{input::*, play::Game, simulation::Mode as Travel, terrain::Terrain};
+use farcraft_me::game::{Mode, Packet, Pipeline, Timer};
+use psp::sys::*;
+
+#[cfg(feature = "me-game")]
+type WireTask = Packet;
+#[cfg(feature = "me-game")]
+#[path = "../../experiments/media-engine/psp-me-sys/ppsspp.rs"]
+mod ppsspp;
+#[cfg(feature = "me-game")]
+type Driver = ppsspp::Me;
+#[cfg(not(feature = "me-game"))]
+type Driver = farcraft_me::Cpu<alloc::boxed::Box<Packet>>;
+pub type GamePipe = Pipeline<Driver>;
+pub unsafe fn emulator() -> bool {
+    let mut id = 0u32;
+    sceIoDevctl(
+        c"emulator:".as_ptr().cast(),
+        3,
+        ptr::null_mut(),
+        0,
+        ptr::addr_of_mut!(id).cast(),
+        4,
+    ) >= 0
+        && id == 1
+}
+pub unsafe fn plan() -> Option<[u8; 8]> {
+    let f = sceIoOpen(c"ms0:/FCPLAN.BIN".as_ptr().cast(), IoOpenFlags::RD_ONLY, 0);
+    if f.0 < 0 {
+        return None;
+    }
+    let mut p = [0; 8];
+    let ok = sceIoRead(f, p.as_mut_ptr().cast(), 8) == 8;
+    sceIoClose(f);
+    ok.then_some(p)
+}
+fn now() -> u64 {
+    unsafe { sceKernelGetSystemTimeWide() as u64 }
+}
+fn idle() {
+    unsafe {
+        sceKernelDelayThread(60);
+    }
+}
+pub unsafe fn attach(batch: usize, split: bool, lock: bool) -> GamePipe {
+    #[cfg(feature = "me-game")]
+    let backend = Driver::boot();
+    #[cfg(not(feature = "me-game"))]
+    let backend: Option<Driver> = None;
+    let mode = if backend.is_none() {
+        Mode::Cpu
+    } else if split {
+        Mode::Split
+    } else {
+        Mode::Full
+    };
+    emit(&format!(
+        "LAB PPSSPP ONLY core={} mode={mode:?} batch={batch} lock={}\n",
+        backend.is_some() as u8,
+        lock as u8
+    ));
+    let mut l = GamePipe::new(backend, mode, batch, Timer { now, idle });
+    l.lockstep = lock;
+    l
+}
+pub unsafe fn finish(scene: &mut Scene) {
+    let l = scene.lab.as_mut().unwrap();
+    let stopped = l.stop();
+    #[cfg(feature = "me-game")]
+    let stack = if stopped && l.mode != Mode::Cpu {
+        ppsspp::stack_high_water()
+    } else {
+        0
+    };
+    #[cfg(not(feature = "me-game"))]
+    let stack = 0;
+    let s = l.stats;
+    emit(&format!("LAB END sent={} done={} cpu={} cols={} chunks={} far={} scfar={} cancelled={} stale={} waste={} errors={} fallback={} pending={} stack={} stopped={}\n",
+    s.sent,s.done,s.cpu,s.columns,s.chunks,s.patches,s.cpu_far,s.cancelled,s.stale,s.waste,s.errors,s.fallback,l.pending(),stack,stopped as u8));
+}
+pub unsafe fn hud(scene: &Scene, dt: u32, cpu: u32) {
+    let l = scene.lab.as_ref().unwrap();
+    let s = l.stats;
+    let h = scene.horizon.as_ref().unwrap();
+    let text=format!("PPSSPP ONLY   {} FPS   SC {} US\nME {} / {}  Q {}  WAIT {} MS\nCH {}  FAR {}  FILL {}  {} KB\0",
+        1_000_000/dt.max(1),cpu,s.done,s.sent,l.pending(),s.wait_us/1000,s.chunks+s.cpu,s.patches+s.cpu_far,h.fallback,s.peak_bytes/1024);
+    game::label(14, 94, &text);
+}
+unsafe fn write_frame(fd: SceUid, index: usize) -> bool {
+    // The normal 8888 renderer alternates the two buffers starting at VRAM offset zero.
+    let size = 512 * 272 * 4;
+    let base = sceGeEdramGetAddr().add(index % 2 * size);
+    sceIoWrite(fd, base.cast(), size) == size as i32
+}
+unsafe fn load(scene: &mut Scene, g: &Game, r: i32, far: i32) {
+    let t = now();
+    scene.preload_with(g.terrain, g.player.base, r, &g.edits);
+    let mid = now();
+    scene.extend(far, true);
+    let l = scene.lab.as_ref().unwrap();
+    emit(&format!(
+        "LAB LOAD seed={} near_us={} far_us={} buffer={} resident={}\n",
+        g.terrain.seed,
+        mid - t,
+        now() - mid,
+        l.buffer_bytes(),
+        scene.stream.as_ref().unwrap().bytes() + scene.horizon.as_ref().unwrap().bytes()
+    ));
+}
+unsafe fn replay(p: [u8; 8], scene: &mut Scene, fd: SceUid) -> Result<(), &'static str> {
+    let [kind, r, d, _, _, _, show, n] = p;
+    let far = [256, 512, 1024, 2048][d as usize];
+    let mut g = Game::new(Terrain::islands(7));
+    let r = r as i32;
+    ui::loading("PPSSPP ONLY   /   GENERATING...\0");
+    if !write_frame(fd, 0) {
+        return Err("title");
+    }
+    let tour = kind == 0;
+    if !tour {
+        g.route("high");
+    }
+    load(scene, &g, r, far);
+    let mut text = String::with_capacity(512);
+    let mut saved = None;
+    let mut broken = 0;
+    let mut placed = 0;
+    let mut landed = false;
+    let frames = if tour { 495 } else { n.max(1) as usize };
+    let mut last = clock();
+    let mut total = 0u64;
+    let mut fill = 0usize;
+    let mut max_fill = 0usize;
+    let mut previous = g.player.xyz();
+    let mut walked = false;
+    let mut turn = false;
+    let mut high = false;
+    let mut flips = 0;
+    for i in 0..frames {
+        let start = clock();
+        let edits_before = g.edit_count;
+        let mut phase = "range";
+        if tour {
+            match i {
+                0..=59 => {
+                    g.player.pitch = -0.72;
+                    phase = if i < 20 { "break" } else { "place" };
+                    for t in i * 2..i * 2 + 2 {
+                        g.tick(Input::build(t as u32));
+                    }
+                    if i < 20 {
+                        broken += g.edit_count - edits_before
+                    } else {
+                        placed += g.edit_count - edits_before
+                    }
+                }
+                60..=107 => {
+                    phase = "walk";
+                    g.building = false;
+                    g.player.pitch = -0.18;
+                    let keys = if i >= 86 { CIRCLE } else { 0 };
+                    g.advance(33334, |_| Input {
+                        x: 0,
+                        y: -124,
+                        keys,
+                    });
+                    walked |= g.player.xyz() != previous;
+                    turn |= g.player.yaw.abs() > 0.2;
+                }
+                108 => {
+                    phase = "save";
+                    let seq = storage::write(&g).map_err(|_| "save")?;
+                    saved = Some(farcraft::save::encode(&g, seq));
+                    emit(&format!("LAB SAVE seq={seq} edits={}\n", g.edits.0.len()));
+                    g.paused = true;
+                    g.selected = 3;
+                }
+                109..=116 => phase = "save",
+                117 => {
+                    phase = "world";
+                    storage::vacant(1).map_err(|_| "occupied")?;
+                    g = Game::new(Terrain::islands(73));
+                    g.bind(1);
+                    load(scene, &g, r, far);
+                    storage::write(&g).map_err(|_| "world2")?;
+                    emit("LAB WORLD slot=1 seed=73\n");
+                }
+                118..=130 => phase = "world",
+                131 => {
+                    phase = "load";
+                    let (snap, _) = storage::load(0).map_err(|_| "load")?;
+                    let seq = snap.sequence;
+                    snap.restore(&mut g);
+                    g.bind(0);
+                    if saved.as_deref() != Some(farcraft::save::encode(&g, seq).as_slice()) {
+                        return Err("restore");
+                    }
+                    load(scene, &g, r, far);
+                    emit("LAB LOAD_OK slot=0 restored=1\n");
+                }
+                132..=139 => phase = "load",
+                _ => {
+                    if i == 140 {
+                        g.paused = false;
+                        g.building = false;
+                        g.route("high");
+                    }
+                    if i < 315 {
+                        phase = "glide";
+                        let a = (i - 140) as f32 / 175.;
+                        g.player.yaw = 0.9 * libm::sinf(a * 4.);
+                        g.player.pitch = -0.48 - 0.24 * libm::sinf(a * 3.);
+                        high |= g.player.pos[1] > 180. && g.player.mode == Travel::Glide;
+                    } else {
+                        phase = if landed { "land" } else { "dive" };
+                        g.route_name = Some("dive");
+                        g.player.pitch = if landed { -0.18 } else { -0.76 };
+                    }
+                    g.advance(33334, |_| Input::default());
+                    if i >= 315 && g.player.mode == Travel::Walk && g.player.grounded {
+                        landed = true;
+                    }
+                }
+            }
+        } else if kind == 2 {
+            let u = i % 30;
+            let speed = [0., 5., 15., 30., 60., 100.][(i / 30) % 6];
+            let dir = if u < 10 {
+                0.
+            } else if u < 18 {
+                0.7853982
+            } else if u < 26 {
+                3.1415927
+            } else {
+                0.
+            };
+            let v = if u >= 26 { 0. } else { speed };
+            g.player.yaw = dir;
+            let (x, z) = libm::sincosf(dir);
+            g.player.velocity = [v * x, -4., -v * z];
+            for (axis, velocity) in [(0, v * x), (2, -v * z)] {
+                let b = axis / 2;
+                g.player.pos[axis] += velocity / 30.;
+                let offset = libm::floorf(g.player.pos[axis] / 16.) as i32;
+                g.player.base[b] += offset;
+                g.player.pos[axis] -= (offset * 16) as f32;
+            }
+            g.player.pos[1] = 145. + 25. * libm::sinf(i as f32 / 30.);
+            if u == 14 {
+                let [a, b] = g.player.base;
+                g.modify([16 * a + 7, 75, 16 * b + 8], 10);
+            }
+            phase = "stress";
+        } else {
+            g.advance(33334, |_| Input::default());
+            g.player.pitch = -0.47;
+        }
+        previous = g.player.xyz();
+        let (faces, _) = game::frame(&mut g, scene);
+        sceGuFinish();
+        scene.prepare_next(&g);
+        let sc = clock().wrapping_sub(start);
+        ge::wait();
+        let t = clock();
+        let dt = t.wrapping_sub(last);
+        last = t;
+        game::hud(&g, dt, faces, &mut text);
+        if show != 0 {
+            hud(scene, dt, sc);
+        }
+        sceDisplayWaitVblankStart();
+        sceGuSwapBuffers();
+        let elapsed = clock().wrapping_sub(start);
+        total += elapsed as u64;
+        let l = scene.lab.as_mut().unwrap();
+        l.presented();
+        let s = l.stats;
+        let fallback = scene.horizon.as_ref().unwrap().fallback;
+        fill += fallback;
+        max_fill = max_fill.max(fallback);
+        if kind != 3 && !write_frame(fd, i + 1) {
+            return Err("capture");
+        }
+        flips += 1;
+        let [x, y, z] = g.player.xyz();
+        emit(&format!("LAB FRAME {i} {phase} {x} {y} {z} {faces} {sc} {elapsed} {} {} {} {} {} {fallback} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
+            s.sent,s.done,s.cpu,s.chunks,s.patches,s.cpu_far,s.cancelled,s.fallback,l.pending(),s.busy_us,s.wait_us,s.screen_us,s.screen_n,s.peak_bytes,scene.gaps,s.oldest_us,s.max_pending,s.bytes,s.peak_vertices,scene.stream.as_ref().unwrap().pending()));
+    }
+    emit(&format!("LAB PLAY walk={} rotate={} break={broken} place={placed} high={} landed={} frames={flips} elapsed={total} fill={fill} maxfill={max_fill} gaps={}\n",walked as u8,turn as u8,high as u8,landed as u8,scene.gaps));
+    if tour && !(walked && turn && broken > 0 && placed > 0 && high && landed) {
+        return Err("tour");
+    }
+    Ok(())
+}
+pub unsafe fn run(p: [u8; 8]) {
+    if p[0] > 3 || !matches!(p[1], 4 | 6 | 8) || p[2] > 3 || !matches!(p[3], 1 | 2 | 4 | 8 | 16) {
+        emit("LAB FAIL plan\n");
+        return;
+    }
+    let fd = sceIoOpen(
+        c"ms0:/FCFRAMES.RAW".as_ptr().cast(),
+        IoOpenFlags::WR_ONLY | IoOpenFlags::CREAT | IoOpenFlags::EXCL,
+        0o600,
+    );
+    if fd.0 < 0 {
+        emit("LAB FAIL open\n");
+        return;
+    }
+    ge::init(false);
+    let mut scene = Scene::new();
+    scene.lab = Some(attach(p[3] as usize, p[4] != 0, p[5] != 0));
+    if let Err(reason) = replay(p, &mut scene, fd) {
+        emit(&format!("LAB FAIL {reason}\n"));
+    }
+    sceIoClose(fd);
+    finish(&mut scene);
+    sceGuTerm();
+}

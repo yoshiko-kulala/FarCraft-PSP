@@ -10,6 +10,10 @@ use farcraft::{
 };
 use psp::sys::*;
 pub struct Scene {
+    #[cfg(feature = "lab")]
+    pub lab: Option<crate::lab::GamePipe>,
+    #[cfg(feature = "lab")]
+    pub view: farcraft_me::game::View,
     order: Vec<Key>,
     near: Vec<farcraft::clip::Near>,
     pub horizon: Option<Horizon>,
@@ -37,6 +41,10 @@ impl Scene {
         let palette = core::array::from_fn(|i| 0xff000000 | (150 + i as u32 * 7) * 0x010101);
         const PIXELS: [u8; 2048] = farcraft::voxel::atlas();
         Self {
+            #[cfg(feature = "lab")]
+            lab: None,
+            #[cfg(feature = "lab")]
+            view: Default::default(),
             chunks: Vec::new(),
             order: Vec::new(),
             near: Vec::with_capacity(farcraft::clip::MAX_VERTICES),
@@ -86,7 +94,18 @@ impl Scene {
         self.horizon = None;
         let mut stream = Stream::new(t, r, 8 << 20);
         stream.focus(center, [0., -1.], [0.; 2]);
+        #[cfg(feature = "lab")]
+        if let Some(l) = self.lab.as_mut() {
+            l.reset_world();
+        }
         while stream.pending() > 0 {
+            #[cfg(feature = "lab")]
+            if let Some(l) = self.lab.as_mut() {
+                if let Some(i) = l.near(&mut stream, edits, self.view, true) {
+                    ge::writeback(&stream.slots[i].mesh.vertices);
+                }
+                continue;
+            }
             if let Some(i) = stream.step_with(edits) {
                 ge::writeback(&stream.slots[i].mesh.vertices);
             }
@@ -108,6 +127,10 @@ impl Scene {
         } else {
             Horizon::new(distance)
         };
+        #[cfg(feature = "lab")]
+        if let Some(l) = self.lab.as_mut() {
+            l.horizon(self.stream.as_ref().unwrap(), &mut h, |v| ge::writeback(v));
+        }
         h.sync(self.stream.as_ref().unwrap(), |v| ge::writeback(v));
         ge::writeback(&h.strip);
         if crate::VIEW == "fixed" {
@@ -131,6 +154,33 @@ impl Scene {
         stream.focus(center, forward, motion);
         // A nearby edit gets at most one completed chunk or 8 ms of work.
         let editing = self.edit_started.is_some();
+        #[cfg(feature = "lab")]
+        if let (Some(l), Some(h)) = (&mut self.lab, &mut self.horizon) {
+            self.view.forward = forward;
+            self.view.motion = motion;
+            l.frame(
+                stream,
+                h,
+                edits,
+                self.view,
+                |v| ge::writeback(v),
+                |v| ge::writeback(v),
+            );
+            if self.marks.update(stream, edits, editing) {
+                ge::writeback(&self.marks.vertices);
+            }
+            self.peak_fallback = self.peak_fallback.max(h.fallback);
+            if !stream.slots.iter().any(|s| s.dirty_sections != 0) {
+                self.edit_started = None;
+            }
+            if !stream.has(center) {
+                self.gaps += 1;
+            }
+            if stream.pending() > 0 {
+                self.late += 1;
+            }
+            return;
+        }
         let overlap = self.horizon.is_some() && !editing;
         if overlap {
             if let Some(i) = stream.publish(edits) {
@@ -182,6 +232,10 @@ impl Scene {
     }
     /// One private mesh at most, between GU submission and the finish fence.
     pub fn prepare_next(&mut self, g: &farcraft::play::Game) {
+        #[cfg(feature = "lab")]
+        if self.lab.is_some() {
+            return;
+        }
         self.prepare_step(&g.edits, Some((g.origin, &g.tile)));
     }
     pub fn prepare_step(&mut self, edits: &Edits, cache: Option<(Key, &farcraft::terrain::Tile)>) {

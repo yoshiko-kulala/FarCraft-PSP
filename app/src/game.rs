@@ -157,6 +157,11 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             stream.dirty_sections(k, mask);
         }
     }
+    #[cfg(feature = "lab")]
+    {
+        scene.view.speed = p.airspeed();
+        scene.view.height = p.pos[1];
+    }
     if crate::VIEW != "fixed" {
         scene.update(
             p.base,
@@ -381,6 +386,10 @@ pub unsafe fn run() {
     let t = Terrain::islands(env!("FC_SEED").parse().unwrap());
     let mut game = Game::new(t);
     let mut scene = Scene::new();
+    #[cfg(feature = "lab")]
+    {
+        scene.lab = Some(crate::lab::attach(4, false, false));
+    }
     sceCtrlSetSamplingMode(CtrlMode::Analog);
     ge::init(false);
     crate::ui::loading("GENERATING ISLANDS...\0");
@@ -470,11 +479,23 @@ pub unsafe fn run() {
         let (faces, _) = frame(&mut game, &mut scene);
         sceGuFinish();
         scene.prepare_next(&game);
+        #[cfg(feature = "lab")]
+        let cpu_time = clock().wrapping_sub(now);
         ge::wait();
         hud(&game, us, faces, &mut line);
+        #[cfg(feature = "lab")]
+        if game.debug {
+            crate::lab::hud(&scene, us, cpu_time);
+        }
         sceDisplayWaitVblankStart();
         sceGuSwapBuffers();
+        #[cfg(feature = "lab")]
+        if let Some(l) = scene.lab.as_mut() {
+            l.presented();
+        }
     }
+    #[cfg(feature = "lab")]
+    crate::lab::finish(&mut scene);
     sceGuTerm();
     crate::emit("FC EXIT\n");
 }

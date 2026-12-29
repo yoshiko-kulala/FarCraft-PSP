@@ -16,10 +16,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "farcraft-me"
+version = "0.1.0"
+dependencies = [
+ "farcraft",
+]
+
+[[package]]
 name = "farcraft-psp"
 version = "0.1.0"
 dependencies = [
  "farcraft",
+ "farcraft-me",
  "libm",
  "psp",
 ]
