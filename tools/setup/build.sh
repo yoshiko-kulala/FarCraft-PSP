@@ -46,6 +46,14 @@ if [[ $language == cpp ]]; then
         -DPV_SECONDS="$PV_SECONDS" -DPV_LINK="$PV_LINK" -DPV_CAPTURE="$PV_CAPTURE" -DPV_BASELINE="$PV_BASELINE"
     cmake --build "$out"
 else
+    # Panic locations in a PRX should never embed the checkout or SDK location.
+    for mapping in "$ROOT=/farcraft" "$(realpath "$LOCAL")=/farcraft/.local"; do
+        if [[ -v CARGO_ENCODED_RUSTFLAGS ]]; then
+            export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:+$CARGO_ENCODED_RUSTFLAGS$'\x1f'}--remap-path-prefix=$mapping"
+        else
+            export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$mapping"
+        fi
+    done
     if [[ $FC_SCENE != hello ]]; then
         cd app
         out=$ROOT/build/farcraft

@@ -55,6 +55,9 @@ def verify(folder, binary="pvhello.prx"):
     prx = (folder / binary).read_bytes()
     if len(prx) < 52 or prx[:6] != b"\x7fELF\x01\x01" or prx[16:20] != b"\xa0\xff\x08\0":
         raise ValueError("expected a little-endian MIPS PRX")
+    for base in (ROOT.resolve(), LOCAL.resolve(), Path.home()):
+        if base != Path("/") and os.fsencode(base) + b"/" in pbp:
+            raise ValueError("local path embedded in executable")
     offsets = struct.unpack_from("<8I", pbp, 8)
     if (pbp[:4] != b"\0PBP" or offsets[0] < 40 or list(offsets) != sorted(offsets)
             or offsets[7] > len(pbp) or pbp[offsets[6]:offsets[7]] != prx):
