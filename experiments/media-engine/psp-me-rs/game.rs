@@ -447,8 +447,11 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
         self.keys = keys;
     }
     fn priority(&self, s: &Stream, k: Key, v: View) -> (i32, i32) {
-        let dx = k[0] - s.center[0];
-        let dz = k[1] - s.center[1];
+        self.priority_at(s, k, v, s.center)
+    }
+    fn priority_at(&self, s: &Stream, k: Key, v: View, center: Key) -> (i32, i32) {
+        let dx = k[0] - center[0];
+        let dz = k[1] - center[1];
         let range = dx.abs().max(dz.abs());
         let dot = |d: [f32; 2]| (dx as f32 * d[0] + dz as f32 * d[1]) * 16.;
         let lead = dot(v.motion);
@@ -462,7 +465,7 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
         };
         let class = if range <= 1 && !s.has(k) {
             0
-        } else if s.dirty_key(k) {
+        } else if s.has(k) && s.dirty_key(k) {
             1
         } else if lead > 0. && eta < 1.5 + pressure {
             2

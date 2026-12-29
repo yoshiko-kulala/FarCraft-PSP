@@ -2,7 +2,7 @@
 //! A None buffer is on loan. Do not even inspect an in-flight mesh.
 use super::*;
 use farcraft::render::Mesh;
-const FAR_SLOTS: usize = 2;
+const FAR_SLOTS: usize = 6;
 const EDIT_LIMIT: usize = 512;
 struct Slot {
     buffer: Option<Box<Packet>>,
@@ -212,53 +212,58 @@ impl Window {
         v: View,
         local: [f32; 2],
     ) {
-        let lead = (0.04 + (p.avg_us.min(60000) as f32 / 1e6) * self.width as f32).min(0.25);
-        let predict = Self::forecast(s, v, local, lead);
+        // Extrapolate from the current velocity, never from the replay file.
+        // Score the union of retained requests and the incoming strip using
+        // the next origin. Avoid a priority inversion on diagonal crossings.
+        let next = Self::forecast(s, v, local, 1. / 30.);
+        let ahead = Self::forecast(s, v, local, 0.04 + (p.avg_us.min(30000) as f32 / 1e6));
+        let r = s.radius;
         for i in 0..self.width {
             if self.slots[i].job.is_some() {
                 continue;
             }
             let free = |k: Key| !self.slots[..self.width].iter().any(|t| t.covers(k));
-            let mut choice = s
+            let rank = |k: Key| (p.priority_at(s, k, v, next), k);
+            let mut best = s
                 .candidates()
                 .iter()
                 .copied()
-                .filter(|&k| free(k))
-                .min_by_key(|&k| (p.priority(s, k, v), k));
-            if choice.is_none() && predict != s.center {
-                let mut best = None;
-                let r = s.radius;
-                for z in -r..=r {
-                    for x in -r..=r {
-                        let k = [predict[0] + x, predict[1] + z];
-                        if adjacent(k, s.center, r) || !free(k) {
+                .filter(|&k| adjacent(k, next, r) && free(k))
+                .map(rank)
+                .min();
+            let predict = if next != s.center {
+                next
+            } else if best.is_none() {
+                ahead
+            } else {
+                s.center
+            };
+            if predict != s.center {
+                let mut consider = |k: Key| {
+                    if !free(k) {
+                        return;
+                    }
+                    let candidate = (p.priority_at(s, k, v, predict), k);
+                    if best.is_none_or(|b| candidate < b) {
+                        best = Some(candidate);
+                    }
+                };
+                for j in -r..=r {
+                    for axis in 0..2 {
+                        let delta = predict[axis] - s.center[axis];
+                        if delta == 0 {
                             continue;
                         }
-                        // Use the same ordering on the predicted leading strip as the
-                        // SC will use after crossing the chunk boundary.
-                        let dot = |d: [f32; 2]| (x as f32 * d[0] + z as f32 * d[1]) * 16.;
-                        let lead = dot(v.motion);
-                        let look = dot(v.forward);
-                        let eta = (16 * r) as f32 / v.speed.max(1.);
-                        let class = if lead > 0. && eta < 1.5 {
-                            2
-                        } else if look > 0. {
-                            4
-                        } else if lead >= 0. {
-                            5
-                        } else {
-                            6
-                        };
-                        let score = (class, -((lead * 0.8 + look * 0.5) as i32), k);
-                        if best.is_none_or(|(v, _)| score < v) {
-                            best = Some((score, k));
-                        }
+                        let mut k = predict;
+                        k[axis] += delta * r;
+                        k[1 - axis] += j;
+                        consider(k);
                     }
                 }
-                choice = best.map(|(_, k)| k);
-                if choice.is_some() {
-                    p.meter.speculative += 1;
-                }
+            }
+            let choice = best.map(|(_, k)| k);
+            if choice.is_some_and(|k| !adjacent(k, s.center, r)) {
+                p.meter.speculative += 1;
             }
             let Some(k) = choice else { break };
             if !self.queue(p, i, s, k, e, 0) {
@@ -294,7 +299,13 @@ impl Window {
             (a * (v.forward[0] + v.motion[0]) + b * (v.forward[1] + v.motion[1])) as i32
         };
         self.missing.sort_unstable_by_key(direction);
+        // Retain completed guard patches outside the worker ring. Avoid
+        // monopolizing the worker with speculative batches.
+        let mut allowance = if h.deferred == 0 { 2 } else { 4 };
         for i in self.width..self.slots.len() {
+            if allowance == 0 || self.outstanding() >= 7 {
+                break;
+            }
             if self.slots[i].job.is_some() {
                 continue;
             }
@@ -306,6 +317,7 @@ impl Window {
             for j in 0..count {
                 self.slots[i].group[j] = self.missing.pop().unwrap();
             }
+            allowance -= 1;
             if !self.queue(p, i, s, [0, 0], e, h.spacing()) {
                 break;
             }
