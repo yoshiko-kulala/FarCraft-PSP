@@ -66,3 +66,20 @@ CPU はコマンド構築と共通計算、ge_wait は同期呼出しから復�
 テクスチャ 5 条件も相互に一致。RGB565 は有効画面の全 130,560 画素で差があり、
 RGB の最大絶対差は順に 4、3、3。色精度を優先して 8888 を継続する。
 8 bit は小さな局所座標向け。頂点帯域とリスト量の削減は確認したが、実機速度の差は未測定。
+
+## Phase 2 固定地形
+
+```bash
+source tools/setup/env.sh
+cargo run --locked --release --manifest-path engine/Cargo.toml --example mesh
+python3 tools/automation/run_benchmark.py --target ppsspp --duration 2 --scenario arch --mode binary --capture
+```
+
+arch はアナログで上下左右に周回できる。all、visible、greedy、binary を各 1 回撮影し、
+後の 3 方式は計時各 2 回も成功。PSPLink 版をビルド。実機の操作と速度は未確認。
+greedy と binary は画面が完全一致。visible との差は 41 画素、うち背景との入替は
+外縁の 3 画素。all との差は 171 画素。ラスタライズによる差と面の欠落を区別するため、
+24 種のランダムな素材・空洞・隣接状態で統合面を単位面に展開し、向き、素材、座標、
+重複を含めて参照実装と比較した。6 方向の隣接編集、空・全充填、市松、
+パレットのビット幅もテスト。空または完全閉塞の判定を追加し、空のビット列処理は
+最初の測定で 25,087 ns、変更後 8,373 ns。他の負荷の変動も大きく速度比は参考値。

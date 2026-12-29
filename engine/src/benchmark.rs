@@ -220,3 +220,23 @@ fn texels_match() {
         assert_eq!(raw[4 * i..4 * i + 4], sw[off..off + 4]);
     }
 }
+
+pub fn arch(method: crate::meshing::Method) -> Batch {
+    let s = crate::world::fixed();
+    let mut words = Vec::new();
+    crate::meshing::mesh(&s, method, |face| {
+        let points = face.corners();
+        let c = crate::voxel::shade(face.material, face.dir);
+        for i in [0, 1, 2, 2, 1, 3] {
+            let [x, y, z] = points[i];
+            words.extend([c, u32::from_le_bytes([x, y, z, 0])]);
+        }
+    });
+    Batch {
+        faces: words.len() / 12,
+        words,
+        stride: 8,
+        scale: 128.,
+        indices: Vec::new(),
+    }
+}
