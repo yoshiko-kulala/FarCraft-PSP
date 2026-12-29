@@ -1,4 +1,4 @@
-# Ubuntu 24.04 での再構築
+# FarCraft PSP  Ubuntu 24.04 での再構築
 
 ## 検証した環境
 

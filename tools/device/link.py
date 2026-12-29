@@ -19,7 +19,7 @@ class Link:
         self.proc = subprocess.Popen(self.args, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
             self.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
-                                        "clientInfo": {"name": "psp-voxel", "version": "0.1"}})
+                                        "clientInfo": {"name": "farcraft-psp", "version": "0.1"}})
             self.send({"method": "notifications/initialized"})
             return self
         except BaseException:

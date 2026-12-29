@@ -1,4 +1,4 @@
-# 開発計画
+# FarCraft PSP  開発計画
 
 1. Phase 0 で C++ と Rust の PRX / PBP、PPSSPP、PSPLink の評価手順を整備する。
    手動 1 回、自動 1 回、10 回、ビルドを切り替えて 100 回、給電下の連続負荷の順に確認する。

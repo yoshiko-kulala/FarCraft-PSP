@@ -1,4 +1,4 @@
-# PSP go での実機接続
+# FarCraft PSP  PSP go での実機接続
 
 ## 初回配置
 
@@ -21,8 +21,8 @@ PSPLink の [bootstrap](https://github.com/pspdev/psplinkusb/blob/48569aaabd6853
    ルールは Type B の対話セッションだけに uaccess を付ける。既存ルールは先に確認する。
 
    ```bash
-   udevadm verify tools/device/70-psp-voxel.rules
-   sudo install -m 0644 tools/device/70-psp-voxel.rules /etc/udev/rules.d/
+   udevadm verify tools/device/70-farcraft-psp.rules
+   sudo install -m 0644 tools/device/70-farcraft-psp.rules /etc/udev/rules.d/
    sudo udevadm control --reload-rules
    ```
 
@@ -105,7 +105,7 @@ psp_release を送り、アプリ終了後に psp_reset を一度だけ実行す
 python3 tools/device/install_link.py "$MOUNT" --baseline
 ```
 
-新規の PSP/GAME/PVPROBE に EBOOT.PBP だけを配置する。XMB から「PSP Voxel Probe」を起動し、
+新規の PSP/GAME/PVPROBE に EBOOT.PBP だけを配置する。XMB から「FarCraft PSP Probe」を起動し、
 終了後に再度 Type A で接続する。測定後に専用の RESULT.TXT を排他的に新規作成する。
 既存結果を上書きしない。保存できなかった場合は画面上の FREE / MAX を確認する。
 
