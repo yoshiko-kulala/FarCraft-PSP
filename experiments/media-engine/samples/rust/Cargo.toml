@@ -12,3 +12,6 @@ psp = { path = "../../../../.local/src/rust-psp/psp" }
 
 [profile.release]
 panic = "abort"
+
+[features]
+stream = []

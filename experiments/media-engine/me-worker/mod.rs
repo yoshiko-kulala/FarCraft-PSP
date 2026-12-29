@@ -387,3 +387,26 @@ impl Task {
             }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checkerboard_overflow_is_not_publishable() {
+        let mut t = Task::new(Command::new(Terrain::classic(1), 0, 0));
+        t.data.section.fill(|x, y, z| ((x + y + z) & 1) as u8);
+        t.data.previous = Some(Command {
+            stage: Stage::Cull,
+            ..t.cmd
+        });
+        t.cmd.stage = Stage::Greedy;
+        assert_eq!(t.execute(), Err(Error::Overflow));
+        assert!(t.data.faces.is_empty());
+        t.cmd.stage = Stage::Ao;
+        assert_eq!(t.execute(), Err(Error::Invalid));
+        t.cmd.stage = Stage::Chunk;
+        t.execute().unwrap();
+        assert!(!t.data.vertices_ref().is_empty());
+    }
+}

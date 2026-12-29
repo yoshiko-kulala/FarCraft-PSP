@@ -10,3 +10,7 @@ path = "psp-me-rs/lib.rs"
 
 [dependencies]
 farcraft = { path = "../../engine" }
+
+[[bin]]
+name = "simulate"
+path = "benchmarks/simulate.rs"

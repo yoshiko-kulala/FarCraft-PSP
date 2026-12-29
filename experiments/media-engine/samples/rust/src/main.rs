@@ -11,6 +11,8 @@ use farcraft_me::{
 use psp::sys::*;
 #[path = "../../../psp-me-sys/ppsspp.rs"]
 mod ppsspp;
+#[cfg(feature = "stream")]
+mod stream;
 psp::module!("ME_Rust", 1, 0);
 fn emit(s: &str) {
     unsafe {
@@ -67,9 +69,38 @@ fn run() -> Option<()> {
             task.data.reserved()
         ));
     }
-    if !q.stop() {
+    #[cfg(feature = "stream")]
+    stream::check(&mut q, &mut cpu)?;
+    // Invalidate an in-flight generation and wait for ownership to return.
+    q.submit(task, u64::MAX).ok()?;
+    q.poll(0);
+    q.change_world();
+    let start = unsafe { sceKernelGetSystemTimeLow() };
+    let stale = loop {
+        if let Some(r) = q.poll(0) {
+            break r;
+        }
+        if unsafe { sceKernelGetSystemTimeLow() }.wrapping_sub(start) > 3_000_000 {
+            return None;
+        }
+        unsafe {
+            sceKernelDelayThread(100);
+        }
+    };
+    if stale.status != Err(farcraft_me::Error::Obsolete) {
         return None;
     }
+    let mut fallback = q.into_cpu().ok()?;
+    cpu.cmd = stale.buffer.cmd;
+    cpu.execute().ok()?;
+    fallback.submit(stale.buffer, 10).ok()?;
+    fallback.poll(0);
+    let reply = fallback.poll(1)?;
+    reply.status.ok()?;
+    if !reply.buffer.same(&cpu) || !fallback.stop() {
+        return None;
+    }
+    emit("SC FALLBACK OK stale=1\n");
     emit(&format!("RUST ME OK jobs={count} mismatches=0 stopped=1\n"));
     Some(())
 }

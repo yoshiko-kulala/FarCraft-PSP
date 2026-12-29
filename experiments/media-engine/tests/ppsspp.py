@@ -19,12 +19,12 @@ def check(name, program, cpu, expected, enabled=True, capture=False):
         for key in ["CONFIG", "CACHE", "DATA", "STATE"]:
             env[f"XDG_{key}_HOME"] = str(root / "home" / key)
         cmd = [exe, f"--cpu={cpu}", "--log", "--loglevel=4", "--graphics=software",
-               f"--memstick={root}/ms", f"--nand={root}/nand", "--timeout-wall=60",
+               f"--memstick={root}/ms", f"--nand={root}/nand", "--timeout-wall=150",
                "--me-core" if enabled else "--me-core=false"]
         if capture:
             cmd.append(f"--screenshot-save={root}/screen.png")
         run = subprocess.run([*cmd, program], cwd=root, env=env, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, timeout=75)
+                             stderr=subprocess.STDOUT, timeout=165)
         log = run.stdout.decode(errors="replace")
         (out / f"{name}.log").write_text(log)
         created = "Media Engine created," in log
@@ -53,3 +53,10 @@ if __name__ == "__main__":
     for mode in ["jit", "interpreter"]:
         check("rust-" + mode, build / "me-rust.prx", mode, [
             "^RUST ME core=1$", "^RUST ME OK jobs=44 mismatches=0 stopped=1$"])
+    matrix = [f"^STREAM OK side={side} far={far} matched={n} cancelled={side}$"
+              for side, counts in [(9, [589, 1093, 2869]), (13, [829, 1333, 3109]),
+                                   (17, [1133, 1637, 3413])]
+              for far, n in zip([256, 512, 1024], counts)]
+    check("stream", build / "stream.prx", "jit", matrix + [
+        "^RUST ME core=1$", "^STREAM cold jobs=530$", "^SC FALLBACK OK stale=1$",
+        "^RUST ME OK jobs=44 mismatches=0 stopped=1$"], capture=True)

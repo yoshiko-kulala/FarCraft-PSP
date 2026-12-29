@@ -14,8 +14,12 @@ export RUSTFLAGS="--remap-path-prefix=$ROOT=/farcraft"
 psp-gcc -G0 -c "$LAB/psp-me-sys/boot.S" -o "$BUILD/stub.o"
 psp-objcopy -O binary -j .text "$BUILD/stub.o" "$BUILD/stub.bin"
 export ME_STUB="$BUILD/stub.bin"
-cargo psp --release --locked
+cargo psp --release --locked "$@"
 elf="$CARGO_TARGET_DIR/mipsel-sony-psp/release/me-rust"
 psp-objdump -dC "$elf" > "$BUILD/me-rust.asm"
 psp-readelf -Ah "$elf" > "$BUILD/rust-abi.txt"
-cp "$elf.prx" "$BUILD/me-rust.prx"
+if [[ "$*" == *stream* ]]; then
+    cp "$elf.prx" "$BUILD/stream.prx"
+else
+    cp "$elf.prx" "$BUILD/me-rust.prx"
+fi
