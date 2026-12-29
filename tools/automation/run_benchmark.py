@@ -254,7 +254,7 @@ def main():
     parser.add_argument("--view", choices=("full","geology","underground","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
     profiles = {"performance": (4, 512), "balanced": (6, 512), "quality": (8, 512), "extreme": (6, 1024)}
     parser.add_argument("--terrain", choices=profiles, default="balanced")
-    parser.add_argument("--renderer", choices=("stable","predict","portals","rim","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable","water","predict","portals","rim","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
     parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)
     args = parser.parse_args()
     if (args.renderer!="stable" or args.budget_ms!=14) and args.scenario not in ("walk","glide","build"):

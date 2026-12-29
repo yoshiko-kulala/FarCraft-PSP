@@ -123,6 +123,10 @@ impl Scene {
         if matches!(crate::RENDER, "origin" | "batch") {
             h.group(crate::RENDER == "batch");
         }
+        if crate::RENDER == "water" {
+            h.simplify_water();
+            ge::writeback(&h.fan);
+        }
         h.sync(self.stream.as_ref().unwrap(), |v| ge::writeback(v));
         ge::writeback(&h.strip);
         if crate::VIEW == "fixed" {
@@ -389,7 +393,22 @@ impl Scene {
         sceGuDisable(GuState::Texture2D);
         if let Some(h) = self.horizon.as_ref().filter(|_| crate::VIEW != "nearonly") {
             let s = self.stream.as_ref().unwrap();
-            let mut submit = |v: &[FarVertex], run: usize| {
+            let mut saved_vertices = 0;
+            let mut submit = |v: &[FarVertex], run: usize, fan: bool| {
+                if fan {
+                    sceGuDrawArray(
+                        GuPrimitive::TriangleFan,
+                        VertexType::COLOR_5650 | VertexType::VERTEX_16BIT | VertexType::INDEX_16BIT,
+                        h.fan.len() as i32,
+                        h.fan.as_ptr().cast(),
+                        v.as_ptr().cast(),
+                    );
+                    let equivalents = (h.fan.len() - 2) / 2;
+                    faces += equivalents;
+                    saved_vertices += 4 * equivalents - (h.fan.len() - 1);
+                    calls += 1;
+                    return;
+                }
                 if run != 0 {
                     sceGuDrawArray(
                         GuPrimitive::TriangleStrip,
@@ -424,7 +443,7 @@ impl Scene {
                         );
                         old = Some(shift);
                     }
-                    submit(v, n);
+                    submit(v, n, false);
                 });
             } else {
                 for (i, p) in h.patches.iter().enumerate() {
@@ -447,23 +466,26 @@ impl Scene {
                         submit(
                             &h.patch(i)[begin * h.count..(begin + len) * h.count],
                             usize::from(p.mask == 0),
+                            crate::RENDER == "water" && h.flat_water(i),
                         );
                         bits &= !((((1u32 << len) - 1) << begin) as u16);
                     }
                 }
             }
             ge::matrix(MatrixMode::Model, camera::model(2048., [0.; 3]));
-            submit(&self.marks.vertices, 0);
+            submit(&self.marks.vertices, 0, false);
             if self.cull {
                 if matches!(crate::RENDER, "seams" | "rim" | "balanced") {
                     ge::matrix(MatrixMode::Model, camera::model(2048., h.shift(s.center)));
                 }
-                h.visible_skirts(&frustum, |v| submit(v, 0));
+                h.visible_skirts(&frustum, |v| submit(v, 0, false));
             } else {
-                submit(&h.skirts, 0);
+                submit(&h.skirts, 0, false);
             }
+            self.vertex_count += faces * 4 - saved_vertices;
+        } else {
+            self.vertex_count += faces * 4;
         }
-        self.vertex_count += faces * 4;
         sceGuDisable(GuState::Fog);
         if night > 0 {
             crate::sky::dusk(night);
@@ -472,7 +494,11 @@ impl Scene {
         (faces, calls)
     }
     pub fn index_bytes(&self) -> usize {
-        self.indices.len() * 2 + self.horizon.as_ref().map_or(0, |h| h.strip.len() * 2)
+        self.indices.len() * 2
+            + self
+                .horizon
+                .as_ref()
+                .map_or(0, |h| (h.strip.len() + h.fan.len()) * 2)
     }
     pub fn vertex_bytes(&self) -> usize {
         self.meshes()

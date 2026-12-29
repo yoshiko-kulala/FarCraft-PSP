@@ -42,6 +42,8 @@ pub struct Horizon {
     pub patches: Vec<Patch>,
     pub geometry: Vec<FarVertex>,
     pub strip: Vec<u16>,
+    pub fan: Vec<u16>,
+    water: Vec<bool>,
     pub skirts: Vec<FarVertex>,
     edges: Vec<Edge>,
     pub count: usize,
@@ -112,6 +114,8 @@ impl Horizon {
             count,
             patches: vec![Patch::default(); len],
             geometry: vec![FarVertex::default(); len * 16 * count],
+            fan: Vec::new(),
+            water: Vec::new(),
             strip: strip_indices((16 / step) as usize),
             skirts: Vec::with_capacity(8192),
             edges: Vec::with_capacity(80),
@@ -122,10 +126,35 @@ impl Horizon {
             last: None,
         }
     }
+    /// Keep every shared edge sample. A full flat patch needs only one
+    /// interior vertex, regardless of the level of detail of its neighbours.
+    pub fn simplify_water(&mut self) {
+        assert!(self.last.is_none() && self.group == 0 && self.fan.is_empty());
+        self.water.resize(self.patches.len(), false);
+        let n = 16 / self.step;
+        let w = n * 4;
+        let index = |x: i32, z: i32| {
+            let (u, v) = (x.min(w - 1), z.min(w - 1));
+            let cell = (v / n * 4 + u / n) * n * n + v % n * n + u % n;
+            (cell * 4 + x - u + 2 * (z - v)) as u16
+        };
+        self.fan.reserve_exact((4 * w + 2) as usize);
+        self.fan.push(index(w / 2, w / 2));
+        for (x, z, dx, dz) in [(0, 0, 1, 0), (w, 0, 0, 1), (w, w, -1, 0), (0, w, 0, -1)] {
+            for j in 0..w {
+                self.fan.push(index(x + j * dx, z + j * dz));
+            }
+        }
+        self.fan.push(self.fan[1]);
+    }
+    pub fn flat_water(&self, i: usize) -> bool {
+        self.patches[i].mask == 0 && self.water.get(i) == Some(&true)
+    }
     pub fn bytes(&self) -> usize {
         (self.geometry.capacity() + self.skirts.capacity()) * size_of::<FarVertex>()
             + self.patches.capacity() * size_of::<Patch>()
-            + self.strip.capacity() * 2
+            + (self.strip.capacity() + self.fan.capacity()) * 2
+            + self.water.capacity()
             + self.edges.capacity() * size_of::<Edge>()
             + self.guard.capacity() * size_of::<Key>()
             + self.segments.capacity() * size_of::<Segment>()
@@ -188,6 +217,13 @@ impl Horizon {
                     }
                 }
             }
+        }
+        if !self.fan.is_empty() {
+            let sea = ((SEA + 1) * 16) as i16;
+            let blue = rgb565(shade(crate::terrain::WATER, 3));
+            self.water[i] = low == sea
+                && high == sea
+                && (0..=n * 4).all(|z| (0..=n * 4).all(|x| nodes[(z * 9 + x) as usize].1 == blue));
         }
         self.patches[i] = Patch {
             key: Some(k),
@@ -880,5 +916,53 @@ fn shared_origin_preserves_every_visible_world_vertex() {
             }
         });
         assert!(actual == expected);
+    }
+}
+
+#[test]
+fn flat_water_fan_retains_boundary_and_area() {
+    for d in [256, 512, 1024] {
+        let mut h = Horizon::new(d);
+        h.simplify_water();
+        let t = Terrain::classic(7);
+        let mut wet = false;
+        let mut land = false;
+        for x in -32..32 {
+            for z in -8..8 {
+                h.rebuild(t, [x, z], 0);
+                if !h.flat_water(0) {
+                    land = true;
+                    continue;
+                }
+                wet = true;
+                let v = h.patch(0);
+                assert!(v
+                    .iter()
+                    .all(|p| p.xyz[1] == v[0].xyz[1] && p.color == v[0].color));
+                let mut area = 0;
+                let mut rim = alloc::collections::BTreeSet::new();
+                for edge in h.fan[1..].windows(2) {
+                    let [a, b] = [0, 1].map(|i| v[edge[i] as usize].xyz);
+                    assert!(a[0] == 0 || a[0] == 1024 || a[2] == 0 || a[2] == 1024);
+                    assert!(rim.insert(a));
+                    assert_eq!(
+                        (a[0] - b[0]).abs() + (a[2] - b[2]).abs(),
+                        h.step as i16 * 16
+                    );
+                    let det = (a[0] as i32 - 512) * (b[2] as i32 - 512)
+                        - (a[2] as i32 - 512) * (b[0] as i32 - 512);
+                    assert!(det > 0);
+                    area += det;
+                }
+                assert_eq!(area, 2 * 1024 * 1024);
+                h.patches[0].mask = 1;
+                assert!(!h.flat_water(0));
+                break;
+            }
+            if land && wet {
+                break;
+            }
+        }
+        assert!(land && wet);
     }
 }
