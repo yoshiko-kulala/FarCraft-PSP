@@ -25,12 +25,23 @@ pub struct Stats {
     pub rejected: u32,
     pub peak: usize,
 }
+#[derive(Default, Copy, Clone, PartialEq, Eq)]
+pub enum Path {
+    #[default]
+    Standard,
+    Masked,
+    Sliced,
+}
 struct Job {
+    part: usize,
+    start: usize,
     key: Key,
     y: i32,
     top: i32,
 }
 pub struct Stream {
+    pub path: Path,
+    masks: crate::planes::Planes,
     pub terrain: Terrain,
     pub radius: i32,
     pub center: Key,
@@ -50,6 +61,8 @@ impl Stream {
         let len = (radius * 2 + 1).pow(2) as usize;
         Self {
             terrain: t,
+            path: Path::Standard,
+            masks: Default::default(),
             radius,
             center: [0; 2],
             slots: (0..len).map(|_| Slot::default()).collect(),
@@ -175,6 +188,8 @@ impl Stream {
             self.work.mesh.clear();
             self.job = Some(Job {
                 key: k,
+                part: 0,
+                start: 0,
                 y: 0,
                 top: self
                     .work
@@ -188,6 +203,49 @@ impl Stream {
         let reuse = slot.key == Some(job.key) && slot.dirty_sections & (1 << (job.y / 16)) == 0;
         let ok = if reuse {
             self.work.mesh.copy_section(&slot.mesh, job.y, LIMIT_QUADS)
+        } else if self.path != Path::Standard {
+            let w = &mut self.work;
+            let mut ok = true;
+            if job.part == 0 {
+                job.start = w.mesh.vertices.len();
+                self.masks
+                    .generate(&w.tile, &mut w.section, job.y, job.key, edits);
+                job.part = 1;
+                if self.path == Path::Sliced {
+                    self.job = Some(job);
+                    return;
+                }
+            }
+            while job.part <= 6 {
+                self.masks.emit(&w.section, job.part - 1, |q| {
+                    if w.mesh.quads() >= LIMIT_QUADS {
+                        ok = false;
+                    } else {
+                        w.mesh.height = w.mesh.height.max((job.y + 16) as u8);
+                        w.mesh.push(q, job.y, &w.section);
+                    }
+                });
+                job.part += 1;
+                if !ok {
+                    break;
+                }
+                if job.part <= 6 && self.path == Path::Sliced {
+                    self.job = Some(job);
+                    return;
+                }
+            }
+            if self.terrain.islands && ok {
+                self.light.shade(
+                    self.terrain,
+                    edits,
+                    job.key,
+                    job.y,
+                    &w.tile,
+                    &mut w.mesh.vertices[job.start..],
+                );
+            }
+            job.part = 0;
+            ok
         } else {
             self.work.tile.fill(&mut self.work.section, job.y);
             edits.overlay(&mut self.work.section, job.key, job.y);
@@ -459,4 +517,34 @@ fn edits_match_full_rebuild_across_three_axes() {
         }
     }
     assert!(e.0.is_empty());
+}
+
+#[test]
+fn suspend_directional_runs_and_cancel_on_edit() {
+    let t = Terrain::islands(7);
+    let mut a = Stream::new(t, 1, 8 << 20);
+    let mut b = Stream::new(t, 1, 8 << 20);
+    b.path = Path::Sliced;
+    let mut edits = Edits::default();
+    for k in [[0, 0], [0, -1], [-1, -1]] {
+        for s in [&mut a, &mut b] {
+            s.focus(k, [0., -1.], [0., -1.]);
+        }
+        for _ in 0..5 {
+            b.prepare(&edits, None);
+        }
+        let key = b.job.as_ref().unwrap().key;
+        edits.set(t, [key[0] * 16 + 8, 70, key[1] * 16 + 8], 7);
+        for s in [&mut a, &mut b] {
+            s.dirty(key);
+            s.focus(k, [0., -1.], [0., -1.]);
+            while s.pending() > 0 {
+                s.step_with(&edits);
+            }
+        }
+        for (left, right) in a.slots.iter().zip(&b.slots) {
+            assert!(left.mesh.vertices == right.mesh.vertices);
+            assert_eq!(left.key, right.key);
+        }
+    }
 }

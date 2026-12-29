@@ -22,6 +22,7 @@ pub struct Scene {
     pub late: u32,
     pub gaps: u32,
     pub worst_step: u32,
+    frame_start: u32,
     front_us: u32,
     pub profile: [u32; 4],
     pub edit_started: Option<u32>,
@@ -50,6 +51,7 @@ impl Scene {
             late: 0,
             gaps: 0,
             worst_step: 0,
+            frame_start: 0,
             front_us: 0,
             profile: [0; 4],
             edit_started: None,
@@ -85,6 +87,11 @@ impl Scene {
         self.marks = Default::default();
         self.horizon = None;
         let mut stream = Stream::new(t, r, 8 << 20);
+        stream.path = match crate::RENDER {
+            "masks" => farcraft::stream::Path::Masked,
+            "slices" | "adaptive" => farcraft::stream::Path::Sliced,
+            _ => farcraft::stream::Path::Standard,
+        };
         stream.focus(center, [0., -1.], [0.; 2]);
         while stream.pending() > 0 {
             if let Some(i) = stream.step_with(edits) {
@@ -127,6 +134,7 @@ impl Scene {
         cache: Option<(Key, &farcraft::terrain::Tile)>,
     ) {
         let t = crate::clock();
+        self.frame_start = t;
         let stream = self.stream.as_mut().unwrap();
         stream.focus(center, forward, motion);
         // A nearby edit gets at most one completed chunk or 8 ms of work.
@@ -191,7 +199,20 @@ impl Scene {
         }
         let start = crate::clock();
         let budget = env!("FC_BUDGET").parse::<u32>().unwrap() * 1000;
-        for _ in 0..7 {
+        let sliced = s.path == farcraft::stream::Path::Sliced;
+        let budget = if crate::RENDER == "adaptive" {
+            let slack = 15_500u32.saturating_sub(start.wrapping_sub(self.frame_start));
+            // Never starve an old frontier under sustained pressure.
+            let floor = match s.pending() {
+                0..=3 => 2000,
+                4..=10 => 4000,
+                _ => 6000,
+            };
+            budget.min(slack.max(floor))
+        } else {
+            budget
+        };
+        for _ in 0..if sliced { 43 } else { 7 } {
             let t0 = crate::clock();
             let index = if s.surveying() { 0 } else { 1 };
             s.prepare(edits, cache);

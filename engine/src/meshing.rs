@@ -114,32 +114,41 @@ pub fn mesh(s: &Section, method: Method, mut emit: impl FnMut(Face)) {
                         }
                     }
                 }
-                for v in 0..N {
-                    while rows[v] != 0 {
-                        let u = rows[v].trailing_zeros() as usize;
-                        let at = |x: usize, y: usize| s.0[base + x * du + y * dv];
-                        let m = at(u, v);
-                        let end = u + (rows[v] >> u).trailing_ones() as usize;
-                        let w = (u + 1..end).find(|&x| at(x, v) != m).unwrap_or(end) - u;
-                        let mask = ((1 << w) - 1) << u;
-                        let mut h = 1;
-                        while v + h < N
-                            && rows[v + h] & mask == mask
-                            && (u..u + w).all(|x| at(x, v + h) == m)
-                        {
-                            h += 1;
-                        }
-                        for row in &mut rows[v..v + h] {
-                            *row &= !mask;
-                        }
-                        emit(Face {
-                            width: w as u8,
-                            height: h as u8,
-                            ..Face::at(d, l, u, v, sign, m)
-                        });
-                    }
-                }
+                rectangles(s, d, l, sign, rows, &mut emit);
             }
+        }
+    }
+}
+pub(crate) fn rectangles(
+    s: &Section,
+    d: usize,
+    l: usize,
+    sign: bool,
+    mut rows: [u32; N],
+    mut emit: impl FnMut(Face),
+) {
+    let base = OFFSET + l * STEPS[d];
+    let (du, dv) = (STEPS[(d + 1) % 3], STEPS[(d + 2) % 3]);
+    for v in 0..N {
+        while rows[v] != 0 {
+            let u = rows[v].trailing_zeros() as usize;
+            let at = |x: usize, y: usize| s.0[base + x * du + y * dv];
+            let m = at(u, v);
+            let end = u + (rows[v] >> u).trailing_ones() as usize;
+            let w = (u + 1..end).find(|&x| at(x, v) != m).unwrap_or(end) - u;
+            let mask = ((1 << w) - 1) << u;
+            let mut h = 1;
+            while v + h < N && rows[v + h] & mask == mask && (u..u + w).all(|x| at(x, v + h) == m) {
+                h += 1;
+            }
+            for row in &mut rows[v..v + h] {
+                *row &= !mask;
+            }
+            emit(Face {
+                width: w as u8,
+                height: h as u8,
+                ..Face::at(d, l, u, v, sign, m)
+            });
         }
     }
 }

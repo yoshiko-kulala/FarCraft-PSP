@@ -19,6 +19,7 @@ pub mod light;
 pub mod lod;
 pub mod meshing;
 pub mod motion;
+mod planes;
 pub mod play;
 pub mod pulse;
 pub mod rail;

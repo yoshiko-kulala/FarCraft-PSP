@@ -110,7 +110,7 @@ impl Mesh {
     pub fn quads(&self) -> usize {
         self.vertices.len() / 4
     }
-    fn push(&mut self, face: Face, y: i32, section: &Section) {
+    pub(crate) fn push(&mut self, face: Face, y: i32, section: &Section) {
         self.counts[y as usize / 16][face.dir as usize] += 1;
         let tint = shade(face.material, face.dir);
         let soil = shade(2, face.dir);
