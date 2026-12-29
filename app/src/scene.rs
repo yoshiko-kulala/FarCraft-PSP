@@ -31,6 +31,7 @@ pub struct Scene {
     pub edit_batches: u32,
     pub chunks: Vec<(i32, i32, Mesh)>,
     indices: Vec<u16>,
+    linear: Vec<Vec<Vertex>>,
     pixels: psp::Align16<[u8; 2048]>,
     palette: psp::Align16<[u32; 16]>,
 }
@@ -60,6 +61,7 @@ impl Scene {
             edit_worst: 0,
             edit_batches: 0,
             indices: render::indices(),
+            linear: Vec::new(),
             pixels: psp::Align16(PIXELS),
             palette: psp::Align16(palette),
         }
@@ -129,6 +131,21 @@ impl Scene {
         }
         h.sync(self.stream.as_ref().unwrap(), |v| ge::writeback(v));
         ge::writeback(&h.strip);
+        if crate::RENDER == "linear" {
+            // Immutable for the entire fixed-scene trial. Keep original quads
+            // for identical slice selection and near-plane corrections.
+            self.linear = self
+                .meshes()
+                .map(|(_, _, m)| {
+                    let mut v = Vec::with_capacity(m.quads() * 6);
+                    for q in m.vertices.chunks_exact(4) {
+                        v.extend([0, 1, 2, 2, 1, 3].map(|i| q[i]));
+                    }
+                    ge::writeback(&v);
+                    v
+                })
+                .collect();
+        }
         if crate::VIEW == "fixed" {
             self.marks
                 .update(self.stream.as_ref().unwrap(), &Edits::default(), true);
@@ -315,7 +332,8 @@ impl Scene {
         near.clear();
         let mut calls = 0;
         let mut faces = 0;
-        for (x, z, mesh) in self.meshes() {
+        let mut extra = 0;
+        for (index, (x, z, mesh)) in self.meshes().enumerate() {
             if crate::VIEW == "faronly" {
                 break;
             }
@@ -336,16 +354,35 @@ impl Scene {
                     farcraft::clip::repair(&mut near, v, x, z, eye, &view);
                 }
                 for chunk in v.chunks(BATCH * 4) {
-                    sceGuDrawArray(
-                        GuPrimitive::Triangles,
-                        VertexType::TEXTURE_8BIT
-                            | VertexType::COLOR_5650
-                            | VertexType::VERTEX_8BIT
-                            | VertexType::INDEX_16BIT,
-                        (chunk.len() / 4 * 6) as i32,
-                        self.indices.as_ptr().cast(),
-                        chunk.as_ptr().cast(),
-                    );
+                    if crate::RENDER == "linear" {
+                        let offset = (chunk.as_ptr() as usize - mesh.vertices.as_ptr() as usize)
+                            / size_of::<Vertex>()
+                            / 4
+                            * 6;
+                        let count = chunk.len() / 4 * 6;
+                        let data = &self.linear[index][offset..offset + count];
+                        sceGuDrawArray(
+                            GuPrimitive::Triangles,
+                            VertexType::TEXTURE_8BIT
+                                | VertexType::COLOR_5650
+                                | VertexType::VERTEX_8BIT,
+                            count as i32,
+                            core::ptr::null(),
+                            data.as_ptr().cast(),
+                        );
+                        extra += count - chunk.len();
+                    } else {
+                        sceGuDrawArray(
+                            GuPrimitive::Triangles,
+                            VertexType::TEXTURE_8BIT
+                                | VertexType::COLOR_5650
+                                | VertexType::VERTEX_8BIT
+                                | VertexType::INDEX_16BIT,
+                            (chunk.len() / 4 * 6) as i32,
+                            self.indices.as_ptr().cast(),
+                            chunk.as_ptr().cast(),
+                        );
+                    }
                     calls += 1;
                     faces += chunk.len() / 4;
                 }
@@ -388,7 +425,7 @@ impl Scene {
             ge::matrix(MatrixMode::View, view);
             calls += 1;
         }
-        self.vertex_count = near.len();
+        self.vertex_count = near.len() + extra;
         self.near = near;
         sceGuDisable(GuState::Texture2D);
         if let Some(h) = self.horizon.as_ref().filter(|_| crate::VIEW != "nearonly") {
@@ -501,9 +538,14 @@ impl Scene {
                 .map_or(0, |h| (h.strip.len() + h.fan.len()) * 2)
     }
     pub fn vertex_bytes(&self) -> usize {
-        self.meshes()
-            .map(|(_, _, m)| m.vertices.len() * size_of::<Vertex>())
+        self.linear
+            .iter()
+            .map(|v| v.len() * size_of::<Vertex>())
             .sum::<usize>()
+            + self
+                .meshes()
+                .map(|(_, _, m)| m.vertices.len() * size_of::<Vertex>())
+                .sum::<usize>()
             + self.horizon.as_ref().map_or(0, |h| {
                 (h.geometry.len() + h.skirts.len() + self.marks.vertices.len())
                     * size_of::<FarVertex>()

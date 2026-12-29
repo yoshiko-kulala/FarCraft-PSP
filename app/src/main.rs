@@ -280,7 +280,7 @@ unsafe fn benchmark() {
                 }
             });
             if matches!(VIEW, "spin" | "underground" | "fixed") {
-                g.player.yaw = if RENDER == "direct" {
+                g.player.yaw = if matches!(RENDER, "direct" | "linear") {
                     frames.len() as f32
                 } else {
                     g.ticks as f32

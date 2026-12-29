@@ -7,7 +7,7 @@ import sys
 
 def main():
     reference = None
-    for mode in ("direct", "buffered", "pipeline"):
+    for mode in ("direct", "linear", "buffered", "pipeline"):
         command = [sys.executable, Path(__file__).with_name("run_benchmark.py"),
                    "--target", "ppsspp", "--scenario", "walk", "--view", "fixed",
                    "--duration", "2", "--capture", "--renderer", mode]
