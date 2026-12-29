@@ -1,4 +1,4 @@
-"""Two ordinary PBP processes inside a private Linux loopback namespace."""
+"""Two to four ordinary PBP processes inside a private Linux loopback namespace."""
 import os
 import argparse
 from pathlib import Path
@@ -13,7 +13,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--foundry", action="store_true")
     parser.add_argument("--loss", type=int, default=0, choices=range(0, 21))
+    parser.add_argument("--players", type=int, choices=(2, 3, 4), default=2)
+    parser.add_argument("--delay-ms", type=int, choices=range(0, 201), default=0)
     options = parser.parse_args()
+    roles = ("host", "guest", "scout", "pilot")[:options.players]
+    limit = 80 * len(roles)
     if {line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]} != {"lo"}:
         raise RuntimeError("use unshare --user --map-root-user --net with a private loopback")
     os.umask(0o077)
@@ -26,12 +30,14 @@ def main():
         sync.write_bytes(bytes(4096))
         processes = []
         try:
-            for i, role in enumerate(("host", "guest"), 1):
+            for i, role in enumerate(roles, 1):
                 mem = Path(tmp) / role
                 (mem / "PSP").mkdir(parents=True)
                 screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in [7, 10, 12, 14, 16, 19])
                 keys = "2.8:8:0.1,3.2:32768:0.1,9.8:64:0.15,10.2:16384:0.35,10.8:512:0.15" if i == 1 else (
                     "2.8:8:0.1,3.2:4096:0.1,7.5:16384:0.15,11.4:64:0.15,11.8:16384:0.49,12.5:32:0.15,12.9:512:0.16")
+                if i > 2:
+                    keys = "2.8:8:0.1,3.2:4096:0.1,7.5:16384:0.15,12:4096:0.22"
                 keys += ",16.4:8:0.12,20:16:0.1,20.4:16384:0.1"
                 if options.foundry:
                     if i==1:
@@ -44,25 +50,29 @@ def main():
                     keys+=",24:8:0.1,28:16:0.1,28.4:16384:0.1"
                     screens=",".join(f"{t}:{dest}/{role}-{t}.png" for t in [13, 15, 19, 23])
                 args = [LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software",
-                        f"--instance={i}", f"--sync-file={sync}", "--sync-count=2",
+                        f"--instance={i}", f"--sync-file={sync}", f"--sync-count={len(roles)}",
                         "--port-offset=14000", f"--memstick={mem}", f"--press={keys}",
-                        f"--screenshot-at={screens}", f"--timeout-emulated={30 if options.foundry else 22}",f"--adhoc-loss={options.loss}", "--timeout-wall=160"]
+                        f"--screenshot-at={screens}", f"--timeout-emulated={30 if options.foundry else 22}",f"--adhoc-loss={options.loss}", f"--adhoc-delay={options.delay_ms}", f"--timeout-wall={limit}"]
                 if i == 1:
                     args.append("--adhoc-server")
                 args.append(ROOT / "build/demo-ppsspp/EBOOT.PBP")
                 with (dest / f"{role}.log").open("wb") as log:
                     processes.append(subprocess.Popen(args, cwd=mem, env=dict(os.environ, HOME=str(mem)),
                                                    stdout=log, stderr=subprocess.STDOUT))
-            codes = [p.wait(timeout=180) for p in processes]
+            codes = [p.wait(timeout=limit+20) for p in processes]
         finally:
             for process in processes:
                 if process.poll() is None:
                     process.terminate()
                     process.wait(timeout=10)
         flows = []
-        for role in ("host", "guest"):
+        for role in roles:
             log = (dest / f"{role}.log").read_text(errors="replace")
             print(role, [s for s in log.splitlines() if s.startswith("FC ")], flush=True)
+            if role == "host" and log.count("FC ROOM ARRIVAL") < len(roles) - 1:
+                raise RuntimeError("missing players")
+            if role != "host" and "FC ROOM JOINED" not in log:
+                raise RuntimeError(f"{role} never received a world")
             if "FC EXIT" not in log or "FC ROOM END" not in log or (not options.foundry and "FC ROOM EDITS 2" not in log):
                 raise RuntimeError("room or co-build not confirmed")
             if options.foundry:
@@ -70,7 +80,7 @@ def main():
         for flow in flows:
             if len(flow)<3 or not all(n>20 and bodies>0 for tick,n,bodies,q in flow) or flow[-1][-1]<=flow[0][-1]:
                 raise RuntimeError("missing facility or creature updates")
-        if flows and not set(s[-1] for s in flows[0]).intersection(s[-1] for s in flows[1]):
+        if flows and not set.intersection(*({s[-1] for s in flow} for flow in flows)):
             raise RuntimeError("no shared production values")
         if any(codes):
             raise RuntimeError(codes)
