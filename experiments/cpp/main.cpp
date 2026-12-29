@@ -1,0 +1,114 @@
+#include <pspuser.h>
+#include <pspdebug.h>
+#include <pspdisplay.h>
+#include <pspgu.h>
+#include <pspgum.h>
+#include <psppower.h>
+#include <cstdio>
+#include <cstring>
+#include <initializer_list>
+
+PSP_MODULE_INFO("PVHello", PSP_MODULE_USER, 1, 0);
+PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
+PSP_HEAP_SIZE_KB(256);
+PSP_DISABLE_AUTOSTART_PTHREAD();
+
+#if PV_LINK
+// Keep newlib's normal shutdown. Replace only the final return to XMB.
+extern "C" void __wrap_sceKernelExitGame() {
+    sceKernelSelfStopUnloadModule(1, 0, nullptr);
+    sceKernelExitDeleteThread(1);
+}
+#endif
+
+struct Vertex { unsigned color; float x, y, z; };
+alignas(16) static unsigned commands[4096];
+static unsigned times[4096];
+
+static void emit(const char *line) {
+    sceIoWrite(sceKernelStdout(), line, std::strlen(line));
+}
+
+static void finish() {
+    sceGuFinish();
+    sceGuSync(GU_SYNC_FINISH, GU_SYNC_WAIT);
+}
+
+static void init() {
+    pspDebugScreenInitEx(nullptr, PSP_DISPLAY_PIXEL_FORMAT_8888, 0);
+    pspDebugScreenClearLineDisable();
+    pspDebugScreenEnableBackColor(0);
+    sceGuInit();
+    sceGuStart(GU_DIRECT, commands);
+    sceGuDrawBuffer(GU_PSM_8888, nullptr, 512);
+    sceGuDispBuffer(480, 272, reinterpret_cast<void *>(512 * 272 * 4), 512);
+    sceGuOffset(2048 - 240, 2048 - 136);
+    sceGuViewport(2048, 2048, 480, 272);
+    sceGuScissor(0, 0, 480, 272);
+    sceGuEnable(GU_SCISSOR_TEST);
+    sceGuShadeModel(GU_SMOOTH);
+    for (int matrix : {GU_PROJECTION, GU_VIEW, GU_MODEL}) {
+        sceGumMatrixMode(matrix);
+        sceGumLoadIdentity();
+    }
+    finish();
+    sceDisplayWaitVblankStart();
+    sceGuDisplay(GU_TRUE);
+}
+
+static void draw() {
+    sceGuStart(GU_DIRECT, commands);
+    sceGuClearColor(0xff28170e);
+    sceGuClear(GU_COLOR_BUFFER_BIT);
+    auto *v = static_cast<Vertex *>(sceGuGetMemory(3 * sizeof(Vertex)));
+    v[0] = {0xff97f336, .48f, .60f, .1f};
+    v[1] = {0xffffaa34, .10f, -.58f, -.2f};
+    v[2] = {0xff5f71ff, .86f, -.58f, .3f};
+    sceGumDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                    3, nullptr, v);
+    finish();
+}
+
+int main() {
+    init();
+    char line[384];
+    const int cpu = scePowerGetCpuClockFrequencyInt(), bus = scePowerGetBusClockFrequencyInt();
+    const int battery = scePowerGetBatteryLifePercent(), ac = scePowerIsPowerOnline();
+    const int charging = scePowerIsBatteryCharging(), temp = scePowerGetBatteryTemp();
+    const unsigned available = sceKernelTotalFreeMemSize(), largest = sceKernelMaxFreeMemSize();
+    emit("PV " PV_RUN " START " PV_BUILD " " PV_GIT "\n");
+    const auto start = sceKernelGetSystemTimeWide();
+    unsigned elapsed = 0, frames = 0, offset = 0;
+    while (elapsed < PV_SECONDS * 1000000u && frames < 4096) {
+        draw();
+        pspDebugScreenSetOffset(offset);
+        pspDebugScreenSetXY(2, 3);
+        pspDebugScreenPrintf("HELLO WORLD   /   PSP VOXEL   +   C++\n\n"
+            "  BUILD  " PV_BUILD "\n  GIT    " PV_GIT "\n  RUN    " PV_RUN "\n\n"
+            "  TIME   %u ms\n  FRAME  %u\n  FPS    %u\n  LAST   %u us\n\n"
+            "  FREE   %u B\n  MAX    %u B\n  CPU    %d MHz\n  BUS    %d MHz\n\n"
+            "  POWER  %d%%   AC %d   CHG %d\n  TEMP   %d C",
+            elapsed / 1000, frames, elapsed ? frames * 1000000u / elapsed : 0,
+            frames ? times[frames - 1] : 0, available, largest, cpu, bus, battery, ac, charging, temp);
+        sceDisplayWaitVblankStart();
+        offset = reinterpret_cast<unsigned>(sceGuSwapBuffers());
+        const unsigned now = sceKernelGetSystemTimeWide() - start;
+        times[frames++] = now - elapsed;
+        elapsed = now;
+    }
+#if PV_CAPTURE && !PV_LINK
+    sceIoDevctl("emulator:", 0x20, nullptr, 0, nullptr, 0);
+#endif
+    sceGuTerm();
+    for (unsigned i = 0; i < frames;) {
+        int n = std::snprintf(line, sizeof line, "PV " PV_RUN " US");
+        for (int j = 0; j < 24 && i < frames; ++j)
+            n += std::snprintf(line + n, sizeof line - n, " %u", times[i++]);
+        std::strcpy(line + n, "\n");
+        emit(line);
+    }
+    std::snprintf(line, sizeof line, "PV " PV_RUN " END %u %u %u %u %d %d %d %d %d %d\n",
+        frames, elapsed, available, largest, cpu, bus, battery, ac, charging, temp);
+    emit(line);
+    return 0;
+}
