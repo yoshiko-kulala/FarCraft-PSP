@@ -16,6 +16,7 @@ pub struct Scene {
     pub peak_fallback: usize,
     marks: farcraft::landmarks::Landmarks,
     pub stream: Option<Stream>,
+    pub vertex_count: usize,
     pub late: u32,
     pub gaps: u32,
     pub worst_step: u32,
@@ -41,6 +42,7 @@ impl Scene {
             peak_fallback: 0,
             marks: Default::default(),
             stream: None,
+            vertex_count: 0,
             late: 0,
             gaps: 0,
             worst_step: 0,
@@ -198,6 +200,11 @@ impl Scene {
         if self.horizon.is_some() {
             crate::sky::sky(yaw, pitch, sky);
         }
+        self.vertex_count = 0;
+        if crate::VIEW == "sky" {
+            self.profile[3] += crate::clock().wrapping_sub(submission);
+            return (0, 0);
+        }
         sceGuEnable(GuState::Fog);
         let far = self.horizon.as_ref().map_or(95., |h| h.distance as f32);
         let frustum = Frustum::new(&view, far);
@@ -210,26 +217,32 @@ impl Scene {
         } else {
             sceGuFog(35., 95., sky);
         }
-        ge::texture(
-            TexturePixelFormat::PsmT4,
-            false,
-            self.pixels.0.as_ptr().cast(),
-            self.palette.0.as_ptr().cast(),
-        );
-        sceGuTexImage(
-            MipmapLevel::None,
-            32,
-            128,
-            32,
-            self.pixels.0.as_ptr().cast(),
-        );
-        sceGuTexScale(4., 1.);
-        sceGuTexFlush();
+        if crate::VIEW != "faronly" {
+            ge::texture(
+                TexturePixelFormat::PsmT4,
+                false,
+                self.pixels.0.as_ptr().cast(),
+                self.palette.0.as_ptr().cast(),
+            );
+            ge::counted_texture();
+            sceGuTexImage(
+                MipmapLevel::None,
+                32,
+                128,
+                32,
+                self.pixels.0.as_ptr().cast(),
+            );
+            sceGuTexScale(4., 1.);
+            sceGuTexFlush();
+        }
         let mut near = core::mem::take(&mut self.near);
         near.clear();
         let mut calls = 0;
         let mut faces = 0;
         for (x, z, mesh) in self.meshes() {
+            if crate::VIEW == "faronly" {
+                break;
+            }
             if self.horizon.is_some()
                 && self.cull
                 && !frustum.intersects(x, z, 16, [0, mesh.height])
@@ -282,9 +295,10 @@ impl Scene {
             ge::matrix(MatrixMode::View, view);
             calls += 1;
         }
+        self.vertex_count = near.len();
         self.near = near;
         sceGuDisable(GuState::Texture2D);
-        if let Some(h) = &self.horizon {
+        if let Some(h) = self.horizon.as_ref().filter(|_| crate::VIEW != "nearonly") {
             let s = self.stream.as_ref().unwrap();
             let mut submit = |v: &[FarVertex], full: bool| {
                 if full {
@@ -343,6 +357,7 @@ impl Scene {
                 submit(&h.skirts, false);
             }
         }
+        self.vertex_count += faces * 4;
         sceGuDisable(GuState::Fog);
         self.profile[3] = self.profile[3].wrapping_add(crate::clock().wrapping_sub(submission));
         (faces, calls)

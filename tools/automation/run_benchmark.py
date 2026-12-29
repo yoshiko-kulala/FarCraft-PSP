@@ -194,6 +194,7 @@ def run_one(row, folder, history):
         subprocess.run([ROOT / "tools/setup/build.sh", lang, row["target"], str(row["duration_s"])],
                        cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=300, check=True,
                        env=dict(os.environ, PV_RUN=row["run_id"], PV_BUILD=row["build_id"],
+                                FC_VIEW=row["view"], FC_RADIUS=str(row["detail_radius"]), FC_FAR=str(row["far_m"]),
                                 FC_SCENE=row["scenario"], FC_MODE=row["mode"], FC_SEED=str(row["seed"]),
                                 PV_CAPTURE=str(int(row["capture"]))))
     row["build_ms"] = (monotonic() - start) * 1000
@@ -212,7 +213,7 @@ def run_one(row, folder, history):
         if header[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", header[16:]) != size:
             raise ValueError("invalid screenshot format or size")
     row.update(parse((folder / "stdout.log").read_text(), row["run_id"], row["build_id"],
-                     row["git"][:12], row["duration_s"], row["scenario"], row["mode"], row["seed"]))
+                     row["git"][:12], row["duration_s"], row["scenario"], row["mode"], row["seed"], row["view"], row["detail_radius"], row["far_m"]))
     row.update(phase="done", result="ok")
 
 
@@ -250,7 +251,15 @@ def main():
     parser.add_argument("--partition-mib", type=int, choices=range(1, 65), metavar="N",
                         help="require this PSP user partition size before launch")
     parser.add_argument("--capture", action="store_true")
+    parser.add_argument("--view", choices=("full","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
+    profiles = {"performance": (4, 512), "balanced": (6, 512), "quality": (8, 512), "extreme": (6, 1024)}
+    parser.add_argument("--terrain", choices=profiles, default="balanced")
     args = parser.parse_args()
+    radius, far = profiles[args.terrain]
+    if args.view != "full" and args.scenario != "walk":
+        parser.error("--view is a walk diagnostic")
+    if args.terrain != "balanced" and args.scenario not in ("walk","build","glide"):
+        parser.error("profiles require walk, build or glide")
     if not 1 <= args.duration <= 60 or args.repeat < 1:
         parser.error("duration 1..60 seconds, repeat >= 1")
     if not 0 <= args.seed < 2**32:
@@ -291,7 +300,7 @@ def main():
         folder.mkdir()
         row = dict(utc=datetime.now(timezone.utc).isoformat(), run_id=run, git=revision,
                    dirty=dirty, expected_partition=expected, target=args.target, language=args.language, scenario=args.scenario, mode=args.mode, seed=args.seed,
-                   build_id=f"{args.language}-{run[:12]}", profile="release", capture=args.capture,
+                   build_id=f"{args.language}-{run[:12]}", profile="release", view=args.view, terrain=args.terrain, detail_radius=radius, far_m=far, capture=args.capture,
                    duration_s=args.duration, result="failed", reason="", phase="preflight",
                    sdk="pspdev-v20261203" if args.language == "cpp" else
                    "rust-psp-dced052 / nightly-2026-12-15")

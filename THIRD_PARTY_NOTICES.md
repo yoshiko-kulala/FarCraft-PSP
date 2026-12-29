@@ -59,3 +59,10 @@ license bundle for a binary release.
 [FFmpeg](https://ffmpeg.org/legal.html) is an optional external tool for encoding local
 silent demo recordings. Licensing depends on its build options. The Ubuntu 24.04
 binary used for testing includes GPL components and is not distributed here.
+
+## Rendering research
+
+[CrossCraft](https://github.com/CrossCraft/CrossCraft) (GPL-2.0) and
+[Aether](https://github.com/AetherEngine/Aether) were read to compare
+rendering architectures. No source, binaries or assets from those projects
+are included or linked. See the [research notes](docs/research/crosscraft-analysis.md).
