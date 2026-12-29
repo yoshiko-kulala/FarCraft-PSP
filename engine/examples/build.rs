@@ -5,7 +5,7 @@ fn main() {
     for (cache, partial) in [(false, false), (true, false), (true, true)] {
         let mut times = Vec::new();
         for _ in 0..9 {
-            let t = Terrain(7);
+            let t = Terrain::classic(7);
             let mut g = Game::new(t);
             g.player.pitch = -0.72;
             let mut s = Stream::new(t, 6, 8 << 20);

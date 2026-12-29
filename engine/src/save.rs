@@ -81,7 +81,7 @@ pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
     let p = g.player;
     v.extend_from_slice(TAG);
     v.extend(sequence.to_le_bytes());
-    v.extend(g.terrain.0.to_le_bytes());
+    v.extend(g.terrain.seed.to_le_bytes());
     for a in p.base {
         v.extend(a.to_le_bytes());
     }
@@ -110,6 +110,9 @@ pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
     let base = v.len();
     if g.bag != Bag::default() {
         codec::field(&mut v, 1, &g.bag);
+    }
+    if g.terrain.islands {
+        codec::field(&mut v, 2, &1u8);
     }
     if v.len() != base {
         v[..8].copy_from_slice(EXT);
@@ -142,6 +145,7 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
         return Err(Invalid);
     }
     let mut bag = Bag::default();
+    let mut islands = false;
     let mut last = 0;
     while !extra.is_empty() {
         let (tag, mut data) = codec::next(&mut extra)?;
@@ -156,6 +160,7 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
                     return Err(Invalid);
                 }
             }
+            2 if u8::read(&mut data)? == 1 => islands = true,
             _ => return Err(Error::Version),
         }
         if !data.is_empty() {
@@ -163,7 +168,10 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
         }
     }
     let sequence = word(8);
-    let terrain = Terrain(word(12));
+    let terrain = Terrain {
+        seed: word(12),
+        islands,
+    };
     let f = |i| f32::from_bits(word(i));
     let p = Player {
         base: [word(16) as i32, word(20) as i32],
@@ -276,7 +284,7 @@ mod tests {
     use super::*;
     use crate::input::Input;
     fn edited() -> Game {
-        let mut g = Game::new(Terrain(971));
+        let mut g = Game::new(Terrain::classic(971));
         g.player.pitch = -0.72;
         for i in 0..120 {
             g.tick(Input::build(i));
@@ -293,7 +301,7 @@ mod tests {
         assert_eq!(crc(b"123456789"), 0xcbf43926);
         let mut g = edited();
         let bytes = encode(&g, 8);
-        let mut b = Game::new(Terrain(1));
+        let mut b = Game::new(Terrain::classic(1));
         decode(&bytes).unwrap().restore(&mut b);
         assert_eq!(encode(&b, 8), bytes);
         assert_eq!(b.edits.get([-1, 88, -16]), Some(6));
@@ -346,7 +354,7 @@ mod tests {
     }
     #[test]
     fn large_world() {
-        let mut g = Game::new(Terrain(7));
+        let mut g = Game::new(Terrain::classic(7));
         for x in 0..MAX_EDITS {
             assert!(g.edits.set(g.terrain, [x as i32, 94, 0], 10));
         }
@@ -359,7 +367,7 @@ mod tests {
 
 #[test]
 fn custom_inventory_round_trip_and_forward_protection() {
-    let mut g = Game::new(Terrain(73));
+    let mut g = Game::new(Terrain::classic(73));
     let old = encode(&g, 1);
     assert_eq!(&old[..8], TAG);
     g.bag.bar[0] = 4;

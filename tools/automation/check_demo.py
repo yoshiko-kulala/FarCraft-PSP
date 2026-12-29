@@ -50,8 +50,8 @@ def main():
             [(1.1, "title"), (2.6, "explore"), (3.9, "built"), (5.5, "saved"), (6.5, "exit")], 8)
         slot = root / "FARCRAFT_DEV/A.FCS"
         data = slot.read_bytes()
-        if (len(data) != 82 or struct.unpack_from("<III", data, 4) != (1, 1, 7)
-                or data[-5] != 10 or zlib.crc32(data[:-4]) != int.from_bytes(data[-4:], "little")):
+        if (len(data) < 88 or struct.unpack_from("<III", data, 4) != (2, 1, 7)
+                or data[77] != 10 or struct.unpack_from("<I", data, 64)[0] != 1 or zlib.crc32(data[:-4]) != int.from_bytes(data[-4:], "little")):
             raise ValueError("expected one ember block")
         run("load", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                      (4.3, CROSS), (4.6, CROSS), (7.2, START), (7.8, START), (8.1, UP), (8.4, CROSS)],

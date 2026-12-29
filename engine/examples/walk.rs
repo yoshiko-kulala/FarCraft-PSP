@@ -2,7 +2,7 @@ use farcraft::{input::Input, play::Game, simulation::Player, terrain::Terrain};
 use std::time::Instant;
 fn main() {
     for seed in [7, 73, 971] {
-        let t = Terrain(seed);
+        let t = Terrain::classic(seed);
         let (mut base, mut optimized) = (Vec::new(), Vec::new());
         for _ in 0..9 {
             let mut a = Player::spawn(&t, [0, 0]);

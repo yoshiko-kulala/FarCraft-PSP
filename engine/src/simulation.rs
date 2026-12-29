@@ -248,7 +248,7 @@ mod tests {
     }
     #[test]
     fn large_coordinates_and_replay() {
-        let t = Terrain(7);
+        let t = Terrain::classic(7);
         let mut a = Player::spawn(&t, [-6_000_000, 6_000_000]);
         let mut b = a;
         assert!(!a.blocked(&t, a.pos));

@@ -193,7 +193,7 @@ pub unsafe fn run() {
     if env!("PV_LINK") == "0" {
         psp::enable_home_button();
     }
-    let t = Terrain(env!("FC_SEED").parse().unwrap());
+    let t = Terrain::islands(env!("FC_SEED").parse().unwrap());
     let mut game = Game::new(t);
     let mut scene = Scene::new();
     sceCtrlSetSamplingMode(CtrlMode::Analog);
@@ -287,7 +287,7 @@ pub unsafe fn movie() {
     if fd.0 < 0 {
         return;
     }
-    let t = Terrain(env!("FC_SEED").parse().unwrap());
+    let t = Terrain::classic(env!("FC_SEED").parse().unwrap());
     let mut g = Game::new(t);
     g.route(env!("FC_MODE"));
     ge::init(false);

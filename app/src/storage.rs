@@ -143,7 +143,7 @@ pub unsafe fn probe() {
     if !directory(c"ms0:/FC_TEST_ONLY") || directory(c"ef0:/PSP") {
         return;
     }
-    let mut game = Game::new(Terrain(7));
+    let mut game = Game::new(Terrain::classic(7));
     let now = clock();
     match load() {
         Ok((s, recovered)) => {

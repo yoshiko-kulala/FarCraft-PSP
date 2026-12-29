@@ -5,7 +5,20 @@ pub const HEIGHT: i32 = 96;
 pub const WATER: u8 = 5;
 pub const LIMIT: i32 = 100_000_000;
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub struct Terrain(pub u32);
+pub struct Terrain {
+    pub seed: u32,
+    pub islands: bool,
+}
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Biome {
+    Ocean,
+    River,
+    Beach,
+    Highland,
+    Desert,
+    Forest,
+    Meadow,
+}
 
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
 pub struct Column {
@@ -14,6 +27,8 @@ pub struct Column {
     pub river: bool,
     // Inclusive interval below the surface. Empty if lower > upper.
     pub cave: [u8; 2],
+    pub vault: [u8; 2],
+    pub vein: u8,
     pub trunk: u8,
     pub crown: u8,
     pub reach: u8,
@@ -58,8 +73,13 @@ impl Column {
         if y == self.ground {
             return self.top;
         }
-        if y >= self.cave[0] && y <= self.cave[1] {
+        if (y >= self.cave[0] && y <= self.cave[1])
+            || (self.vault[0] != 0 && (self.vault[0]..=self.vault[1]).contains(&y))
+        {
             return 0;
+        }
+        if self.vein != 0 && self.vein >> 1 == y {
+            return 13 + (self.vein & 1);
         }
         if y + 3 > self.ground && self.ground < 48 {
             2
@@ -96,8 +116,32 @@ fn noise<const S: u32>(seed: u32, x: i32, z: i32) -> i32 {
     ) - 128
 }
 impl Terrain {
+    pub const fn classic(seed: u32) -> Self {
+        Self {
+            seed,
+            islands: false,
+        }
+    }
+    pub const fn islands(seed: u32) -> Self {
+        Self {
+            seed,
+            islands: true,
+        }
+    }
+    pub fn biome(self, x: i32, z: i32) -> Biome {
+        let c = self.ground(x, z);
+        match c.ground as i32 {
+            _ if c.river => Biome::River,
+            y if y < SEA => Biome::Ocean,
+            0..=24 => Biome::Beach,
+            48.. => Biome::Highland,
+            _ if c.top == 4 => Biome::Desert,
+            _ if noise::<5>(self.seed ^ 394, x, z) > 20 => Biome::Forest,
+            _ => Biome::Meadow,
+        }
+    }
     pub fn ground(self, x: i32, z: i32) -> Column {
-        let s = self.0;
+        let s = self.seed;
         let continent = noise::<7>(s ^ 749, x, z);
         let ridge = noise::<6>(s ^ 113, x, z);
         let rolls = noise::<5>(s ^ 451, x, z);
@@ -111,8 +155,23 @@ impl Terrain {
         let center = noise::<7>(s ^ 51, axis, z) * 3 / 5 + noise::<5>(s ^ 96, axis, z) / 12;
         let distance = (x - axis - center).abs();
         let bed = SEA - 2 + (distance - 3).max(0) / 2;
-        let y = land.min(bed).clamp(3, 84);
+        let mut y = land.min(bed).clamp(3, 84);
+        let arid = self.islands && rolls > 43 && (25..48).contains(&y);
+        // Twin fluted ridges. One anchor per 32 m, with a margin on all four sides.
+        let mut spire = false;
+        if arid {
+            let h = hash(s ^ 672, x >> 5, z >> 5);
+            let dx = ((x & 31) - 10 - (h & 7) as i32).abs();
+            let dz = ((z & 31) - 10 - ((h >> 3) & 7) as i32).abs();
+            let d = (dx - 4).abs() + dz;
+            if d < 4 {
+                y += ((4 - d) * 3 + if dx < 4 { 0 } else { 2 }).min(11);
+                spire = true;
+            }
+        }
         let top = match y {
+            _ if spire => 12,
+            _ if arid => 4,
             0..=24 => 4,
             25..=39 if detail < -48 => 8,
             25..=47 => 1,
@@ -130,17 +189,30 @@ impl Terrain {
     fn tree(self, x: i32, z: i32, c: &mut Column) {
         // A crown fits within one 8x8 cell. Its anchor does not depend on load order.
         let (gx, gz) = (x >> 3, z >> 3);
-        let v = hash(self.0 ^ 911, gx, gz);
+        let v = hash(self.seed ^ 911, gx, gz);
         let (tx, tz) = (
             gx * 8 + 2 + (v & 3) as i32,
             gz * 8 + 2 + ((v >> 2) & 3) as i32,
         );
         let (dx, dz) = ((x - tx).abs(), (z - tz).abs());
-        if dx.max(dz) > 2 || dx + dz > 3 || noise::<5>(self.0 ^ 394, tx, tz) < (v >> 26) as i32 - 18
+        if dx.max(dz) > 2
+            || dx + dz > 3
+            || noise::<5>(self.seed ^ 394, tx, tz) < (v >> 26) as i32 - 18
         {
             return;
         }
         let base = self.ground(tx, tz);
+        if self.islands && base.top == 4 && base.ground > SEA as u8 {
+            // A fan palm with four lobes, sharing the same trunk material.
+            if dx * dz == 0 {
+                c.crown = base.ground + 5 - (dx + dz) as u8 / 2;
+                c.leaves = 11;
+                if dx + dz == 0 {
+                    c.trunk = c.crown - 1;
+                }
+            }
+            return;
+        }
         if !matches!(base.top, 1 | 8) {
             return;
         }
@@ -148,18 +220,40 @@ impl Terrain {
         if dx + dz == 0 {
             c.trunk = h - 2;
         }
+        if self.islands && (v & 256) != 0 {
+            c.crown = h + 2 - (dx + dz) as u8;
+            c.reach = if dx + dz == 0 { 4 } else { 2 };
+            c.leaves = 7;
+            return;
+        }
         c.crown = h - dx.max(dz) as u8;
         c.reach = if dx.max(dz) < 2 { 3 } else { 1 };
         c.leaves = if (v >> 14) & 3 == 0 { 11 } else { 7 };
     }
     pub fn column(self, x: i32, z: i32) -> Column {
         let mut c = self.ground(x, z);
-        let r = noise::<5>(self.0 ^ 775, x, z).abs();
+        let r = noise::<5>(self.seed ^ 775, x, z).abs();
         if r < 26 {
-            let y = 19 + noise::<5>(self.0 ^ 107, x, z) / 11;
+            let y = 19 + noise::<5>(self.seed ^ 107, x, z) / 11;
             let h = 2 + (26 - r) / 9;
             if y - h + 2 < c.ground as i32 {
                 c.cave = [(y - h) as u8, ((y + h) as u8).min(c.ground - 2)];
+            }
+        }
+        if self.islands && c.ground > 8 {
+            let level = noise::<4>(self.seed ^ 833, x, z);
+            if level > 25 {
+                c.vault = [
+                    (6 - level / 27) as u8,
+                    ((7 + level / 16) as u8).min(c.ground - 2),
+                ];
+            }
+            let gem = hash(self.seed ^ 185, x >> 1, z >> 1);
+            if gem & 7 == 0 {
+                let y = 2 + ((gem >> 4) & 31) as u8;
+                if y + 3 < c.ground {
+                    c.vein = 2 * y + ((gem >> 10) & 1) as u8;
+                }
             }
         }
         self.tree(x, z, &mut c);
@@ -208,30 +302,30 @@ impl Tile {
 #[test]
 fn boundaries_reproducible() {
     for seed in [1, 17, u32::MAX] {
-        let t = Terrain(seed);
-        let mut a = Tile::default();
-        let mut b = Tile::default();
-        for (x, z) in [(-16, -32), (LIMIT - 32, -LIMIT), (-944, 0)] {
-            a.generate(t, x, z);
-            for (dx, dz) in [(16, 0), (0, 16)] {
-                b.generate(t, x + dx, z + dz);
-                for i in 0..16 {
-                    for e in 15..=16 {
-                        let (u, v) = if dx == 0 { (i, e) } else { (e, i) };
-                        assert_eq!(a.col(u, v), b.col(u - dx, v - dz));
-                        assert_eq!(a.col(u, v), t.column(x + u, z + v));
+        for t in [Terrain::classic(seed), Terrain::islands(seed)] {
+            let mut a = Tile::default();
+            let mut b = Tile::default();
+            for (x, z) in [(-16, -32), (LIMIT - 32, -LIMIT), (-944, 0)] {
+                a.generate(t, x, z);
+                for (dx, dz) in [(16, 0), (0, 16)] {
+                    b.generate(t, x + dx, z + dz);
+                    for i in 0..16 {
+                        for e in 15..=16 {
+                            let (u, v) = if dx == 0 { (i, e) } else { (e, i) };
+                            assert_eq!(a.col(u, v), b.col(u - dx, v - dz));
+                            assert_eq!(a.col(u, v), t.column(x + u, z + v));
+                        }
                     }
                 }
             }
         }
     }
 }
-
 #[test]
 fn floors_trees_and_diversity() {
     let mut seen = 0;
     for seed in [7, 73, 971] {
-        let t = Terrain(seed);
+        let t = Terrain::classic(seed);
         for z in (-512..512).step_by(7) {
             for x in (-512..512).step_by(5) {
                 let c = t.column(x, z);
@@ -259,7 +353,7 @@ fn floors_trees_and_diversity() {
 #[test]
 fn connected_canopies_and_basin_seams() {
     for seed in [7, 73, 971] {
-        let t = Terrain(seed);
+        let t = Terrain::classic(seed);
         for z in -384..384 {
             for x in [-224, 224] {
                 let a = t.ground(x, z);
@@ -295,11 +389,38 @@ fn plane_fill_matches_all_apron_samples() {
     let mut b = Section::default();
     let mut tile = Tile::default();
     for seed in [7, 73, 971] {
-        tile.generate(Terrain(seed), -16, 48);
+        tile.generate(Terrain::classic(seed), -16, 48);
         for y in (0..96).step_by(16) {
             tile.fill(&mut a, y);
             b.fill(|x, dy, z| tile.col(x, z).block(y + dy));
             assert_eq!(a.0, b.0);
         }
+    }
+}
+
+#[test]
+fn island_strata() {
+    let mut flags = 0u32;
+    for seed in [7, 73, 971] {
+        let t = Terrain::islands(seed);
+        for z in (-384..384).step_by(5) {
+            for x in (-384..384).step_by(3) {
+                let c = t.column(x, z);
+                flags |= 1 << t.biome(x, z) as u32;
+                if c.top == 12 {
+                    flags |= 128;
+                }
+                if c.vault[0] > 0 && c.vault[1] + 1 < c.cave[0] {
+                    flags |= 256;
+                }
+                if c.vein != 0 {
+                    flags |= 1 << c.block((c.vein >> 1) as i32);
+                }
+                assert!(c.crest() < HEIGHT && c.block(0) != 0 && c.block(c.ground as i32) != 0);
+            }
+        }
+    }
+    for bit in [0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14] {
+        assert_ne!(flags & (1 << bit), 0, "missing {bit}");
     }
 }

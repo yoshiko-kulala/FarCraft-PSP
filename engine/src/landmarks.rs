@@ -39,7 +39,7 @@ impl Landmarks {
                     {
                         continue;
                     }
-                    let seed = hash(s.terrain.0 ^ 911, 2 * a, 2 * b);
+                    let seed = hash(s.terrain.seed ^ 911, 2 * a, 2 * b);
                     let x = a * 16 + 2 + (seed & 3) as i32;
                     let z = b * 16 + 2 + ((seed >> 2) & 3) as i32;
                     let c = s.terrain.column(x, z);
@@ -125,7 +125,7 @@ impl Landmarks {
 
 #[test]
 fn distant_edits_appear_and_return_to_detail() {
-    let t = crate::terrain::Terrain(7);
+    let t = crate::terrain::Terrain::classic(7);
     let mut s = Stream::new(t, 6, 8 << 20);
     let mut marks = Landmarks::default();
     let mut e = Edits::default();

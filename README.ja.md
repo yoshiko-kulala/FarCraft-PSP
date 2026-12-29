@@ -2,7 +2,7 @@
 
 [English](README.md) ・ [環境構築](docs/development/setup.md) ・ [PSP go 接続手順](docs/hardware/psp-go.md)
 
-Tideglass 諸島の森を歩き、川沿いの谷を滑空し、9 種類の素材で建築する技術デモです。
+Tideglass 諸島の森を歩き、川沿いの谷を滑空し、9 枠のホットバーで建築する技術デモです。新規ワールドにはヤシの砂浜、砂漠の双峰、地下の鉱脈があります。
 Rust で独自に開発したボクセルエンジンを使い、64 MB の PSP-2000、PSP-3000、PSP go を対象にしています。
 
 PPSSPP でデモを確認しました。PSP go では XMB から地形を表示し、PSPLink で歩行、滑空、建築、RAM 内の復元を検証しました。

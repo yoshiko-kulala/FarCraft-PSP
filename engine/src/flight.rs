@@ -136,7 +136,7 @@ impl Player {
 }
 #[test]
 fn challenge_and_impact() {
-    let t = Terrain(7);
+    let t = Terrain::classic(7);
     for route in ROUTES {
         let mut p = Player::spawn(&t, [0, 0]);
         p.launch_route(t, route);
@@ -155,7 +155,7 @@ fn challenge_and_impact() {
 }
 #[test]
 fn drag_and_steering() {
-    let t = Terrain(73);
+    let t = Terrain::classic(73);
     let mut p = Player::spawn(&t, [0; 2]);
     p.launch_route(t, "high");
     p.pitch = 0.;

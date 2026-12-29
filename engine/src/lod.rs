@@ -332,7 +332,7 @@ pub fn visible(m: &Mat, x: i32, z: i32, size: i32, far: f32) -> bool {
 
 #[test]
 fn every_footprint_covered_once() {
-    let mut s = Stream::new(Terrain(7), 6, 8 << 20);
+    let mut s = Stream::new(Terrain::classic(7), 6, 8 << 20);
     for d in [256, 512, 1024] {
         let mut h = Horizon::new(d);
         for center in [[0, 0], [-1, 0], [-4, -5], [5_500_000, -5_500_000]] {
@@ -387,7 +387,7 @@ fn conservative_culling() {
 fn full_patch_strip_preserves_shapes_colors_and_diagonals() {
     for d in [256, 512, 1024] {
         let mut h = Horizon::new(d);
-        h.rebuild(Terrain(73), [-3, 7], 0);
+        h.rebuild(Terrain::classic(73), [-3, 7], 0);
         let v = h.patch(0);
         let key = |a: &FarVertex| (a.xyz, a.color);
         let mut a = Vec::new();
@@ -414,7 +414,7 @@ fn full_patch_strip_preserves_shapes_colors_and_diagonals() {
 
 #[test]
 fn cached_seam_samples_match_terrain_during_guard_updates() {
-    let t = Terrain(73);
+    let t = Terrain::classic(73);
     let mut s = Stream::new(t, 8, 8 << 20);
     for d in [256, 512, 1024] {
         let mut h = Horizon::new(d);
