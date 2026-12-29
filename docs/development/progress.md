@@ -43,3 +43,7 @@ PSPLink を終了したり、転送済みの版を上書きしたりしない。
 
 [検証キュー](known-issues.md) ・ [実験記録](../benchmarks/experiments.md) ・
 [性能比較](../benchmarks/scoreboard.md) ・ [次の計画](../../ROADMAP.md)
+
+## ME-41　研究ブランチ限定
+
+[ME-30〜41](../research/me/budget.md) で送信後の独立処理、境界と外周の更新を評価。通常経路の 512 m 画面は ME-29 と全 496 枚一致。PC と PPSSPP のみ。ゲーム本体側への取り込みは行っていない。

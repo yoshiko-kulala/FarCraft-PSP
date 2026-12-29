@@ -32,3 +32,7 @@ SC はメイン CPU。ME は音声・映像処理などに使われる第 2 の 
 - PPSSPP は別のアドレス空間と命令状態で ME を動かす。SC が進んだ量に応じて後から ME のスライスを実行するため、ホストの 2 スレッド同時実行や実機メモリ帯域の模型には使えない。
 
 参照した仕様は [PSP Developer wiki の ME](https://www.psdevwiki.com/psp/Media_Engine)、[PPSSPP の Allegrex 解説](https://www.ppsspp.org/docs/psp-hardware/cpu/allegrex-overview/)、[MeCore.h](https://github.com/hrydgard/ppsspp/blob/v2.0.2/Core/MIPS/MeCore.h)。公開資料の記述と、この実験で観測した値を分けた。
+
+## フレーム計測の続き
+
+- [ME-30〜41　VBlank 超過、照明移管、境界局所更新、追加計算の余力](budget.md)
