@@ -141,6 +141,19 @@ pub struct View {
     pub height: f32,
 }
 #[derive(Default, Clone, Copy)]
+pub struct Counters {
+    pub send: u32,
+    pub collect: u32,
+    pub apply: u32,
+    pub copy: u32,
+    pub moved: u32,
+    pub skips: u32,
+    pub blocked: u32,
+    pub rejected: u32,
+    pub max_depth: u32,
+    pub speculative: u32,
+}
+#[derive(Default, Clone, Copy)]
 pub struct Stats {
     pub sent: u32,
     pub done: u32,
@@ -189,6 +202,7 @@ pub struct Pipeline<B> {
     keys: Vec<Key>,
     avg_us: u64,
     pub stats: Stats,
+    pub meter: Counters,
     pub mode: Mode,
     pub batch: usize,
     pub lockstep: bool,
@@ -228,6 +242,7 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
             keys: Vec::new(),
             avg_us: 5000,
             stats: Stats::default(),
+            meter: Counters::default(),
             mode,
             batch,
             lockstep: false,
@@ -278,6 +293,7 @@ impl<B: Backend<Box<Packet>>> Pipeline<B> {
             cancel: false,
         };
         b.start(ticket, p)?;
+        self.meter.send += ((self.timer.now)() - a.start) as u32;
         self.active = Some(a);
         self.stats.sent += 1;
         Ok(())

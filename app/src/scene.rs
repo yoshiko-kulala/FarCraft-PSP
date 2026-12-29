@@ -14,6 +14,10 @@ pub struct Scene {
     pub lab: Option<crate::lab::GamePipe>,
     #[cfg(feature = "lab")]
     pub view: farcraft_me::game::View,
+    #[cfg(feature = "lab")]
+    pub timing: [u32; 3],
+    #[cfg(feature = "lab")]
+    pub flags: u8,
     order: Vec<Key>,
     near: Vec<farcraft::clip::Near>,
     pub horizon: Option<Horizon>,
@@ -45,6 +49,10 @@ impl Scene {
             lab: None,
             #[cfg(feature = "lab")]
             view: Default::default(),
+            #[cfg(feature = "lab")]
+            timing: [0; 3],
+            #[cfg(feature = "lab")]
+            flags: 0,
             chunks: Vec::new(),
             order: Vec::new(),
             near: Vec::with_capacity(farcraft::clip::MAX_VERTICES),
@@ -277,6 +285,10 @@ impl Scene {
     }
     pub unsafe fn frame(&mut self, eye: [f32; 3], yaw: f32, pitch: f32) -> (usize, usize) {
         let submission = crate::clock();
+        #[cfg(feature = "lab")]
+        {
+            self.timing[0] = submission;
+        }
         let night = 15 - farcraft::light::sky(self.daylight);
         let sky = if night > 8 { 0xffaa8069 } else { 0xffe8d8b3 };
         let view = camera::view(eye, yaw, pitch);
@@ -292,6 +304,42 @@ impl Scene {
         sceGuEnable(GuState::Fog);
         let far = self.horizon.as_ref().map_or(95., |h| h.distance as f32);
         let frustum = Frustum::new(&view, far);
+        #[cfg(feature = "lab")]
+        let mut visible = ([0u64; 5], [0u64; 71]);
+        #[cfg(feature = "lab")]
+        {
+            let before = crate::clock();
+            if let (Some(h), Some(s)) = (&self.horizon, &self.stream) {
+                for (i, (x, z, m)) in self.meshes().enumerate() {
+                    if !self.cull || frustum.intersects(x, z, 16, [0, m.height]) {
+                        visible.0[i / 64] |= 1 << (i % 64);
+                    }
+                }
+                for (i, p) in h.patches.iter().enumerate() {
+                    if p.mask == u16::MAX {
+                        continue;
+                    }
+                    let [x, z] = p.key.unwrap();
+                    if !self.cull
+                        || frustum.intersects(
+                            x * 64 - s.center[0] * 16,
+                            z * 64 - s.center[1] * 16,
+                            64,
+                            p.heights,
+                        )
+                    {
+                        visible.1[i / 64] |= 1 << (i % 64);
+                    }
+                }
+            }
+            self.timing[1] = crate::clock().wrapping_sub(before);
+            self.timing[2] = visible
+                .0
+                .iter()
+                .chain(&visible.1)
+                .map(|x| x.count_ones())
+                .sum();
+        }
         if self.horizon.is_some() {
             ge::matrix(
                 MatrixMode::Projection,
@@ -323,10 +371,15 @@ impl Scene {
         near.clear();
         let mut calls = 0;
         let mut faces = 0;
-        for (x, z, mesh) in self.meshes() {
+        for (_ordinal, (x, z, mesh)) in self.meshes().enumerate() {
             if crate::VIEW == "faronly" {
                 break;
             }
+            #[cfg(feature = "lab")]
+            if self.horizon.is_some() && visible.0[_ordinal / 64] & (1 << (_ordinal % 64)) == 0 {
+                continue;
+            }
+            #[cfg(not(feature = "lab"))]
             if self.horizon.is_some()
                 && self.cull
                 && !frustum.intersects(x, z, 16, [0, mesh.height])
@@ -344,7 +397,7 @@ impl Scene {
                     farcraft::clip::repair(&mut near, v, x, z, eye, &view);
                 }
                 for chunk in v.chunks(BATCH * 4) {
-                    sceGuDrawArray(
+                    crate::graphics::draw(
                         GuPrimitive::Triangles,
                         VertexType::TEXTURE_8BIT
                             | VertexType::COLOR_5650
@@ -378,7 +431,7 @@ impl Scene {
             let identity = camera::model(1., [0.; 3]);
             ge::matrix(MatrixMode::View, identity);
             ge::matrix(MatrixMode::Model, identity);
-            sceGuDrawArray(
+            crate::graphics::draw(
                 GuPrimitive::Triangles,
                 VertexType::TEXTURE_32BITF | VertexType::COLOR_8888 | VertexType::VERTEX_32BITF,
                 near.len() as i32,
@@ -395,7 +448,7 @@ impl Scene {
             let s = self.stream.as_ref().unwrap();
             let mut submit = |v: &[FarVertex], full: bool| {
                 if full {
-                    sceGuDrawArray(
+                    crate::graphics::draw(
                         GuPrimitive::TriangleStrip,
                         VertexType::COLOR_5650 | VertexType::VERTEX_16BIT | VertexType::INDEX_16BIT,
                         h.strip.len() as i32,
@@ -407,7 +460,7 @@ impl Scene {
                     return;
                 }
                 for part in v.chunks(BATCH * 4) {
-                    sceGuDrawArray(
+                    crate::graphics::draw(
                         GuPrimitive::Triangles,
                         VertexType::COLOR_5650 | VertexType::VERTEX_16BIT | VertexType::INDEX_16BIT,
                         (part.len() / 4 * 6) as i32,
@@ -424,6 +477,11 @@ impl Scene {
                 }
                 let [a, b] = p.key.unwrap();
                 let (x, z) = (a * 64 - s.center[0] * 16, b * 64 - s.center[1] * 16);
+                #[cfg(feature = "lab")]
+                if visible.1[i / 64] & (1 << (i % 64)) == 0 {
+                    continue;
+                }
+                #[cfg(not(feature = "lab"))]
                 if self.cull && !frustum.intersects(x, z, 64, p.heights) {
                     continue;
                 }

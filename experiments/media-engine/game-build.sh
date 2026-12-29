@@ -12,9 +12,13 @@ export PV_CAPTURE=0 PV_SECONDS=5 PV_LINK=0 PV_RUN=integration PV_BUILD=PPSSPP_ON
 export FC_SCENE=play FC_SEED=7 FC_MODE=baseline FC_RADIUS=6 FC_FAR=512 FC_BUDGET=14 FC_VIEW=full FC_RENDER=stable
 export PATH="$TOOLS/rustup/toolchains/nightly-2026-12-15-x86_64-unknown-linux-gnu/bin:$TOOLS/cargo/bin:$PATH"
 export RUSTFLAGS="--remap-path-prefix=$ROOT=/farcraft"
-export CARGO_TARGET_DIR="$ROOT/build/integration/target"
-export ME_STUB="$ROOT/build/integration/stub.bin"
-mkdir -p "$ROOT/build/integration" "$ROOT/results/integration"
+case "${ME_SERIES:-integration}" in
+    integration|parallel) series=${ME_SERIES:-integration} ;;
+    *) exit 2 ;;
+esac
+export CARGO_TARGET_DIR="$ROOT/build/$series/target"
+export ME_STUB="$ROOT/build/$series/stub.bin"
+mkdir -p "$ROOT/build/$series" "$ROOT/results/$series"
 psp-gcc -G0 -c "$LAB/psp-me-sys/boot.S" -o "$ME_STUB.o"
 psp-objcopy -O binary -j .text "$ME_STUB.o" "$ME_STUB"
 for variant in "${@:-me}"; do
@@ -24,9 +28,9 @@ for variant in "${@:-me}"; do
         baseline) flags=();;
         *) exit 2;;
     esac
-    out="$ROOT/build/integration/PPSSPP_ONLY-$variant"
+    out="$ROOT/build/$series/PPSSPP_ONLY-$variant"
     mkdir -p "$out"
-    cargo psp --release --locked "${flags[@]}" > "$ROOT/results/integration/$variant-build.log" 2>&1
+    cargo psp --release --locked "${flags[@]}" > "$ROOT/results/$series/$variant-build.log" 2>&1
     elf="$CARGO_TARGET_DIR/mipsel-sony-psp/release/farcraft-psp"
     psp-objdump -dC "$elf" > "$out/disassembly.txt"
     psp-readelf -Ah "$elf" > "$out/abi.txt"

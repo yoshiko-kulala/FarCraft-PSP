@@ -5,6 +5,43 @@ use psp::sys::*;
 // All lists are written through the uncached GU alias. Wait before reuse.
 const LIST_WORDS: usize = if cfg!(feature = "lab") { 131072 } else { 32768 };
 static mut LIST: psp::Align16<[u32; LIST_WORDS]> = psp::Align16([0; LIST_WORDS]);
+#[cfg(feature = "lab")]
+static mut SECOND: psp::Align16<[u32; LIST_WORDS]> = psp::Align16([0; LIST_WORDS]);
+#[cfg(feature = "lab")]
+static mut ODD: bool = false;
+#[cfg(feature = "lab")]
+static mut DRAW: [u32; 4] = [0; 4];
+#[cfg(feature = "lab")]
+pub unsafe fn draws() -> [u32; 4] {
+    DRAW
+}
+#[cfg(feature = "lab")]
+pub unsafe fn reset_frame() {
+    DRAW = [0; 4];
+    reset_counts();
+}
+#[inline(always)]
+pub unsafe fn draw(
+    mode: GuPrimitive,
+    format: VertexType,
+    n: i32,
+    idx: *const c_void,
+    v: *const c_void,
+) {
+    #[cfg(feature = "lab")]
+    {
+        DRAW[0] += 1;
+        DRAW[1] += n as u32;
+        DRAW[2] += match mode {
+            GuPrimitive::Triangles => n / 3,
+            GuPrimitive::TriangleStrip => (n - 2).max(0),
+            GuPrimitive::Sprites => n,
+            _ => 0,
+        } as u32;
+        DRAW[3] += (!idx.is_null()) as u32;
+    }
+    sceGuDrawArray(mode, format, n, idx, v);
+}
 static mut CALL: psp::Align16<[u32; 8192]> = psp::Align16([0; 8192]);
 // Written only by the rendering thread. Counts exclude preload and readback.
 static mut COUNTERS: [u32; 3] = [0; 3];
@@ -18,6 +55,15 @@ pub unsafe fn counted_texture() {
     COUNTERS[1] += 1;
 }
 pub unsafe fn start() {
+    // Alternate lists only after the preceding GE finish fence. Vertex
+    // storage remains read-only from submission through that same fence.
+    #[cfg(feature = "lab")]
+    {
+        ODD = !ODD;
+        if ODD {
+            return sceGuStart(GuContextType::Direct, ptr::addr_of_mut!(SECOND).cast());
+        }
+    }
     sceGuStart(GuContextType::Direct, ptr::addr_of_mut!(LIST).cast())
 }
 pub unsafe fn record() {

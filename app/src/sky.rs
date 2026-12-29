@@ -22,7 +22,7 @@ fn point(x: i32, y: i32, color: u32) -> Point {
 unsafe fn draw(points: &[Point], mode: GuPrimitive) {
     let ptr = sceGuGetMemory(size_of_val(points) as i32);
     ptr::copy_nonoverlapping(points.as_ptr(), ptr.cast(), points.len());
-    sceGuDrawArray(
+    crate::graphics::draw(
         mode,
         VertexType::COLOR_8888 | VertexType::VERTEX_16BIT | VertexType::TRANSFORM_2D,
         points.len() as i32,

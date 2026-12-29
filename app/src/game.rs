@@ -103,7 +103,7 @@ unsafe fn cuboid(center: [f32; 3], scale: [f32; 3], id: u8) {
             at += 1;
         }
     }
-    sceGuDrawArray(
+    crate::graphics::draw(
         GuPrimitive::Triangles,
         VertexType::COLOR_8888 | VertexType::VERTEX_32BITF,
         36,
@@ -138,7 +138,7 @@ unsafe fn wire(game: &Game, [x, y, z]: [i32; 3], color: u32) {
             }
         }
     }
-    sceGuDrawArray(
+    crate::graphics::draw(
         GuPrimitive::Lines,
         VertexType::COLOR_8888 | VertexType::VERTEX_32BITF,
         24,
