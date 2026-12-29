@@ -511,7 +511,17 @@ unsafe fn benchmark() {
             };
             let us = clock().wrapping_sub(start);
             line.clear();
-            writeln!(line, "PV {RUN} RAM {} {us} {}", bytes.len(), matched as u8).unwrap();
+            let extension = bytes
+                .len()
+                .saturating_sub(farcraft::save::BASE + 10 * g.edits.0.len());
+            writeln!(
+                line,
+                "PV {RUN} RAM {} {us} {} {} {extension}",
+                bytes.len(),
+                matched as u8,
+                bytes[4]
+            )
+            .unwrap();
             emit(&line);
         }
         if SCENE == "glide" {

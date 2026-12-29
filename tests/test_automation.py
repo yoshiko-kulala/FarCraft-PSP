@@ -229,6 +229,12 @@ class EditSaveTest(unittest.TestCase):
         self.assertTrue(row["ram_restored"])
         self.assertEqual(row["ram_save_bytes"], 82)
         self.assertEqual(row["ram_check_us"], 3200)
+        current = text.replace("82 3200 1", "208 3200 1 2 126")
+        self.assertEqual(parse(current, "abc", "build", "head", 1, "build")["ram_save_version"], 2)
+        for bad in ("208 3200 1 2 125", "208 3200 1 1 126", "208 3200 1 3 126",
+                    "82 3200 1 2 0", "208 3200 0 2 126", "524371 3200 1 2 524289"):
+            with self.assertRaises(ValueError):
+                parse(text.replace("82 3200 1", bad), "abc", "build", "head", 1, "build")
         for bad in ("82 3200 0", "72 3200 1", "82 0 1", "82 3200"):
             with self.assertRaises(ValueError):
                 parse(text.replace("82 3200 1", bad), "abc", "build", "head", 1, "build")

@@ -82,10 +82,15 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         result.update(edits=edits, changes=changes, edit_batches=batches, edit_max_us=worst)
         if rows[1][:1] != ["RAM"]:
             raise ValueError("missing in-memory save check")
-        size, elapsed, restored = map(int, rows.pop(1)[1:])
-        if size != 72 + 10 * changes or elapsed <= 0 or restored != 1:
+        size, elapsed, restored, *format_info = map(int, rows.pop(1)[1:])
+        # Legacy diagnostics had no extension metadata and only proved v1 length.
+        version, extension = format_info or [1, 0]
+        if not ((version == 1 and extension == 0) or (version == 2 and 6 <= extension <= 512 * 1024)):
+            raise ValueError("invalid RAM save version or extension size")
+        if changes > 65536 or size != 72 + 10 * changes + extension or elapsed <= 0 or restored != 1:
             raise ValueError("in-memory save recovery failed")
-        result.update(ram_save_bytes=size, ram_check_us=elapsed, ram_restored=True)
+        result.update(ram_save_bytes=size, ram_check_us=elapsed, ram_restored=True,
+                      ram_save_version=version, ram_extension_bytes=extension)
     if scenario=="glide":
         if rows[1][:1]!=["AIR"]:
             raise ValueError("missing airspeed")
