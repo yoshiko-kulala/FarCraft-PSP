@@ -9,6 +9,29 @@ from tempfile import TemporaryDirectory
 from run_benchmark import LOCAL, ROOT
 
 
+def validate_flows(flows):
+    """Compare each peer at its own snapshot tick with the PC simulation."""
+    for flow in flows:
+        if (len(flow) < 3 or not all(n > 20 and bodies > 0 for tick, n, bodies, q in flow)
+                or flow[-1][-1] <= flow[0][-1]
+                or any(a[0] >= b[0] for a, b in zip(flow, flow[1:]))):
+            raise RuntimeError("missing facility or creature updates")
+    if not set.intersection(*({s[-1] for s in flow} for flow in flows)):
+        raise RuntimeError("no shared production values")
+    ticks = sorted({row[0] for flow in flows for row in flow})
+    output = subprocess.check_output(
+        [ROOT / "engine/target/release/examples/foundry", "--trace", *map(str, ticks)], text=True)
+    reference = [list(map(int, line.split()[1:])) for line in output.splitlines() if line.startswith("LIVE ")]
+    if [row[0] for row in reference] != ticks:
+        raise RuntimeError("incomplete PC replay")
+    expected = {row[0]: row for row in reference}
+    for peer, flow in enumerate(flows):
+        for row in flow:
+            if row != expected[row[0]]:
+                raise RuntimeError(f"peer {peer} {row} differs from PC {expected[row[0]]}")
+    print(f"Verified {sum(map(len, flows))} snapshots at {len(ticks)} distinct ticks", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     layouts = parser.add_mutually_exclusive_group()
@@ -130,11 +153,8 @@ def main():
                 raise RuntimeError("room or co-build not confirmed")
             if options.foundry:
                 flows.append([list(map(int,line.split()[3:])) for line in log.splitlines() if line.startswith("FC ROOM LIVE ")])
-        for flow in flows:
-            if len(flow)<3 or not all(n>20 and bodies>0 for tick,n,bodies,q in flow) or flow[-1][-1]<=flow[0][-1]:
-                raise RuntimeError("missing facility or creature updates")
-        if flows and not set.intersection(*({s[-1] for s in flow} for flow in flows)):
-            raise RuntimeError("no shared production values")
+        if options.foundry:
+            validate_flows(flows)
         if any(codes):
             raise RuntimeError(codes)
 

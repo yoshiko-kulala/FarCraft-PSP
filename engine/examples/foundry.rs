@@ -245,6 +245,25 @@ fn main() {
         let mut g = start();
         g.player.pos = [8.5, 83., 14.5];
         g.player.pitch = -0.24;
+        if path == "--trace" {
+            // Guests observe this fixture without modifying the equipment.
+            // Recreate the host simulation at each reported tick, including
+            // the ticks falling between the normal one-second log samples.
+            for arg in &args[2..] {
+                let tick: u32 = arg.parse().unwrap();
+                assert!((g.ticks..=5400).contains(&tick));
+                let elapsed = tick - g.ticks;
+                advance(&mut g, elapsed);
+                println!(
+                    "LIVE {} {} {} {}",
+                    g.ticks,
+                    g.sim.nodes,
+                    g.sim.bodies,
+                    g.total(PLUME)
+                );
+            }
+            return;
+        }
         if let Some(out) = args.get(2) {
             let data = std::fs::read(out).unwrap();
             let mut copy = Game::new(g.terrain);

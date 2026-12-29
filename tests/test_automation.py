@@ -25,6 +25,20 @@ def sfo(keys):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_facility_observations_must_match_at_their_own_tick(self):
+        from check_adhoc import validate_flows
+        from contextlib import redirect_stdout
+        from io import StringIO
+        host = [[3001, 133, 4, 12], [3061, 133, 3, 13], [3121, 133, 5, 13]]
+        guest = [[3005, 133, 4, 12], [3061, 133, 3, 13], [3131, 133, 5, 13]]
+        rows = [host[0], guest[0], host[1], host[2], guest[2]]
+        output = "".join("LIVE " + " ".join(map(str, r)) + "\n" for r in rows)
+        with patch("check_adhoc.subprocess.check_output", return_value=output), redirect_stdout(StringIO()):
+            validate_flows([host, guest])
+            for bad in ([3061, 133, 4, 13], [3061, 132, 3, 13], [3061, 133, 3, 12], guest[0]):
+                with self.assertRaises(RuntimeError):
+                    validate_flows([host, [guest[0], bad, guest[2]]])
+
     def test_render_diagnostics(self):
         detail = "PV abc DETAIL 100 408 20 25 8 1408 5 6 2 8 4\n"
         draw = "PV abc GE triangle baseline 3 1 1 1 256 0 30 0 300 0 4 500 800 1000\n"
