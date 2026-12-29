@@ -32,6 +32,10 @@ fn on(v: bool) -> u8 {
 }
 impl Game {
     pub fn interact(&mut self, p: Cell) -> bool {
+        if self.block(p) == crate::life::CAMP {
+            self.life.home = p;
+            return true;
+        }
         if crate::depot::container(self.block(p)) {
             return self.stow(p);
         }

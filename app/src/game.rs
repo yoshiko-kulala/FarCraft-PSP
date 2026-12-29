@@ -161,6 +161,12 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             sky::rect(12, 244, 246, 18, 0xff322318);
             sky::rect(15, 249, (p.airspeed() * 2.3) as i32, 7, 0xff80e5ff);
         }
+        if !game.bag.creative {
+            sky::rect(12, 183, 208, 42, 0xff322318);
+            sky::rect(20, 201, game.life.hp as i32 * 4, 4, 0xff7579f4);
+            sky::rect(108, 201, game.life.food as i32 * 3, 4, 0xff74d4f8);
+            sky::rect(173, 201, game.life.breath as i32 * 2 / 5, 4, 0xfffce380);
+        }
         if let Some((p, n)) = game.mining {
             sky::rect(215, 152, 50, 3, 0xff35271e);
             sky::rect(
@@ -261,10 +267,17 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
             }
         }
         if !game.bag.creative {
+            if game.life.grave != [0; 3] {
+                let [x, y, z] = game.life.grave;
+                line.clear();
+                write!(line, "RECOVER {x} {y} {z}\0").unwrap();
+                label(16, 168, line);
+            }
+            label(20, 188, "HP         FOOD    AIR\0");
             line.clear();
             write!(
                 line,
-                "PICK {}  GUARD {}  STACK {}\0",
+                "TOOL {} DEF {} N {}\0",
                 game.life.wear,
                 game.life.armor,
                 game.bag.count(game.bag.bar[game.material])

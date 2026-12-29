@@ -362,9 +362,11 @@ impl Game {
             self.ticks = self.ticks.wrapping_add(1);
             if self.ticks % 6 == 0 {
                 self.dynamics();
+                self.vitals();
             }
             return;
         }
+        let falling_speed = -self.player.velocity[1];
         let key = self.player.base.map(|v| v * 16);
         if key != self.origin && self.player.pos[1] < (crate::terrain::HEIGHT + 10) as f32 {
             self.tile.generate(self.terrain, key[0], key[1]);
@@ -387,7 +389,11 @@ impl Game {
                 && self
                     .hit
                     .and_then(|h| self.sim.node(h.cell))
-                    .is_some_and(|n| n.kind >= 18);
+                    .is_some_and(|n| n.kind >= 18)
+                || (self.building
+                    && self
+                        .hit
+                        .is_some_and(|h| self.block(h.cell) == crate::life::CAMP));
             if !using && pressed & UP != 0 {
                 self.building = false;
                 if self.player.mode == Mode::Glide {
@@ -470,9 +476,16 @@ impl Game {
                 self.player.tick(&blocks, pad, pressed);
             }
         }
+        if self.player.grounded
+            && falling_speed > 14.
+            && !crate::fluid::liquid(self.block(self.player.xyz()))
+        {
+            self.hurt((falling_speed - 13.) as u8);
+        }
         self.ticks = self.ticks.wrapping_add(1);
         if self.ticks % 6 == 0 {
             self.dynamics();
+            self.vitals();
         }
     }
 }

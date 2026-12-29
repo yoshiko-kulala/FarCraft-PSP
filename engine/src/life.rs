@@ -233,3 +233,163 @@ mod tests {
         assert_eq!(g.bag.count(ALLOY), 0);
     }
 }
+
+impl Game {
+    pub fn hurt(&mut self, mut amount: u8) {
+        if self.bag.creative || self.life.cooldown > 0 {
+            return;
+        }
+        if self.life.armor > 0 {
+            self.life.armor = self.life.armor.saturating_sub(amount);
+            amount = amount.div_ceil(2);
+        }
+        self.life.hp = self.life.hp.saturating_sub(amount);
+        self.life.cooldown = 5;
+    }
+    fn die(&mut self) {
+        if let Some(b) = self.rider() {
+            self.board(b.cell);
+        }
+        if self.life.lost.iter().all(|&q| q == 0) {
+            self.life.grave = self.player.xyz();
+            self.life.grave[1] = self.life.grave[1].clamp(1, 95);
+        }
+        for (count, lost) in self.bag.counts.iter_mut().zip(&mut self.life.lost) {
+            let take = (*count).min(MAX_STACK - *lost);
+            *count -= take;
+            *lost += take;
+        }
+        let home = self.life.home;
+        let mut p = crate::simulation::Player::spawn(
+            &crate::play::Local {
+                terrain: self.terrain,
+                origin: self.origin,
+                tile: &self.tile,
+                edits: &self.edits,
+            },
+            chunk(home),
+        );
+        if self.block(home) == CAMP
+            && self.block(above(home)) == 0
+            && self.block(above(above(home))) == 0
+        {
+            p.base = chunk(home);
+            p.pos = [
+                home[0].rem_euclid(16) as f32 + 0.5,
+                home[1] as f32 + 1.,
+                home[2].rem_euclid(16) as f32 + 0.5,
+            ];
+        }
+        p.sensitivity = self.player.sensitivity;
+        self.player = p;
+        self.life.hp = 20;
+        self.life.breath = 100;
+        self.life.food = 10;
+        self.life.cooldown = 25;
+        self.life.deaths = self.life.deaths.saturating_add(1);
+        self.hit = None;
+        self.building = false;
+        self.mining = None;
+    }
+    pub(crate) fn vitals(&mut self) {
+        if self.bag.creative {
+            return;
+        }
+        self.life.cooldown = self.life.cooldown.saturating_sub(1);
+        let p = self.player.xyz();
+        let mut head = p;
+        head[1] = libm::floorf(self.player.eye()[1]) as i32;
+        let m = self.block(head);
+        if crate::fluid::hot(m) || crate::fluid::hot(self.block(p)) {
+            self.hurt(5);
+        }
+        if matches!(m, 5 | 62) {
+            self.life.breath = self.life.breath.saturating_sub(1);
+            if self.life.breath == 0 {
+                self.hurt(2);
+            }
+        } else {
+            self.life.breath = (self.life.breath + 6).min(100);
+        }
+        if self.life.hp == 0 {
+            self.die();
+            return;
+        }
+        if self.ticks % 1800 == 0 {
+            self.life.food = self.life.food.saturating_sub(1);
+        }
+        if self.ticks % 180 == 0
+            && self.life.food >= 8
+            && self.life.cooldown == 0
+            && self.life.hp < 20
+        {
+            self.life.hp += 1;
+            self.life.food -= 1;
+        }
+        if self.life.grave != [0; 3] && (0..3).all(|i| self.life.grave[i].abs_diff(p[i]) <= 1) {
+            for (count, lost) in self.bag.counts.iter_mut().zip(&mut self.life.lost) {
+                let take = (*lost).min(MAX_STACK - *count);
+                *count += take;
+                *lost -= take;
+            }
+            if self.life.lost.iter().all(|&n| n == 0) {
+                self.life.grave = [0; 3];
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod damage {
+    use super::*;
+    use crate::{input::Input, save, terrain::Terrain};
+    #[test]
+    fn environment_gear_and_rescue() {
+        let mut g = Game::new(Terrain::islands(73));
+        g.bag.creative = false;
+        g.modify([1, 80, 4], CAMP);
+        assert!(g.interact([1, 80, 4]));
+        g.player.pos = [3.5, 84., 4.5];
+        g.bag.add(6, 18);
+        g.bag.add(GUARD, 1);
+        g.use_item(GUARD);
+        g.hurt(9);
+        assert_eq!(g.life.hp, 15);
+        g.bag.add(RATION, 1);
+        g.use_item(RATION);
+        assert_eq!(g.life.hp, 18);
+        g.replace([3, 85, 4], 5, 0);
+        g.ticks = 60;
+        for _ in 0..106 {
+            g.vitals();
+        }
+        assert!(g.life.hp < 18 && g.life.breath == 0);
+        g.replace([3, 85, 4], 17, 0);
+        for _ in 0..50 {
+            g.vitals();
+            if g.life.deaths > 0 {
+                break;
+            }
+        }
+        assert_eq!(g.player.xyz(), [1, 81, 4]);
+        assert_eq!(g.bag.count(6), 0);
+        let data = save::encode(&g, 2);
+        save::decode(&data).unwrap().restore(&mut g);
+        assert_eq!(g.life.lost[6], 18);
+        g.player.pos = [3.5, 84., 4.5];
+        g.vitals();
+        assert_eq!(g.bag.count(6), 18);
+        assert_eq!(g.life.lost[6], 0);
+    }
+    #[test]
+    fn landing_costs_health() {
+        let mut g = Game::new(Terrain::islands(7));
+        g.bag.creative = false;
+        g.player.pos = [8.5, 93., 8.5];
+        g.player.grounded = false;
+        g.modify([8, 80, 8], 3);
+        for _ in 0..90 {
+            g.tick(Input::default());
+        }
+        assert!(g.life.hp < 20 && g.life.deaths == 0 && g.player.grounded);
+    }
+}

@@ -198,6 +198,7 @@ impl Game {
     }
     pub fn total(&self, id: u8) -> usize {
         self.bag.count(id) as usize
+            + self.life.lost[id as usize] as usize
             + self
                 .sim
                 .regions

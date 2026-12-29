@@ -162,7 +162,16 @@ impl Player {
                 self.velocity[1] = 8.2;
                 self.grounded = false;
             }
-            self.velocity[1] = (self.velocity[1] - 22. * DT).max(-38.);
+            let [x, y, z] = self.xyz();
+            if matches!(w.block(x, y, z), 5 | 62) {
+                self.velocity[1] = if pad.keys & R != 0 {
+                    4.
+                } else {
+                    (self.velocity[1] - 6. * DT).max(-2.)
+                };
+            } else {
+                self.velocity[1] = (self.velocity[1] - 22. * DT).max(-38.);
+            }
         }
         self.integrate(w);
     }

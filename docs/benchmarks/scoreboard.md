@@ -352,3 +352,7 @@ PC 60 件、Python 17 件。PPSSPP 143 tick、178 セル。
 ## Phase 23
 
 PC 61 件、Python 17 件。PPSSPP 通常版で草 1 個を種 1 個にして保存。
+
+## Phase 24
+
+PC 63 件、Python 17 件。PPSSPP で同じ収集・製作操作を通過。
