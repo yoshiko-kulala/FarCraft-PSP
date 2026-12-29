@@ -4,7 +4,7 @@ use crate::{
     codec::Value,
     edit,
     input::{Input, START},
-    play::Game,
+    play::{BuildView, Game},
     save::{self, Error},
     simulation::Player,
     terrain::LIMIT,
@@ -61,6 +61,7 @@ pub struct Host {
     pub seats: [Seat; SEATS],
     pub frames: u32,
     pub skipped: usize,
+    host_view: BuildView,
 }
 #[derive(Default)]
 pub struct Seat {
@@ -70,6 +71,8 @@ pub struct Seat {
     seq: u32,
     revision: u32,
     sent: Vec<u8>,
+    sent_view: BuildView,
+    confirmed: Option<(u32, BuildView)>,
     pending: Vec<u8>,
 }
 fn share(g: &mut Game, guest: &mut Game) {
@@ -94,6 +97,22 @@ impl Host {
             *s = Seat::default();
         }
     }
+    /// Rising L/R inputs for comparing attempted and successful edits in a trace.
+    pub fn building_presses(&self, g: &Game, pad: Input) -> u8 {
+        fn edit_pressed(v: &Game, pad: Input) -> u8 {
+            use crate::input::{L, R};
+            u8::from(v.building && !v.panel && (pad.keys & !v.old & (L | R)) != 0)
+        }
+        let mut mask = edit_pressed(g, pad);
+        for (i, s) in self.seats.iter().enumerate() {
+            if let Some(v) = s.visitor.as_ref() {
+                if self.frames.wrapping_add(1).wrapping_sub(s.last) <= 15 {
+                    mask |= edit_pressed(v, s.input) << (i + 1);
+                }
+            }
+        }
+        mask
+    }
     /// Applied player actions only. Automatic machine edits do not count.
     pub fn building_counts(&self, g: &Game) -> [u32; SEATS + 1] {
         core::array::from_fn(|i| {
@@ -116,10 +135,19 @@ impl Host {
         self.frames = self.frames.wrapping_add(1);
         g.visitors.clear();
         g.visitors.extend(self.poses().map(|p| p.xyz()));
-        g.tick(Input {
-            keys: pad.keys & !START,
-            ..pad
-        });
+        let local = if g.visitors.is_empty() {
+            BuildView::Local
+        } else {
+            self.host_view
+        };
+        g.tick_with_view(
+            Input {
+                keys: pad.keys & !START,
+                ..pad
+            },
+            local,
+        );
+        self.host_view = BuildView::at(g, g.hit);
         for i in 0..SEATS {
             if !self.active(i) {
                 continue;
@@ -134,7 +162,10 @@ impl Host {
             if let Some(v) = s.visitor.as_mut() {
                 let old = v.player;
                 share(g, v);
-                v.tick(if age > 15 { Input::default() } else { s.input });
+                let view = s
+                    .confirmed
+                    .map_or(BuildView::Remote(None), |(_, view)| view);
+                v.tick_with_view(if age > 15 { Input::default() } else { s.input }, view);
                 if !crate::dynamics::awake(v.player.base, g.player.base) {
                     v.player = if crate::dynamics::awake(old.base, g.player.base) {
                         old
@@ -209,12 +240,20 @@ impl Host {
         s.seq = seq;
         s.last = self.frames;
         s.input = pad;
+        // A guest can still see the previous revision while a multi-page
+        // response is in flight. A reconnect has no confirmed target yet.
+        if ack != 0 && ack == s.revision {
+            s.confirmed = Some((ack, s.sent_view));
+        } else if s.confirmed.is_some_and(|(id, _)| id != ack) {
+            s.confirmed = None;
+        }
         if page == 0 && (s.pending.is_empty() || ack == s.revision || ack == 0 && s.revision > 1) {
             self.update_visitors(g, id);
             let s = &mut self.seats[id];
             let v = s.visitor.as_mut()?;
             s.revision = s.revision.wrapping_add(1).max(1);
             share(g, v);
+            s.sent_view = BuildView::at(v, v.crosshair());
             let bytes = save::encode(v, s.revision);
             share(g, v);
             let mut payload = Vec::new();
@@ -402,19 +441,7 @@ impl Client {
         g.building = snap.building;
         g.sun_offset = snap.sun_offset;
         g.ticks = snap.ticks;
-        g.hit = if g.building {
-            edit::ray(
-                &crate::play::Local {
-                    terrain: g.terrain,
-                    tile: &g.tile,
-                    edits: &g.edits,
-                    origin: g.origin,
-                },
-                g.player,
-            )
-        } else {
-            None
-        };
+        g.hit = g.crosshair();
         g.pending = pending;
         g.paused = false;
         g.visitors = visitors;
@@ -472,6 +499,58 @@ mod tests {
             host.tick(&mut g, Input::default());
         }
         assert_eq!(g.player.base, [1, 0]);
+    }
+
+    #[test]
+    fn changing_material_during_a_partial_reply_cannot_redirect_a_guest_press() {
+        use crate::simulation::Mode;
+        let mut g = Game::new(Terrain::classic(7));
+        g.player.switch(Mode::Fly);
+        g.player.pos = [6.5, 80., 9.5];
+        g.player.yaw = 0.;
+        g.player.pitch = 0.;
+        let wall = [8, 83, 4];
+        assert!(g.modify(wall, 3));
+        let mut h = Host::default();
+        let mut c = Client::default();
+        let mut view = Game::new(g.terrain);
+        let pad = |keys| Input {
+            keys,
+            ..Default::default()
+        };
+        for key in [DOWN, 0, 0] {
+            let b = h.reply(&mut g, 0, &c.request(pad(key))).unwrap();
+            assert!(c.accept(&mut view, &b).unwrap());
+            h.tick(&mut g, pad(0));
+        }
+        assert_eq!(view.hit.unwrap().cell, wall);
+        assert_eq!(view.block(wall), 3);
+        // Make the new snapshot span at least three pages. The old point
+        // is still in the same place, but the material is now different.
+        assert!(g.modify(wall, 6));
+        for x in 30..230 {
+            assert!(g.modify([x, 90, 7], 3));
+        }
+        let old = c.revision;
+        for key in [0, L] {
+            let b = h.reply(&mut g, 0, &c.request(pad(key))).unwrap();
+            assert!(!c.accept(&mut view, &b).unwrap());
+            h.tick(&mut g, pad(0));
+            assert_eq!(g.block(wall), 6);
+            assert_eq!(c.revision, old);
+        }
+        let b = h.reply(&mut g, 0, &c.request(pad(L))).unwrap();
+        assert!(c.accept(&mut view, &b).unwrap());
+        assert_eq!(view.block(wall), 6);
+        h.tick(&mut g, pad(0));
+        assert_eq!(h.building_counts(&g), [0; 4]);
+        for key in [0, L] {
+            let b = h.reply(&mut g, 0, &c.request(pad(key))).unwrap();
+            assert!(c.accept(&mut view, &b).unwrap());
+            h.tick(&mut g, pad(0));
+        }
+        assert_eq!(g.block(wall), 0);
+        assert_eq!(h.building_counts(&g), [0, 1, 0, 0]);
     }
 
     #[test]

@@ -278,6 +278,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
             while acc >= 1000000 {
                 if tracing {
                     let before = host.building_counts(g);
+                    let presses = host.building_presses(g, input);
                     host.tick(g, input);
                     let after = host.building_counts(g);
                     let mut applied = 0u8;
@@ -285,6 +286,11 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                         if after[i].wrapping_sub(before[i]) == 1 {
                             applied |= 1 << i;
                         }
+                    }
+                    if presses != 0 {
+                        line.clear();
+                        writeln!(line, "FC PRESS {} {}", g.ticks, presses).unwrap();
+                        emit(line);
                     }
                     if applied != 0 {
                         line.clear();

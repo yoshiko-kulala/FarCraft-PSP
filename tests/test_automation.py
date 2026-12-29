@@ -65,6 +65,20 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 joint_strokes(bad, True)
 
+    def test_one_action_per_face_requires_all_four_inputs(self):
+        from check_adhoc import joint_strokes
+        wall = "".join(f"FC ROOM EDITS {n} BODIES 0\n" for n in (54, 55, 54, 55))
+        log = wall + "".join(f"FC PRESS {t} 1\nFC STROKE {t} 1\nFC PRESS {t+2} 14\n"
+                             for t in (17, 50, 84))
+        self.assertEqual(joint_strokes(log, True, True),
+                         [[17, 50, 84], [19, 52, 86], [19, 52, 86], [19, 52, 86]])
+        self.assertEqual(joint_strokes(wall, False, True), [])
+        for bad in (log.replace("19 14", "19 6"), log.replace("STROKE 50 1", "STROKE 50 3"),
+                    log.replace("55 BODIES", "56 BODIES"), log.replace("19 14", "25 14"),
+                    log.replace("STROKE 84", "STROKE 86")):
+            with self.assertRaises(RuntimeError):
+                joint_strokes(bad, True, True)
+
     def test_ride_requires_cross_chunk_travel_for_each_guest(self):
         from check_adhoc import validate_worlds
         from contextlib import redirect_stdout

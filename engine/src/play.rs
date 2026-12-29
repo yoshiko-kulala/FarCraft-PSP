@@ -51,6 +51,19 @@ pub enum Notice {
     Recovered,
     Failed(crate::save::Error),
 }
+/// The host derives these targets from its own world snapshots. An empty
+/// view cannot authorize an action on a newly appeared surface.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum BuildView {
+    #[default]
+    Local,
+    Remote(Option<(Hit, u8)>),
+}
+impl BuildView {
+    pub(crate) fn at(game: &Game, hit: Option<Hit>) -> Self {
+        Self::Remote(hit.map(|h| (h, game.block(h.cell))))
+    }
+}
 const MENU: usize = 7;
 pub struct Game {
     pub(crate) ride_motion: Option<crate::rail::Motion>,
@@ -221,7 +234,24 @@ impl Game {
             self.tick(pad);
         }
     }
+    pub(crate) fn crosshair(&self) -> Option<Hit> {
+        if !self.building {
+            return None;
+        }
+        edit::ray(
+            &Local {
+                terrain: self.terrain,
+                tile: &self.tile,
+                edits: &self.edits,
+                origin: self.origin,
+            },
+            self.player,
+        )
+    }
     pub fn tick(&mut self, pad: Input) {
+        self.tick_with_view(pad, BuildView::Local);
+    }
+    pub(crate) fn tick_with_view(&mut self, pad: Input, view: BuildView) {
         let pressed = pad.keys & !self.old;
         self.old = pad.keys;
         // A press that closes the pack or pause menu belongs to that UI
@@ -515,7 +545,11 @@ impl Game {
                     }
                 } else if ready {
                     self.repeat = 11;
-                    if let Some(hit) = self.hit {
+                    // Consume the press even when another builder has
+                    // changed the target. Never retarget it through the wall.
+                    if let Some(hit) = self.hit.filter(|_| {
+                        view == BuildView::Local || view == BuildView::at(self, self.hit)
+                    }) {
                         let m = if keys == L { 0 } else { selected };
                         if self.build_action(hit, m) {
                             self.edit_count += 1;

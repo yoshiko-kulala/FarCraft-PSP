@@ -62,11 +62,12 @@ def read_worlds(log, flow):
     return worlds
 
 
-def validate_worlds(peers, example="foundry", plan=()):
+def validate_worlds(peers, example="foundry", plan=(), same=False):
     ticks = sorted(set().union(*peers))
     steps = [",".join(map(str, row)) for row in plan]
     output = subprocess.check_output(
-        [ROOT / "engine/target/release/examples" / example, "--world-trace", *steps, *map(str, ticks)], text=True)
+        [ROOT / "engine/target/release/examples" / example, *(["--same"] if same else []),
+         "--world-trace", *steps, *map(str, ticks)], text=True)
     expected, seats = {}, {}
     for line in output.splitlines():
         if line.startswith("SEAT "):
@@ -93,20 +94,26 @@ def validate_worlds(peers, example="foundry", plan=()):
           flush=True)
 
 
-def joint_strokes(log, host):
+def joint_strokes(log, host, same=False):
     # Accepted actions at host ticks distinguish concurrent input from a
     # single player producing the same number of edits over time.
     counts = [int(line.split()[3]) for line in log.splitlines() if line.startswith("FC ROOM EDITS ")]
     # One video frame can span multiple simulation ticks.
-    peaks = [n for n in counts if n in (45, 49)]
-    if peaks != [45, 49, 45, 49] or not all(45 <= c <= 49 for c in counts):
+    low, high = (54, 55) if same else (45, 49)
+    peaks = [n for n in counts if n in (low, high)]
+    if peaks != [low, high, low, high] or not all(low <= c <= high for c in counts):
         raise RuntimeError(f"missing wall stage {counts}")
     if not host:
         return []
     ticks = [[] for _ in range(4)]
     previous = 0
+    events = []
+    key = "FC PRESS " if same else "FC STROKE "
     for line in log.splitlines():
-        if line.startswith("FC STROKE "):
+        if same and line.startswith("FC STROKE "):
+            tick, mask = map(int, line.split()[2:])
+            events.append((tick, mask))
+        if line.startswith(key):
             tick, mask = map(int, line.split()[2:])
             if tick <= previous or not 0 < mask < 16:
                 raise RuntimeError("invalid edit event")
@@ -119,6 +126,8 @@ def joint_strokes(log, host):
     spans = [max(group) - min(group) for group in zip(*ticks)]
     if max(spans) > 6:
         raise RuntimeError(f"joint actions too far apart {ticks}")
+    if same and (events != [(t, 1) for t in ticks[0]] or ticks[0] != list(map(min, zip(*ticks)))):
+        raise RuntimeError(f"wrong contested actions {events} for {ticks}")
     return ticks
 
 
@@ -127,6 +136,7 @@ def main():
     layouts = parser.add_mutually_exclusive_group()
     layouts.add_argument("--foundry", action="store_true")
     layouts.add_argument("--joint", action="store_true", help="four builders work on the same wall")
+    layouts.add_argument("--same", action="store_true", help="four builders target the same face")
     layouts.add_argument("--ride", action="store_true", help="join a moving passenger cart and verify all world bytes")
     layouts.add_argument("--rejoin", action="store_true", help="host leaves and opens the same island again")
     layouts.add_argument("--choose", action="store_true", help="second host joins discovery later")
@@ -135,10 +145,11 @@ def main():
     parser.add_argument("--delay-ms", type=int, choices=range(0, 201), default=0)
     parser.add_argument("--exact", action="store_true", help="compare all edited cells and simulation bytes")
     options = parser.parse_args()
+    options.joint |= options.same
     fixture = "ride" if options.ride else "foundry" if options.foundry else None
     if options.joint:
         if options.players != 4:
-            parser.error("--joint requires --players 4")
+            parser.error("--joint and --same require --players 4")
         fixture = "joint"
     if options.ride or options.joint:
         options.exact = True
@@ -191,7 +202,7 @@ def main():
                     if i==1:
                         path=mem / "PSP/FARCRAFT_DEV"
                         path.mkdir()
-                        args = ["--seated"] if options.ride else []
+                        args = ["--seated"] if options.ride else ["--same"] if options.same else []
                         subprocess.run([ROOT / "engine/target/release/examples" / fixture, *args,
                                         path / "C.FCS"], check=True)
                         keys="2.8:8:0.1,3.1:64:0.1,3.4:64:0.1,3.7:64:0.1,4:64:0.1,4.3:32:0.1,4.6:16384:0.1,4.9:16384:0.1,8.4:8:0.1,8.8:8:0.1,9.2:32768:0.1"
@@ -269,7 +280,7 @@ def main():
                 # LIVE counts wildlife too. Verify the cars by comparing the
                 # complete simulation with the replay at the same tick.
                 if options.joint:
-                    rows = joint_strokes(log, role == "host")
+                    rows = joint_strokes(log, role == "host", options.same)
                     if rows:
                         plan = rows
                         spans = [max(group) - min(group) for group in zip(*plan)]
@@ -289,7 +300,7 @@ def main():
         if options.foundry:
             validate_flows(flows)
         if options.exact:
-            validate_worlds(worlds, fixture, plan)
+            validate_worlds(worlds, fixture, plan, options.same)
         if any(codes):
             raise RuntimeError(codes)
 
