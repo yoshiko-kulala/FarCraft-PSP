@@ -7,5 +7,5 @@ target_compile_definitions(pvhello PRIVATE PV_RUN="${PV_RUN}" PV_GIT="${PV_GIT}"
 if(PV_LINK)
     target_link_options(pvhello PRIVATE -Wl,--wrap=sceKernelExitGame)
 endif()
-target_link_libraries(pvhello PRIVATE pspgum pspgu pspdebug pspdisplay pspge psppower m)
+target_link_libraries(pvhello PRIVATE pspgum pspgu pspdebug pspdisplay pspge psppower pspctrl m)
 create_pbp_file(TARGET pvhello TITLE "PSP Voxel / C++" BUILD_PRX MEMSIZE 1 EFAWARE 1)
