@@ -380,6 +380,24 @@ impl Tile {
     pub fn col(&self, x: i32, z: i32) -> Column {
         self.columns[((z + 1) * 18 + x + 1) as usize]
     }
+    /// First possible air below or immediately above the bottom section.
+    /// Below sea level the natural terrain is filled by rock or water,
+    /// except for the two inclusive cave intervals. Include the halo.
+    pub(crate) fn first_open_layer(&self) -> usize {
+        const {
+            assert!(SEA >= 16);
+        }
+        let mut floor = 17u8;
+        for c in &self.columns {
+            if c.cave[0] <= c.cave[1] {
+                floor = floor.min(c.cave[0]);
+            }
+            if c.vault[0] != 0 {
+                floor = floor.min(c.vault[0]);
+            }
+        }
+        floor as usize
+    }
     pub fn fill(&self, s: &mut Section, y: i32) {
         // A plane is contiguous, including the 1-cell apron. Avoid division
         // and row-index reconstruction for each voxel on the Allegrex CPU.

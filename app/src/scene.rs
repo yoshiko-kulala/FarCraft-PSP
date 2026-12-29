@@ -164,6 +164,7 @@ impl Scene {
             "patchbits" => farcraft::stream::Path::PatchBits,
             "materials" => farcraft::stream::Path::Materials,
             "masks" => farcraft::stream::Path::Masked,
+            "buried" => farcraft::stream::Path::Buried,
             "slices" | "adaptive" => farcraft::stream::Path::Sliced,
             _ => farcraft::stream::Path::Standard,
         };

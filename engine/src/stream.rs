@@ -31,6 +31,7 @@ pub enum Path {
     Standard,
     Portals,
     Masked,
+    Buried,
     Materials,
     PatchBits,
     Sliced,
@@ -251,20 +252,14 @@ impl Stream {
             self.work.mesh.copy_section(&slot.mesh, job.y, LIMIT_QUADS)
         } else if matches!(
             self.path,
-            Path::Masked | Path::Materials | Path::PatchBits | Path::Sliced
+            Path::Masked | Path::Buried | Path::Materials | Path::PatchBits | Path::Sliced
         ) {
             let w = &mut self.work;
             let mut ok = true;
             if job.part == 0 {
                 job.start = w.mesh.vertices.len();
-                self.masks.generate(
-                    &w.tile,
-                    &mut w.section,
-                    job.y,
-                    job.key,
-                    edits,
-                    self.path == Path::PatchBits,
-                );
+                self.masks
+                    .generate(&w.tile, &mut w.section, job.y, job.key, edits, self.path);
                 job.part = 1;
                 if self.path == Path::Sliced {
                     self.job = Some(job);
@@ -642,4 +637,53 @@ fn prediction_is_private_and_invalidated_by_edits() {
     assert_eq!(s.slots[i].key, Some(key));
     assert!(s.slots[i].mesh.vertices.iter().any(|v| v.xyz[1] == 91));
     assert_eq!(s.pending(), 2);
+}
+
+#[test]
+fn skipping_buried_materials_preserves_vertices_at_excavations() {
+    use crate::motion::OPEN;
+    for t in [Terrain::classic(7), Terrain::islands(73)] {
+        let mut a = Stream::new(t, 1, 8 << 20);
+        let mut b = Stream::new(t, 1, 8 << 20);
+        b.path = Path::Buried;
+        let mut edits = Edits::default();
+        for center in [[-1, 0], [1, -2], [0, 0]] {
+            let [x, z] = center.map(|c| c * 16);
+            for (h, id) in [
+                (1, 0),
+                (4, OPEN),
+                (8, 0),
+                (13, 17),
+                (15, 0),
+                (16, 0),
+                (17, 5),
+                (53, 7),
+            ] {
+                for [u, v] in [[0, 0], [-1, 0], [16, 15], [15, 16], [15, 15], [7, 6]] {
+                    edits.set(t, [x + u, h, z + v], id);
+                }
+            }
+            for s in [&mut a, &mut b] {
+                s.focus(center, [0., -1.], [0.; 2]);
+                for key in s
+                    .slots
+                    .iter()
+                    .filter_map(|slot| slot.key)
+                    .collect::<Vec<_>>()
+                {
+                    s.dirty(key);
+                }
+                while s.pending() > 0 {
+                    s.step_with(&edits);
+                }
+                assert_eq!(s.stats.rejected, 0);
+            }
+            for (left, right) in a.slots.iter().zip(&b.slots) {
+                assert!(left.mesh.vertices == right.mesh.vertices);
+                assert_eq!(left.mesh.height, right.mesh.height);
+                assert_eq!(left.key, right.key);
+                assert_eq!(left.rim, right.rim);
+            }
+        }
+    }
 }

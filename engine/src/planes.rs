@@ -1,5 +1,11 @@
 //! Direction masks for a single private section. No pointers into published meshes.
-use crate::{chunk::Section, edit::Edits, meshing::Face, stream::Key, terrain::Tile};
+use crate::{
+    chunk::Section,
+    edit::Edits,
+    meshing::Face,
+    stream::{Key, Path},
+    terrain::Tile,
+};
 use alloc::{vec, vec::Vec};
 const CORE: u32 = 0x1fffe;
 #[derive(Default)]
@@ -17,10 +23,30 @@ impl Planes {
         y: i32,
         k: Key,
         edits: &Edits,
-        patch_bits: bool,
+        path: Path,
     ) {
         self.rows.resize(324, 0);
-        for (i, row) in s.0.chunks_exact_mut(18).enumerate() {
+        let mut skip = 0;
+        if path == Path::Buried && y == 0 {
+            let mut floor = t.first_open_layer();
+            if !edits.0.is_empty() {
+                for dz in -1..=1 {
+                    for dx in -1..=1 {
+                        // Chunks are sorted by Y. Even an edit just outside
+                        // the core can expose the side of a perimeter voxel.
+                        if let Some(e) = edits.region([k[0] + dx, k[1] + dz]).first() {
+                            floor = floor.min(e.cell[1] as usize);
+                        }
+                    }
+                }
+            }
+            // Keep the material at floor-1: it can be exposed from above.
+            // From -1 through floor-2 only solid occupancy can be observed.
+            skip = floor * 18;
+            self.rows[..skip].fill(0x3ffff);
+            s.0[..skip * 18].fill(3);
+        }
+        for (i, row) in s.0.chunks_exact_mut(18).enumerate().skip(skip) {
             let z = i % 18;
             let h = y + (i / 18) as i32 - 1;
             let mut bits = 0;
@@ -30,7 +56,7 @@ impl Planes {
             }
             self.rows[i] = bits;
         }
-        if patch_bits {
+        if path == Path::PatchBits {
             edits.overlay_rows(s, k, y, |row, bit, set| {
                 if set {
                     self.rows[row] |= bit;
@@ -133,7 +159,7 @@ mod tests {
                     t.fill(&mut s, y);
                     e.overlay(&mut s, k, y);
                     meshing::mesh(&s, Method::Binary, |q| a.push(q));
-                    p.generate(&t, &mut s, y, k, &e, false);
+                    p.generate(&t, &mut s, y, k, &e, Path::Masked);
                     for d in 0..6 {
                         p.emit(&s, d, false, |q| b.push(q));
                     }
@@ -145,7 +171,7 @@ mod tests {
                     assert_eq!(a, b);
                     let rows = p.rows.clone();
                     let original = s.0.clone();
-                    p.generate(&t, &mut s, y, k, &e, true);
+                    p.generate(&t, &mut s, y, k, &e, Path::PatchBits);
                     assert!(original == s.0);
                     assert_eq!(rows, p.rows);
                     assert!(p.materials.iter().all(|m| *m == [0; 16]));
@@ -153,4 +179,61 @@ mod tests {
             }
         }
     }
+}
+
+#[test]
+fn buried_floor_is_bounded_by_every_column_of_the_halo() {
+    let mut tile = Tile::default();
+    let mut n = 0;
+    let mut work = Planes::default();
+    let mut section = Section::default();
+    let mut covered = [false; 3];
+    for terrain in [
+        crate::terrain::Terrain::classic(7),
+        crate::terrain::Terrain::islands(73),
+    ] {
+        for x in -6..=6 {
+            for z in -6..=6 {
+                tile.generate(terrain, x * 16, z * 16);
+                let floor = tile.first_open_layer();
+                covered[if floor == 17 {
+                    2
+                } else if floor < 9 {
+                    0
+                } else {
+                    1
+                }] = true;
+                for v in -1..=16 {
+                    for u in -1..=16 {
+                        let c = tile.col(u, v);
+                        for y in 0..floor as i32 {
+                            assert_ne!(c.block(y), 0);
+                        }
+                    }
+                }
+                tile.fill(&mut section, 0);
+                let mut expected = Vec::new();
+                crate::meshing::mesh(&section, crate::meshing::Method::Binary, |face| {
+                    expected.push(face)
+                });
+                let mut actual = Vec::new();
+                work.generate(
+                    &tile,
+                    &mut section,
+                    0,
+                    [x, z],
+                    &Edits::default(),
+                    Path::Buried,
+                );
+                for d in 0..6 {
+                    work.emit(&section, d, false, |face| actual.push(face));
+                }
+                assert_eq!(actual, expected);
+                n += floor;
+            }
+        }
+    }
+    assert_eq!(covered, [true; 3]);
+    extern crate std;
+    std::println!("skipped {n} planes in 338 bottom sections");
 }
