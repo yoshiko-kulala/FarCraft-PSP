@@ -50,3 +50,6 @@ if __name__ == "__main__":
             "^ME pass=1 core=1 id22=1 arrays=32 fp=380$",
             "^ME pass=2 core=1 id22=1 arrays=32 fp=636$",
             "^ME OK restart=1 stopped=2$"], capture=True)
+    for mode in ["jit", "interpreter"]:
+        check("rust-" + mode, build / "me-rust.prx", mode, [
+            "^RUST ME core=1$", "^RUST ME OK jobs=44 mismatches=0 stopped=1$"])

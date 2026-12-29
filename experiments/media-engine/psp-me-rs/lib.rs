@@ -83,6 +83,19 @@ impl<T, B: Backend<T>, const N: usize> Queue<T, B, N> {
             closed: false,
         }
     }
+    /// Keep ticket IDs distinct across a confirmed shutdown. Never migrate live pointers.
+    pub fn into_cpu(mut self) -> Result<Queue<T, Cpu<T>, N>, Self>
+    where
+        T: Job,
+    {
+        if !self.stop() {
+            return Err(self);
+        }
+        let mut cpu = Queue::new(Cpu::default());
+        cpu.generation = self.generation;
+        cpu.id = self.id;
+        Ok(cpu)
+    }
     pub fn active(&self) -> usize {
         self.slots.iter().flatten().count()
     }
@@ -93,7 +106,7 @@ impl<T, B: Backend<T>, const N: usize> Queue<T, B, N> {
         let Some(cell) = self.slots.iter_mut().find(|c| c.is_none()) else {
             return Err(buffer);
         };
-        let Some(id) = self.id.checked_add(1) else {
+        let Some(id) = self.id.checked_add(1).filter(|id| *id < u32::MAX) else {
             return Err(buffer);
         };
         self.id = id;
@@ -182,5 +195,14 @@ impl<T, B: Backend<T>, const N: usize> Queue<T, B, N> {
     pub fn stop(&mut self) -> bool {
         self.closed = true;
         self.active() == 0 && self.backend.stop()
+    }
+}
+
+#[path = "../me-worker/mod.rs"]
+pub mod worker;
+
+impl<T: Job> Job for alloc::boxed::Box<T> {
+    fn execute(&mut self) -> Result<(), Error> {
+        (**self).execute()
     }
 }

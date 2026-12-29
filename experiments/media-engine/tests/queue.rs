@@ -115,3 +115,20 @@ fn world_cancel_panic_recovery() {
     assert!(wait(&mut q, 4).status.is_ok());
     assert!(q.stop());
 }
+
+#[test]
+fn fallback_only_after_ack() {
+    let mut q = Queue::<_, _, 1>::new(Threads::new(1, Duration::ZERO));
+    let t = q.submit(Box::new(Task::default()), 8).unwrap();
+    q.poll(0);
+    let mut q = q.into_cpu().err().unwrap();
+    while q.poll(2).is_none() {
+        thread::yield_now();
+    }
+    let mut cpu = q.into_cpu().ok().unwrap();
+    let next = cpu.submit(Box::new(Task::default()), 8).unwrap();
+    assert_ne!(next, t);
+    cpu.poll(3);
+    assert_eq!(cpu.poll(4).unwrap().status, Ok(()));
+    assert!(cpu.stop());
+}
