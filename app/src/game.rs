@@ -1,7 +1,15 @@
 use crate::{clock, graphics as ge, scene::Scene, sky};
 use alloc::string::String;
 use core::fmt::Write;
-use farcraft::{input::Input, play::Game, simulation::Mode, terrain::Terrain};
+use farcraft::{
+    camera,
+    edit::{MATERIALS, NAMES},
+    input::Input,
+    play::Game,
+    simulation::Mode,
+    terrain::Terrain,
+    voxel::PALETTE,
+};
 use psp::sys::*;
 unsafe fn read() -> Input {
     let mut pad = SceCtrlData::default();
@@ -14,17 +22,67 @@ unsafe fn read() -> Input {
         y: (pad.ly as i16 - 128) as i8,
     }
 }
-pub unsafe fn frame(game: &Game, scene: &mut Scene) -> (usize, usize) {
+#[repr(C)]
+struct Corner {
+    color: u32,
+    pos: [f32; 3],
+}
+unsafe fn outline(game: &Game) {
+    let Some(hit) = game.hit else { return };
+    let [x, y, z] = hit.cell;
+    let [a, b] = game.player.base;
+    ge::matrix(
+        MatrixMode::Model,
+        camera::model(1., [(x - a * 16) as f32, y as f32, (z - b * 16) as f32]),
+    );
+    let v = sceGuGetMemory((24 * size_of::<Corner>()) as i32).cast::<Corner>();
+    let mut i = 0;
+    for axis in 0..3 {
+        for j in 0..4 {
+            for k in 0..2 {
+                let mut pos = [0.; 3];
+                for (n, val) in [k, j & 1, j >> 1].into_iter().enumerate() {
+                    pos[(axis + n) % 3] = if val == 0 { -0.009 } else { 1.009 };
+                }
+                v.add(i).write(Corner {
+                    color: 0xff87ffff,
+                    pos,
+                });
+                i += 1;
+            }
+        }
+    }
+    sceGuDrawArray(
+        GuPrimitive::Lines,
+        VertexType::COLOR_8888 | VertexType::VERTEX_32BITF,
+        24,
+        core::ptr::null(),
+        v.cast(),
+    );
+}
+pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     let p = game.player;
     let (s, c) = libm::sincosf(p.yaw);
     let speed = libm::sqrtf(p.velocity[0] * p.velocity[0] + p.velocity[2] * p.velocity[2]).max(1.);
+    if !game.pending.is_empty() {
+        scene.edit_started.get_or_insert(clock());
+        let stream = scene.stream.as_mut().unwrap();
+        for k in game.pending.drain(..) {
+            stream.dirty(k);
+        }
+    }
     scene.update(
         p.base,
         [s, -c],
         [p.velocity[0] / speed, p.velocity[2] / speed],
         true,
+        &game.edits,
+        Some((game.origin, &game.tile)),
     );
     let metrics = scene.frame(p.eye(), p.yaw, p.pitch);
+    if game.building {
+        outline(game);
+    }
     sceGuDisable(GuState::DepthTest);
     sceGuDepthMask(1);
     if game.paused {
@@ -41,6 +99,10 @@ pub unsafe fn frame(game: &Game, scene: &mut Scene) -> (usize, usize) {
         if p.mode == Mode::Glide {
             sky::rect(12, 244, 246, 18, 0xff322318);
             sky::rect(15, 249, (p.airspeed() * 2.3) as i32, 7, 0xff80e5ff);
+        }
+        if game.building {
+            sky::rect(12, 238, 456, 22, 0xff322318);
+            sky::rect(17, 242, 14, 14, PALETTE[MATERIALS[game.material] as usize]);
         }
         if game.debug {
             sky::rect(12, 34, 260, 38, 0xff322318);
@@ -77,7 +139,9 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
         label(
             23,
             17,
-            if p.mode == Mode::Glide {
+            if game.building {
+                "BUILD\0"
+            } else if p.mode == Mode::Glide {
                 "GLIDE\0"
             } else if p.mode == Mode::Fly {
                 "FREE FLIGHT\0"
@@ -95,6 +159,16 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
             )
             .unwrap();
             label(136, 249, line);
+        }
+        if game.building {
+            line.clear();
+            write!(
+                line,
+                "< {:6} >   L REMOVE   R PLACE   DOWN EXPLORE\0",
+                NAMES[game.material]
+            )
+            .unwrap();
+            label(39, 245, line);
         }
         if game.debug {
             let [x, y, z] = p.xyz();
@@ -129,7 +203,7 @@ pub unsafe fn run() {
         previous = now;
         let input = read();
         game.advance(us, |_| input);
-        let (faces, _) = frame(&game, &mut scene);
+        let (faces, _) = frame(&mut game, &mut scene);
         sceGuFinish();
         ge::wait();
         hud(&game, us, faces, &mut line);
@@ -160,7 +234,7 @@ pub unsafe fn movie() {
     let mut line = String::with_capacity(128);
     for i in 0..env!("PV_SECONDS").parse::<usize>().unwrap() * 30 {
         g.advance(33334, |_| Input::default());
-        let (faces, _) = frame(&g, &mut scene);
+        let (faces, _) = frame(&mut g, &mut scene);
         sceGuFinish();
         ge::wait();
         hud(&g, 33334, faces, &mut line);

@@ -43,6 +43,19 @@ impl Input {
             y: y as i8,
         }
     }
+    pub fn build(tick: u32) -> Self {
+        let keys = match tick % 120 {
+            0 if tick == 0 => DOWN,
+            5..=30 => L,
+            34 => RIGHT,
+            40..=100 => R,
+            _ => 0,
+        };
+        Self {
+            keys,
+            ..Self::default()
+        }
+    }
     pub fn demo(tick: u32) -> Self {
         let mut keys = 0;
         if tick == 17 {
