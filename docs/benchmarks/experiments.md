@@ -159,3 +159,24 @@ python3 tools/automation/run_benchmark.py --target ppsspp --scenario pause --dur
 119 tick、位置 (12,35,6) の地面がつながった。pause の文字欠けは SDK の文字列ごとの
 バッファ先頭書き込みを確認し、行ごとに描画して修正。再撮影で全項目を確認した。
 補完三角形は基本地形の面数には含めない。実機での視点操作・正常終了は未確認。
+
+## Phase 7 滑空
+
+```bash
+source tools/setup/env.sh
+cargo run --locked --release --manifest-path engine/Cargo.toml --example flight
+python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode high --duration 5 --repeat 3
+python3 tools/automation/record.py coast --duration 6
+```
+
+通常操作は推力・抗力・機首角・揚力を加えて速度を更新する。自動経路では目標速度を直接与え、
+同じ衝突とストリーミングを通す。high は最終高度と速度が違えば失敗する。
+地形の照会や高度維持を伴う自動操縦と手動での滑空能力を分けて読む。
+frontier は斜め 46 m/s、turn は毎秒 1.6 rad。ホストの dive、summit で接地と歩行復帰を確認。
+PPSSPP で 7 経路の画面を確認し、特に高高度では遠景の色のにじみと樹木の表示境界が見える。
+record は任意の FFmpeg が必要。専用の一時メモリースティックにソフトウェア描画の
+フレームを出力して 30 fps 固定の無音 MP4 にする。動画の再生速度は性能値に使わない。
+
+high 5 秒を 3 回測った後、視点が詳細地形の上限を 18 m 以上離れた場合の
+近傍クリップ走査を省き、同条件を 2 回再測定。最大更新は 11,243 → 11,192 µs、
+平均 33.66、1% low 29.97 fps は変化なし。走査の不要な範囲を限定するが速度改善とは数えない。

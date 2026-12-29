@@ -4,6 +4,7 @@ pub mod benchmark;
 pub mod camera;
 pub mod chunk;
 pub mod clip;
+pub mod flight;
 pub mod input;
 pub mod lod;
 pub mod meshing;
