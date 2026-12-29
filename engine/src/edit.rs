@@ -106,6 +106,16 @@ pub fn affected([x, _, z]: Cell, mut add: impl FnMut(Key)) {
             add(n);
         }
     }
+    // A corner edit can shade the diagonal chunk even without a shared face.
+    let across = |n: i32| match n.rem_euclid(16) {
+        0 => -1,
+        15 => 1,
+        _ => 0,
+    };
+    let (a, b) = (across(x), across(z));
+    if a != 0 && b != 0 {
+        add([k[0] + a, k[1] + b]);
+    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq)]
@@ -172,7 +182,7 @@ fn horizontal_vertical_and_boundary_changes() {
     assert_eq!(s.0[crate::chunk::OFFSET + 16], 6);
     let mut updates = Vec::new();
     affected([-1, 80, 16], |k| updates.push(k));
-    assert_eq!(updates, [[-1, 1], [0, 1], [-1, 0]]);
+    assert_eq!(updates, [[-1, 1], [0, 1], [-1, 0], [0, 0]]);
     assert!(e.set(t, [0, 80, 16], 0));
     assert_eq!(e.get([0, 80, 16]), None);
     struct BoxRoom;

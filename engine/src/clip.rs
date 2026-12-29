@@ -23,7 +23,11 @@ impl Near {
     }
     fn lerp(self, b: Self, t: f32) -> Self {
         Self {
-            color: self.color,
+            color: [0, 8, 16].into_iter().fold(0xff000000, |rgb, k| {
+                let a = ((self.color >> k) & 255u32) as f32;
+                let end = ((b.color >> k) & 255u32) as f32;
+                rgb | (((a + (end - a) * t + 0.5) as u32) << k)
+            }),
             xyz: core::array::from_fn(|i| self.xyz[i] + (b.xyz[i] - self.xyz[i]) * t),
             uv: core::array::from_fn(|i| self.uv[i] + (b.uv[i] - self.uv[i]) * t),
         }
@@ -80,14 +84,15 @@ pub fn repair(out: &mut Vec<Near>, v: &[Vertex], x: i32, z: i32, eye: [f32; 3], 
         let mut points = [Near::default(); 10];
         let mut clipped = false;
         let mut all = 31u32;
-        let color = f[0].color as u32;
-        let expand = |v: u32| v * 255 / 31;
-        let rgb = 0xff000000
-            | expand(color & 31)
-            | (((color >> 5) & 63) * 255 / 63) << 8
-            | expand(color >> 11) << 16;
         for (i, j) in [0, 1, 3, 2].into_iter().enumerate() {
             let p = f[j];
+            let color = p.color as u32;
+            let expand = |v: u32| v * 255 / 31;
+            let rgb = 0xff000000
+                | expand(color & 31)
+                | (((color >> 5) & 63) * 255 / 63) << 8
+                | expand(color >> 11) << 16;
+
             let [u, y, w] = p.xyz;
             let xyz = core::array::from_fn(|a| {
                 m[0][a] * (x + u as i32) as f32
