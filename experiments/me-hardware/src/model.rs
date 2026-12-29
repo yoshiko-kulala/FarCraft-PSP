@@ -1,7 +1,17 @@
 //! PC only. No background threads or device addresses. Explicit SC, RAM and ME images.
 //! Quarantine lasts for the lifetime of this simulated machine, including reinitialization.
 use super::*;
+use core::sync::atomic::{AtomicU32, Ordering};
 use farcraft::render::Work;
+
+// A second controller (notably the fallback) must never accept the same token.
+static NEXT: AtomicU32 = AtomicU32::new(0);
+fn session(counter: &AtomicU32) -> Result<u32, Error> {
+    counter
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .map(|n| n + 1)
+        .map_err(|_| Error::Exhausted)
+}
 use std::{boxed::Box, vec::Vec};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -260,7 +270,7 @@ impl Controller {
         if !self.safe_to_release() {
             return Err(Error::State);
         }
-        let epoch = self.epoch.checked_add(1).ok_or(Error::Exhausted)?;
+        let epoch = session(&NEXT)?;
         self.state = State::Initializing;
         self.epoch = epoch;
         self.id = 0;
@@ -499,9 +509,10 @@ fn counters_never_wrap() {
     assert_eq!(m.change_world(), Err(Error::Exhausted));
     m.edit = u32::MAX;
     assert_eq!(m.change_edit(), Err(Error::Exhausted));
-    m.epoch = u32::MAX;
+    let last = AtomicU32::new(u32::MAX - 1);
+    assert_eq!(session(&last), Ok(u32::MAX));
     m.drain().unwrap();
-    m.acknowledge(u32::MAX, true, true).unwrap();
+    m.acknowledge(m.epoch(), true, true).unwrap();
     m.shutdown().unwrap();
-    assert_eq!(m.initialize(), Err(Error::Exhausted))
+    assert_eq!(session(&last), Err(Error::Exhausted))
 }

@@ -211,3 +211,24 @@ fn t06_epoch_edit_world_and_race() {
     cpu.shutdown().unwrap();
     stop(&mut m)
 }
+
+#[test]
+fn fallback_tickets_are_not_interchangeable() {
+    let mut c = CpuBackend::create();
+    c.initialize().unwrap();
+    let mut m = start(1);
+    let a = c.submit(Task::Integer(5)).unwrap();
+    let b = m.submit(Task::Integer(5)).unwrap();
+    assert_eq!(a.id, b.id);
+    assert_eq!(m.cancel(a), Err(Error::Stale));
+    assert_eq!(c.poll(b), Err(Error::Stale));
+    m.step(b).unwrap();
+    m.poll(b).unwrap();
+    c.poll(a).unwrap();
+    assert_eq!(m.fence(a), Err(Error::Stale));
+    assert_eq!(c.fence(b), Err(Error::Stale));
+    c.fence(a).unwrap();
+    m.fence(b).unwrap();
+    c.shutdown().unwrap();
+    stop(&mut m)
+}

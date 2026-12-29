@@ -39,3 +39,20 @@ for case in cases:
                     counts["pending"], counts["errors"], counts["stopped"]])
     print(name, end, summary[-1])
 metrics.write("games", "PPSSPP_ONLY n mean median p95 p99 max slow all_slow memory gaps stale sent done pending errors stopped", summary)
+
+# Optional separate rendered trials. Never mix capture timings with quiet measurements.
+if os.environ.get("RGB") == "1":
+    import quality
+    import stats
+    quality.out = stats.out = metrics.out
+    frames = []
+    for d in (512, 1024, 2048):
+        group = [dict(x, name="rgb-"+x["name"], capture=True) for x in cases
+                 if x["d"] == d and not x["extra"]]
+        sweep.pool(group)
+        for x in group:
+            track = [tuple(row[k] for k in ("x", "y", "z", "yaw", "pitch"))
+                     for row in metrics.read(x["name"])]
+            assert track == camera
+        frames.append(quality.compare(f"rgb-cpu-{d}-0", f"rgb-me-{d}-0", str(d)))
+    metrics.write("rgb", "m n changed pixels horizon middle foot center strong final", frames)
