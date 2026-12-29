@@ -4,7 +4,7 @@
 
 Explore the Tideglass islands on a PlayStation Portable. Walk through forests, glide over river valleys, and build with nine materials. FarCraft PSP is an original Rust voxel sandbox demo for the 64 MB PSP-2000, PSP-3000 and PSP go.
 
-The demo runs in PPSSPP. On a PSP go, the earlier triangle probes, input capture and PSPLink automation have been verified. **The full demo still needs console playtesting.** No firmware, game assets or prebuilt executables are included.
+The demo runs in PPSSPP. A PSP go booted the demo from the XMB and displayed terrain. Short PSPLink runs exercised walking, gliding and building. Save recovery has been tested on the host and in PPSSPP. No firmware, game assets or prebuilt executables are included.
 
 ## Build and play
 
