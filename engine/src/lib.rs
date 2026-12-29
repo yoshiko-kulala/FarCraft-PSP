@@ -15,6 +15,7 @@ pub mod landmarks;
 pub mod light;
 pub mod lod;
 pub mod meshing;
+pub mod motion;
 pub mod play;
 pub mod pulse;
 pub mod render;

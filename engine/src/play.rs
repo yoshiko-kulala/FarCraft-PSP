@@ -150,6 +150,13 @@ impl Game {
         }
     }
     pub fn modify(&mut self, cell: edit::Cell, m: u8) -> bool {
+        if self.edits.get(cell) == Some(crate::motion::HEAD)
+            || self.sim.node(cell).is_some_and(|n| {
+                matches!(n.kind, crate::motion::GRIP | crate::motion::RAM) && n.flags & 1 != 0
+            })
+        {
+            return false;
+        }
         if self.player.overlaps(cell) {
             return false;
         }

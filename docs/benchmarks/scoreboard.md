@@ -336,3 +336,7 @@ PC 49 件、Python 17 件。PPSSPP 高所水路 143 tick、152 差分を保存�
 ## Phase 19
 
 PC 52 件、Python 17 件。PPSSPP 143 tick、155 セル。
+
+## Phase 20
+
+PC 55 件、Python 17 件。PPSSPP 143 tick、160 セル。

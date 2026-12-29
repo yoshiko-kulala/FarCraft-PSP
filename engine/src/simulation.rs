@@ -113,7 +113,7 @@ impl Player {
                 }
                 for y in lo[1]..=hi[1] {
                     let m = w.block(x, y, z);
-                    if m != 0 && !crate::fluid::liquid(m) {
+                    if m != 0 && m != crate::motion::OPEN && !crate::fluid::liquid(m) {
                         return true;
                     }
                 }

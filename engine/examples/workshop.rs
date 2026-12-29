@@ -9,12 +9,17 @@ fn main() {
         assert_eq!(bytes, save::encode(&g, 2));
         assert_eq!(g.sim.bodies, 0);
         for x in 4..13 {
-            assert_eq!(g.block([x, 81, 1]), if x % 2 == 0 { GRAVEL } else { 4 });
+            // The last two supports in the fall path are the lever and grip.
+            let height = if matches!(x, 10 | 11) { 83 } else { 81 };
+            assert_eq!(g.block([x, height, 1]), if x % 2 == 0 { GRAVEL } else { 4 });
         }
         assert!((4..=12).any(|x| g.block([x, 81, 4]) == 12));
         assert_eq!(g.block([5, 81, 4]), 62);
         assert!(g.sim.node([3, 82, 0]).unwrap().signal == 14);
         assert!(g.sim.node([13, 82, 0]).unwrap().age <= 2);
+        assert_eq!(g.block([4, 82, 0]), farcraft::motion::OPEN);
+        assert_eq!(g.block([11, 82, 0]), farcraft::motion::HEAD);
+        assert_eq!(g.block([11, 82, -1]), 10);
         println!("verified {} ticks and {} edits", g.ticks, g.edits.0.len());
         return;
     }
@@ -43,5 +48,10 @@ fn main() {
     assert!(g.interact([2, 82, 0]));
     assert!(g.modify([3, 82, 0], farcraft::pulse::WIRE));
     assert!(g.modify([13, 82, 0], farcraft::pulse::CLOCK));
+    assert!(g.modify([4, 82, 0], farcraft::motion::GATE));
+    assert!(g.modify([11, 82, 1], farcraft::motion::GRIP));
+    assert!(g.modify([10, 82, 1], farcraft::pulse::LEVER));
+    assert!(g.interact([10, 82, 1]));
+    assert!(g.modify([11, 82, 0], 10));
     std::fs::write(&args[1], save::encode(&g, 1)).unwrap();
 }
