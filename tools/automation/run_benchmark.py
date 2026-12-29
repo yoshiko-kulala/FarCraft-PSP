@@ -194,7 +194,7 @@ def run_one(row, folder, history):
         subprocess.run([ROOT / "tools/setup/build.sh", lang, row["target"], str(row["duration_s"])],
                        cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=300, check=True,
                        env=dict(os.environ, PV_RUN=row["run_id"], PV_BUILD=row["build_id"],
-                                FC_VIEW=row["view"], FC_RADIUS=str(row["detail_radius"]), FC_FAR=str(row["far_m"]),
+                                FC_RENDER=row["renderer"],FC_BUDGET=str(row["budget_ms"]),FC_VIEW=row["view"], FC_RADIUS=str(row["detail_radius"]), FC_FAR=str(row["far_m"]),
                                 FC_SCENE=row["scenario"], FC_MODE=row["mode"], FC_SEED=str(row["seed"]),
                                 PV_CAPTURE=str(int(row["capture"]))))
     row["build_ms"] = (monotonic() - start) * 1000
@@ -254,7 +254,12 @@ def main():
     parser.add_argument("--view", choices=("full","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
     profiles = {"performance": (4, 512), "balanced": (6, 512), "quality": (8, 512), "extreme": (6, 1024)}
     parser.add_argument("--terrain", choices=profiles, default="balanced")
+    parser.add_argument("--renderer", choices=("stable","order","sections","atlas","balanced"), default="stable")
+    parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)
     args = parser.parse_args()
+    if (args.renderer!="stable" or args.budget_ms!=14) and args.scenario not in ("walk","glide","build"):
+        parser.error("renderer diagnostics require walk, glide or build")
+
     radius, far = profiles[args.terrain]
     if args.view != "full" and args.scenario != "walk":
         parser.error("--view is a walk diagnostic")
@@ -300,7 +305,7 @@ def main():
         folder.mkdir()
         row = dict(utc=datetime.now(timezone.utc).isoformat(), run_id=run, git=revision,
                    dirty=dirty, expected_partition=expected, target=args.target, language=args.language, scenario=args.scenario, mode=args.mode, seed=args.seed,
-                   build_id=f"{args.language}-{run[:12]}", profile="release", view=args.view, terrain=args.terrain, detail_radius=radius, far_m=far, capture=args.capture,
+                   build_id=f"{args.language}-{run[:12]}", profile="release", renderer=args.renderer, budget_ms=args.budget_ms, view=args.view, terrain=args.terrain, detail_radius=radius, far_m=far, capture=args.capture,
                    duration_s=args.duration, result="failed", reason="", phase="preflight",
                    sdk="pspdev-v20261203" if args.language == "cpp" else
                    "rust-psp-dced052 / nightly-2026-12-15")
