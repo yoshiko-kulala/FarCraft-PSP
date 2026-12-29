@@ -429,11 +429,16 @@ impl Scene {
             if crate::VIEW == "faronly" {
                 break;
             }
-            if self.horizon.is_some()
-                && self.cull
-                && !frustum.intersects(x, z, 16, [0, mesh.height])
-            {
-                continue;
+            let mut slabs = 63;
+            if self.horizon.is_some() && self.cull {
+                if crate::RENDER == "slabs" && calls < 800 {
+                    slabs = frustum.sections(x, z, mesh.height);
+                    if slabs == 0 {
+                        continue;
+                    }
+                } else if !frustum.intersects(x, z, 16, [0, mesh.height]) {
+                    continue;
+                }
             }
             ge::matrix(
                 MatrixMode::Model,
@@ -489,7 +494,9 @@ impl Scene {
             };
             if selective {
                 let local = [eye[0] - x as f32, eye[1], eye[2] - z as f32];
-                if matches!(crate::RENDER, "sections" | "balanced" | "portals") {
+                if crate::RENDER == "slabs" {
+                    mesh.filtered(local, |i| slabs & (1 << i) != 0, submit);
+                } else if matches!(crate::RENDER, "sections" | "balanced" | "portals") {
                     let visible = if crate::RENDER == "portals" {
                         self.portals.sections(self.stream.as_ref().unwrap(), x, z)
                     } else {

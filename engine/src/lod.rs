@@ -788,6 +788,38 @@ impl Frustum {
             }),
         )
     }
+    /// A vertical stack has the same horizontal support point for all its
+    /// sections. Each plane can remove only a prefix or a suffix of the stack.
+    /// Preserve the multiply/add order and margin of intersects at each cut.
+    pub fn sections(&self, x: i32, z: i32, height: u8) -> u8 {
+        debug_assert!(height <= 96 && height % 16 == 0);
+        if height == 0 {
+            return 0;
+        }
+        let mut first = 0u8;
+        let mut end = height / 16;
+        for &[a, b, c, d, k] in &self.0 {
+            let x = a * x as f32;
+            let z = c * z as f32;
+            let outside = |i: u8| x + b * (16 * i) as f32 + z + d + k * 16. < -0.1;
+            if b < 0. {
+                if outside(first) {
+                    return 0;
+                }
+                while end > first + 1 && outside(end - 1) {
+                    end -= 1;
+                }
+            } else {
+                if outside(end) {
+                    return 0;
+                }
+                while end > first + 1 && outside(first + 1) {
+                    first += 1;
+                }
+            }
+        }
+        (1u8 << end) - (1u8 << first)
+    }
     pub fn intersects(&self, x: i32, z: i32, size: i32, heights: [u8; 2]) -> bool {
         let [lo, hi] = heights.map(|h| h as f32);
         for &[a, b, c, d, k] in &self.0 {
@@ -803,6 +835,31 @@ pub fn visible(m: &Mat, x: i32, z: i32, size: i32, far: f32) -> bool {
     Frustum::new(m, far).intersects(x, z, size, [0, 96])
 }
 
+#[test]
+fn vertical_cut_matches_each_section_including_grazing_planes() {
+    for altitude in [0., 15.999, 16., 40., 90., 200., 384.] {
+        for yaw in [0., -1.57, 0.77, 2.34] {
+            for pitch in [-1.5, -0.78, 0., 0.75, 1.51] {
+                let view = crate::camera::view([15.999, altitude, 0.01], yaw, pitch);
+                let f = Frustum::new(&view, 512.);
+                for a in -8..=8 {
+                    for b in -8..=8 {
+                        let (x, z) = (16 * a, 16 * b);
+                        assert_eq!(f.sections(x, z, 0), 0);
+                        let mut mask = 0;
+                        for i in 0..6 {
+                            let y = i * 16;
+                            if f.intersects(x, z, 16, [y, y + 16]) {
+                                mask |= 1 << i;
+                            }
+                            assert_eq!(f.sections(x, z, y + 16), mask);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 #[test]
 fn every_footprint_covered_once() {
     let mut s = Stream::new(Terrain::classic(7), 6, 8 << 20);
