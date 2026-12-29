@@ -262,8 +262,13 @@ impl Game {
             self.board(b.cell);
         }
         if self.life.lost.iter().all(|&q| q == 0) {
-            self.life.grave = self.player.xyz();
-            self.life.grave[1] = self.life.grave[1].clamp(1, 95);
+            self.life.grave = if self.bag.counts.iter().any(|&q| q != 0) {
+                let mut p = self.player.xyz();
+                p[1] = p[1].clamp(1, crate::terrain::HEIGHT - 1);
+                p
+            } else {
+                [0; 3]
+            };
         }
         for (count, lost) in self.bag.counts.iter_mut().zip(&mut self.life.lost) {
             let take = (*count).min(MAX_STACK - *lost);
@@ -271,26 +276,35 @@ impl Game {
             *lost += take;
         }
         let home = self.life.home;
-        let mut p = crate::simulation::Player::spawn(
-            &crate::play::Local {
-                terrain: self.terrain,
-                origin: self.origin,
-                tile: &self.tile,
-                edits: &self.edits,
-            },
-            chunk(home),
-        );
-        if self.block(home) == CAMP
+        let mut p = if self.block(home) == CAMP
             && self.block(above(home)) == 0
             && self.block(above(above(home))) == 0
         {
-            p.base = chunk(home);
-            p.pos = [
-                home[0].rem_euclid(16) as f32 + 0.5,
-                home[1] as f32 + 1.,
-                home[2].rem_euclid(16) as f32 + 0.5,
-            ];
-        }
+            crate::simulation::Player::on_ground(
+                chunk(home),
+                [
+                    home[0].rem_euclid(16) as f32 + 0.5,
+                    home[1] as f32 + 1.,
+                    home[2].rem_euclid(16) as f32 + 0.5,
+                ],
+            )
+        } else {
+            let base = chunk(home);
+            let origin = base.map(|c| c * 16);
+            if self.origin != origin {
+                self.tile.generate(self.terrain, origin[0], origin[1]);
+                self.origin = origin;
+            }
+            crate::simulation::Player::spawn(
+                &crate::play::Local {
+                    terrain: self.terrain,
+                    origin: self.origin,
+                    tile: &self.tile,
+                    edits: &self.edits,
+                },
+                base,
+            )
+        };
         p.sensitivity = self.player.sensitivity;
         self.player = p;
         self.life.hp = 20;
@@ -390,6 +404,43 @@ mod damage {
         g.vitals();
         assert_eq!(g.bag.count(6), 18);
         assert_eq!(g.life.lost[6], 0);
+    }
+    #[test]
+    fn repeated_death_keeps_first_recovery_and_never_loses_overflow() {
+        let mut g = Game::new(Terrain::islands(73));
+        g.bag.creative = false;
+        g.player.pos = [4.5, 80., 3.5];
+        assert!(g.bag.add(6, MAX_STACK - 5));
+        g.die();
+        assert_eq!(g.life.grave, [4, 80, 3]);
+        g.player.pos = [10.5, 80., 13.5];
+        assert!(g.bag.add(6, 19));
+        g.die();
+        assert_eq!(g.life.deaths, 2);
+        assert_eq!(g.bag.count(6), 14);
+        assert_eq!(g.life.lost[6], MAX_STACK);
+        assert_eq!(g.life.grave, [4, 80, 3]);
+        let data = save::encode(&g, 2);
+        save::decode(&data).unwrap().restore(&mut g);
+        assert_eq!(g.total(6), MAX_STACK as usize + 14);
+        g.player.pos = [4.5, 80., 3.5];
+        g.vitals();
+        assert_eq!(g.bag.count(6), MAX_STACK);
+        assert_eq!(g.life.lost[6], 14);
+        assert_eq!(g.life.grave, [4, 80, 3]);
+        assert!(g.bag.take(6, 14));
+        g.vitals();
+        assert_eq!(g.bag.count(6), MAX_STACK);
+        assert_eq!(g.life.grave, [0; 3]);
+        assert_eq!(g.total(6), MAX_STACK as usize);
+    }
+    #[test]
+    fn empty_bag_does_not_leave_an_empty_recovery_site() {
+        let mut g = Game::new(Terrain::islands(7));
+        g.bag.creative = false;
+        g.player.pos = [2.5, 84., 10.5];
+        g.die();
+        assert_eq!(g.life.grave, [0; 3]);
     }
     #[test]
     fn landing_costs_health() {

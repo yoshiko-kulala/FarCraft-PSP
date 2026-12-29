@@ -33,11 +33,29 @@ pub struct Player {
     pub sensitivity: u8,
     pub impacts: u32,
 }
+// Emit a diamond of each radius, breaking ties by z, then x.
+// A one-cell apron belongs to the neighbouring chunks.
+fn spawn_columns(apron: bool) -> impl Iterator<Item = [i32; 2]> {
+    let min = if apron { -1 } else { 0 };
+    let max = 15 - min;
+    (0i32..=2 * (8 - min)).flat_map(move |dist| {
+        (min.max(8 - dist)..=max.min(8 + dist)).flat_map(move |z| {
+            let dx = dist - (z - 8).abs();
+            core::iter::once(8 - dx)
+                .chain((dx > 0).then_some(8 + dx))
+                .filter_map(move |x| {
+                    ((min..=max).contains(&x)
+                        && (!apron || x == min || x == max || z == min || z == max))
+                        .then_some([x, z])
+                })
+        })
+    })
+}
 impl Player {
-    pub fn spawn(w: &impl Blocks, near: Key) -> Self {
-        let mut p = Self {
-            base: near,
-            pos: [8.5, 1., 8.5],
+    pub(crate) fn on_ground(base: Key, pos: [f32; 3]) -> Self {
+        Self {
+            base,
+            pos,
             velocity: [0.; 3],
             yaw: 0.,
             pitch: -0.11,
@@ -45,32 +63,50 @@ impl Player {
             grounded: true,
             sensitivity: 3,
             impacts: 0,
-        };
-        // Search outward from the centre for an exposed dry column, avoiding canopies.
-        let mut best = 1000;
-        for z in 0i32..16 {
-            for x in 0i32..16 {
-                let dist = (x - 8).abs() + (z - 8).abs();
-                if dist >= best {
-                    continue;
-                }
+        }
+    }
+    pub fn spawn(w: &impl Blocks, near: Key) -> Self {
+        // Visit columns by increasing Manhattan distance, preserving the old
+        // z/x tie break. Only a completely hot chunk needs its one-cell apron.
+        let mut best = 3;
+        let mut result = Self::on_ground(near, [8.5, 1., 8.5]);
+        for apron in [false, true] {
+            for [x, z] in spawn_columns(apron) {
                 let wx = near[0] * 16 + x;
                 let wz = near[1] * 16 + z;
-                for y in (0..HEIGHT).rev() {
+                if wx.abs() > LIMIT || wz.abs() > LIMIT {
+                    continue;
+                }
+                let Some((y, m)) = (0..HEIGHT).rev().find_map(|y| {
                     let m = w.block(wx, y, wz);
-                    if m == 0 {
-                        continue;
+                    (m != 0).then_some((y, m))
+                }) else {
+                    continue;
+                };
+                let score = if crate::fluid::hot(m) {
+                    2
+                } else if crate::fluid::liquid(m) || matches!(m, 6 | 7 | 11 | crate::motion::OPEN) {
+                    1
+                } else {
+                    0
+                };
+                if score < best {
+                    result =
+                        Self::on_ground(near, [x as f32 + 0.5, (y + 1) as f32, z as f32 + 0.5]);
+                    if apron {
+                        result.rebase();
                     }
-                    let score = dist + if matches!(m, 5 | 6 | 7 | 11) { 100 } else { 0 };
-                    if score < best {
-                        p.pos = [x as f32 + 0.5, (y + 1) as f32, z as f32 + 0.5];
-                        best = score;
+                    if score == 0 {
+                        return result;
                     }
-                    break;
+                    best = score;
                 }
             }
+            if best < 2 {
+                break;
+            }
         }
-        p
+        result
     }
     pub fn eye(self) -> [f32; 3] {
         [self.pos[0], self.pos[1] + 1.59, self.pos[2]]
@@ -229,6 +265,51 @@ mod tests {
                 0
             }) as u8
         }
+    }
+    #[test]
+    fn spawn_search_is_bounded_and_stable() {
+        for apron in [false, true] {
+            let columns: alloc::vec::Vec<_> = spawn_columns(apron).collect();
+            assert_eq!(columns.len(), if apron { 68 } else { 256 });
+            let rank = |[x, z]: [i32; 2]| ((x - 8).abs() + (z - 8).abs(), z, x);
+            assert!(columns.windows(2).all(|w| rank(w[0]) < rank(w[1])));
+            for [x, z] in columns {
+                assert_eq!(apron, !(0..16).contains(&x) || !(0..16).contains(&z));
+            }
+        }
+    }
+    #[test]
+    fn spawn_reads_the_center_first_and_searches_past_molten_terrain() {
+        struct Island {
+            calls: core::cell::Cell<u32>,
+            flooded: bool,
+        }
+        impl Blocks for Island {
+            fn block(&self, x: i32, y: i32, z: i32) -> u8 {
+                self.calls.set(self.calls.get() + 1);
+                if y != 80 {
+                    return 0;
+                }
+                if self.flooded && (0..16).contains(&x) && (0..16).contains(&z) {
+                    crate::fluid::MOLTEN
+                } else {
+                    3
+                }
+            }
+        }
+        let mut island = Island {
+            calls: core::cell::Cell::new(0),
+            flooded: false,
+        };
+        assert_eq!(Player::spawn(&island, [0; 2]).xyz(), [8, 81, 8]);
+        assert_eq!(island.calls.get(), 16);
+        island.flooded = true;
+        let p = Player::spawn(&island, [0; 2]);
+        let [x, y, z] = p.xyz();
+        assert_eq!(island.block(x, y - 1, z), 3);
+        assert_eq!(p.base, crate::stream::key(x, z));
+        let p = Player::spawn(&island, [LIMIT / 16, LIMIT / 16]);
+        assert_eq!(p.xyz(), [LIMIT, 81, LIMIT]);
     }
     #[test]
     fn steps_wall_jump_fall() {
