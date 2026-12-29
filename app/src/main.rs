@@ -3,6 +3,7 @@
 extern crate alloc;
 mod graphics;
 mod scene;
+mod sky;
 use alloc::{string::String, vec::Vec};
 use core::{fmt::Write, ptr};
 use farcraft::{benchmark::*, camera, meshing::Method};
@@ -77,15 +78,28 @@ unsafe fn benchmark() {
     let mut frames = Vec::with_capacity(4096);
     let duration = env!("PV_SECONDS").parse::<u32>().unwrap() * 1_000_000;
     let build_start = clock();
-    let stream = SCENE == "stream";
+    let lod = SCENE == "horizon";
+    let stream = SCENE == "stream" || lod;
     let panorama = SCENE == "panorama" || stream;
     let mut landscape = panorama.then(scene::Scene::new);
     let seed = env!("FC_SEED").parse::<u32>().unwrap();
     if stream {
-        landscape
-            .as_mut()
-            .unwrap()
-            .preload(farcraft::terrain::Terrain(seed), [0, 0], 6);
+        let scene = landscape.as_mut().unwrap();
+        scene.preload(
+            farcraft::terrain::Terrain(seed),
+            [0, 0],
+            if MODE == "wide" { 8 } else { 6 },
+        );
+        if lod {
+            scene.extend(
+                match MODE {
+                    "wide" | "far" => 512,
+                    "km" => 1024,
+                    _ => 256,
+                },
+                MODE != "unculled",
+            );
+        }
     } else if panorama {
         landscape
             .as_mut()
@@ -197,8 +211,12 @@ unsafe fn benchmark() {
             let z = 8. - elapsed as f32 * 0.00003;
             let center = farcraft::stream::key(0, (z as i32) - ((z as i32 as f32) > z) as i32);
             let land = landscape.as_mut().unwrap();
-            land.update(center, [0., -1.], [0., -1.], MODE == "sliced");
-            submitted = land.frame([8., 65., z - (center[1] * 16) as f32], 0., -0.5);
+            land.update(center, [0., -1.], [0., -1.], MODE == "sliced" || lod);
+            submitted = land.frame(
+                [8., 65., z - (center[1] * 16) as f32],
+                0.,
+                if lod { -0.27 } else { -0.5 },
+            );
         } else if panorama {
             let y = farcraft::terrain::Terrain(seed).ground(0, 0).surface() as f32;
             submitted = landscape
@@ -278,6 +296,23 @@ unsafe fn benchmark() {
             land.gaps,
             land.late,
             land.worst_step
+        )
+        .unwrap();
+        emit(&line);
+    }
+    if lod {
+        let land = landscape.as_ref().unwrap();
+        let h = land.horizon.as_ref().unwrap();
+        line.clear();
+        writeln!(
+            line,
+            "PV {RUN} LOD {} {} {} {} {} {}",
+            h.distance,
+            land.stream.as_ref().unwrap().radius,
+            h.bytes(),
+            h.changes,
+            land.peak_fallback,
+            h.updates
         )
         .unwrap();
         emit(&line);

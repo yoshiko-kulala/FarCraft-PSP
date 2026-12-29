@@ -3,6 +3,7 @@ extern crate alloc;
 pub mod benchmark;
 pub mod camera;
 pub mod chunk;
+pub mod lod;
 pub mod meshing;
 pub mod render;
 pub mod stream;

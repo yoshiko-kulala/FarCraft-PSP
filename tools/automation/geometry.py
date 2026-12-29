@@ -5,11 +5,11 @@ from pathlib import Path
 from subprocess import run
 import sys
 
-from run_benchmark import ROOT, SCENES, MODES
+from run_benchmark import ROOT, MODES
 
 
 def matrix(capture, repeat):
-    cases = [(s, "baseline") for s in SCENES if s not in ("hello", "ridge", "arch", "panorama", "stream")]
+    cases = [(s, "baseline") for s in ("triangle", "islands", "grid", "flat", "caves", "checker")]
     cases.extend(("ridge", m) for m in MODES)
     for scene, mode in cases:
         cmd = [sys.executable, ROOT / "tools/automation/run_benchmark.py", "--target", "ppsspp",
