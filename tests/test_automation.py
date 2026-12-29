@@ -199,6 +199,58 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner.verify(folder)
 
+    def test_health_observation_does_not_list_modules_or_retry(self):
+        from status import observe
+        from unittest.mock import Mock
+        link = Mock()
+        link.call.return_value = {}
+        self.assertEqual([name for name, _ in observe(link)], ["device_info", "memory_info", "get_exceptions"])
+        self.assertEqual([c.args[0] for c in link.call.call_args_list],
+                         ["psp_device_info", "psp_memory_info", "psp_get_exceptions"])
+        link.reset_mock()
+        link.call.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            list(observe(link))
+        link.call.assert_called_once_with("psp_device_info")
+
+    def test_shutdown_observes_memory_before_module_table(self):
+        # An END can arrive while the PRX still has a resident allocation.
+        for malformed in (False, True):
+            with self.subTest(malformed=malformed), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(runner, "LOCAL", Path(tmp)), \
+                    patch.object(runner, "mode", return_value=["psplink"]), \
+                    patch.object(runner, "sleep"), patch.object(runner, "Link") as client:
+                calls = []
+                readings = iter(((90, 80), (70, 60), (90, 74), (90, 80)))
+
+                def call(name, **kwargs):
+                    calls.append(name)
+                    if name == "psp_memory_info":
+                        free, largest = next(readings)
+                        return dict(sizeBytes=100, totalFreeBytes=free, maxFreeBlockBytes=largest)
+                    if name == "psp_list_modules" and "psp_launch" in calls:
+                        self.assertEqual(calls.count("psp_memory_info"), 4)
+                        if malformed:
+                            raise RuntimeError("module protocol error")
+                    return dict(version="v4", firmware="test", modelId=4, batteryPercent=50,
+                                batteryMillivolts=3800, externalPower=True, charging=False, batteryCelsius=None,
+                                modules=[], partial=False, exceptions=[], nextCursor="old",
+                                uid=7, matched=True, droppedBytes=0,
+                                text="PV abc START\nPV abc END 1 2000000\n")
+
+                client.return_value.__enter__.return_value.call.side_effect = call
+                row = dict(run_id="abc", capture=False, duration_s=2)
+                if malformed:
+                    with self.assertRaisesRegex(RuntimeError, "module protocol error"):
+                        runner.device(row, Path(tmp), b"test", [])
+                else:
+                    runner.device(row, Path(tmp), b"test", [])
+                    self.assertEqual(row["battery_after"], 50)
+                    self.assertEqual(calls.count("psp_get_exceptions"), 2)
+                self.assertEqual(calls.count("psp_list_modules"), 2)
+                self.assertEqual(calls.count("psp_launch"), 1)
+                self.assertNotIn("psp_reset", calls)
+
     def test_launch_timeout_is_never_retried(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(runner, "LOCAL", Path(tmp)), \
                 patch.object(runner, "mode", return_value=["psplink"]), \

@@ -87,8 +87,10 @@ def modules(link):
     return {m["uid"]: m["name"].strip() for m in result["modules"]}
 
 
-def check_idle(link):
-    active = {name.strip('"') for name in modules(link).values()}
+def check_idle(link, snapshot=None):
+    if snapshot is None:
+        snapshot = modules(link)
+    active = {name.strip('"') for name in snapshot.values()}
     if active & {"PVHello", "FarCraft", "RemoteJoy", "PVLifecycle"} or link.call("psp_get_exceptions")["exceptions"]:
         raise RuntimeError("device not idle or exception pending")
 
@@ -156,13 +158,16 @@ def device(row, folder, prx, history):
         while True:
             after = link.call("psp_memory_info")
             _, row["free_after"], row["largest_after"] = memory_snapshot(after, row["partition_bytes"])
-            if (row["uid"] not in modules(link) and row["free_after"] >= row["free_before"]
-                    and row["largest_after"] >= row["largest_before"]):
-                break
+            # END precedes self-unload. Avoid listing a changing module
+            # table while the allocation is still visibly outstanding.
+            if row["free_after"] >= row["free_before"] and row["largest_after"] >= row["largest_before"]:
+                snapshot_after = modules(link)
+                if row["uid"] not in snapshot_after:
+                    check_idle(link, snapshot_after)
+                    break
             if monotonic() > deadline:
                 raise RuntimeError("module or memory not released")
             sleep(.15)
-        check_idle(link)
         power = link.call("psp_device_info")
         row.update(battery_after=power["batteryPercent"], voltage_after_mv=power["batteryMillivolts"],
                    power_after=power["externalPower"], charging_after=power["charging"],
@@ -337,7 +342,7 @@ def main():
                 # Observe only. The device may have started even without a reply.
                 with (folder / "recovery.log").open("w") as log:
                     try:
-                        subprocess.run([sys.executable, ROOT / "tools/device/status.py", "--live"],
+                        subprocess.run([sys.executable, ROOT / "tools/device/status.py", "--health"],
                                        stdout=log, stderr=subprocess.STDOUT, timeout=15)
                     except (OSError, subprocess.TimeoutExpired) as exc:
                         print(exc, file=log)

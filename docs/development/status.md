@@ -5,7 +5,7 @@
 再開時は Git の差分と AGENTS.md を先に確認する。試験環境を PC、PPSSPP、PSP go に分ける。
 表に明記しない完了条件は未実装または未検証。従来の機能については Phase 10 の記録を参照。
 実機は既存の PSPLink とブリッジを維持し、通常版や通信試験を起動しない。
-温度情報なし。短い単発の自動解放試験だけを使用する。
+温度情報なし。**実機試験は中断中**。[終了確認時の通信エラー](../hardware/psp-go.md#終了確認中の通信エラー)が発生した。復旧記録あり。再送せず PC と PPSSPP の検証を続ける。
 
 | Phase | 対象 | 実装・検証済み | 残項目・次の確認 |
 |---|---|---|---|
@@ -34,7 +34,7 @@
 
 ## 再開用の確認手順
 
-1. AGENTS.md の保護条件と Git の差分を確認する。lattice と buried は比較専用。直近の実機試験では高空の終了画面が残り、自己解放とメモリ回復を確認した。常駐中の PSPLink はそのままに、まずホスト側の比較を使う。
+1. AGENTS.md の保護条件と Git の差分を確認する。lattice と buried は比較専用。直近の実機試験では建築の END の後に一覧取得が失敗した。待機時のメモリ回復と例外なしは復旧ログで確認した。PSPLink とブリッジはそのままにし、実機での起動は中断したままにする。
 2. `source tools/setup/env.sh` でローカル環境を設定し、`cargo test --locked --release --manifest-path engine/Cargo.toml` と `python3 -m unittest discover -s tests -q` を実行する。
 3. `python3 tools/automation/check_demo.py --group all` が通常版と短時間版を生成し、PPSSPP でボタン操作を再生する。7 設備は [配置と計測](../benchmarks/foundry.md)、通信は [隔離試験](multiplayer.md) と照合する。
 4. 描画実験では [条件一覧](../benchmarks/60fps.md) と [画像・速度の差](../benchmarks/optimization-history.md) を確認する。通常版との比較に使う動画は record.py の --keep-source で生成する。実機の表示達成とは分ける。
