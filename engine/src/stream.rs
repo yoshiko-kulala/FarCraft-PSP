@@ -845,12 +845,17 @@ fn room_pages_can_arrive_between_complete_chunk_batches() {
             let page = host
                 .reply(&mut world, 0, &client.request(Default::default()))
                 .unwrap();
-            if client.accept(&mut guest, &page).unwrap() {
+            let result = if step == 0 {
+                client.accept_before_preload(&mut guest, &page)
+            } else {
+                client.accept(&mut guest, &page)
+            };
+            if result.unwrap() {
                 break;
             }
         }
         if step == 0 {
-            guest.pending.clear();
+            assert!(guest.pending.is_empty());
         }
         let remaining = stream.preload_batch(&guest.edits, 3, |s, i| {
             assert!(s.slots[i].key.is_some());

@@ -24,11 +24,23 @@ def wire_counts(log, mode):
 
 def check_cancellation(log):
     entries = [line for line in log.splitlines() if line.startswith("FC ROOM END ")]
-    if len(entries) != 1 or log.count("FC ROOM JOINED") != 1 or "FC ROOM LOST" in log or "FC READY " in log:
+    if (len(entries) != 1 or log.count("FC ROOM JOINED") != 1
+            or any(event in log for event in ("FC ROOM LOST", "FC READY ", "FC PRESENT "))):
         raise RuntimeError("guest did not cancel during initial load")
     _, _, _, count, _, edits = entries[0].split()
     if int(count) < 1 or int(edits) != 0 or "FC FINAL " not in log:
         raise RuntimeError("missing first snapshot or trace for cancelled guest")
+
+
+def initial_presentation(log):
+    """Guest-local durations from selecting the room to the first buffer swap."""
+    entries = [row.split()[2:] for row in log.splitlines() if row.startswith("FC PRESENT ")]
+    if len(entries) != 1 or len(entries[0]) != 3:
+        raise RuntimeError("missing initial presentation timing")
+    wait, load, total = map(int, entries[0])
+    if min(wait, load) <= 0 or wait + load != total:
+        raise RuntimeError("inconsistent presentation timing")
+    return wait, load, total
 
 
 def check_initial_load(log, *, enforce_limit=True):
@@ -395,6 +407,8 @@ def main():
                 requests, replies, packed, size = wire_counts(log, options.transfer)
                 print(f"Host processed {requests} requests, {replies} replies ({packed} packed), {size} bytes")
             if options.transfer and role != "host":
+                wait, load, total = initial_presentation(log)
+                print(f"{role} first state {wait} us, load to swap {load} us, total {total} us")
                 span, updates = check_initial_load(log, enforce_limit=False)
                 print(f"{role} initial snapshot to first observation: {span} host ticks, "
                       f"{updates} updates, 120-tick criterion: {'pass' if span <= 120 else 'fail'}")

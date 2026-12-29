@@ -148,10 +148,20 @@ class AutomationTest(unittest.TestCase):
         from check_adhoc import check_cancellation
         good = "FC ROOM JOINED\nFC FINAL 124 0\nFC ROOM END 7 EDITS 0\n"
         check_cancellation(good)
-        for bad in ["", good + good, good + "FC READY 20 124 6\n", good.replace("END 7", "END 0"),
+        for bad in ["", good + good, good + "FC READY 20 124 6\n", good + "FC PRESENT 10 20 30\n",
+                    good.replace("END 7", "END 0"),
                     good.replace("EDITS 0", "EDITS 1"), good.replace("FC FINAL", "NO TRACE")]:
             with self.assertRaises(RuntimeError):
                 check_cancellation(bad)
+
+    def test_guest_presentation_timings_use_a_single_clock(self):
+        from check_adhoc import initial_presentation
+        good = "FC PRESENT 120 1788 1908\n"
+        self.assertEqual(initial_presentation(good), (120, 1788, 1908))
+        for bad in ["", good * 2, good.replace("1908", "1909"), "FC PRESENT 0 150 150",
+                    "FC PRESENT 1 2", "FC PRESENT 1 2 3 4"]:
+            with self.assertRaises(RuntimeError):
+                initial_presentation(bad)
 
     def test_initial_load_requires_new_world_updates(self):
         from check_adhoc import check_initial_load

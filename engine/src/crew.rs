@@ -479,7 +479,18 @@ impl Client {
         self.revision = 0;
         self.received = self.seq;
     }
-    pub fn accept(&mut self, g: &mut Game, mut r: &[u8]) -> Result<bool, Error> {
+    pub fn accept(&mut self, g: &mut Game, r: &[u8]) -> Result<bool, Error> {
+        self.receive(g, r, false)
+    }
+    /// Only for the first full snapshot when the caller will build all
+    /// meshes from scratch. Never skip invalidation on an existing island.
+    pub fn accept_before_preload(&mut self, g: &mut Game, r: &[u8]) -> Result<bool, Error> {
+        if self.revision != 0 || !self.base.is_empty() {
+            return Err(Error::Invalid);
+        }
+        self.receive(g, r, true)
+    }
+    fn receive(&mut self, g: &mut Game, mut r: &[u8], cold: bool) -> Result<bool, Error> {
         use Error::Invalid;
         let packed = match u32::read(&mut r)? {
             MAGIC => false,
@@ -518,14 +529,14 @@ impl Client {
         if self.partial.len() != len {
             return Ok(false);
         }
-        let result = self.install(g);
+        let result = self.install(g, cold);
         self.partial.clear();
         if result.is_err() {
             self.reconnect();
         }
         result.map(|_| true)
     }
-    fn install(&mut self, g: &mut Game) -> Result<(), Error> {
+    fn install(&mut self, g: &mut Game, cold: bool) -> Result<(), Error> {
         use Error::Invalid;
         let mut r = &self.partial[..];
         let panel = bool::read(&mut r)?;
@@ -602,22 +613,43 @@ impl Client {
         g.visitor = true;
         g.panel = panel;
         g.cursor = cursor;
-        for c in &prev.0 {
-            if g.edits.get(c.cell) != Some(c.material) {
-                g.changed(c.cell, Some(c.material));
-            }
-        }
-        for i in 0..g.edits.0.len() {
-            let c = g.edits.0[i];
-            if prev.get(c.cell).is_none() {
-                g.changed(c.cell, None);
-            }
+        if cold {
+            g.pending.clear();
+        } else {
+            mark_changes(g, &prev);
         }
         self.revision = self.assembling;
         self.base = full;
         Ok(())
     }
 }
+// Compare the decoded edits with the actual guest world, including
+// when reconnecting without a delta base. Both tables are sorted and
+// contain unique cells. Preserve removal order before additions.
+fn mark_changes(g: &mut Game, prev: &edit::Edits) {
+    let mut begin = 0;
+    let mut old_end = prev.0.len();
+    let mut new_end = g.edits.0.len();
+    while begin < old_end.min(new_end) && prev.0[begin] == g.edits.0[begin] {
+        begin += 1;
+    }
+    while begin < old_end.min(new_end) && prev.0[old_end - 1] == g.edits.0[new_end - 1] {
+        old_end -= 1;
+        new_end -= 1;
+    }
+    for c in &prev.0[begin..old_end] {
+        if g.edits.get(c.cell) != Some(c.material) {
+            g.changed(c.cell, Some(c.material));
+        }
+    }
+    for i in begin..new_end {
+        let c = g.edits.0[i];
+        if prev.get(c.cell).is_none() {
+            g.changed(c.cell, None);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -928,6 +960,112 @@ mod tests {
         next[3] ^= 3;
         assert_eq!(link.accept(&mut view, &next), Err(Error::Invalid));
         assert_eq!(save::encode(&view, 0), before);
+    }
+
+    #[test]
+    fn only_a_complete_initial_load_can_replace_all_pending_edits() {
+        let mut host = Host::packed(false);
+        let t = Terrain::islands(7);
+        let mut g = Game::new(t);
+        for i in -128..128 {
+            assert!(g.modify([i, 83, 1], 3));
+        }
+        let mut view = Game::new(t);
+        assert!(view.modify([-1, 80, 3], 4));
+        let before = save::encode(&view, 1);
+        let dirty = view.pending.clone();
+        let mut client = Client::packed();
+        let mut failed_once = false;
+        loop {
+            let mut page = host
+                .reply(&mut g, 0, &client.request(Input::default()))
+                .unwrap();
+            if page.len() < 18 + PAGE && !failed_once {
+                *page.last_mut().unwrap() ^= 1;
+                assert_eq!(
+                    client.accept_before_preload(&mut view, &page),
+                    Err(Error::Invalid)
+                );
+                failed_once = true;
+            } else if client.accept_before_preload(&mut view, &page).unwrap() {
+                break;
+            }
+            assert_eq!(save::encode(&view, 1), before);
+            assert_eq!(view.pending, dirty);
+        }
+        assert!(failed_once && view.pending.is_empty());
+        assert_eq!(shared_state(&g), shared_state(&view));
+        assert!(g.modify([-1, 83, 1], crate::light::PEARL));
+        host.tick(&mut g, Input::default());
+        let page = host
+            .reply(&mut g, 0, &client.request(Input::default()))
+            .unwrap();
+        assert_eq!(
+            client.accept_before_preload(&mut view, &page),
+            Err(Error::Invalid)
+        );
+        assert!(client.accept(&mut view, &page).unwrap());
+        assert!(!view.pending.is_empty());
+        assert_eq!(shared_state(&g), shared_state(&view));
+    }
+
+    #[test]
+    fn trimmed_changes_match_all_cell_lookups_including_existing_dirty_regions() {
+        fn rebuild(g: &mut Game, prev: &edit::Edits) {
+            for c in &prev.0 {
+                if g.edits.get(c.cell) != Some(c.material) {
+                    g.changed(c.cell, Some(c.material));
+                }
+            }
+            for i in 0..g.edits.0.len() {
+                let c = g.edits.0[i];
+                if prev.get(c.cell).is_none() {
+                    g.changed(c.cell, None);
+                }
+            }
+        }
+        let t = Terrain::islands(7);
+        let mut guest = Game::new(t);
+        let mut edits = edit::Edits::default();
+        for i in -64..64 {
+            assert!(edits.set(
+                t,
+                [i, 80, i.rem_euclid(9)],
+                if i % 7 == 0 { crate::light::PEARL } else { 3 }
+            ));
+        }
+        for i in 0..=128 {
+            for kind in 0..5 {
+                let mut next = edits.clone();
+                let p = [i - 64, 80, (i - 64i32).rem_euclid(9)];
+                match kind {
+                    0 => {}
+                    1 => {
+                        next.set(t, p, crate::light::PEARL);
+                    }
+                    2 => {
+                        next.set(t, p, t.block(p[0], p[1], p[2]));
+                    }
+                    3 => {
+                        next.set(t, [p[0], 81, p[2]], 4);
+                    }
+                    _ => {
+                        next.0.truncate(i as usize);
+                        next.set(t, [-1, 80, -16], 2);
+                        next.set(t, [64, 80, 16], 4);
+                    }
+                }
+                for (prev, new) in [(&edits, &next), (&next, &edits)] {
+                    guest.edits.clone_from(new);
+                    let baseline = alloc::vec![([-7, 1], 3)];
+                    guest.pending = baseline.clone();
+                    rebuild(&mut guest, prev);
+                    let expected = core::mem::replace(&mut guest.pending, baseline);
+                    mark_changes(&mut guest, prev);
+                    assert_eq!(guest.pending, expected, "cell={i} case={kind}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -190,6 +190,8 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     let mut refreshed = false;
     let mut loading = false;
     let mut initial_tick = 0;
+    let mut picked_at = 0;
+    let mut received_at = None;
     let mut updates = 0;
     let mut lost = false;
     let mut count = 0;
@@ -258,9 +260,19 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                 }
             } else if found == Some(addr) {
                 if let Some(view) = guest.as_mut() {
-                    match client.accept(view, b) {
+                    // No guest mesh exists on first join. Reconnects still
+                    // need a diff against the island currently on screen.
+                    let installed = if refreshed {
+                        client.accept(view, b)
+                    } else {
+                        client.accept_before_preload(view, b)
+                    };
+                    match installed {
                         Ok(true) => {
                             if !refreshed {
+                                if tracing {
+                                    received_at = Some(clock());
+                                }
                                 emit("FC ROOM JOINED\n");
                             } else if lost {
                                 emit("FC ROOM RESUMED\n");
@@ -365,6 +377,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                         found = Some(room.address);
                         preferred = found;
                         joined = true;
+                        picked_at = now;
                         client.reconnect();
                         last_seen = now;
                         last_send = now.wrapping_sub(30000);
@@ -505,6 +518,19 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         sceGuDebugFlush();
         sceDisplayWaitVblankStart();
         sceGuSwapBuffers();
+        if let Some(first) = received_at.take() {
+            let shown = clock();
+            line.clear();
+            writeln!(
+                line,
+                "FC PRESENT {} {} {}",
+                first.wrapping_sub(picked_at),
+                shown.wrapping_sub(first),
+                shown.wrapping_sub(picked_at)
+            )
+            .unwrap();
+            emit(line);
+        }
     }
     drop(link);
     if tracing {
