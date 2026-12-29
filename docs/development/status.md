@@ -30,11 +30,11 @@
 | 29 | マルチプレイ基盤 | [ホスト権威方式](multiplayer.md)、PC 3 プロセス、再同期と共同建築 | 持ち物は一時的。通信負荷と PPSSPP 実行は 30 で一部確認 |
 | 30 | PSPマルチプレイ | [PBP のアドホック探索と共同建築](multiplayer.md#psp-アドホックと-ppsspp)。PPSSPP 4 台で建築・設備運転と退出、3 台で部屋選択、2 台で切断後の建築再開 | 実機間と実機での通信復旧、4 人での全セル同期の検査、公開ルームは未検証 |
 
-[追加の描画研究](../benchmarks/60fps.md) は Phase 11〜30 と並行する。13×13、512 m の実効 59.94 fps は実機未達。計測と比較研究を実装。PSP go の 11 条件を記録。[個別の実験](../benchmarks/optimization-history.md)で遠景同期 0.836 ms、面生成 4.748 ms。異なるビルドで得た値。格子点を再利用した実験では同期 0.770 ms まで短縮したが平均 26.49 fps に低下した。[外周の先読み](../benchmarks/60fps.md#外周の先読み)は同期 0.668 ms、先読みを含めると 0.878 ms、29.48 fps。目標の 0.5 ms と実効 59.94 fps は未達。
+[追加の描画研究](../benchmarks/60fps.md) は Phase 11〜30 と並行する。13×13、512 m の実効 59.94 fps は実機未達。計測と比較研究を実装。PSP go の 11 条件を記録。[個別の実験](../benchmarks/optimization-history.md)で遠景同期 0.836 ms、[地中の判定を省く実験](../benchmarks/optimization-history.md#地中の素材判定の実機追試)で面生成 4.029 ms。異なるビルドで得た値。格子点を再利用した実験では同期 0.770 ms まで短縮したが平均 26.49 fps に低下した。[外周の先読み](../benchmarks/60fps.md#外周の先読み)は同期 0.668 ms、先読みを含めると 0.878 ms、29.48 fps。目標の 0.5 ms と実効 59.94 fps は未達。
 
 ## 再開用の確認手順
 
-1. AGENTS.md の保護条件と Git の差分を確認する。lattice で遅いフレームが増えた。常駐中の PSPLink はそのままに、まずホスト側の比較を使う。
+1. AGENTS.md の保護条件と Git の差分を確認する。lattice と buried は比較専用。直近の実機試験では高空の終了画面が残り、自己解放とメモリ回復を確認した。常駐中の PSPLink はそのままに、まずホスト側の比較を使う。
 2. `source tools/setup/env.sh` でローカル環境を設定し、`cargo test --locked --release --manifest-path engine/Cargo.toml` と `python3 -m unittest discover -s tests -q` を実行する。
 3. `python3 tools/automation/check_demo.py --group all` が通常版と短時間版を生成し、PPSSPP でボタン操作を再生する。7 設備は [配置と計測](../benchmarks/foundry.md)、通信は [隔離試験](multiplayer.md) と照合する。
 4. 描画実験では [条件一覧](../benchmarks/60fps.md) と [画像・速度の差](../benchmarks/optimization-history.md) を確認する。通常版との比較に使う動画は record.py の --keep-source で生成する。実機の表示達成とは分ける。
