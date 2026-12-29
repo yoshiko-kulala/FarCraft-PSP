@@ -4,10 +4,15 @@ use farcraft::{
     benchmark::texture,
     camera,
     render::{self, Mesh, Vertex, Work, BATCH},
+    stream::{Key, Stream},
     terrain::Terrain,
 };
 use psp::sys::*;
 pub struct Scene {
+    pub stream: Option<Stream>,
+    pub late: u32,
+    pub gaps: u32,
+    pub worst_step: u32,
     pub chunks: Vec<(i32, i32, Mesh)>,
     indices: Vec<u16>,
     pixels: psp::Align16<[u8; 512]>,
@@ -24,6 +29,10 @@ impl Scene {
         pixels.copy_from_slice(&tex);
         Self {
             chunks: Vec::new(),
+            stream: None,
+            late: 0,
+            gaps: 0,
+            worst_step: 0,
             indices: render::indices(),
             pixels: psp::Align16(pixels),
             palette: psp::Align16(palette),
@@ -39,9 +48,60 @@ impl Scene {
                     .push((x * 16, z * 16, core::mem::take(&mut w.mesh)));
             }
         }
+        self.upload();
+    }
+    unsafe fn upload(&self) {
         ge::writeback(&self.indices);
         ge::writeback(&self.palette.0);
         ge::writeback(&self.pixels.0);
+    }
+    pub unsafe fn preload(&mut self, t: Terrain, center: Key, r: i32) {
+        let mut stream = Stream::new(t, r, 8 << 20);
+        stream.focus(center, [0., -1.], [0.; 2]);
+        while stream.pending() > 0 {
+            if let Some(i) = stream.step() {
+                ge::writeback(&stream.slots[i].mesh.vertices);
+            }
+        }
+        self.stream = Some(stream);
+        self.upload();
+    }
+    pub unsafe fn update(
+        &mut self,
+        center: Key,
+        forward: [f32; 2],
+        motion: [f32; 2],
+        sliced: bool,
+    ) {
+        let t = crate::clock();
+        let stream = self.stream.as_mut().unwrap();
+        stream.focus(center, forward, motion);
+        let mut n = 0;
+        while stream.pending() > 0 {
+            if let Some(i) = stream.step() {
+                ge::writeback(&stream.slots[i].mesh.vertices);
+            }
+            n += 1;
+            if sliced && (n >= 6 || crate::clock().wrapping_sub(t) >= 4000) {
+                break;
+            }
+        }
+        self.worst_step = self.worst_step.max(crate::clock().wrapping_sub(t));
+        if stream.pending() > 0 {
+            self.late += 1;
+        }
+        if !stream.has(center) {
+            self.gaps += 1;
+        }
+    }
+    fn meshes(&self) -> impl Iterator<Item = (i32, i32, &Mesh)> {
+        let fixed = self.chunks.iter().map(|(x, z, m)| (*x, *z, m));
+        fixed.chain(self.stream.iter().flat_map(|s| {
+            s.slots.iter().filter_map(move |slot| {
+                let [x, z] = slot.key?;
+                Some(((x - s.center[0]) * 16, (z - s.center[1]) * 16, &slot.mesh))
+            })
+        }))
     }
     pub unsafe fn frame(&self, eye: [f32; 3], yaw: f32, pitch: f32) -> (usize, usize) {
         let sky = 0xffe8d8b3;
@@ -57,10 +117,10 @@ impl Scene {
         sceGuTexScale(4., 4.);
         let mut calls = 0;
         let mut faces = 0;
-        for (x, z, mesh) in &self.chunks {
+        for (x, z, mesh) in self.meshes() {
             ge::matrix(
                 MatrixMode::Model,
-                camera::model(128., [*x as f32, 0., *z as f32]),
+                camera::model(128., [x as f32, 0., z as f32]),
             );
             for chunk in mesh.vertices.chunks(BATCH * 4) {
                 sceGuDrawArray(
@@ -85,8 +145,7 @@ impl Scene {
         self.indices.len() * 2
     }
     pub fn vertex_bytes(&self) -> usize {
-        self.chunks
-            .iter()
+        self.meshes()
             .map(|(_, _, m)| m.vertices.len() * size_of::<Vertex>())
             .sum()
     }

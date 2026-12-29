@@ -102,3 +102,22 @@ PPSSPP で 3 シードを変更前後に撮影。細かな模様が斜面で目�
 75 から 30 に絞り、模様を 4 ブロック周期に変更。色は緑の斜面、黄緑の草原、青緑の森、
 青い水面を区別した。フレームバッファは 8888、頂点の色は 565、UV と局所位置を含め 8 B。
 表示範囲が有限で地平線に空白が残る。地形の穴や継ぎ目は遠景導入後に再評価する。
+
+## Phase 4 ストリーミング
+
+```bash
+source tools/setup/env.sh
+cargo run --locked --release --manifest-path engine/Cargo.toml --example routes
+python3 tools/automation/run_benchmark.py --target ppsspp --scenario stream --mode baseline --duration 2 --repeat 3
+python3 tools/automation/run_benchmark.py --target ppsspp --scenario stream --mode sliced --duration 2 --repeat 3
+```
+
+ホストの 7 経路では中心の欠落・容量超過ともに 0。2 本のホストスレッドに 128 チャンクを
+分配した比較は 7 回の中央値で 54,273 μs、1 本は 34,250 μs。スレッド起動込み。
+PSP の並列性能を示す結果ではない。PC でも有利とは言えず、PSP では単一スレッドで時間分割する。
+
+PPSSPP はシード 7、高度 65 m から南北に 2 秒間直進。一括で 1 行を生成すると
+長いフレームが生じた。分割時は 6 作業または 4 ms 経過を確認した時点で次フレームに譲る。
+各作業は不可分で 4 ms を超え得る。中心欠落は両方式とも 0、外周未処理が残り
+1 秒後の両画面は 634 画素異なった。表示内容は完全に等価ではなく、遠景補完が必要。
+画面取得は計時と独立。実機未測定。新規配置時は空きと最大連続空きを確認する。
