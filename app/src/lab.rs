@@ -132,6 +132,9 @@ unsafe fn replay(p: [u8; 20], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
     let tour = kind == 0;
     if !tour {
         g.route("high");
+        if kind == 6 {
+            g.player.base = [0; 2];
+        }
     }
     load(scene, &g, r, far);
     let mut text = String::with_capacity(512);
@@ -235,6 +238,9 @@ unsafe fn replay(p: [u8; 20], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
                         g.paused = false;
                         g.building = false;
                         g.route("high");
+                        if kind == 6 {
+                            g.player.base = [0; 2];
+                        }
                     }
                     if i < 315 {
                         phase = "glide";
@@ -253,6 +259,31 @@ unsafe fn replay(p: [u8; 20], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
                     }
                 }
             }
+        } else if kind == 6 {
+            // Extra camera stress. Out and back at 100 m/s, orbit, reverse,
+            // then stop. This does not replace the gameplay replay.
+            let k = (i.min(216) as i32 - 108).unsigned_abs();
+            let t = (108 - k) as f32;
+            let dir = if i < 108 {
+                1.
+            } else if i < 216 {
+                -1.
+            } else {
+                0.
+            };
+            g.player.yaw = t * 0.074 + if i >= 108 { core::f32::consts::PI } else { 0. };
+            g.player.pitch = -1.47 + 0.94 * libm::cosf(t * 0.058).abs();
+            let pos = 8. + t * 100. / 30.;
+            g.player.base = [(pos / 16.) as i32, 0];
+            g.player.pos = [pos % 16., 215. - 128. * libm::sinf(t * 0.029), 8.];
+            g.player.velocity = [dir * 100., -dir * 111.36 * libm::cosf(t * 0.029), 0.];
+            if i < 216 && i % 6 == 0 {
+                g.modify(
+                    [16 * g.player.base[0] + 15, 80, if i < 108 { 1 } else { 2 }],
+                    if i % 24 == 0 { 15 } else { 10 },
+                );
+            }
+            phase = "reverse";
         } else if (kind == 2 || kind == 4) && i < 180 {
             let u = i % 30;
             let speed = [0., 5., 15., 30., 60., 100.][(i / 30) % 6];
@@ -387,7 +418,8 @@ unsafe fn replay(p: [u8; 20], scene: &mut Scene, fd: SceUid) -> Result<(), &'sta
             (s.wait_us - prev_wait) as u32,
             m.moved,
             wb,
-            (s.peak_bytes + scene.groups.as_ref().map_or(0, |g| g.bytes())) as u32,
+            (s.peak_bytes + scene.packets.bytes() + scene.groups.as_ref().map_or(0, |g| g.bytes()))
+                as u32,
             scene.vertex_count as u32,
             refs,
             tris,
@@ -466,7 +498,7 @@ pub unsafe fn run(mut p: [u8; 20]) {
         || p[11] > 6
         || p[13] > 5
         || p[14] > 6
-        || p[0] > 5
+        || p[0] > 6
         || !matches!(p[8], 0 | 1 | 2 | 3 | 4 | 8)
         || !matches!(p[1], 4 | 6 | 8)
         || p[2] > 3

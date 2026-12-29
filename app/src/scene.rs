@@ -25,6 +25,8 @@ pub struct Scene {
     #[cfg(feature = "lab")]
     fan: Vec<u16>,
     #[cfg(feature = "lab")]
+    pub packets: farcraft::packet::Table,
+    #[cfg(feature = "lab")]
     pub groups: Option<farcraft::rings::Groups>,
     #[cfg(feature = "lab")]
     pub rings: Option<farcraft::rings::Rings>,
@@ -82,6 +84,8 @@ impl Scene {
             reduced: [0; 3],
             #[cfg(feature = "lab")]
             fan: Vec::new(),
+            #[cfg(feature = "lab")]
+            packets: Default::default(),
             #[cfg(feature = "lab")]
             groups: None,
             #[cfg(feature = "lab")]
@@ -146,6 +150,9 @@ impl Scene {
         let mut stream = Stream::new(t, r, 8 << 20);
         #[cfg(feature = "lab")]
         {
+            if self.draw_flags & 16 != 0 {
+                self.packets = farcraft::packet::Table::new(stream.slots.len());
+            }
             stream.occlude = self.draw_flags & 2 != 0;
         }
         stream.focus(center, [0., -1.], [0.; 2]);
@@ -333,6 +340,7 @@ impl Scene {
             if let (Some(s), Some(h)) = (&self.stream, &self.horizon) {
                 l.ahead(s, h, &g.edits, self.view);
             }
+            self.packets.prepare(|v| unsafe { ge::writeback(v) });
             return;
         }
         self.prepare_step(&g.edits, Some((g.origin, &g.tile)));
@@ -502,6 +510,10 @@ impl Scene {
             })
             .map(farcraft::cover::mask);
         let mut reduced = [0u32; 3];
+        #[cfg(feature = "lab")]
+        let mut packets = core::mem::take(&mut self.packets);
+        #[cfg(feature = "lab")]
+        packets.begin();
         let mut near = core::mem::take(&mut self.near);
         near.clear();
         let mut calls = 0;
@@ -527,6 +539,59 @@ impl Scene {
             );
             // Bound per-list command count even for heavily edited terrain.
             let selective = self.horizon.is_some() && self.cull && calls < 800;
+            #[cfg(feature = "lab")]
+            if selective
+                && self.draw_flags & 16 != 0
+                && self.options() & 16 != 0
+                && self.chunks.is_empty()
+                && mesh.vertices.len() <= 65536
+                && eye[1] > farcraft::terrain::HEIGHT as f32 + 18.
+            {
+                // clip::repair can never emit a triangle at this altitude.
+                let slot = _ordinal;
+                let hidden = cover
+                    .as_ref()
+                    .is_some_and(|m| m[((z / 16 + 8) * 17 + x / 16 + 8) as usize] != 0);
+                reduced[0] += hidden as u32;
+                packets.scratch.begin();
+                mesh.filtered(
+                    [eye[0] - x as f32, eye[1], eye[2] - z as f32],
+                    |i| {
+                        !(hidden && i == 0)
+                            && frustum.intersects(x, z, 16, [i as u8 * 16, (i as u8 + 1) * 16])
+                    },
+                    |v| {
+                        packets.scratch.add(
+                            v.as_ptr().offset_from(mesh.vertices.as_ptr()) as usize,
+                            v.len(),
+                        )
+                    },
+                );
+                let mut send = |q: usize, idx: *const u16, v: *const Vertex| {
+                    ge::draw(
+                        GuPrimitive::Triangles,
+                        VertexType::TEXTURE_8BIT
+                            | VertexType::COLOR_5650
+                            | VertexType::VERTEX_8BIT
+                            | VertexType::INDEX_16BIT,
+                        (q * 6) as i32,
+                        idx.cast(),
+                        v.cast(),
+                    );
+                    calls += 1;
+                    faces += q;
+                };
+                if let Some(idx) = packets.lookup(slot) {
+                    send(idx.len() / 6, idx.as_ptr(), mesh.vertices.as_ptr());
+                } else {
+                    for (base, size) in packets.scratch.parts() {
+                        for chunk in mesh.vertices[base..base + size].chunks(BATCH * 4) {
+                            send(chunk.len() / 4, self.indices.as_ptr(), chunk.as_ptr());
+                        }
+                    }
+                }
+                continue;
+            }
             let mut submit = |v: &[Vertex]| {
                 if self.horizon.is_some() {
                     farcraft::clip::repair(&mut near, v, x, z, eye, &view);
@@ -588,6 +653,10 @@ impl Scene {
         }
         self.vertex_count = near.len();
         self.near = near;
+        #[cfg(feature = "lab")]
+        {
+            self.packets = packets;
+        }
         sceGuDisable(GuState::Texture2D);
         if let Some(h) = self.horizon.as_ref().filter(|_| crate::VIEW != "nearonly") {
             let s = self.stream.as_ref().unwrap();

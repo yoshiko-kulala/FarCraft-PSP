@@ -4,7 +4,7 @@ pub mod benchmark;
 pub mod camera;
 pub mod chunk;
 pub mod clip;
-#[cfg(feature="me-lab")]
+#[cfg(feature = "me-lab")]
 pub mod cover;
 pub mod codec;
 pub mod depot;
@@ -36,3 +36,5 @@ pub mod world;
 
 #[cfg(feature = "me-lab")]
 pub mod rings;
+#[cfg(feature = "me-lab")]
+pub mod packet;
