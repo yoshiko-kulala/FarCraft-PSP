@@ -169,14 +169,35 @@ impl Scene {
         self.begin_preload(t, center, r);
         self.load_chunks(edits, usize::MAX);
     }
-    // The previous frame has retired. No old slot is used after this point.
-    pub unsafe fn begin_preload(&mut self, t: Terrain, center: Key, r: i32) {
+    fn reset_overlays(&mut self) {
         self.edit_started = None;
-        self.stream = None;
         self.copies = None;
         self.marks = Default::default();
         self.fleet = Default::default();
         self.horizon = None;
+    }
+    // Only use this after the previous frame has retired. The previous
+    // scene must still belong to the local player, with no pending edits.
+    pub unsafe fn retain_island(
+        &mut self,
+        t: Terrain,
+        center: Key,
+        r: i32,
+        old: &Edits,
+        new: &Edits,
+    ) -> Option<usize> {
+        let stream = self.stream.as_mut()?;
+        if crate::replay::COPIED || stream.radius != r {
+            return None;
+        }
+        let kept = stream.retain_natural(t, center, old, new)?;
+        self.reset_overlays();
+        Some(kept)
+    }
+    // The previous frame has retired. No old slot is used after this point.
+    pub unsafe fn begin_preload(&mut self, t: Terrain, center: Key, r: i32) {
+        self.stream = None;
+        self.reset_overlays();
         let mut stream = Stream::new(t, r, 8 << 20);
         if crate::RENDER == "occlusion" {
             stream.occlusion = Some(alloc::boxed::Box::new(farcraft::occlusion::Field::new(r)));

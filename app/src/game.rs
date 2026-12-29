@@ -791,6 +791,7 @@ pub unsafe fn run() {
     let mut line = String::with_capacity(128);
     // The PSPLink build is a bounded hardware test. No reset or host command is needed to exit.
     let linked = env!("PV_LINK") == "1";
+    let restore_trial = option_env!("FC_RESTORE_TRIAL").unwrap_or("off");
     let mut power = farcraft::trial::Power::default();
     let mut next_check = 0;
     if linked {
@@ -847,7 +848,10 @@ pub unsafe fn run() {
             sceDisplayWaitVblankStart();
             continue;
         }
+        let mut restore_stats = None;
         if let Some(action) = game.action.take() {
+            let measuring = !linked && restore_trial != "off" && matches!(action, Action::Load(_));
+            let requested = if measuring { clock() } else { 0 };
             game.notice = Some(match action {
                 Action::Benchmark => {
                     let result = crate::trial::run(&mut line);
@@ -894,11 +898,45 @@ pub unsafe fn run() {
                         revision = Some(stamp);
                         crate::ui::loading("RESTORING WORLD...\0");
                         let world = game.target;
+                        let before = if measuring { clock() } else { 0 };
+                        // The old scene is still valid until Snapshot::restore
+                        // replaces the world. Compare both edit maps here.
+                        let mut kept = if !linked
+                            && restore_trial != "full"
+                            && crate::RENDER == "stable"
+                            && option_env!("FC_ROOM_TRACE") != Some("1")
+                            && game.terrain == s.terrain
+                            && game.pending.is_empty()
+                        {
+                            scene.retain_island(s.terrain, s.player.base, 6, &game.edits, &s.edits)
+                        } else {
+                            None
+                        };
                         s.restore(&mut game);
                         game.bind(world);
                         game.old = input.keys;
-                        scene.preload_with(game.terrain, game.player.base, 6, &game.edits);
+                        if kept.is_some() {
+                            scene.load_chunks(&game.edits, usize::MAX);
+                            if scene.stream.as_ref().unwrap().stats.rejected != 0 {
+                                // A retained allocation must never cost the restored
+                                // world a detail chunk. Retry with a fresh cache.
+                                kept = None;
+                            }
+                        }
+                        if kept.is_none() {
+                            scene.preload_with(game.terrain, game.player.base, 6, &game.edits);
+                        }
                         scene.extend(512, true);
+                        if measuring {
+                            let stream = scene.stream.as_ref().unwrap();
+                            restore_stats = Some((
+                                requested,
+                                clock().wrapping_sub(before),
+                                kept.unwrap_or(0),
+                                stream.stats.generated,
+                                stream.stats.rejected,
+                            ));
+                        }
                         match choice {
                             Some(choice) => Notice::Conflict(choice.branch),
                             None if matches!(state, LoadState::Recovered(_)) => Notice::Recovered,
@@ -918,6 +956,16 @@ pub unsafe fn run() {
         junction_labels(&scene, &mut line);
         sceDisplayWaitVblankStart();
         sceGuSwapBuffers();
+        if let Some((requested, load, kept, built, rejected)) = restore_stats {
+            let total = clock().wrapping_sub(requested);
+            line.clear();
+            writeln!(
+                line,
+                "FC RESTORE {restore_trial} {kept} {built} {rejected} {load} {total}"
+            )
+            .unwrap();
+            crate::emit(&line);
+        }
     }
     sceGuTerm();
     crate::emit("FC EXIT\n");

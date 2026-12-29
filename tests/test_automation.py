@@ -154,6 +154,21 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 check_cancellation(bad)
 
+    def test_restore_checks_the_generator_and_the_complete_near_square(self):
+        from check_restore import metrics
+        full = "FC RESTORE full 0 169 0 2031639 2085415\nFC EXIT\n"
+        kept = "FC RESTORE reuse 160 9 0 370973 417081\nFC EXIT\n"
+        self.assertEqual(metrics(full, "full", "kit"), (0, 169, 2031639, 2085415))
+        self.assertEqual(metrics(kept, "reuse", "kit"), (160, 9, 370973, 417081))
+        self.assertEqual(metrics(full.replace("full", "reuse"), "reuse", "joint")[0], 0)
+        for bad in ["", kept + kept, full, kept.replace("9 0", "9 1"),
+                    kept.replace("160 9", "160 8"), kept.replace("160 9", "161 8"),
+                    kept.replace("370973", "417081"), kept.replace("FC EXIT", "")]:
+            with self.assertRaises(ValueError):
+                metrics(bad, "reuse", "kit")
+        with self.assertRaises(ValueError):
+            metrics(kept, "reuse", "joint")
+
     def test_guest_presentation_timings_use_a_single_clock(self):
         from check_adhoc import initial_presentation
         good = "FC PRESENT 120 1788 1908\n"

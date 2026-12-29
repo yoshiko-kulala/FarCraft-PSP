@@ -218,6 +218,70 @@ impl Stream {
         self.prepare(edits, cache);
         self.publish(edits)
     }
+    /// Keep only complete, natural chunks in the overlap of two islands.
+    /// Call after the GE fence, before the next full preload. The caller
+    /// must have drained all edits for the old view into this stream.
+    pub fn retain_natural(
+        &mut self,
+        terrain: Terrain,
+        center: Key,
+        previous: &Edits,
+        incoming: &Edits,
+    ) -> Option<usize> {
+        let r = self.radius;
+        if !(1..=8).contains(&r)
+            || self.terrain != terrain
+            || self.path != Path::Standard
+            || self.occlusion.is_some()
+            || self.job.is_some()
+            || !self.queue.is_empty()
+            || self.stats.rejected != 0
+            || self
+                .slots
+                .iter()
+                .any(|s| s.key.is_none() || s.dirty_sections != 0)
+            || (0..2).any(|axis| center[axis].abs_diff(self.center[axis]) > (2 * r) as u32)
+        {
+            return None;
+        }
+
+        // The largest view is 17x17 with one extra chunk around it.
+        // AO, light propagation and exposed faces can cross any of the
+        // eight borders, including edits outside the incoming square.
+        let mut rebuild = [false; 17 * 17];
+        let origin = [center[0] - r, center[1] - r];
+        let side = r * 2 + 1;
+        for x in -1..=side {
+            for z in -1..=side {
+                let k = [origin[0] + x, origin[1] + z];
+                if previous.region(k).is_empty() && incoming.region(k).is_empty() {
+                    continue;
+                }
+                for a in (x - 1).max(0)..=(x + 1).min(side - 1) {
+                    for b in (z - 1).max(0)..=(z + 1).min(side - 1) {
+                        rebuild[(a + side * b) as usize] = true;
+                    }
+                }
+            }
+        }
+        let mut kept = 0;
+        for slot in &mut self.slots {
+            let [x, z] = slot.key.unwrap();
+            let (u, v) = (x - origin[0], z - origin[1]);
+            if (0..side).contains(&u) && (0..side).contains(&v) && !rebuild[(u + side * v) as usize]
+            {
+                kept += 1;
+            } else {
+                *slot = Slot::default();
+            }
+        }
+        self.work.mesh = Mesh::default();
+        self.stats = Stats::default();
+        self.direction = [99, 99];
+        self.focus(center, [0., -1.], [0.; 2]);
+        Some(kept)
+    }
+
     /// Prepare up to count whole chunks on a newly focused, non-predictive
     /// stream. The caller may process new snapshots between batches and
     /// must mark changes since the first snapshot dirty before drawing.
@@ -886,4 +950,75 @@ fn room_pages_can_arrive_between_complete_chunk_batches() {
         assert!(a.mesh.vertices == b.mesh.vertices);
         assert_eq!(a.rim, b.rim);
     }
+}
+
+#[test]
+fn switching_islands_preserves_only_unedited_neighborhoods() {
+    let t = Terrain::islands(7);
+    let init = |r, center, e: &Edits| {
+        let mut s = Stream::new(t, r, 8 << 20);
+        s.focus(center, [0., -1.], [0.; 2]);
+        assert_eq!(s.preload_batch(e, usize::MAX, |_, _| {}), 0);
+        assert_eq!(s.stats.rejected, 0);
+        s
+    };
+    for (r, center, next) in [
+        (6, [0, 0], [0, 0]),
+        (3, [-2, -2], [-3, -1]),
+        (8, [3, -4], [4, -5]),
+    ] {
+        let mut old = Edits::default();
+        let mut new = Edits::default();
+        let [x, z] = next.map(|v| v * 16);
+        for (e, delta) in [(&mut old, -1), (&mut new, 1)] {
+            assert!(e.set(t, [x + delta, 79, z - 1], crate::light::PEARL));
+            assert!(e.set(t, [x, 80, z + delta], 3));
+            assert!(e.set(t, [x - 16 * r - 1, 78, z], 5));
+            assert!(e.set(t, [x, 95, z + 16 * r], 10));
+            assert!(e.set(t, [x + 15, 30, z + 16], 0) || t.block(x + 15, 30, z + 16) == 0);
+        }
+        let mut s = init(r, center, &old);
+        let pointers: Vec<_> = s.slots.iter().map(|v| v.mesh.vertices.as_ptr()).collect();
+        let kept = s.retain_natural(t, next, &old, &new).unwrap();
+        assert!(kept > 0);
+        assert_eq!(kept + s.pending(), s.slots.len());
+        assert!(!s.has([next[0] - r, next[1]]));
+        assert!(!s.has([next[0] + 1, next[1]]));
+        for (slot, ptr) in s.slots.iter().zip(pointers) {
+            if slot.key.is_some() {
+                assert_eq!(slot.mesh.vertices.as_ptr(), ptr);
+            }
+        }
+        let mut uploads = 0;
+        while s.preload_batch(&new, 3, |_, _| uploads += 1) != 0 {}
+        assert_eq!(uploads + kept, s.slots.len());
+        assert_eq!(s.stats.rejected, 0);
+        let reference = init(r, next, &new);
+        for (a, b) in s.slots.iter().zip(&reference.slots) {
+            assert_eq!(a.key, b.key);
+            assert_eq!(a.rim, b.rim);
+            assert_eq!(a.mesh.open, b.mesh.open);
+            assert!(a.mesh.vertices == b.mesh.vertices);
+        }
+    }
+}
+
+#[test]
+fn reuse_refuses_unfinished_or_unrelated_scenes() {
+    let t = Terrain::islands(7);
+    let e = Edits::default();
+    let mut s = Stream::new(t, 1, 8 << 20);
+    let reuse = |s: &mut Stream| s.retain_natural(t, [0; 2], &e, &e);
+    assert_eq!(reuse(&mut s), None);
+    s.focus([0; 2], [0., -1.], [0.; 2]);
+    s.prepare(&e, None);
+    assert_eq!(reuse(&mut s), None);
+    s.preload_batch(&e, usize::MAX, |_, _| {});
+    assert_eq!(s.retain_natural(Terrain::classic(7), [0; 2], &e, &e), None);
+    assert_eq!(s.retain_natural(Terrain::islands(77), [0; 2], &e, &e), None);
+    assert_eq!(s.retain_natural(t, [0, 3], &e, &e), None);
+    assert_eq!(reuse(&mut s), Some(9));
+    assert_eq!(s.pending(), 0);
+    s.dirty([0; 2]);
+    assert_eq!(reuse(&mut s), None);
 }
