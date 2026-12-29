@@ -26,20 +26,41 @@ struct Corner {
     color: u32,
     pos: [f32; 3],
 }
-// Rail meshes are immutable for the lifetime of the program. Flush all
-// three once before the first draw. Their shared index table is read-only.
-pub unsafe fn upload_carts() {
+// Cached vertices are overwritten only in the ordinary single-list path
+// after ge::wait(). The replay and PSPLink paths retain inline vertices.
+fn cache_animals() -> bool {
+    crate::RENDER == "herd"
+        || (crate::SCENE == "play"
+            && env!("PV_LINK") == "0"
+            && option_env!("FC_ANIMALS") != Some("inline"))
+}
+// Publish immutable vertices and indices once before the first draw.
+pub unsafe fn upload_actors() {
     use farcraft::rail::model;
     for m in [&model::CART, &model::EMPTY, &model::LOADED] {
         ge::writeback(m.vertices());
     }
     ge::writeback(model::CART.indices());
+    if crate::RENDER == "animals" {
+        use farcraft::wild::model as animals;
+        for keel in [false, true] {
+            for face in 0..4 {
+                ge::writeback(animals::points(keel, face));
+            }
+        }
+        ge::writeback(animals::indices());
+    } else if cache_animals() {
+        ge::writeback(farcraft::wild::model::indices());
+    }
 }
 // Other actors live in this frame's fenced command list. Leave space for UI and debug.
-unsafe fn actors(game: &Game, rider_pos: [f32; 3]) {
+unsafe fn actors(game: &Game, rider_pos: [f32; 3], scene: &mut Scene) -> (usize, usize) {
     if game.sim.bodies == 0 && game.visitors.is_empty() {
-        return;
+        return (0, 0);
     }
+    let mut drawn = 0;
+    let mut changes = 0;
+    let mut animal = 0;
     let [a, b] = game.player.base;
     ge::matrix(MatrixMode::Model, camera::model(1., [0.; 3]));
     for &[x, y, z] in &game.visitors {
@@ -58,6 +79,7 @@ unsafe fn actors(game: &Game, rider_pos: [f32; 3]) {
         if sceGuCheckList() > 100 * 1024 {
             break;
         }
+        drawn += 1;
         let [x, y, z] = body.cell;
         let center = [
             (x - a * 16) as f32 + 0.5,
@@ -93,6 +115,36 @@ unsafe fn actors(game: &Game, rider_pos: [f32; 3]) {
         if farcraft::wild::creature(body) {
             let [x, y, z] = center;
             let keel = body.kind == farcraft::wild::KEEL;
+            if crate::RENDER == "animals" {
+                use farcraft::wild::model;
+                ge::matrix(MatrixMode::Model, camera::model(1., center));
+                sceGuDrawArray(
+                    GuPrimitive::Triangles,
+                    VertexType::COLOR_8888 | VertexType::VERTEX_32BITF | VertexType::INDEX_8BIT,
+                    model::indices().len() as i32,
+                    model::indices().as_ptr().cast(),
+                    model::points(keel, body.face).as_ptr().cast(),
+                );
+                ge::matrix(MatrixMode::Model, camera::model(1., [0.; 3]));
+                continue;
+            }
+            if cache_animals() {
+                use farcraft::wild::model;
+                let (points, dirty) = scene.animals.prepare(animal, keel, body.face, center);
+                animal += 1;
+                if dirty {
+                    ge::writeback(points);
+                    changes += 1;
+                }
+                sceGuDrawArray(
+                    GuPrimitive::Triangles,
+                    VertexType::COLOR_8888 | VertexType::VERTEX_32BITF | VertexType::INDEX_8BIT,
+                    model::indices().len() as i32,
+                    model::indices().as_ptr().cast(),
+                    points.as_ptr().cast(),
+                );
+                continue;
+            }
             let shell = if keel { 12 } else { 11 };
             let face = farcraft::inventory::DIRECTIONS[body.face as usize];
             let [dx, dz] = [face[0] as f32, face[2] as f32];
@@ -130,6 +182,7 @@ unsafe fn actors(game: &Game, rider_pos: [f32; 3]) {
         };
         cuboid(center, scale, id);
     }
+    (drawn, changes)
 }
 unsafe fn cuboid(center: [f32; 3], scale: [f32; 3], id: u8) {
     let v = sceGuGetMemory((36 * size_of::<Corner>()) as i32).cast::<Corner>();
@@ -223,7 +276,28 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     if matches!(crate::VIEW, "nohud" | "sky" | "faronly" | "nearonly") {
         return metrics;
     }
-    actors(game, p.pos);
+    if matches!(crate::MODE, "herd12" | "herd24" | "herd48") {
+        let start = sceGuCheckList();
+        let t = clock();
+        let (drawn, changes) = actors(game, p.pos, scene);
+        let us = clock().wrapping_sub(t);
+        let end = sceGuCheckList();
+        let mut msg = String::with_capacity(64);
+        writeln!(
+            msg,
+            "FC HERD {} {} {} {} {} {} {changes}",
+            game.ticks,
+            game.sim.bodies,
+            drawn,
+            us,
+            end - start,
+            end
+        )
+        .unwrap();
+        crate::emit(&msg);
+    } else {
+        actors(game, p.pos, scene);
+    }
     if game.building {
         outline(game);
     }
@@ -461,7 +535,7 @@ pub unsafe fn run() {
     let mut scene = Scene::new();
     sceCtrlSetSamplingMode(CtrlMode::Analog);
     ge::init(false);
-    upload_carts();
+    upload_actors();
     crate::ui::loading("GENERATING ISLANDS...\0");
     scene.preload(t, game.player.base, 6);
     scene.extend(512, true);
@@ -648,7 +722,10 @@ pub unsafe fn movie() {
         return;
     }
     let seed = env!("FC_SEED").parse().unwrap();
-    let t = if matches!(crate::MODE, "geology" | "underground" | "rail" | "railstep") {
+    let t = if matches!(
+        crate::MODE,
+        "geology" | "underground" | "rail" | "railstep" | "herd12" | "herd24" | "herd48"
+    ) {
         Terrain::islands(seed)
     } else {
         Terrain::classic(seed)
@@ -657,12 +734,15 @@ pub unsafe fn movie() {
     match crate::MODE {
         "underground" => underground(&mut g),
         "rail" | "railstep" => rail_course(&mut g),
+        "herd12" => farcraft::wild::herd(&mut g, 12),
+        "herd24" => farcraft::wild::herd(&mut g, 24),
+        "herd48" => farcraft::wild::herd(&mut g, 48),
         "build" => g.player.pitch = -0.72,
         "walk" | "geology" => {}
         _ => g.route(crate::MODE),
     }
     ge::init(false);
-    upload_carts();
+    upload_actors();
     let mut scene = Scene::new();
     scene.preload_with(t, g.player.base, 6, &g.edits);
     scene.extend(512, true);

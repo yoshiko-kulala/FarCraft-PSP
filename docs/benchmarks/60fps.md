@@ -146,3 +146,19 @@ python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
 ```
 
 録画だけ FFmpeg が必要。描画数の比較では終点の PNG に加えフレーム数、tick、終点、補完、待ち行列、地形生成、面、頂点、命令数、行列とテクスチャの変更回数、書き戻し量の差も検出する。CPU と GE 完了待ちは個別の値として記録する。
+
+## 移動体の描画コスト
+
+PPSSPP の撮影専用経路でキャラクターを描画リストに登録する時間とバイト数を調べる。シード 7、詳細 13×13、遠景 512 m。録画の間隔は固定。GE 実行時間や実効 fps はここから推定しない。[比較結果](optimization-history.md#密集した生物の描画)
+
+```sh
+source tools/setup/env.sh
+for count in 12 24 48; do
+  for method in stable animals herd; do
+    python3 tools/automation/record.py herd$count --renderer "$method" --duration 3 --keep-source
+  done
+done
+python3 tools/automation/check_demo.py --group fauna
+```
+
+FFmpeg が必要。各録画の `animals.json` に送信した最少個体数、更新スロットの合計、送信の平均時間、初回時間、2 枚目以降の最大時間、移動体描画直後までのリスト使用量などを残す。自然発生の周期は 600 tick で、個体数を固定する録画はその手前で終える。通常版の比較には `FC_ANIMALS=inline` で従来方式を使える。PSPLink 版は従来方式を維持する。

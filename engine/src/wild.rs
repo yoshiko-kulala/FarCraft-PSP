@@ -1,5 +1,6 @@
 //! The marsh tuft and the nocturnal keel. Movement is resolved against
 //! actual edits, with a short breadth-first search only near the player.
+pub mod model;
 use crate::{
     dynamics::*,
     edit::Cell,
@@ -231,6 +232,25 @@ impl Game {
         false
     }
 }
+// Isolated camera for a full population of moving animals.
+pub fn herd(g: &mut Game, count: i32) {
+    use crate::simulation::Mode;
+    g.player.switch(Mode::Fly);
+    g.player.pos = [8.5, 85., 14.5];
+    g.player.pitch = -0.43;
+    g.player.yaw = 0.;
+    for z in -4..20 {
+        for x in -4..20 {
+            assert!(g.modify([x, 81, z], 3));
+        }
+    }
+    for i in 0..count {
+        let kind = if i % 2 == 0 { KEEL } else { TUFT };
+        assert!(g.wild([4 + i % 8, 82, 1 + i / 8], kind));
+    }
+    g.pending.clear();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

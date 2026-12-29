@@ -17,7 +17,7 @@ START, UP, DOWN, CROSS, R = 8, 16, 64, 16384, 512
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "race",
-               "foundry", "rescue", "flooded_camp", "kit", "copies", "ride")
+               "foundry", "fauna", "rescue", "flooded_camp", "kit", "copies", "ride")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     groups = set(parser.parse_args().group or ["all"])
@@ -144,6 +144,7 @@ def main():
         for fixture, labels in (
             ("flooded_camp", ("flood-load", "lava-fall", "safe-bank", "flood-save")),
             ("rescue", ("rescue-load", "descent", "respawn", "rescue-save")),
+            ("fauna", ("herd-load", "herd-start", "herd-running", "herd-saved")),
             ("foundry", ("works-load", "tower", "works", "works-save")),
         ):
             if fixture not in groups:

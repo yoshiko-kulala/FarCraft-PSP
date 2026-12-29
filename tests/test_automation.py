@@ -418,6 +418,19 @@ class EditSaveTest(unittest.TestCase):
             parse(text.replace("PV abc RAM 82 3200 1\n", ""), "abc", "build", "head", 1, "build")
 
 class RegressionTest(unittest.TestCase):
+    def test_cached_animal_submission_requires_all_actors_and_bounded_lists(self):
+        from record import herd_metrics
+        good = "FC HERD 2 48 48 700 1204 27000 48\nFC HERD 4 48 48 100 1204 27000 0\n"
+        stats = herd_metrics(good, 48, 2, "herd")
+        self.assertEqual((stats["mean_submit_us"], stats["updates"]), (400, 48))
+        for bad in (good.splitlines()[0], good.replace("4 48 48", "4 48 47"),
+                    good.replace("27000 48", "27000 0"), good.replace("27000", "131072"),
+                    good.replace("4 48", "6 48")):
+            with self.assertRaises(ValueError):
+                herd_metrics(bad, 48, 2, "herd")
+        old = "FC HERD 2 48 22 1900 79000 105000 0\n"
+        self.assertEqual(herd_metrics(old, 48, 1, "stable")["min_submitted"], 22)
+
     def test_motion_checks_successive_visible_rgb_without_the_edge_hud(self):
         from frame_diff import SIZE, static_steps
         with tempfile.TemporaryDirectory() as tmp:

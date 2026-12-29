@@ -76,7 +76,7 @@ python3 tools/automation/check_saves.py --changes 65536
 python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode high --duration 5 --repeat 3
 ```
 
-The replay drives the normal PBP through building, saving, relaunching, loading, flight and exit. Results stay in `results/`. The original Rust and C++ probes are available with `--scenario hello --language rust` or `--language cpp`. The PSP go ran 100 consecutive one-second Rust triangle probes. Emulator timing cannot establish console performance.
+The replay drives the normal PBP through building, saving, relaunching, loading, flight and exit. Run `python3 tools/automation/check_demo.py --group fauna` to compare a save with 48 moving animals against the PC simulation. Results stay in `results/`. The original Rust and C++ probes are available with `--scenario hello --language rust` or `--language cpp`. The PSP go ran 100 consecutive one-second Rust triangle probes. Emulator timing cannot establish console performance.
 
 [Roadmap](ROADMAP.md) · [Progress](docs/development/status.md) · [Rendering experiments](docs/benchmarks/60fps.md) · [Automation](docs/benchmarks/foundry.md) · [Measurements](docs/benchmarks/scoreboard.md) · [Experiments](docs/benchmarks/experiments.md) · [Hardware tests](docs/benchmarks/phase-0.md) · [Known issues](docs/development/known-issues.md) · [Changelog](CHANGELOG.md)
 

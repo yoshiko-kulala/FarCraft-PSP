@@ -1,5 +1,6 @@
 """Encode original PSP frames from an isolated PPSSPP run. Requires optional FFmpeg."""
 import argparse
+import json
 import os
 from pathlib import Path
 import secrets
@@ -10,18 +11,44 @@ from tempfile import TemporaryDirectory
 from run_benchmark import FLIGHTS, LOCAL, ROOT, verify
 
 
+def herd_metrics(log, count, frames, renderer):
+    """Measure CPU submission separately from emulation and video I/O."""
+    rows = [list(map(int, line.split()[2:])) for line in log.splitlines()
+            if line.startswith("FC HERD ")]
+    if len(rows) != frames or not frames:
+        raise ValueError("missing animal diagnostics")
+    for i, (tick, bodies, submitted, us, added, end, dirty) in enumerate(rows, 1):
+        if (tick != 2 * i or bodies != count or not 0 < submitted <= bodies
+                or us <= 0 or not 0 < added <= end < 128 * 1024 or not 0 <= dirty <= submitted):
+            raise ValueError(f"invalid animal diagnostics at frame {i}")
+        if renderer in ("herd", "animals") and submitted < bodies:
+            raise ValueError(f"missing animal at frame {i}")
+        if (renderer != "herd" and dirty) or (renderer == "herd" and i == 1 and dirty != bodies):
+            raise ValueError(f"unexpected vertex updates at frame {i}")
+    _, _, shown, times, costs, ends, changes = zip(*rows)
+    return dict(renderer=renderer, frames=frames, bodies=count, min_submitted=min(shown),
+                peak_display_list_bytes=max(ends), max_actor_bytes=max(costs),
+                updates=sum(changes), mean_submit_us=sum(times)/frames,
+                worst_submit_us=max(times), first_submit_us=times[0],
+                worst_after_first_us=max(times[1:], default=0))
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("route", choices=(*FLIGHTS, "walk", "build", "geology", "underground", "rail", "railstep"))
+    parser.add_argument("route", choices=(*FLIGHTS, "walk", "build", "geology", "underground", "rail", "railstep", "herd12", "herd24", "herd48"))
     parser.add_argument("--duration", type=int, choices=range(1, 16), default=6)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable", "animals", "herd", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     args = parser.parse_args()
+    if args.renderer in ("animals", "herd") and args.route not in ("herd12", "herd24", "herd48"):
+        parser.error("the animal mesh comparison requires a herd recording")
     if args.route not in FLIGHTS and args.renderer in ("paced", "staged", "ahead"):
         parser.error("streaming list recordings require a flight")
+    if args.route.startswith("herd") and args.duration >= 10:
+        parser.error("the fixed population trial ends before natural spawning at 10 seconds")
     movie = "glide.mp4" if args.route in FLIGHTS else f"{args.route}.mp4"
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -50,6 +77,11 @@ def main():
                         "-video_size", "512x272", "-framerate", "30", "-i", raw, "-vf", "crop=480:272:0:0",
                         "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", "-movflags",
                         "+faststart", dest / movie], check=True)
+
+    if args.route.startswith("herd"):
+        log = (dest / "run.log").read_text(errors="replace")
+        summary = herd_metrics(log, int(args.route[4:]), 30 * args.duration, args.renderer)
+        (dest / "animals.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
 if __name__ == "__main__":

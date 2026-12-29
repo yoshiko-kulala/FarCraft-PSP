@@ -57,6 +57,7 @@ unsafe fn sync(h: &mut Horizon, s: &Stream, copies: &mut Option<Copies>) {
     });
 }
 pub struct Scene {
+    pub animals: farcraft::wild::model::Pool,
     copies: Option<Copies>,
     portals: farcraft::portals::Visibility,
     order: Vec<Key>,
@@ -89,6 +90,7 @@ impl Scene {
         let palette = core::array::from_fn(|i| 0xff000000 | (150 + i as u32 * 7) * 0x010101);
         const PIXELS: [u8; 2048] = farcraft::voxel::atlas();
         Self {
+            animals: Default::default(),
             copies: None,
             chunks: Vec::new(),
             portals: Default::default(),

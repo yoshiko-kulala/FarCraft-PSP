@@ -7,6 +7,31 @@ use farcraft::{
 };
 use std::time::Instant;
 fn main() {
+    let args: Vec<_> = std::env::args().collect();
+    if let Some(file) = args.get(1) {
+        let mut g = Game::new(Terrain::islands(7));
+        farcraft::wild::herd(&mut g, 48);
+        let original = save::encode(&g, 1);
+        if let Some(output) = args.get(2) {
+            assert_eq!(original, std::fs::read(file).unwrap());
+            let data = std::fs::read(output).unwrap();
+            let loaded = save::decode(&data).unwrap();
+            assert_eq!(loaded.sequence, 2);
+            assert!((210..=330).contains(&loaded.ticks));
+            for _ in 0..loaded.ticks {
+                g.tick(Default::default());
+            }
+            assert_eq!(g.sim.bodies, 48);
+            assert_eq!(data, save::encode(&g, 2));
+            println!(
+                "All {} animals agree with the PC replay at tick {}",
+                g.sim.bodies, g.ticks
+            );
+        } else {
+            std::fs::write(file, original).unwrap();
+        }
+        return;
+    }
     for count in [8, 24, 48] {
         let mut g = Game::new(Terrain::islands(73));
         for x in -4..20 {
