@@ -70,6 +70,12 @@ impl Edits {
                 if original == material || self.0.len() >= MAX_EDITS {
                     return false;
                 }
+                // A decoded save may have a non-power-of-two capacity.
+                // Never double the buffer beyond the world's edit limit.
+                let len = self.0.len();
+                if len == self.0.capacity() && len > MAX_EDITS / 2 {
+                    self.0.reserve_exact(MAX_EDITS - len);
+                }
                 let mut entry = Change { cell, material };
                 if cfg!(feature = "edit-words") && self.0.len() - i >= 64 {
                     shift_words(self.0[i..].iter_mut(), &mut entry);

@@ -595,3 +595,7 @@ python3 tools/automation/record.py shuttle --duration 6 --renderer carts --keep-
 ## 編集記録の挿入と撤去
 
 PC で長さ 63・64・65 件を含む挿入・置換・削除を従来の配列と毎回比較。初期 65,024 件から 512 件を追加して上限を検査し、撤去後に全件一致。PPSSPP では[大規模建築](optimization-history.md#編集記録の移動)の 2 秒と 10 秒を逆順で比較した。通常の建築と高空では差なし。
+
+## 大規模な島への追加と保存
+
+[配列容量の検査](optimization-history.md#読み込んだ島への最初の追加)で過剰確保を再現してから修正した。編集記録の移動も高速化した通常版で `check_demo.py --group archive --group foundry --group wagon` を実行。PPSSPP は 3 回正常終了。島の読込、設置前後、再保存の 4 画像は修正前と一致。101 tick で 65,026 件、650,338 B が PC と一致。荷物の取り出しと貨車の回収・再設置は 281 tick、7 設備の再保存は 274 tick で照合。

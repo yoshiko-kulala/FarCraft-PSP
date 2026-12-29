@@ -259,7 +259,14 @@ pub(crate) fn decode_for(v: &[u8], peers: Option<&[crate::edit::Cell]>) -> Resul
     {
         return Err(Invalid);
     }
-    let mut changes: Vec<Change> = Vec::with_capacity(count);
+    // Leave room for the first construction after loading a large island.
+    // 64 records cost 1 KiB, versus copying over 512 KiB on the first edit.
+    let capacity = if count >= MAX_EDITS / 2 {
+        (count + 64).min(MAX_EDITS)
+    } else {
+        count
+    };
+    let mut changes: Vec<Change> = Vec::with_capacity(capacity);
     for i in (68..end).step_by(10) {
         let cell = [word(i) as i32, v[i + 8] as i32, word(i + 4) as i32];
         let m = v[i + 9];
@@ -630,6 +637,38 @@ mod tests {
             assert_eq!(decode(&bad).unwrap_err(), Error::Invalid);
         }
     }
+    #[test]
+    fn building_after_a_large_save_never_reserves_over_the_world_limit() {
+        let mut g = Game::new(Terrain::classic(7));
+        for count in [8_191, 32_768, 32_769, 48_000, 65_025, MAX_EDITS - 1] {
+            for x in g.edits.0.len()..count {
+                assert!(g.edits.set(g.terrain, [x as i32, 94, 0], 10));
+            }
+            let v = encode(&g, 1);
+            let mut edited = decode(&v).unwrap().edits;
+            let initial = edited.0.capacity();
+            assert!(edited.set(g.terrain, [-1, 94, 0], 6));
+            let capacity = edited.0.capacity();
+            assert!(
+                capacity <= MAX_EDITS,
+                "{count} edits grew from {initial} to {capacity}"
+            );
+            if count >= MAX_EDITS / 2 {
+                assert_eq!(capacity, initial);
+            }
+            for i in 2..=100.min(MAX_EDITS - count) {
+                assert!(edited.set(g.terrain, [-(i as i32), 94, 0], 6));
+                assert!(edited.0.capacity() <= MAX_EDITS);
+                assert!(edited.0.capacity() >= edited.0.len());
+            }
+            for i in 2..=100.min(MAX_EDITS - count) {
+                assert!(edited.set(g.terrain, [-(i as i32), 94, 0], 0));
+            }
+            assert!(edited.set(g.terrain, [-1, 94, 0], 0));
+            assert_eq!(edited, g.edits);
+        }
+    }
+
     #[test]
     fn large_world() {
         let mut g = Game::new(Terrain::classic(7));
