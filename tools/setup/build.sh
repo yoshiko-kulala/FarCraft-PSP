@@ -7,17 +7,22 @@ target=${2:-ppsspp}
 export PV_RUN=${PV_RUN:-$(python3 -c 'import secrets; print(secrets.token_hex(8))')}
 export PV_GIT=$(git rev-parse --short=12 HEAD)
 export PV_BUILD=${PV_BUILD:-$language-$PV_GIT}
-export PV_SECONDS=${3:-10} PV_LINK=0 PV_CAPTURE=${PV_CAPTURE:-0}
-[[ $language =~ ^(cpp|rust)$ && $target =~ ^(psp|ppsspp)$ && $PV_SECONDS =~ ^([1-9]|[1-5][0-9]|60)$ &&
+export PV_SECONDS=${3:-10} PV_LINK=0 PV_BASELINE=0 PV_CAPTURE=${PV_CAPTURE:-0}
+[[ $language =~ ^(cpp|rust)$ && $target =~ ^(psp|ppsspp|standalone)$ && $PV_SECONDS =~ ^([1-9]|[1-5][0-9]|60)$ &&
    $PV_RUN =~ ^[a-zA-Z0-9_-]{1,20}$ && $PV_BUILD =~ ^[a-zA-Z0-9_-]{1,24}$ && $PV_CAPTURE =~ ^[01]$ ]] ||
-    { echo "build.sh [cpp|rust] [psp|ppsspp] [1..60]" >&2; exit 2; }
+    { echo "build.sh [cpp|rust] [psp|ppsspp|standalone] [1..60]" >&2; exit 2; }
 if [[ $target == psp ]]; then PV_LINK=1; fi
+if [[ $target == standalone ]]; then
+    [[ $language == cpp ]] || { echo "standalone requires cpp" >&2; exit 2; }
+    PV_BASELINE=1
+fi
 out=$ROOT/build/$language
+if [[ $target == standalone ]]; then out=$ROOT/build/standalone; fi
 mkdir -p "$out"
 if [[ $language == cpp ]]; then
     psp-cmake -G Ninja -S experiments/cpp -B "$out" -DCMAKE_BUILD_TYPE=Release \
         -DPV_RUN="$PV_RUN" -DPV_GIT="$PV_GIT" -DPV_BUILD="$PV_BUILD" \
-        -DPV_SECONDS="$PV_SECONDS" -DPV_LINK="$PV_LINK" -DPV_CAPTURE="$PV_CAPTURE"
+        -DPV_SECONDS="$PV_SECONDS" -DPV_LINK="$PV_LINK" -DPV_CAPTURE="$PV_CAPTURE" -DPV_BASELINE="$PV_BASELINE"
     cmake --build "$out"
 else
     cd experiments/rust

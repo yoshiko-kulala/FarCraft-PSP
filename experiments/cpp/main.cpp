@@ -26,7 +26,14 @@ struct Vertex { unsigned color; float x, y, z; };
 alignas(16) static unsigned commands[4096];
 static unsigned times[4096];
 
+#if PV_BASELINE
+static SceUID result_file = -1;
+#endif
+
 static void emit(const char *line) {
+#if PV_BASELINE
+    if (result_file >= 0) sceIoWrite(result_file, line, std::strlen(line));
+#endif
     sceIoWrite(sceKernelStdout(), line, std::strlen(line));
 }
 
@@ -79,7 +86,9 @@ int main() {
     char temp_text[20] = "N/A";
     if (temp >= 0) std::snprintf(temp_text, sizeof temp_text, "%d C", temp);
     const unsigned available = sceKernelTotalFreeMemSize(), largest = sceKernelMaxFreeMemSize();
+#if !PV_BASELINE
     emit("PV " PV_RUN " START " PV_BUILD " " PV_GIT "\n");
+#endif
 #if PV_CAPTURE && PV_LINK
     int previous_mode = 0;
     sceCtrlGetSamplingMode(&previous_mode);
@@ -123,6 +132,12 @@ int main() {
     emit(line);
 #endif
     sceGuTerm();
+#if PV_BASELINE
+    // This separate XMB build writes only after measurement, never overwriting a prior result.
+    result_file = sceIoOpen("ef0:/PSP/GAME/PVBASE/RESULT.TXT",
+                            PSP_O_WRONLY | PSP_O_CREAT | PSP_O_EXCL, 0600);
+    emit("PV " PV_RUN " START " PV_BUILD " " PV_GIT "\n");
+#endif
     for (unsigned i = 0; i < frames;) {
         int n = std::snprintf(line, sizeof line, "PV " PV_RUN " US");
         for (int j = 0; j < 24 && i < frames; ++j)
@@ -133,5 +148,8 @@ int main() {
     std::snprintf(line, sizeof line, "PV " PV_RUN " END %u %u %u %u %d %d %d %d %d %d\n",
         frames, elapsed, available, largest, cpu, bus, battery, ac, charging, temp);
     emit(line);
+#if PV_BASELINE
+    if (result_file >= 0) sceIoClose(result_file);
+#endif
     return 0;
 }

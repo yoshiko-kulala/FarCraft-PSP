@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / ".local/src/pspdev-psplinkusb/release"
 
 
-def install(mount):
+def install(mount, baseline=False):
     mount = Path(mount).resolve(strict=True)
     device = subprocess.check_output(
         ["findmnt", "-rn", "-M", mount, "-t", "vfat", "-o", "SOURCE"], text=True
@@ -26,9 +26,11 @@ def install(mount):
     files = [SOURCE / "psplink" / name for name in
              ("EBOOT.PBP", "psplink.prx", "psplink.ini", "psplink_user.prx",
               "usbhostfs.prx", "usbgdb.prx")] + [SOURCE / "LICENSE"]
+    if baseline:
+        files = [ROOT / "build/standalone/EBOOT.PBP"]
     if shutil.disk_usage(game).free < sum(p.stat().st_size for p in files) + 1024**2:
         raise SystemExit("空き容量が不足しています")
-    dest = game / "PVLINK"
+    dest = game / ("PVBASE" if baseline else "PVLINK")
     dest.mkdir(exist_ok=False)
     for src in files:
         data = src.read_bytes()
@@ -43,6 +45,6 @@ def install(mount):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("install_link.py MOUNTPOINT")
-    install(sys.argv[1])
+    if len(sys.argv) != 2 and sys.argv[2:] != ["--baseline"]:
+        raise SystemExit("install_link.py MOUNTPOINT [--baseline]")
+    install(sys.argv[1], len(sys.argv) == 3)
