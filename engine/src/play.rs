@@ -49,6 +49,7 @@ pub enum Notice {
     Saved,
     Loaded,
     Recovered,
+    Conflict,
     Failed(crate::save::Error),
 }
 /// The host derives these targets from its own world snapshots. An empty

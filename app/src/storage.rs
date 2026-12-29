@@ -4,7 +4,7 @@ use alloc::{format, vec, vec::Vec};
 use core::ffi::CStr;
 use farcraft::{
     play::Game,
-    save::{self, Error, Plan, Revision, Snapshot},
+    save::{self, Error, LoadState, Plan, Revision, Snapshot},
     terrain::Terrain,
 };
 use psp::sys::*;
@@ -120,12 +120,12 @@ pub unsafe fn vacant(world: usize) -> Result<(), Error> {
     }
     Ok(())
 }
-pub unsafe fn load(world: usize) -> Result<(Snapshot, bool, Revision), Error> {
+pub unsafe fn load(world: usize) -> Result<(Snapshot, LoadState, Revision), Error> {
     let s = open(false, world)?;
     let slots = [read(s.files[0])?, read(s.files[1])?];
-    let (i, snapshot, recovered) = save::newest(slots.each_ref().map(|s| s.as_deref()))?;
+    let (i, snapshot, state) = save::newest(slots.each_ref().map(|s| s.as_deref()))?;
     let revision = Revision::from_verified(slots[i].as_deref().ok_or(Error::Invalid)?)?;
-    Ok((snapshot, recovered, revision))
+    Ok((snapshot, state, revision))
 }
 pub enum Outcome {
     Saved(Revision),
@@ -192,12 +192,16 @@ pub unsafe fn probe() {
     let now = clock();
     let mut revision = None;
     match load(0) {
-        Ok((s, recovered, stamp)) => {
+        Ok((s, state, stamp)) => {
             revision = Some(stamp);
             emit(&format!(
                 "FC LOAD {} {} {} {}\n",
                 s.sequence,
-                recovered as u8,
+                match state {
+                    LoadState::Clean => 0,
+                    LoadState::Recovered(_) => 1,
+                    LoadState::Conflict => 2,
+                },
                 s.edits.0.len(),
                 clock().wrapping_sub(now)
             ));

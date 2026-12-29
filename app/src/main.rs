@@ -534,7 +534,9 @@ unsafe fn benchmark() {
             g.edits.0.clear();
             g.ticks = 0;
             let matched = match farcraft::save::newest([Some(&bytes), Some(&torn)]) {
-                Ok((0, snapshot, true)) if snapshot.sequence == 1 => {
+                Ok((0, snapshot, farcraft::save::LoadState::Recovered(_)))
+                    if snapshot.sequence == 1 =>
+                {
                     snapshot.restore(&mut g);
                     farcraft::save::encode(&g, 1) == bytes
                 }

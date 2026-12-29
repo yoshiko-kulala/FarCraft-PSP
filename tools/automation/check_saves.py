@@ -62,7 +62,7 @@ def main():
         if a.read_bytes() != first or check(b, 2) != second:
             raise ValueError("recovery changed the first or second record")
         run(4, f"2 0 {args.changes} ", "Ok(3)")
-        check(a, 3)
+        third = check(a, 3)
         b.write_bytes(b"foreign")
         run(5, f"3 1 {args.changes} ", "Err(Protected)")
         if b.read_bytes() != b"foreign":
@@ -72,6 +72,18 @@ def main():
         run(6, f"3 1 {args.changes} ", "Err(Protected)")
         if b.stat().st_size != 655433:
             raise ValueError("oversized file was modified")
+        branch = bytearray(third)
+        struct.pack_into("<I", branch, 60, 188)
+        struct.pack_into("<I", branch, len(branch) - 4, zlib.crc32(branch[:-4]))
+        b.write_bytes(branch)
+        run(7, f"3 2 {args.changes} ", "Err(Protected)")
+        if check(a, 3) != third or check(b, 3) != branch:
+            raise ValueError("different valid records with the same number were modified")
+        b.write_bytes(third)
+        run(8, f"3 0 {args.changes} ", "Ok(4)")
+        if check(a, 3) != third:
+            raise ValueError("original record lost when updating an exact duplicate")
+        check(b, 4)
 
 
 if __name__ == "__main__":

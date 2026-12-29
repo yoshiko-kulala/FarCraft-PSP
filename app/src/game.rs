@@ -6,6 +6,7 @@ use farcraft::{
     input::Input,
     inventory::{name, COMPASS},
     play::{Action, Game, Notice},
+    save::LoadState,
     simulation::Mode,
     terrain::Terrain,
 };
@@ -771,7 +772,7 @@ pub unsafe fn run() {
                     Err(e) => Notice::Failed(e),
                 },
                 Action::Load => match crate::storage::load(game.target) {
-                    Ok((s, backup, stamp)) => {
+                    Ok((s, state, stamp)) => {
                         revision = Some(stamp);
                         crate::ui::loading("RESTORING WORLD...\0");
                         let world = game.target;
@@ -780,10 +781,10 @@ pub unsafe fn run() {
                         game.old = input.keys;
                         scene.preload_with(game.terrain, game.player.base, 6, &game.edits);
                         scene.extend(512, true);
-                        if backup {
-                            Notice::Recovered
-                        } else {
-                            Notice::Loaded
+                        match state {
+                            LoadState::Clean => Notice::Loaded,
+                            LoadState::Recovered(_) => Notice::Recovered,
+                            LoadState::Conflict => Notice::Conflict,
                         }
                     }
                     Err(e) => Notice::Failed(e),

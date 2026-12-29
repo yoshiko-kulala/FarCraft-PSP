@@ -313,32 +313,54 @@ pub(crate) fn decode_for(v: &[u8], peers: Option<&[crate::edit::Cell]>) -> Resul
         debug: v[59] & 1 != 0,
     })
 }
-/// The newest valid slot remains untouched throughout the next write.
-pub fn newest(slots: [Option<&[u8]>; 2]) -> Result<(usize, Snapshot, bool), Error> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadState {
+    Clean,
+    Recovered(Error),
+    Conflict,
+}
+
+/// Read the first record on a tie. Distinguish exact duplicates from a
+/// fork, even if the two records happen to have the same checksum.
+pub fn newest(slots: [Option<&[u8]>; 2]) -> Result<(usize, Snapshot, LoadState), Error> {
     let mut best: Option<(usize, Snapshot)> = None;
-    let mut failure = Error::Empty;
+    let mut failure = None;
+    let mut conflict = false;
     for (i, v) in slots.into_iter().enumerate() {
-        if let Some(bytes) = v {
-            match decode(bytes) {
-                Ok(s) => {
-                    if best.as_ref().is_none_or(|(_, a)| s.sequence > a.sequence) {
-                        best = Some((i, s));
+        let Some(bytes) = v else { continue };
+        match decode(bytes) {
+            Ok(s) => {
+                if let Some((index, current)) = &best {
+                    if current.sequence == s.sequence && slots[*index] != v {
+                        conflict = true;
+                    }
+                    if current.sequence >= s.sequence {
+                        continue;
                     }
                 }
-                Err(e) => failure = e,
+                best = Some((i, s));
             }
+            Err(e) => failure = Some(e),
         }
     }
-    best.map(|(i, s)| (i, s, failure != Error::Empty))
-        .ok_or(failure)
+    let (i, s) = best.ok_or(failure.unwrap_or(Error::Empty))?;
+    let state = if conflict {
+        LoadState::Conflict
+    } else if let Some(error) = failure {
+        LoadState::Recovered(error)
+    } else {
+        LoadState::Clean
+    };
+    Ok((i, s, state))
 }
+
 pub fn destination(slots: [Option<&[u8]>; 2]) -> Result<(usize, u32), Error> {
     match newest(slots) {
-        Ok((i, s, _)) => {
-            if slots[1 - i].is_some_and(|v| {
-                (!v.starts_with(TAG) && !v.starts_with(EXT))
-                    || matches!(decode(v), Err(Error::Version))
-            }) {
+        Ok((i, s, state)) => {
+            if state == LoadState::Conflict
+                || state == LoadState::Recovered(Error::Version)
+                || slots[1 - i].is_some_and(|v| !v.starts_with(TAG) && !v.starts_with(EXT))
+            {
                 return Err(Error::Protected);
             }
             Ok((1 - i, s.sequence.checked_add(1).ok_or(Error::Protected)?))
@@ -400,6 +422,33 @@ pub fn plan(
         Some(v) if v == prior => Ok(Plan::Write(index, sequence)),
         Some(_) => Err(Error::Protected),
         None => Ok(Plan::Confirm(prior)),
+    }
+}
+
+#[test]
+fn conflicting_valid_generations_are_copy_only() {
+    for terrain in [Terrain::classic(7), Terrain::islands(7)] {
+        let mut g = Game::new(terrain);
+        let a = encode(&g, 3);
+        g.ticks = 640;
+        let b = encode(&g, 3);
+        for (left, right) in [(&a, &b), (&b, &a)] {
+            let slots = [Some(left.as_slice()), Some(right.as_slice())];
+            let stamp = Revision::from_verified(left).unwrap();
+            let (index, selected, state) = newest(slots).unwrap();
+            assert_eq!((index, state), (0, LoadState::Conflict));
+            assert_eq!(selected.ticks, decode(left).unwrap().ticks);
+            assert_eq!(destination(slots), Err(Error::Protected));
+            assert_eq!(plan(slots, true, None), Err(Error::Protected));
+            assert_eq!(plan(slots, true, Some(stamp)), Err(Error::Protected));
+            assert_eq!(
+                plan([None, None], false, Some(stamp)),
+                Ok(Plan::Write(0, 1))
+            );
+            let identical = [slots[0], slots[0]];
+            assert_eq!(newest(identical).unwrap().2, LoadState::Clean);
+            assert_eq!(plan(identical, true, Some(stamp)), Ok(Plan::Write(1, 4)));
+        }
     }
 }
 
@@ -502,7 +551,10 @@ mod tests {
         let bad = encode(&g, 2);
         assert!(matches!(decode(&bad), Err(Error::Invalid)));
         let (slot, recovered, warning) = newest([Some(&valid), Some(&bad)]).unwrap();
-        assert_eq!((slot, recovered.sequence, warning), (0, 1, true));
+        assert_eq!(
+            (slot, recovered.sequence, warning),
+            (0, 1, LoadState::Recovered(Error::Invalid))
+        );
         g.player = seated;
         g.player.switch(Mode::Fly);
         assert!(matches!(decode(&encode(&g, 2)), Err(Error::Invalid)));
@@ -544,7 +596,7 @@ mod tests {
         for cut in 0..second.len() {
             let (i, _, fallback) = newest([Some(&first), Some(&second[..cut])]).unwrap();
             assert_eq!(i, 0);
-            assert!(fallback);
+            assert!(matches!(fallback, LoadState::Recovered(_)));
             let mut bad = second.clone();
             bad[cut] ^= 1;
             assert!(decode(&bad).is_err());

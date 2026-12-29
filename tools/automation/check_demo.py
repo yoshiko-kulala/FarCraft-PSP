@@ -136,6 +136,24 @@ def main():
                 if (path.read_bytes() if path.exists() else None) != value:
                     raise ValueError(f"unexpected generation after reload and copy in {path.name}")
             print("all three slots match after copying a fresh and a loaded world", flush=True)
+            # Two independently valid v2 records share a number. Load the first,
+            # try to update twice, then explicitly copy into a vacant slot.
+            root = Path(tmp) / "conflict/PSP"
+            branch_dir = root / "FARCRAFT_DEV"
+            branch_dir.mkdir(parents=True)
+            other = bytearray(source)
+            other[60] ^= 1
+            struct.pack_into("<I", other, len(other) - 4, zlib.crc32(other[:-4]))
+            (branch_dir / "A.FCS").write_bytes(source)
+            (branch_dir / "B.FCS").write_bytes(other)
+            run("conflict", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                             (4.3, CROSS), (4.6, CROSS), (8.4, UP), (8.7, CROSS), (9.1, CROSS),
+                             (9.6, 32), (9.9, CROSS), (10.5, START), (10.8, START), (11.1, UP),
+                             (11.4, CROSS)],
+                [(8.2, "same-generation"), (9.4, "origin-protected"), (10.3, "branch-copy")], 13)
+            contents = {f.name: f.read_bytes() for f in branch_dir.iterdir()}
+            if contents != {"A.FCS": source, "B.FCS": other, "C.FCS": source}:
+                raise ValueError("failed to preserve and copy conflicting generations")
             root = Path(tmp) / "PSP"
         if "race" in groups:
             run("race", [(2.8, START), (3.1, UP), (3.4, UP), (3.7, 4096, 0.32), (4.1, R, 4.9),

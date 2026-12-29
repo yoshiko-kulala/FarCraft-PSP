@@ -218,6 +218,7 @@ pub unsafe fn text(g: &Game, line: &mut String) {
             Some(Notice::Created) => "NEW WORLD. SAVE TO KEEP IT\0",
             Some(Notice::Saved) => "SAVED AND VERIFIED\0",
             Some(Notice::Loaded) => "WORLD LOADED\0",
+            Some(Notice::Conflict) => "SAVE CONFLICT   COPY ONLY\0",
             Some(Notice::Recovered) => "USED VALID BACKUP\0",
             Some(Notice::ConfirmSave(_)) => "X AGAIN TO REPLACE SAVE\0",
             Some(Notice::ConfirmLoad) => "X AGAIN TO REPLACE WORLD\0",
