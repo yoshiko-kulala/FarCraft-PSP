@@ -32,6 +32,7 @@ unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --p
 unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --choose
 unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --rejoin
 unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --foundry
+unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --foundry --players 4
 ```
 
 初回は参加前の通信が 0。生成命令を調べると、固定した Rust SDK の 5 引数の初期化と 7 引数の送受信で O32 のスタック渡しを使用していた。SDK 内の i5 / i7 を介して PSP のレジスタ渡しに変換し、検索と共同建築が動作した。SDK そのものは変更しない。
@@ -61,3 +62,9 @@ PPSSPP の 2 台で初回の編集 1 → 切断 → 再同期 → 編集 2 の�
 設備試験のホストとゲストは異なる時刻に画面を更新する。最終値だけを比較すると遅延と誤同期を区別できない。--foundry は各参加者の LIVE 行のゲーム内 tick、稼働中のノード数、移動体数、PLUME の総数を読み、PC の foundry --trace に観測 tick を昇順で渡す。設備の初期状態から通常のゲーム処理を進め、3 つの値がその tick で一致することを全行で要求する。ゲーム内の時刻が進んでいない場合も失敗する。
 
 PPSSPP 2 台の記録から、遅延なし 19 件（19 時点）と 12 ms の遅延あり 19 件（18 時点）を再検査。合計 38 件すべて一致。参加者が設備を変更しないコースに限る。位置、個々の持ち物、全フレームの同一性を保証する検査ではない。
+
+### 4 台での設備運転
+
+08a2b5d 相当の通常版 PBP。外部接続のないループバックでホスト 1 台が 7 設備のセーブを読み込み、ゲスト 3 台が参加。19 秒時点に全画面で 4/4 を確認した。ホスト 697 応答、ゲストはそれぞれ 31、31、30 状態を反映。1 状態を組み立てるのに複数回の応答を要する。全 4 プロセスで部屋の終了とゲームの正常終了を確認した。
+
+ホストの 11 件と各ゲスト 8 件、合計 35 件、31 種類の tick で PC の計算と一致。稼働中のノードは 133、移動体は 3〜5。PLUME はホストで 12 → 19、ゲストで各 14 → 19。退出直前の変更セル数は 447 と 448 が混在した。装置の動作中で最後の観測 tick も異なる。全セルの同時点の照合や実機の 4 人通信は未検証。画面とログは端末固有情報を含まないようローカルにのみ保存する。
