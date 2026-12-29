@@ -84,6 +84,7 @@ pub struct Game {
     pub cursor: usize,
     pub pending: Vec<(Key, u8)>,
     pub edit_count: u32,
+    menu_buttons: u16,
     repeat: u8,
     acc: u32,
 }
@@ -134,6 +135,7 @@ impl Game {
             cursor: 0,
             pending: Vec::new(),
             edit_count: 0,
+            menu_buttons: 0,
             repeat: 0,
         }
     }
@@ -216,6 +218,13 @@ impl Game {
     pub fn tick(&mut self, pad: Input) {
         let pressed = pad.keys & !self.old;
         self.old = pad.keys;
+        // A press that closes the pack or pause menu belongs to that UI
+        // until released. Keep unrelated controls responsive meanwhile.
+        if self.panel || self.paused {
+            self.menu_buttons = pad.keys;
+        } else {
+            self.menu_buttons &= pad.keys;
+        }
         if self.panel {
             if pressed & START != 0 {
                 self.craft((self.cursor + 1) as u8);
@@ -367,6 +376,7 @@ impl Game {
             self.debug = !self.debug;
         }
         let mut pad = pad;
+        pad.keys &= !self.menu_buttons;
         if self.bag.invert {
             pad.keys = (pad.keys & !(TRIANGLE | CROSS))
                 | ((pad.keys & TRIANGLE) << 2)
@@ -474,16 +484,17 @@ impl Game {
                     self.mining = None;
                     matches!(keys, L | R) && (pressed & keys != 0 || self.repeat == 0)
                 };
-                if ready {
+                let selected = self.bag.bar[self.material];
+                if keys == R && crate::life::personal(selected) {
+                    // Never auto-repeat food on a held shoulder button.
+                    if pressed & R != 0 {
+                        self.use_item(selected);
+                    }
+                } else if ready {
                     self.repeat = 11;
                     if let Some(hit) = self.hit {
-                        let m = if keys == L {
-                            0
-                        } else {
-                            self.bag.bar[self.material]
-                        };
-                        let success = self.build_action(hit, m);
-                        if success {
+                        let m = if keys == L { 0 } else { selected };
+                        if self.build_action(hit, m) {
                             self.edit_count += 1;
                             self.hit = edit::ray(
                                 &Local {
@@ -655,4 +666,41 @@ fn creation_is_confirmed_and_save_is_bound() {
     press(&mut g, UP);
     press(&mut g, CROSS);
     assert_eq!((g.action, g.world), (Some(Action::Save), 0));
+}
+
+#[test]
+fn leaving_menus_does_not_steer_or_repeat_held_actions() {
+    for key in [CROSS, CIRCLE, CROSS | R, CIRCLE | L] {
+        let mut g = Game::new(Terrain::islands(7));
+        g.building = true;
+        g.panel = true;
+        g.player.pitch = -1.;
+        let aim = (g.player.pitch, g.player.yaw);
+        for _ in 0..15 {
+            g.tick(Input {
+                keys: key,
+                ..Input::default()
+            });
+        }
+        assert!(!g.panel);
+        assert_eq!((g.player.pitch, g.player.yaw), aim);
+        assert_eq!(g.edit_count, 0);
+        g.tick(Input::default());
+        g.tick(Input {
+            keys: key & (CROSS | CIRCLE),
+            ..Input::default()
+        });
+        assert_ne!((g.player.pitch, g.player.yaw), aim);
+    }
+    let mut g = Game::new(Terrain::classic(7));
+    g.paused = true;
+    let aim = g.player.pitch;
+    for _ in 0..5 {
+        g.tick(Input {
+            keys: CROSS,
+            ..Input::default()
+        });
+    }
+    assert!(!g.paused);
+    assert_eq!(g.player.pitch, aim);
 }

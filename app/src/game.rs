@@ -323,13 +323,22 @@ pub(crate) unsafe fn overlay(
     if game.building {
         line.clear();
         let m = game.bag.bar[game.material];
-        write!(
-            line,
-            "{}  {}   SELECT  BAG\0",
-            name(m),
-            COMPASS[game.bag.facing as usize]
-        )
-        .unwrap();
+        if farcraft::life::personal(m) {
+            let action = if m == farcraft::life::RATION {
+                "EAT"
+            } else {
+                "EQUIP"
+            };
+            write!(line, "{}  R {}  SELECT BAG\0", name(m), action).unwrap();
+        } else {
+            write!(
+                line,
+                "{}  {}   SELECT  BAG\0",
+                name(m),
+                COMPASS[game.bag.facing as usize]
+            )
+            .unwrap();
+        }
         label(248, 241, line);
         if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)) {
             line.clear();

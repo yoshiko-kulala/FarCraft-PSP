@@ -51,6 +51,7 @@ In survival, use a CAMP to set your return point. If it becomes blocked, the gam
 |---|---|
 | Creative / survival | Highlight the second pause item and press △ |
 | Craft, drop, page through items | START, □, L / R in the backpack |
+| Equip PICK or GUARD, eat a RATION | Select the slot in build mode and tap R. No target needed |
 | Operate a machine or board a cart | Face the machine or rail in build mode and press up |
 | Attack | Left while exploring |
 | Race 100 m | Highlight FLIGHT TEST and press △. Survival requires a SAIL and consumes one BOOST per burst |

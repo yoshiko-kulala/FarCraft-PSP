@@ -8,6 +8,7 @@ use core::fmt::Write;
 use farcraft::{
     camera,
     inventory::{COMPASS, NAMES},
+    life::Craft,
     play::{Game, Notice},
     simulation::Mode,
 };
@@ -248,7 +249,9 @@ pub unsafe fn bag_text(g: &Game, line: &mut String) {
     line.clear();
     write!(
         line,
-        "PACK    /   SLOT {}    /   {}    /   FACING {}\0",
+        "PACK {}/{}   /  SLOT {}   /  {}   /  FACING {}\0",
+        start / 15 + 1,
+        (NAMES.len() - 1).div_ceil(15),
         g.material + 1,
         if g.bag.creative {
             "UNLIMITED"
@@ -269,16 +272,30 @@ pub unsafe fn bag_text(g: &Game, line: &mut String) {
         }
         label(58 + (i % 3) as i32 * 143, 64 + (i / 3) as i32 * 31, line);
     }
-    label(32, 218, "D-PAD CHOOSE   L/R PAGE   TRIANGLE ROTATE\0");
-    line.clear();
-    if let Some([(a, u), (b, v)]) = farcraft::life::recipe((g.cursor + 1) as u8) {
-        write!(line, "X ASSIGN  START {} X{}", NAMES[a as usize], u).unwrap();
-        if b != 0 {
-            write!(line, " + {} X{}", NAMES[b as usize], v).unwrap();
+    label(32, 214, "D-PAD CHOOSE    L/R PAGE    TRIANGLE ROTATE\0");
+    label(32, 227, "X ASSIGN        SQUARE DROP        O BACK\0");
+    let item = (g.cursor + 1) as u8;
+    if let Some((status, costs)) = g.ingredients(item) {
+        line.clear();
+        line.push_str(match status {
+            Craft::Ready => "START CRAFT",
+            Craft::Missing => "NEED ITEMS",
+            Craft::Full => "STACK FULL",
+        });
+        for (m, n) in costs {
+            if n != 0 {
+                write!(line, "   {} {}/{}", NAMES[m as usize], g.bag.count(m), n).unwrap();
+            }
         }
         line.push('\0');
-        label(32, 235, line);
-    } else {
-        label(32, 235, "X ASSIGN    SQUARE DROP     O BACK\0");
+        label(32, 242, line);
+    } else if !g.bag.creative {
+        let hint = match item {
+            farcraft::life::ALLOY => "KILN   REFINE SHALE OR BASALT\0",
+            farcraft::life::GRAIN => "PLANT SEED ON FIELD AND HARVEST\0",
+            farcraft::life::PLUME => "HUNT TUFT OR KEEL AND COLLECT DROPS\0",
+            _ => "HOLD L IN BUILD TO GATHER BLOCKS\0",
+        };
+        label(32, 242, hint);
     }
 }

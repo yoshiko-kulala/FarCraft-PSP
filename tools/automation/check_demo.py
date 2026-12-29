@@ -16,8 +16,13 @@ START, UP, DOWN, CROSS, R = 8, 16, 64, 16384, 512
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--group", choices=("all","worlds","controls","night","physics","survival","race","foundry","rescue","flooded_camp"), default="all")
-    group = parser.parse_args().group
+    choices = ("worlds", "controls", "night", "physics", "survival", "race",
+               "foundry", "rescue", "flooded_camp", "kit")
+    parser.add_argument("--group", choices=("all", *choices), action="append",
+                        help="repeat to test several groups on the same PBP")
+    groups = set(parser.parse_args().group or ["all"])
+    if "all" in groups:
+        groups = set(choices)
     os.umask(0o077)
     dest = ROOT / "results/screenshots" / f"demo-{secrets.token_hex(4)}"
     dest.mkdir(parents=True)
@@ -48,7 +53,7 @@ def main():
                 raise ValueError(f"no clean exit in {name}")
             print(name, "ok", flush=True)
 
-        if group in ("all", "race"):
+        if "race" in groups:
             run("race", [(2.8, START), (3.1, UP), (3.4, UP), (3.7, 4096, 0.32), (4.1, R, 4.9),
                          (9.1, START), (9.4, UP), (9.7, CROSS)],
                 [(3.6, "race-menu"), (4.5, "race-start"), (8.9, "race-finish")], 11)
@@ -57,7 +62,7 @@ def main():
             ("rescue", ("rescue-load", "descent", "respawn", "rescue-save")),
             ("foundry", ("works-load", "tower", "works", "works-save")),
         ):
-            if group not in ("all", fixture):
+            if fixture not in groups:
                 continue
             path = root / "FARCRAFT_DEV"
             path.mkdir(exist_ok=True)
@@ -77,7 +82,25 @@ def main():
             subprocess.run(probe + [str(path / "D.FCS")], cwd=ROOT, check=True)
             for name in ("C.FCS", "D.FCS"):
                 (path / name).unlink()
-        if group in ("all", "physics"):
+        if "kit" in groups:
+            path = root / "FARCRAFT_DEV"
+            path.mkdir(exist_ok=True)
+            probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                     str(ROOT / "engine/Cargo.toml"), "--example", "kit", "--", str(path / "C.FCS")]
+            subprocess.run(probe, cwd=ROOT, check=True)
+            run("kit", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                        (4.3, 32), (4.6, CROSS), (4.9, CROSS), (8.4, START),
+                        (8.8, 1), (9.3, START), (9.8, CROSS), (10.1, R),
+                        (10.5, 32), (10.8, 1), (11.2, START), (11.6, CROSS),
+                        (11.9, R), (12.3, 32), (12.6, R, 0.65),
+                        (13.8, START), (14.1, DOWN), (14.4, DOWN), (14.7, DOWN),
+                        (15, CROSS), (15.6, START), (15.9, START), (16.2, UP), (16.5, CROSS)],
+                [(9.1, "recipe-ready"), (9.6, "recipe-spent"), (11, "guard-ready"),
+                 (12.2, "equipped"), (13.5, "ate-once"), (15.4, "kit-save")], 18)
+            subprocess.run(probe + [str(path / "D.FCS")], cwd=ROOT, check=True)
+            for name in ("C.FCS", "D.FCS"):
+                (path / name).unlink()
+        if "physics" in groups:
             path = root / "FARCRAFT_DEV"
             path.mkdir(exist_ok=True)
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
@@ -89,7 +112,7 @@ def main():
                             (12, CROSS), (12.6, START), (12.9, START), (13.2, UP), (13.5, CROSS)],
                 [(8.2, "physics-load"), (9, "falling"), (10.6, "landed"), (12.4, "physics-save")], 15)
             subprocess.run(probe + [str(path / "F.FCS")], cwd=ROOT, check=True)
-        if group in ("all", "worlds"):
+        if "worlds" in groups:
             worlds = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN), (4.3, 32)]
             run("create", worlds + [(4.6, 4096), (4.9, 32768), (5.2, 32768), (8.7, CROSS),
                                     (9.2, START), (9.8, START), (10.1, UP), (10.4, CROSS)],
@@ -105,7 +128,7 @@ def main():
                     or (dest / "island.png").read_bytes() != (dest / "island-back.png").read_bytes()):
                 raise ValueError("island restore failed")
             print("second world restored, first remains empty", flush=True)
-        if group in ("all", "controls"):
+        if "controls" in groups:
             run("save", [(2.8, DOWN), (3.1, CROSS, 0.33), (3.6, R), (4, START), (4.3, DOWN),
                          (4.6, DOWN), (4.9, DOWN), (5.2, CROSS), (5.7, START), (6, START),
                          (6.3, UP), (6.6, CROSS)],
@@ -148,7 +171,7 @@ def main():
             if (dest / "bar.png").read_bytes() != (dest / "restored-bar.png").read_bytes():
                 raise ValueError("inventory HUD changed on load")
             print("custom hotbar and rotation restored")
-        if group in ("all", "night"):
+        if "night" in groups:
             run("night", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, R),
                          (4.0, START), (4.3, DOWN), (4.6, 1), (4.9, 64), (5.2, 32),
                          (5.5, 32), (5.8, CROSS), (6.1, CROSS, 0.33), (6.6, R),
@@ -157,7 +180,7 @@ def main():
             if (dest / "day.png").read_bytes() == (dest / "night.png").read_bytes():
                 raise ValueError("day and night should differ")
 
-        if group in ("all", "survival"):
+        if "survival" in groups:
             run("survival", [(2.8, START), (3.1, DOWN), (3.4, 4096), (3.7, START), (4, DOWN),
                  (4.3, 32), (4.6, CROSS, 0.33), (5.2, 256, 0.30), (5.8, 1),
                  (6.1, R), (6.4, R), (6.7, R), (7, 32), (7.3, START),

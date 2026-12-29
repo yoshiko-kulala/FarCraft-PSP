@@ -82,14 +82,34 @@ pub fn recipe(item: u8) -> Option<[(u8, u16); 2]> {
     };
     Some(costs)
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Craft {
+    Ready,
+    Missing,
+    Full,
+}
+pub fn personal(item: u8) -> bool {
+    matches!(item, PICK | GUARD | RATION)
+}
 impl Game {
+    pub fn ingredients(&self, id: u8) -> Option<(Craft, [(u8, u16); 2])> {
+        if self.bag.creative {
+            return None;
+        }
+        let costs = recipe(id)?;
+        let state = if self.bag.count(id) >= MAX_STACK {
+            Craft::Full
+        } else if costs.iter().any(|&(m, q)| self.bag.count(m) < q) {
+            Craft::Missing
+        } else {
+            Craft::Ready
+        };
+        Some((state, costs))
+    }
     pub fn craft(&mut self, id: u8) -> bool {
-        let Some(costs) = recipe(id) else {
+        let Some((Craft::Ready, costs)) = self.ingredients(id) else {
             return false;
         };
-        if self.bag.count(id) >= MAX_STACK || costs.iter().any(|&(m, q)| self.bag.count(m) < q) {
-            return false;
-        }
         for (m, q) in costs {
             if q > 0 {
                 self.bag.take(m, q);
@@ -165,7 +185,7 @@ impl Game {
             return false;
         }
         let ok = match id {
-            PICK | GUARD | RATION => return self.use_item(id),
+            item if personal(item) => return self.use_item(item),
             BOOST | SAIL | PLUME | ALLOY | GRAIN => false,
             SEED => {
                 self.block(crate::dynamics::below(cell)) == FIELD
@@ -207,6 +227,71 @@ impl Game {
 mod tests {
     use super::*;
     use crate::{depot::CHEST, terrain::Terrain};
+    #[test]
+    fn pack_only_spends_supplies_on_a_ready_survival_recipe() {
+        use crate::input::{Input, START};
+        let mut g = Game::new(Terrain::islands(7));
+        g.panel = true;
+        g.cursor = PICK as usize - 1;
+        let make = Input {
+            keys: START,
+            ..Input::default()
+        };
+        assert!(g.bag.add(6, 2));
+        assert!(g.bag.add(3, 2));
+        let before = g.bag.clone();
+        g.tick(make);
+        assert_eq!(g.bag, before);
+        assert_eq!(g.ingredients(PICK), None);
+        g.bag.creative = false;
+        assert_eq!(g.ingredients(PICK).unwrap().0, Craft::Ready);
+        g.tick(Input::default());
+        g.tick(make);
+        assert_eq!(g.bag.count(PICK), 1);
+        assert_eq!(g.ingredients(PICK).unwrap().0, Craft::Missing);
+        assert!(g.bag.add(PICK, MAX_STACK - 1));
+        assert!(g.bag.add(6, 2));
+        assert!(g.bag.add(3, 2));
+        let before = g.bag.clone();
+        assert_eq!(g.ingredients(PICK).unwrap().0, Craft::Full);
+        assert!(!g.craft(PICK));
+        assert_eq!(g.bag, before);
+    }
+    #[test]
+    fn gear_and_food_do_not_require_a_target_or_repeat() {
+        use crate::input::{Input, R};
+        let mut g = Game::new(Terrain::islands(7));
+        g.player.pos = [8.5, 81., 8.5];
+        g.modify([8, 80, 8], 3);
+        g.player.pitch = 1.3;
+        g.building = true;
+        g.life.food = 1;
+        g.bag.creative = false;
+        let edits = g.edit_count;
+        for id in [PICK, GUARD, RATION] {
+            g.bag.bar[g.material] = id;
+            assert!(g.bag.add(id, 2));
+            for _ in 0..32 {
+                g.tick(Input {
+                    keys: R,
+                    ..Input::default()
+                });
+                assert!(g.hit.is_none());
+            }
+            g.tick(Input::default());
+            assert_eq!(g.bag.count(id), 1);
+        }
+        assert_eq!((g.life.wear, g.life.armor, g.life.food), (64, 80, 7));
+        assert_eq!(g.edit_count, edits);
+        g.player.pitch = -1.35;
+        g.tick(Input {
+            keys: R,
+            ..Input::default()
+        });
+        assert!(g.hit.is_some());
+        assert_eq!(g.life.food, 13);
+        assert_eq!(g.edit_count, edits);
+    }
     #[test]
     fn mine_craft_equip_store_and_refine() {
         let mut g = Game::new(Terrain::islands(7));
