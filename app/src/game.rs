@@ -3,12 +3,11 @@ use alloc::string::String;
 use core::fmt::Write;
 use farcraft::{
     camera,
-    edit::{MATERIALS, NAMES},
     input::Input,
+    inventory::{name, COMPASS},
     play::{Action, Game, Notice},
     simulation::Mode,
     terrain::Terrain,
-    voxel::PALETTE,
 };
 use psp::sys::*;
 pub unsafe fn read() -> Input {
@@ -29,7 +28,12 @@ struct Corner {
 }
 unsafe fn outline(game: &Game) {
     let Some(hit) = game.hit else { return };
-    let [x, y, z] = hit.cell;
+    wire(game, hit.cell, 0xff87ffff);
+    if !game.player.overlaps(hit.adjacent) && (1..96).contains(&hit.adjacent[1]) {
+        wire(game, hit.adjacent, 0xffabea67);
+    }
+}
+unsafe fn wire(game: &Game, [x, y, z]: [i32; 3], color: u32) {
     let [a, b] = game.player.base;
     ge::matrix(
         MatrixMode::Model,
@@ -44,10 +48,7 @@ unsafe fn outline(game: &Game) {
                 for (n, val) in [k, j & 1, j >> 1].into_iter().enumerate() {
                     pos[(axis + n) % 3] = if val == 0 { -0.009 } else { 1.009 };
                 }
-                v.add(i).write(Corner {
-                    color: 0xff87ffff,
-                    pos,
-                });
+                v.add(i).write(Corner { color, pos });
                 i += 1;
             }
         }
@@ -85,7 +86,9 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     }
     sceGuDisable(GuState::DepthTest);
     sceGuDepthMask(1);
-    if game.paused {
+    if game.panel {
+        crate::ui::bag(game);
+    } else if game.paused {
         crate::ui::menu(game);
     } else {
         sky::rect(12, 12, 110, 18, 0xff322318);
@@ -99,8 +102,14 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             sky::rect(15, 249, (p.airspeed() * 2.3) as i32, 7, 0xff80e5ff);
         }
         if game.building {
-            sky::rect(12, 238, 456, 22, 0xff322318);
-            sky::rect(17, 242, 14, 14, PALETTE[MATERIALS[game.material] as usize]);
+            sky::rect(16, 231, 448, 29, 0xff322318);
+            for (i, &id) in game.bag.bar.iter().enumerate() {
+                let x = 21 + i as i32 * 24;
+                if i == game.material {
+                    sky::rect(x, 234, 22, 23, 0xff80dcff);
+                }
+                crate::ui::swatch(x + 3, 237, id);
+            }
         }
         if env!("FC_SCENE") == "play" && game.route_name.is_some() {
             sky::rect(252, 12, 216, 18, 0xff322318);
@@ -121,7 +130,9 @@ pub unsafe fn label(x: i32, y: i32, s: &str) {
 }
 pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
     let p = game.player;
-    if game.paused {
+    if game.panel {
+        crate::ui::bag_text(game, line);
+    } else if game.paused {
         crate::ui::text(game, line);
     } else {
         label(
@@ -150,13 +161,15 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
         }
         if game.building {
             line.clear();
+            let m = game.bag.bar[game.material];
             write!(
                 line,
-                "< {:6} >   L REMOVE   R PLACE   DOWN EXPLORE\0",
-                NAMES[game.material]
+                "{}  {}   SELECT  BAG\0",
+                name(m),
+                COMPASS[game.bag.facing as usize]
             )
             .unwrap();
-            label(39, 245, line);
+            label(248, 241, line);
         }
         if game.debug {
             let [x, y, z] = p.xyz();
@@ -216,7 +229,7 @@ pub unsafe fn run() {
         let us = now.wrapping_sub(previous);
         previous = now;
         let input = read();
-        let idle = game.paused && input.keys == game.old;
+        let idle = (game.paused || game.panel) && input.keys == game.old;
         game.advance(us, |_| input);
         if idle && game.action.is_none() {
             sceDisplayWaitVblankStart();
