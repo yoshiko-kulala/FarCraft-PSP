@@ -385,6 +385,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     }
     sceGuDisable(GuState::DepthTest);
     sceGuDepthMask(1);
+    scene.junction = None;
     if game.panel {
         crate::ui::bag(game);
     } else if game.paused {
@@ -435,6 +436,13 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
         }
         if game.building {
             if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)) {
+                if crate::SCENE == "play" && env!("PV_LINK") == "0" && farcraft::rail::track(n.kind)
+                {
+                    scene.junction = game.hit.and_then(|h| game.junction(h.cell));
+                    if let Some(route) = &scene.junction {
+                        junction_map(route);
+                    }
+                }
                 if farcraft::rail::track(n.kind) || farcraft::depot::container(n.kind) {
                     let height = if n.count > 0 { 30 } else { 18 };
                     sky::rect(174, 12, 294, height, 0xff322318);
@@ -463,6 +471,57 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     sceGuEnable(GuState::DepthTest);
     metrics
 }
+// Draw the same snapshot that will supply the text after GE completion.
+unsafe fn junction_map(route: &farcraft::rail::Junction) {
+    let (x, y) = (325, 61);
+    sky::rect(300, 32, 168, 52, 0xff322318);
+    sky::rect(349, 39, 1, 38, 0xff685545);
+    for (i, height) in route.exits.iter().enumerate() {
+        if height.is_none() {
+            continue;
+        }
+        let [dx, _, dz] = farcraft::inventory::DIRECTIONS[i];
+        let color = if route.chosen != Some(i as u8) {
+            0xff967964
+        } else if route.blocked {
+            0xff6871ff
+        } else {
+            0xffa2eb65
+        };
+        let (u, v) = (x + 14 * dx, y + 14 * dz);
+        sky::rect(
+            x.min(u) - 1,
+            y.min(v) - 1,
+            14 * dx.abs() + 3,
+            14 * dz.abs() + 3,
+            color,
+        );
+        sky::rect(u - 2, v - 2, 5, 5, color);
+    }
+    sky::rect(x - 3, y - 3, 7, 7, 0xff80dcff);
+}
+
+pub unsafe fn junction_labels(scene: &Scene, line: &mut String) {
+    let Some(route) = &scene.junction else { return };
+    label(321, 35, "N\0");
+    line.clear();
+    if let Some(d) = route.chosen {
+        let grade = match route.exits[d as usize] {
+            Some(1) => "UP",
+            Some(-1) => "DOWN",
+            _ => "LEVEL",
+        };
+        let action = if route.blocked { "WAIT" } else { "NEXT" };
+        write!(line, "{action} {} {grade}\0", COMPASS[d as usize]).unwrap();
+    } else {
+        line.push_str("NO EXIT\0");
+    }
+    label(358, 44, line);
+    line.clear();
+    write!(line, "POWER {}\0", route.power).unwrap();
+    label(358, 64, line);
+}
+
 pub unsafe fn label(x: i32, y: i32, s: &str) {
     sceGuDebugPrint(x, y, 0xffffffff, s.as_ptr());
     sceGuDebugFlush();
@@ -632,14 +691,26 @@ pub(crate) unsafe fn overlay(
             } else {
                 "UP USE"
             };
-            write!(
-                line,
-                "{} {}  SIGNAL {}   {tip}\0",
-                name(n.kind),
-                COMPASS[n.face as usize],
-                n.signal
-            )
-            .unwrap();
+            if crate::SCENE == "play"
+                && env!("PV_LINK") == "0"
+                && farcraft::rail::track(n.kind)
+                && n.kind != farcraft::rail::DETECT
+            {
+                if n.kind == farcraft::rail::SWITCH {
+                    write!(line, "SWITCH SET {}    {tip}\0", COMPASS[n.face as usize]).unwrap();
+                } else {
+                    write!(line, "{}    {tip}\0", name(n.kind)).unwrap();
+                }
+            } else {
+                write!(
+                    line,
+                    "{} {}  SIGNAL {}   {tip}\0",
+                    name(n.kind),
+                    COMPASS[n.face as usize],
+                    n.signal
+                )
+                .unwrap();
+            }
             label(185, 17, line);
             if matches!(n.kind, farcraft::life::FIELD | farcraft::life::SEED) {
                 line.clear();
@@ -838,6 +909,7 @@ pub unsafe fn run() {
         scene.prepare_next(&game);
         ge::wait();
         hud(&game, us, faces, &mut line);
+        junction_labels(&scene, &mut line);
         sceDisplayWaitVblankStart();
         sceGuSwapBuffers();
     }

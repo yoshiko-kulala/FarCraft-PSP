@@ -59,6 +59,7 @@ unsafe fn sync(h: &mut Horizon, s: &Stream, copies: &mut Option<Copies>) {
 pub struct Scene {
     pub animals: farcraft::wild::model::Pool,
     pub parcels: farcraft::actor::Parcels,
+    pub junction: Option<farcraft::rail::Junction>,
     pub fleet: farcraft::rail::model::Fleet,
     pub depot_x: [i32; 2],
     pub depot_us: u32,
@@ -96,6 +97,7 @@ impl Scene {
         Self {
             animals: Default::default(),
             parcels: Default::default(),
+            junction: None,
             fleet: Default::default(),
             depot_x: [0; 2],
             depot_us: 0,

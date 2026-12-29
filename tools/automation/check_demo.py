@@ -17,7 +17,7 @@ START, UP, DOWN, CROSS, L, R = 8, 16, 64, 16384, 256, 512
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     groups = set(parser.parse_args().group or ["all"])
@@ -225,6 +225,7 @@ def main():
         for fixture, labels in (
             ("flooded_camp", ("flood-load", "lava-fall", "safe-bank", "flood-save")),
             ("rescue", ("rescue-load", "descent", "respawn", "rescue-save")),
+            ("turnout", ("fork-load", "fork-north", "fork-back", "fork-saved")),
             ("wagon", ("wagon-load", "wagon-full", "wagon-replaced", "wagon-saved")),
             ("yard", ("yard-load", "yard-falling", "yard-settled", "yard-saved")),
             ("fauna", ("herd-load", "herd-start", "herd-running", "herd-saved")),
@@ -243,6 +244,8 @@ def main():
             if flooded:
                 shots.append((13.3, "camp-covered"))
             actions = []
+            if fixture == "turnout":
+                shots += [(10, "fork-east"), (11, "fork-north-again"), (12, "fork-east-again")]
             if fixture == "wagon":
                 # A loaded cart cannot be picked up. Unload it first, hold
                 # L beyond the mining threshold, then replace it with R.
@@ -253,6 +256,12 @@ def main():
                           *actions, (end, START), (end + .3, DOWN), (end + .6, DOWN), (end + .9, DOWN),
                           (end + 1.2, CROSS), (end + 1.8, START), (end + 2.1, START),
                           (end + 2.4, UP), (end + 2.7, CROSS)], sorted(shots), int(end)+4)
+            if fixture == "turnout":
+                north, east, north_again, east_again = [
+                    (dest / f"fork-{tag}.png").read_bytes()
+                    for tag in ("north", "east", "north-again", "east-again")]
+                if north == east or north != north_again or east != east_again:
+                    raise ValueError("turnout guide did not repeat with the signal")
             if fixture == "wagon":
                 full, protected, empty, track, replaced = [
                     (dest / f"wagon-{tag}.png").read_bytes()

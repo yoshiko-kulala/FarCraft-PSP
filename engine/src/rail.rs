@@ -14,6 +14,16 @@ pub const CART: u8 = 38;
 pub const CARGO: u8 = 39;
 pub const RIDE: u8 = 2;
 pub const HAUL: u8 = 3;
+/// Track layout as seen on the construction HUD, with north at the top.
+/// Heights are relative to the currently selected rail.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Junction {
+    pub exits: [Option<i8>; 4],
+    pub chosen: Option<u8>,
+    pub blocked: bool,
+    pub power: u8,
+}
+
 pub fn track(m: u8) -> bool {
     matches!(m, RAIL..=SWITCH)
 }
@@ -196,6 +206,55 @@ impl Game {
         }
         true
     }
+    fn next_rail(&self, p: Cell, face: u8) -> Option<Cell> {
+        let front = ahead(p, face);
+        [front, above(front), below(front)]
+            .into_iter()
+            .find(|&r| valid(r) && track(self.block(r)))
+    }
+
+    fn priorities(&self, p: Cell, f: u8, switched: bool) -> [u8; 4] {
+        let mut options = [f, (f + 1) % 4, (f + 3) % 4, (f + 2) % 4];
+        if switched {
+            if let Some(n) = self.sim.node(p) {
+                let index = options.iter().position(|&i| i == n.face).unwrap();
+                options.swap(0, index);
+            }
+        }
+        options
+    }
+
+    fn blocked_exit(&self, q: Cell, rider: bool) -> bool {
+        !valid(q)
+            || self.block(q) != 0
+            || self.vehicle(q).is_some()
+            || self.other_at(q)
+            || (!rider && self.player.overlaps(q))
+            || (rider && (self.block(above(q)) != 0 || self.other_at(above(q))))
+    }
+
+    pub fn junction(&self, p: Cell) -> Option<Junction> {
+        let rail = self.block(p);
+        if !track(rail) {
+            return None;
+        }
+        let car = self.vehicle(above(p));
+        let heading = car.map_or(self.bag.facing, |b| b.face);
+        let rider = car.is_some_and(|b| b.kind == RIDE && b.flags & 1 != 0);
+        let power = self.power(p);
+        let options = self.priorities(p, heading, rail == SWITCH && power > 0);
+        let tracks: [Option<Cell>; 4] = core::array::from_fn(|i| self.next_rail(p, i as u8));
+        let chosen = options.into_iter().find(|&d| tracks[d as usize].is_some());
+        Some(Junction {
+            exits: tracks.map(|r| r.map(|q| (q[1] - p[1]) as i8)),
+            chosen,
+            blocked: chosen
+                .and_then(|d| tracks[d as usize])
+                .is_some_and(|r| self.blocked_exit(above(r), rider)),
+            power,
+        })
+    }
+
     pub(crate) fn trolley(&mut self, b: &mut Body) {
         if b.wait != 0 {
             b.wait -= 1;
@@ -207,52 +266,36 @@ impl Game {
             return;
         }
         let f = b.face;
-        let mut options = [f, (f + 1) % 4, (f + 3) % 4, (f + 2) % 4];
-        if rail == SWITCH && self.power(p) > 0 {
-            if let Some(n) = self.sim.node(p) {
-                let index = options.iter().position(|&i| i == n.face).unwrap();
-                options.swap(0, index);
-            }
-        }
         let rider = b.kind == RIDE && b.flags & 1 != 0;
-        for d in options {
-            let front = ahead(p, d);
-            for rail in [front, above(front), below(front)] {
-                if !valid(rail) || !track(self.block(rail)) {
-                    continue;
-                }
-                let q = above(rail);
-                if !valid(q)
-                    || self.block(q) != 0
-                    || self.vehicle(q).is_some()
-                    || self.other_at(q)
-                    || (!rider && self.player.overlaps(q))
-                    || (rider && (self.block(above(q)) != 0 || self.other_at(above(q))))
-                {
-                    return;
-                }
-                let back = (d + 2) % 4 == f;
-                b.wait = if back {
-                    4
-                } else if self.block(rail) == RUSH && self.power(rail) > 0 {
-                    0
-                } else {
-                    1
-                };
-                b.face = d;
-                let from = b.cell;
-                b.cell = q;
-                if rider {
-                    self.ride_motion = Some(Motion {
-                        start: self.ticks,
-                        from,
-                        to: q,
-                        duration: if b.wait == 0 { 6 } else { 12 },
-                    });
-                    self.player = seated(self.player, q);
-                }
+        for d in self.priorities(p, f, rail == SWITCH && self.power(p) > 0) {
+            let Some(rail) = self.next_rail(p, d) else {
+                continue;
+            };
+            let q = above(rail);
+            if self.blocked_exit(q, rider) {
                 return;
             }
+            let back = (d + 2) % 4 == f;
+            b.wait = if back {
+                4
+            } else if self.block(rail) == RUSH && self.power(rail) > 0 {
+                0
+            } else {
+                1
+            };
+            b.face = d;
+            let from = b.cell;
+            b.cell = q;
+            if rider {
+                self.ride_motion = Some(Motion {
+                    start: self.ticks,
+                    from,
+                    to: q,
+                    duration: if b.wait == 0 { 6 } else { 12 },
+                });
+                self.player = seated(self.player, q);
+            }
+            return;
         }
     }
 }
@@ -489,6 +532,44 @@ mod tests {
         });
         assert!(g.rider().is_none() && !g.paused);
         assert_eq!(g.player.mode, Mode::Walk);
+    }
+
+    #[test]
+    fn construction_guide_follows_power_blocking_slopes_and_loaded_carts() {
+        let mut g = Game::new(Terrain::islands(7));
+        let fork = [-1, 81, 0];
+        let up = [0, 82, 0];
+        let down = [-1, 80, -1];
+        let lever = [-1, 81, 1];
+        assert!(g.junction(fork).is_none());
+        g.bag.facing = 1;
+        assert!(g.modify(fork, SWITCH));
+        assert_eq!(g.junction(fork).unwrap().chosen, None);
+        assert!(g.modify(up, RAIL));
+        assert!(g.modify(down, RAIL));
+        assert!(g.modify(lever, LEVER));
+        g.bag.facing = 0;
+        let off = g.junction(fork).unwrap();
+        assert_eq!(off.exits, [Some(-1), Some(1), None, None]);
+        assert_eq!((off.chosen, off.power, off.blocked), (Some(0), 0, false));
+        assert!(g.launch_cart(fork, CARGO));
+        g.bag.facing = 1;
+        assert_eq!(g.junction(fork).unwrap(), off);
+        assert!(g.interact(lever));
+        assert_eq!(g.junction(fork).unwrap(), off);
+        g.visitors.extend([above(up), above(down)]);
+        g.dynamics();
+        g.visitors.clear();
+        let on = g.junction(fork).unwrap();
+        assert_eq!((on.chosen, on.power), (Some(1), 15));
+        g.visitors.push(above(up));
+        assert!(g.junction(fork).unwrap().blocked);
+        g.dynamics();
+        assert!(g.cart_on(fork).is_some());
+        g.visitors.clear();
+        assert_eq!(g.junction(fork).unwrap(), on);
+        g.dynamics();
+        assert!(g.cart_on(up).is_some());
     }
 
     #[test]
