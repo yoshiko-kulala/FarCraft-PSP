@@ -186,3 +186,23 @@ class StreamTest(unittest.TestCase):
         for corrupt in (text.replace("73", "99"), text.replace("1 2 3500", "1 5 3500"), LOG):
             with self.assertRaises(ValueError):
                 parse(corrupt, "abc", "build", "head", 1, "stream", "sliced", 73)
+
+
+class EditSaveTest(unittest.TestCase):
+    def test_recovery_after_build(self):
+        header = ("PV abc GE build baseline 24 12 6 1 140 0 192 192 1392640 512 3000 40 60 100\n"
+                  "PV abc STREAM 7 169 0 0 2500000 0 2 3500\n"
+                  "PV abc LOD 512 6 810956 169 0 361\n"
+                  "PV abc PLAYER 59 8 35 8 0 0\n"
+                  "PV abc EDIT 3 1 3 41000\n"
+                  "PV abc RAM 82 3200 1\n")
+        text = LOG.replace("PV abc US", header + "PV abc US")
+        row = parse(text, "abc", "build", "head", 1, "build")
+        self.assertTrue(row["ram_restored"])
+        self.assertEqual(row["ram_save_bytes"], 82)
+        self.assertEqual(row["ram_check_us"], 3200)
+        for bad in ("82 3200 0", "72 3200 1", "82 0 1", "82 3200"):
+            with self.assertRaises(ValueError):
+                parse(text.replace("82 3200 1", bad), "abc", "build", "head", 1, "build")
+        with self.assertRaises(ValueError):
+            parse(text.replace("PV abc RAM 82 3200 1\n", ""), "abc", "build", "head", 1, "build")

@@ -63,6 +63,12 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         if not 0 < batches <= edits or not 0 <= changes <= edits or worst <= 0 or result["rejected"]:
             raise ValueError("invalid edit or mesh replacement")
         result.update(edits=edits, changes=changes, edit_batches=batches, edit_max_us=worst)
+        if rows[1][:1] != ["RAM"]:
+            raise ValueError("missing in-memory save check")
+        size, elapsed, restored = map(int, rows.pop(1)[1:])
+        if size != 72 + 10 * changes or elapsed <= 0 or restored != 1:
+            raise ValueError("in-memory save recovery failed")
+        result.update(ram_save_bytes=size, ram_check_us=elapsed, ram_restored=True)
     if scenario=="glide":
         if rows[1][:1]!=["AIR"]:
             raise ValueError("missing airspeed")
