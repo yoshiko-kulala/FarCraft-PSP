@@ -233,7 +233,7 @@ pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
             || cell[2].unsigned_abs() > LIMIT as u32
             || !(1..HEIGHT).contains(&cell[1])
             || (v[4] == 1 && m > 15)
-            || (m > 39 && !matches!(m, 60..=63))
+            || (m > 44 && !matches!(m, 60..=63))
             || changes.last().is_some_and(|a| order(a.cell) >= order(cell))
         {
             return Err(Invalid);

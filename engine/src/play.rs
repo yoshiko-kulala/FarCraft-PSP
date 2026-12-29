@@ -229,6 +229,17 @@ impl Game {
             if pressed & TRIANGLE != 0 {
                 self.bag.facing = (self.bag.facing + 1) % 4;
             }
+            if pressed & SQUARE != 0 {
+                let m = (self.cursor + 1) as u8;
+                let p = crate::pulse::ahead(self.player.xyz(), self.bag.facing);
+                if self.block(p) == 0
+                    && (self.bag.creative || self.bag.count(m) > 0)
+                    && self.drop_stack(p, m, 1)
+                    && !self.bag.creative
+                {
+                    self.bag.take(m, 1);
+                }
+            }
             if pressed & CROSS != 0 {
                 self.bag.bar[self.material] = (self.cursor + 1) as u8;
                 self.panel = false;

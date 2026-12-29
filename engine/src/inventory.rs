@@ -2,11 +2,12 @@
 use crate::edit::MATERIALS;
 pub const ITEMS: usize = 64;
 pub const MAX_STACK: u16 = 999;
-pub const NAMES: [&str; 40] = [
+pub const NAMES: [&str; 45] = [
     "AIR", "MEADOW", "EARTH", "SLATE", "SAND", "WATER", "CEDAR", "PINE", "DUNE", "SNOW", "EMBER",
     "MINT", "BASALT", "SHALE", "HONEY", "PEARL", "GRAVEL", "LAVA", "TRACE", "LEVER", "BUTTON",
     "PLATE", "DELAY", "SENSOR", "INVERT", "AND", "OR", "XOR", "CLOCK", "LATCH", "COMPARE", "RAM",
-    "GRIP", "GATE", "TRACK", "RUSH", "DETECT", "FORK", "CART", "CARGO",
+    "GRIP", "GATE", "TRACK", "RUSH", "DETECT", "FORK", "CART", "CARGO", "CHEST", "INTAKE", "PIPE",
+    "EJECT", "FILTER",
 ];
 pub fn name(m: u8) -> &'static str {
     NAMES.get(m as usize).copied().unwrap_or("?")

@@ -32,6 +32,9 @@ fn on(v: bool) -> u8 {
 }
 impl Game {
     pub fn interact(&mut self, p: Cell) -> bool {
+        if crate::depot::container(self.block(p)) {
+            return self.stow(p);
+        }
         if crate::rail::track(self.block(p)) {
             return self.board(p);
         }

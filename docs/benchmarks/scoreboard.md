@@ -344,3 +344,7 @@ PC 55 件、Python 17 件。PPSSPP 143 tick、160 セル。
 ## Phase 21
 
 PC 57 件、Python 17 件。片道 320 m を途中復元し、復路で降車。PPSSPP 143 tick、173 セル。
+
+## Phase 22
+
+PC 60 件、Python 17 件。PPSSPP 143 tick、178 セル。

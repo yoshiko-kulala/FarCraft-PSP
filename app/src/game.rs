@@ -44,6 +44,7 @@ unsafe fn actors(game: &Game) {
             (z - b * 16) as f32 + 0.5,
         ];
         let (scale, id) = match body.kind {
+            farcraft::depot::DROP => ([0.19; 3], body.item),
             farcraft::rail::RIDE => ([0.48, 0.33, 0.48], 12),
             farcraft::rail::HAUL => ([0.48, 0.36, 0.48], 14),
             _ => ([0.45; 3], body.item),
@@ -242,6 +243,11 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
                 )
                 .unwrap();
                 label(185, 17, line);
+                if n.count > 0 {
+                    line.clear();
+                    write!(line, "{} X {}\0", name(n.item), n.count).unwrap();
+                    label(260, 29, line);
+                }
             }
         }
         if game.sim.blocked {

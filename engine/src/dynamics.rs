@@ -53,6 +53,7 @@ pub fn dynamic(id: u8) -> bool {
         || crate::pulse::circuit(id)
         || crate::motion::machine(id)
         || crate::rail::track(id)
+        || crate::depot::container(id)
 }
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Default)]
 pub struct Node {
@@ -213,6 +214,9 @@ impl Game {
         if !valid(p) || face > 3 {
             return false;
         }
+        if self.sim.node(p).is_some_and(|n| n.count != 0) {
+            return false;
+        }
         let prev = self.edits.get(p);
         if dynamic(id) && self.sim.node(p).is_none() && self.sim.nodes >= MAX_NODES {
             self.sim.blocked = true;
@@ -259,7 +263,11 @@ impl Game {
         debug_assert!(ok);
     }
     fn step_body(&mut self, b: &mut Body) -> bool {
+        if b.kind == crate::depot::DROP {
+            return self.dropped(b);
+        }
         if matches!(b.kind, crate::rail::RIDE | crate::rail::HAUL) {
+            self.freight(b);
             self.trolley(b);
             return true;
         }
@@ -294,7 +302,9 @@ impl Game {
             let Some(n) = self.sim.node(p) else {
                 continue;
             };
-            if crate::motion::machine(n.kind) {
+            if crate::depot::container(n.kind) {
+                self.transport(p, n);
+            } else if crate::motion::machine(n.kind) {
                 self.actuate(p, n);
             } else if matches!(n.kind, 4 | GRAVEL) {
                 self.fall(p, n);
@@ -445,6 +455,7 @@ impl Sim {
                     || b.item >= 64
                     || b.count > 999
                     || match b.kind {
+                        crate::depot::DROP => b.item == 0 || b.count == 0,
                         FALL => !matches!(b.item, 4 | GRAVEL),
                         crate::rail::RIDE => b.flags > 1 || b.item != 0 || b.count != 0,
                         crate::rail::HAUL => (b.count == 0) != (b.item == 0),

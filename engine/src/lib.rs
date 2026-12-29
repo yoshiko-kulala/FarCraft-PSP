@@ -5,6 +5,7 @@ pub mod camera;
 pub mod chunk;
 pub mod clip;
 pub mod codec;
+pub mod depot;
 pub mod dynamics;
 pub mod edit;
 pub mod flight;

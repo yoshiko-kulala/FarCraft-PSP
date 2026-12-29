@@ -23,6 +23,9 @@ fn main() {
         assert_eq!(g.block([4, 82, 0]), farcraft::motion::OPEN);
         assert_eq!(g.block([11, 82, 0]), farcraft::motion::HEAD);
         assert_eq!(g.block([11, 82, -1]), 10);
+        assert_eq!(g.total(6), 28);
+        assert_eq!(g.sim.node([12, 81, -3]).unwrap().count, 25);
+        assert_eq!(g.sim.node([8, 81, 0]).unwrap().count, 3);
         println!("verified {} ticks and {} edits", g.ticks, g.edits.0.len());
         return;
     }
@@ -68,5 +71,13 @@ fn main() {
     }
     g.bag.facing = 1;
     assert!(g.launch_cart([2, 81, -2], farcraft::rail::CARGO));
+    use farcraft::depot::*;
+    assert!(g.modify([1, 81, -2], CHEST));
+    assert!(g.modify([12, 81, -3], CHEST));
+    assert!(g.deposit([1, 81, -2], 6, 25));
+    for (x, id) in [(6, INTAKE), (7, PIPE), (8, CHEST)] {
+        assert!(g.modify([x, 81, 0], id));
+    }
+    assert!(g.drop_stack([6, 85, 0], 6, 3));
     std::fs::write(&args[1], save::encode(&g, 1)).unwrap();
 }
