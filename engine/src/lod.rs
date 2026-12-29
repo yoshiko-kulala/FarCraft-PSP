@@ -33,6 +33,7 @@ struct Segment {
 }
 pub struct Horizon {
     group: usize,
+    rolling: bool,
     incremental: bool,
     segments: Vec<Segment>,
     origin: Key,
@@ -99,6 +100,7 @@ impl Horizon {
         let count = ((16 / step) * (16 / step) * 4) as usize;
         Self {
             group: 0,
+            rolling: false,
             incremental: false,
             segments: Vec::new(),
             origin: [0, 0],
@@ -269,6 +271,12 @@ impl Horizon {
             }
         }
     }
+    pub fn rolling(distance: i32) -> Self {
+        Self {
+            rolling: true,
+            ..Self::cached(distance)
+        }
+    }
     pub fn cached(distance: i32) -> Self {
         Self {
             incremental: true,
@@ -357,6 +365,39 @@ impl Horizon {
             self.segments[i].data = data;
         }
     }
+    /// Evict only the outgoing strips of the old near square. The interior and
+    /// the old and new edge vertices are independent of the camera origin.
+    fn scroll(&mut self, s: &Stream, prev: Key, upload: &mut impl FnMut(&[FarVertex])) {
+        let r = s.radius;
+        for z in prev[1] - r..=prev[1] + r {
+            let (lo, hi) = if z.abs_diff(s.center[1]) > r as u32 {
+                (prev[0] - r, prev[0] + r)
+            } else if prev[0] < s.center[0] {
+                (prev[0] - r, s.center[0] - r - 1)
+            } else {
+                (s.center[0] + r + 1, prev[0] + r)
+            };
+            for x in lo..=hi {
+                let i = s.index([x, z]);
+                if self.segments[i].owner != Some([x, z]) {
+                    continue;
+                }
+                let patch = self.patch_index([x.div_euclid(4), z.div_euclid(4)]);
+                self.patches[patch].mask &= !(1 << (x.rem_euclid(4) + 4 * z.rem_euclid(4)));
+                self.changes += 1;
+                self.fallback += 1;
+                let b = &mut self.segments[i];
+                b.owner = None;
+                b.open = 0;
+                b.data.clear();
+                for k in [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]] {
+                    if s.has(k) {
+                        self.refresh(s, s.index(k), false, upload);
+                    }
+                }
+            }
+        }
+    }
     fn publish_tile(&mut self, s: &Stream, upload: &mut impl FnMut(&[FarVertex])) {
         let i = s.last_slot;
         let [x, z] = s.slots[i].key.unwrap();
@@ -407,6 +448,8 @@ impl Horizon {
         } else if anchor != self.anchor || self.deferred > 0 {
             // Defer only the outer 64 m guard band. Never postpone visible patches.
             let cold = (0..2).any(|i| self.anchor[i].abs_diff(anchor[i]) > 1);
+            let previous = self.anchor;
+            let stripes = self.rolling && !cold && self.deferred == 0;
             self.guard.clear();
             self.deferred = 0;
             let mut budget = 1i32;
@@ -414,6 +457,12 @@ impl Horizon {
             let side = 2 * r + 1;
             for z in anchor[1] - r..=anchor[1] + r {
                 for x in anchor[0] - r..=anchor[0] + r {
+                    if stripes
+                        && x.abs_diff(previous[0]) <= r as u32
+                        && z.abs_diff(previous[1]) <= r as u32
+                    {
+                        continue;
+                    }
                     let i = (z.rem_euclid(side) * side + x.rem_euclid(side)) as usize;
                     if self.patches[i].key != Some([x, z]) {
                         if !cold
@@ -434,6 +483,21 @@ impl Horizon {
             }
         }
         if !changed {
+            return;
+        }
+        if let Some((last, n)) = old.filter(|(last, n)| {
+            self.rolling
+                && tag.1.wrapping_sub(*n) <= 1
+                && (0..2).all(|i| {
+                    last[i].abs_diff(center[i]) <= 1 && self.origin[i].abs_diff(center[i]) <= 96
+                })
+        }) {
+            if last != center {
+                self.scroll(stream, last, &mut upload);
+            }
+            if n != tag.1 {
+                self.publish_tile(stream, &mut upload);
+            }
             return;
         }
         if self.incremental && old.is_some_and(|(last, n)| last == center && n + 1 == tag.1) {
@@ -712,13 +776,22 @@ fn precomputed_planes_keep_all_boxes_with_visible_corners() {
 
 #[test]
 fn cached_edges_match_full_scan() {
+    check_edges(Horizon::cached(512));
+    check_edges(Horizon::rolling(512));
+}
+#[cfg(test)]
+fn check_edges(mut delta: Horizon) {
     let mut s = Stream::new(Terrain::islands(7), 3, 8 << 20);
     let mut reference = Horizon::new(512);
-    let mut delta = Horizon::cached(512);
+
     let mut transferred = [0; 2];
     for center in [
         [0, 0],
         [-1, 0],
+        [-2, -1],
+        [-1, 0],
+        [0, 1],
+        [0, 0],
         [-5, 2],
         [-5, 3],
         [-7, -9],
@@ -728,8 +801,8 @@ fn cached_edges_match_full_scan() {
     ] {
         s.focus(center, [0., -1.], [0., -1.]);
         for frame in 0..80 {
-            for _ in 0..if frame == 0 { 17 } else { 6 } {
-                if s.step().is_some() && frame != 0 {
+            for _ in 0..if frame == 0 && center[0] == -5 { 17 } else { 6 } {
+                if s.step().is_some() && (frame != 0 || center[0] != -5) {
                     break;
                 }
             }
