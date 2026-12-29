@@ -159,6 +159,9 @@ unsafe fn benchmark() {
     let mut submitted = (b.faces, b.calls(MODE));
     let build_us = clock().wrapping_sub(build_start);
     let mut vram = ge::init(MODE == "rgb565");
+    if interactive {
+        game::upload_carts();
+    }
     let (pal, data) = texture(MODE);
     let pal = psp::Align16(pal);
     let mut pixels = psp::Align16([0u8; 4096]);

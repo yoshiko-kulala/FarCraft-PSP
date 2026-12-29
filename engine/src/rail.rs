@@ -1,3 +1,4 @@
+pub mod model;
 use crate::{dynamics::*, edit::Cell, play::Game, pulse::ahead, simulation::Mode};
 pub const RAIL: u8 = 34;
 pub const RUSH: u8 = 35;

@@ -26,7 +26,16 @@ struct Corner {
     color: u32,
     pos: [f32; 3],
 }
-// Vertices live in this frame's fenced command list. Leave space for UI and debug.
+// Rail meshes are immutable for the lifetime of the program. Flush all
+// three once before the first draw. Their shared index table is read-only.
+pub unsafe fn upload_carts() {
+    use farcraft::rail::model;
+    for m in [&model::CART, &model::EMPTY, &model::LOADED] {
+        ge::writeback(m.vertices());
+    }
+    ge::writeback(model::CART.indices());
+}
+// Other actors live in this frame's fenced command list. Leave space for UI and debug.
 unsafe fn actors(game: &Game) {
     if game.sim.bodies == 0 && game.visitors.is_empty() {
         return;
@@ -55,6 +64,26 @@ unsafe fn actors(game: &Game) {
             y as f32 + 0.5,
             (z - b * 16) as f32 + 0.5,
         ];
+        if matches!(body.kind, farcraft::rail::RIDE | farcraft::rail::HAUL) {
+            use farcraft::rail::model;
+            let car = if body.kind == farcraft::rail::RIDE {
+                &model::CART
+            } else if body.count == 0 {
+                &model::EMPTY
+            } else {
+                &model::LOADED
+            };
+            ge::matrix(MatrixMode::Model, model::transform(body.face, center));
+            sceGuDrawArray(
+                GuPrimitive::Triangles,
+                VertexType::COLOR_8888 | VertexType::VERTEX_8BIT | VertexType::INDEX_8BIT,
+                car.indices().len() as i32,
+                car.indices().as_ptr().cast(),
+                car.vertices().as_ptr().cast(),
+            );
+            ge::matrix(MatrixMode::Model, camera::model(1., [0.; 3]));
+            continue;
+        }
         if farcraft::wild::creature(body) {
             let [x, y, z] = center;
             let keel = body.kind == farcraft::wild::KEEL;
@@ -91,8 +120,6 @@ unsafe fn actors(game: &Game) {
         }
         let (scale, id) = match body.kind {
             farcraft::depot::DROP => ([0.19; 3], body.item),
-            farcraft::rail::RIDE => ([0.48, 0.33, 0.48], 12),
-            farcraft::rail::HAUL => ([0.48, 0.36, 0.48], 14),
             _ => ([0.45; 3], body.item),
         };
         cuboid(center, scale, id);
@@ -418,6 +445,7 @@ pub unsafe fn run() {
     let mut scene = Scene::new();
     sceCtrlSetSamplingMode(CtrlMode::Analog);
     ge::init(false);
+    upload_carts();
     crate::ui::loading("GENERATING ISLANDS...\0");
     scene.preload(t, game.player.base, 6);
     scene.extend(512, true);
@@ -595,6 +623,7 @@ pub unsafe fn movie() {
         _ => g.route(crate::MODE),
     }
     ge::init(false);
+    upload_carts();
     let mut scene = Scene::new();
     scene.preload(t, g.player.base, 6);
     scene.extend(512, true);

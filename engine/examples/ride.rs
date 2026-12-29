@@ -3,10 +3,22 @@
 use farcraft::{
     input::{Input, CIRCLE, TRIANGLE, UP},
     play::Game,
-    rail::{CART, RAIL},
+    rail::{CARGO, CART, RAIL},
     save,
     terrain::Terrain,
 };
+
+fn check_freight(g: &Game) {
+    for (x, expected) in [(12, (6, 8)), (16, (0, 0))] {
+        let wagon = g
+            .sim
+            .active(g.player.base)
+            .find(|b| b.cell == [x, 81, 2])
+            .unwrap();
+        assert_eq!(wagon.kind, farcraft::rail::HAUL);
+        assert_eq!((wagon.item, wagon.count), expected);
+    }
+}
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
@@ -14,6 +26,7 @@ fn main() {
     if let Some(file) = args.get(2) {
         let data = std::fs::read(file).unwrap();
         save::decode(&data).unwrap().restore(&mut g);
+        check_freight(&g);
         let seated = g.rider().unwrap();
         assert_eq!(g.player.xyz(), seated.cell);
         assert_eq!(g.player.base[0], 1);
@@ -28,7 +41,8 @@ fn main() {
             assert_eq!(g.player.yaw, old.yaw);
             assert_eq!(g.player.pitch, old.pitch);
             assert_eq!(g.player.pos[1], 81.);
-            assert_eq!(g.sim.bodies, 1);
+            assert_eq!(g.sim.bodies, 3);
+            check_freight(&g);
             assert_eq!(data, save::encode(&g, 3));
             println!(
                 "Dismounted at {:?} after restoring the ride",
@@ -64,6 +78,24 @@ fn main() {
         .next()
         .unwrap()
         .wait = 10;
+    for (x, count) in [(12, 8), (16, 0)] {
+        let siding = [x, 80, 2];
+        assert!(g.modify(siding, RAIL));
+        assert!(g.launch_cart(siding, CARGO));
+        if count != 0 {
+            let b = g
+                .sim
+                .regions
+                .get_mut(&[0, 0])
+                .unwrap()
+                .bodies
+                .values_mut()
+                .find(|v| v.cell == [x, 81, 2])
+                .unwrap();
+            b.count = count;
+            b.item = 6;
+        }
+    }
     let data = save::encode(&g, 1);
     for tick in 0..190 {
         let keys = match tick {
