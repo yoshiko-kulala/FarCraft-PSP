@@ -927,6 +927,10 @@ pub unsafe fn movie() {
         "herd48" => farcraft::wild::herd(&mut g, 48),
         "items96" => farcraft::depot::yard(&mut g, 96, false),
         "items192" | "mixed192" => farcraft::depot::yard(&mut g, 192, crate::MODE == "mixed192"),
+        "archive" => {
+            g.edits = farcraft::benchmark::archive();
+            g.player.pitch = -0.72;
+        }
         "build" => g.player.pitch = -0.72,
         "walk" | "geology" => {}
         _ => g.route(crate::MODE),
@@ -949,7 +953,7 @@ pub unsafe fn movie() {
         } else {
             g.advance(33334, |tick| match crate::MODE {
                 "walk" | "geology" => Input::demo(tick),
-                "build" => Input::build(tick),
+                "build" | "archive" => Input::build(tick),
                 "depot" if tick < 360 => Input {
                     x: 38,
                     ..Input::default()

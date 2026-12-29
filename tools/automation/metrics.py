@@ -85,7 +85,13 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         if rows[1][:1] != ["EDIT"]:
             raise ValueError("missing editing counters")
         edits, changes, batches, worst = map(int, rows.pop(1)[1:])
-        if not 0 < batches <= edits or not 0 <= changes <= edits or worst <= 0 or result["rejected"]:
+        initial = 0
+        if view == "archive":
+            if rows[1] != ["ARCHIVE", "65024"]:
+                raise ValueError("missing or inconsistent initial archive")
+            initial = int(rows.pop(1)[1])
+            result["initial_changes"] = initial
+        if not 0 < batches <= edits or abs(changes - initial) > edits or changes < 0 or worst <= 0 or result["rejected"]:
             raise ValueError("invalid edit or mesh replacement")
         result.update(edits=edits, changes=changes, edit_batches=batches, edit_max_us=worst)
         if rows[1][:1] != ["RAM"]:

@@ -103,11 +103,16 @@ unsafe fn benchmark() {
         game::underground(g);
     }
     if SCENE == "build" {
-        session.as_mut().unwrap().player.pitch = -0.72;
+        let g = session.as_mut().unwrap();
+        g.player.pitch = -0.72;
+        if VIEW == "archive" {
+            g.edits = farcraft::benchmark::archive();
+        }
     }
     if SCENE == "glide" {
         session.as_mut().unwrap().route(MODE);
     }
+    let initial_changes = session.as_ref().map_or(0, |g| g.edits.0.len());
     let buffered = replay::FIXED && VIEW == "fixed";
     let mut spare = Vec::new();
     let mut ready = None;
@@ -524,6 +529,12 @@ unsafe fn benchmark() {
             )
             .unwrap();
             emit(&line);
+
+            if VIEW == "archive" {
+                line.clear();
+                writeln!(line, "PV {RUN} ARCHIVE {initial_changes}").unwrap();
+                emit(&line);
+            }
 
             // After timing, simulate a torn second generation entirely in RAM.
             // Never open either storage device from a benchmark.

@@ -155,6 +155,29 @@ class AutomationTest(unittest.TestCase):
             runner.check_sfo(sfo(keys + [b"APP_VER"])[:-4] + bytes(4))
 
 
+    def test_archive_requires_seeded_edits_and_verified_save(self):
+        raw = ("PV abc START build head\n"
+               "PV abc GE build baseline 4 2 1 1 24 24000 32 12 100 4 50 100 20 10\n"
+               "PV abc STREAM 7 169 0 0 100 0 0 1\n"
+               "PV abc LOD 512 6 100 1 0 361\n"
+               "PV abc PLAYER 60 1 12 1 0 0\n"
+               "PV abc EDIT 4 65026 4 300\n"
+               "PV abc ARCHIVE 65024\n"
+               "PV abc RAM 650332 1000 1 1 0\n"
+               "PV abc US" + " 16683" * 60 + "\n"
+               "PV abc END 60 1000980 2000 1500 222 111 55 1 0 -1\n")
+
+        def measure(log, view="archive"):
+            return parse(log, "abc", "build", "head", 1, "build", view=view, renderer="ranges")
+
+        self.assertEqual(measure(raw)["initial_changes"], 65024)
+        for old, new in [("PV abc ARCHIVE 65024\n", ""), ("65024", "65023"),
+                         ("EDIT 4", "EDIT 1"), ("650332", "650312"), ("1000 1", "1000 0")]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                measure(raw.replace(old, new))
+        with self.assertRaises(ValueError):
+            measure(raw, "full")
+
     def test_guard_cost_is_not_lost_or_double_counted(self):
         raw = ("PV abc START build head\n"
                "PV abc GE walk baseline 4 2 1 1 24 24000 32 12 100 4 50 100 20 10\n"
@@ -246,9 +269,20 @@ class AutomationTest(unittest.TestCase):
     def test_replays_are_rejected_before_device_access(self):
         from contextlib import redirect_stderr
         from io import StringIO
-        for mode in ("paced", "staged", "ahead"):
+        for mode in ("paced", "staged", "ahead", "ranges"):
             argv = ["run_benchmark.py", "--target", "psp", "--scenario", "glide",
                     "--mode", "high", "--renderer", mode]
+            with patch.object(sys, "argv", argv), patch.object(runner, "run_one") as run:
+                with self.assertRaises(SystemExit) as err, redirect_stderr(StringIO()):
+                    runner.main()
+                self.assertEqual(err.exception.code, 2)
+                run.assert_not_called()
+
+    def test_archive_requires_an_emulated_build(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        for target, scene in [("psp", "build"), ("ppsspp", "walk")]:
+            argv = ["run_benchmark.py", "--target", target, "--scenario", scene, "--view", "archive"]
             with patch.object(sys, "argv", argv), patch.object(runner, "run_one") as run:
                 with self.assertRaises(SystemExit) as err, redirect_stderr(StringIO()):
                     runner.main()

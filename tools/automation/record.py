@@ -57,14 +57,18 @@ def depot_metrics(log, frames, renderer):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("route", choices=(*FLIGHTS, "walk", "build", "geology", "underground", "rail", "railstep", "depot", "herd12", "herd24", "herd48", *YARDS))
+    parser.add_argument("route", choices=(*FLIGHTS, "archive", "walk", "build", "geology", "underground", "rail", "railstep", "depot", "herd12", "herd24", "herd48", *YARDS))
     parser.add_argument("--duration", type=int, choices=range(1, 16), default=6)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable", "ranges", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     args = parser.parse_args()
+    if args.route == "archive" and args.renderer not in ("stable", "ranges"):
+        parser.error("use stable or ranges to replay the archive build")
+    if args.renderer == "ranges" and args.route != "archive":
+        parser.error("select the archive build for the range comparison")
     if args.route == "depot" and (args.duration < 3 or args.renderer not in ("stable", "colors", "inlays", "equipment")):
         parser.error("use stable, colors, inlays or equipment for at least 3 seconds at the depot")
     if args.route in YARDS and args.renderer not in ("stable", "singles", "parcels"):

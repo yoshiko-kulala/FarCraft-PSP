@@ -284,7 +284,14 @@ impl Scene {
         if let Some(h) = &mut self.horizon {
             let t0 = crate::clock();
             sync(h, stream, &mut self.copies);
-            if self.marks.update(stream, edits, editing) {
+            let changed = if crate::RENDER == "ranges"
+                || (crate::SCENE == "play" && env!("PV_LINK") == "0")
+            {
+                self.marks.indexed(stream, edits, editing)
+            } else {
+                self.marks.update(stream, edits, editing)
+            };
+            if changed {
                 if crate::replay::COPIED {
                     ge::writeback(
                         self.copies

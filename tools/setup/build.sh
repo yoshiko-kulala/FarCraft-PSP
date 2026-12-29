@@ -19,9 +19,9 @@ fi
 export FC_CLIP=${FC_CLIP:-standard}
 [[ $FC_CLIP == standard || ( $FC_CLIP =~ ^(ge|overlap)$ && $target == ppsspp && $language == rust ) ]] || exit 2
 export FC_RENDER=${FC_RENDER:-stable} FC_BUDGET=${FC_BUDGET:-14}
-[[ $FC_RENDER =~ ^(stable|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
+[[ $FC_RENDER =~ ^(stable|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
 export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}
-[[ $FC_VIEW =~ ^(full|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
+[[ $FC_VIEW =~ ^(full|archive|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
 [[ $FC_RADIUS =~ ^(4|6|8)$ && $FC_FAR =~ ^(512|1024)$ ]] || exit 2
 if [[ $FC_VIEW =~ ^(geology|underground)$ && $target != ppsspp ]]; then exit 2; fi
 if [[ $FC_RENDER =~ ^(linear|direct|buffered|pipeline)$ ]]; then
@@ -33,6 +33,14 @@ if [[ $FC_RENDER =~ ^(paced|staged|ahead)$ ]]; then
 fi
 export FC_SEED=${FC_SEED:-7}
 export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
+if [[ $FC_VIEW == archive ]]; then
+    [[ $target == ppsspp && $FC_SCENE == build && $FC_RENDER =~ ^(stable|ranges)$ ]] || exit 2
+fi
+if [[ $FC_SCENE == movie && $FC_MODE == archive ]]; then
+    [[ $target == ppsspp && $FC_RENDER =~ ^(stable|ranges)$ ]] || exit 2
+elif [[ $FC_RENDER == ranges ]]; then
+    [[ $target == ppsspp && $FC_SCENE =~ ^(walk|build|glide)$ ]] || exit 2
+fi
 if [[ $FC_RENDER =~ ^(offsets|formats|equipment|colors|inlays)$ ]]; then
     [[ $target == ppsspp && $language == rust && $FC_SCENE =~ ^(walk|glide|build|movie)$ ]] || exit 2
 fi
@@ -57,7 +65,7 @@ if [[ $FC_SCENE != hello ]]; then
         { echo "invalid scene or language" >&2; exit 2; }
     [[ $FC_SEED =~ ^[0-9]{1,10}$ ]] && ((10#$FC_SEED <= 4294967295)) || exit 2
     if [[ $FC_SCENE =~ ^(movie|save)$ && $target != ppsspp ]]; then exit 2; fi
-    if [[ $FC_SCENE == movie && $FC_MODE =~ ^(walk|geology|underground|build|rail|railstep|depot|herd12|herd24|herd48|items96|items192|mixed192)$ ]]; then
+    if [[ $FC_SCENE == movie && $FC_MODE =~ ^(walk|geology|underground|build|archive|rail|railstep|depot|herd12|herd24|herd48|items96|items192|mixed192)$ ]]; then
         [[ ! $FC_RENDER =~ ^(paced|staged|ahead)$ ]] || exit 2
     elif [[ $FC_SCENE =~ ^(movie|glide)$ ]]; then
         [[ $FC_MODE =~ ^(summit|high|forest|dive|turn|coast|frontier)$ ]] || exit 2

@@ -17,7 +17,7 @@ START, UP, DOWN, CROSS, L, R = 8, 16, 64, 16384, 256, 512
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     groups = set(parser.parse_args().group or ["all"])
@@ -53,6 +53,22 @@ def main():
                 raise ValueError(f"no clean exit in {name}")
             print(name, "ok", flush=True)
 
+        if "archive" in groups:
+            root = Path(tmp) / "archive/PSP"
+            base = root / "FARCRAFT_DEV"
+            base.mkdir(parents=True)
+            a, b = base / "A.FCS", base / "B.FCS"
+            probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                     str(ROOT / "engine/Cargo.toml"), "--example", "landmarks", "--", str(a)]
+            subprocess.run(probe, cwd=ROOT, check=True)
+            run("archive", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                            (4.3, CROSS), (4.6, CROSS), (9.2, START), (9.9, R), (10.9, START),
+                            (11.2, DOWN), (11.5, DOWN), (11.8, DOWN), (12.1, CROSS),
+                            (13.9, START), (14.2, START), (14.5, UP), (14.8, CROSS)],
+                [(9, "archive-load"), (9.7, "archive-before"), (10.6, "archive-after"),
+                 (13.6, "archive-saved")], 17)
+            subprocess.run(probe + [str(b)], cwd=ROOT, check=True)
+            root = Path(tmp) / "PSP"
         if "ride" in groups:
             root = Path(tmp) / "ride/PSP"
             base = root / "FARCRAFT_DEV"

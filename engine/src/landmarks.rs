@@ -1,6 +1,6 @@
 //! Sparse silhouettes in the transition from near voxels to the height grid.
 use crate::{
-    edit::Edits,
+    edit::{Change, Edits},
     lod::FarVertex,
     render::rgb565,
     stream::{key, Key, Stream},
@@ -17,8 +17,76 @@ pub struct Landmarks {
     pub capped: bool,
 }
 
+// The save order is chunk x, chunk z, then position. Walk backwards
+// to preserve the original 512-cell cutoff even across negative chunks.
+fn distant<const RANGES: bool>(
+    mut rest: &[Change],
+    [cx, cz]: Key,
+    radius: i32,
+) -> impl Iterator<Item = &Change> {
+    let chunk = |c: &Change| key(c.cell[0], c.cell[2]);
+    // Narrow the x interval just once. A second pass within each x
+    // column pays for itself only when long runs share the same z range.
+    if RANGES {
+        let left = (cx - 32) * 16;
+        let right = (cx + 33) * 16;
+        if rest.last().is_some_and(|c| c.cell[0] >= right) {
+            rest = &rest[..rest.partition_point(|c| c.cell[0] < right)];
+        }
+        if rest.first().is_some_and(|c| c.cell[0] < left) {
+            rest = &rest[rest.partition_point(|c| c.cell[0] < left)..];
+        }
+    }
+    core::iter::from_fn(move || {
+        while let Some((cell, tail)) = rest.split_last() {
+            rest = tail;
+            let [x, z] = chunk(cell);
+            let d = (x - cx).abs().max((z - cz).abs());
+            if d > radius && d <= 32 {
+                if cell.material != 0 {
+                    return Some(cell);
+                }
+                continue;
+            }
+            if !RANGES || rest.len() < 64 || rest.len() % 32 != 0 {
+                continue;
+            }
+            // Sample once per 32 entries before paying for a binary search.
+            let prev = chunk(&rest[rest.len() - 32]);
+            if prev[0] != x {
+                continue;
+            }
+            let first_z = if z > cz + 32 {
+                cz + 33
+            } else if z < cz - 32 {
+                i32::MIN
+            } else {
+                cz - radius
+            };
+            if prev[1] >= first_z {
+                rest = &rest[..rest.partition_point(|c| chunk(c) < [x, first_z])];
+            }
+        }
+        None
+    })
+}
+
 impl Landmarks {
     pub fn update(&mut self, s: &Stream, e: &Edits, dirty: bool) -> bool {
+        self.refresh::<false>(s, e, dirty)
+    }
+
+    pub fn indexed(&mut self, s: &Stream, e: &Edits, dirty: bool) -> bool {
+        // Small worlds fit in a short sequential scan. Keep the original
+        // traversal there and reserve the partition searches for large saves.
+        if e.0.len() < 8192 {
+            self.update(s, e, dirty)
+        } else {
+            self.refresh::<true>(s, e, dirty)
+        }
+    }
+
+    fn refresh<const RANGES: bool>(&mut self, s: &Stream, e: &Edits, dirty: bool) -> bool {
         if self.center == Some(s.center) && !dirty {
             return false;
         }
@@ -90,14 +158,9 @@ impl Landmarks {
         }
         self.capped = false;
         let mut n = 0;
-        for change in e.0.iter().rev() {
+        for change in distant::<RANGES>(&e.0, s.center, s.radius) {
             let [x, y, z] = change.cell;
             let m = change.material;
-            let [a, b] = key(x, z);
-            let d = (a - s.center[0]).abs().max((b - s.center[1]).abs());
-            if m == 0 || d <= s.radius || d > 32 {
-                continue;
-            }
             if n == 512 {
                 self.capped = true;
                 break;
@@ -140,4 +203,60 @@ fn distant_edits_appear_and_return_to_detail() {
     s.focus([11, 0], [0., -1.], [0.; 2]);
     marks.update(&s, &e, false);
     assert!(marks.vertices.iter().all(|v| v.xyz[1] < 96 * 16));
+}
+
+#[test]
+fn ranges_preserve_full_edit_order_air_and_truncation() {
+    use crate::edit::{order, MAX_EDITS};
+    let mut entries = Vec::new();
+    for i in 0..MAX_EDITS as i32 {
+        let (x, z) = match i % 5 {
+            0 => (-10_000 + i / 16, i % 16),
+            1 => (5_000 + i / 16, i % 16),
+            2 => (i % 70 - 35, 2000 - i / 70),
+            3 => (i % 70 - 35, -2000 - i / 70),
+            _ => (i % 1133 - 565, i / 1133 - 33),
+        };
+        entries.push(Change {
+            cell: [x, 64, z],
+            material: if i % 7 == 0 { 0 } else { 10 },
+        });
+    }
+    entries.sort_unstable_by_key(|c| order(c.cell));
+    assert!(entries
+        .windows(2)
+        .all(|p| order(p[0].cell) < order(p[1].cell)));
+    let e = Edits(entries);
+    let mut uncapped = false;
+    let mut capped = false;
+    for r in [4, 6, 8] {
+        let mut s = Stream::new(crate::terrain::Terrain::islands(7), r, 8 << 20);
+        let (mut full, mut trial) = (Landmarks::default(), Landmarks::default());
+        for center in [
+            [0, 0],
+            [1, 1],
+            [-1, -1],
+            [-32, 0],
+            [32, 32],
+            [52, -31],
+            [1, 108],
+            [-540, 2],
+            [999, 999],
+        ] {
+            let all = e.0.iter().rev().filter(|entry| {
+                let [x, z] = key(entry.cell[0], entry.cell[2]);
+                let d = (x - center[0]).abs().max((z - center[1]).abs());
+                d > r && d <= 32 && entry.material != 0
+            });
+            assert!(distant::<true>(&e.0, center, r).eq(all));
+            s.focus(center, [0., -1.], [0.; 2]);
+            full.update(&s, &e, true);
+            trial.indexed(&s, &e, true);
+            assert_eq!(trial.vertices, full.vertices);
+            assert_eq!(trial.capped, full.capped);
+            capped |= trial.capped;
+            uncapped |= !trial.capped;
+        }
+    }
+    assert!(capped && uncapped);
 }

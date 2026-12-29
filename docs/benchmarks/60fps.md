@@ -199,3 +199,20 @@ before と after は計測ごとの result.json が入ったディレクトリ�
 ## 設備の模様と色の計算
 
 行列の比較手順で `for method in stable inlays colors equipment` とする。順に従来、模様のみ、色の表のみ、両方。歩行・建築・島の歩行でも比較し、[倉庫での貨物輸送](experiments.md#倉庫の外観と貨物の追跡)は録画で確認する。模様を揃えて計算と表を比べる場合だけ `--require-identical` を付ける。[結果](optimization-history.md#設備の模様と面の色)。
+
+## 編集の多いワールド
+
+`archive` は遠くに建築済みの島で手元を編集する。PPSSPP 専用。計時前に 65,024 件を設定し、終了後は他の建築試験と同様に RAM 上の保存を復元して比較する。初期件数はログにも必要。実機向けにこの入力はビルドしない。
+
+```sh
+source tools/setup/env.sh
+cargo run --release --locked --manifest-path engine/Cargo.toml --example landmarks
+for mode in stable ranges; do
+  python3 tools/automation/run_benchmark.py --target ppsspp --scenario build --view archive --renderer "$mode" --duration 2 --capture
+  python3 tools/automation/record.py archive --duration 3 --renderer "$mode" --keep-source
+done
+python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
+python3 tools/automation/check_demo.py --group archive
+```
+
+left と right は 2 本の録画先。時間固定試験はフレーム数が変わるため、同じ入力を進めたフレーム単位での画像比較は固定刻みの録画で行う。[結果](optimization-history.md#大規模な建築と遠景の略画)。

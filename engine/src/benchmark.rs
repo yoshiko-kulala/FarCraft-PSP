@@ -240,3 +240,31 @@ pub fn arch(method: crate::meshing::Method) -> Batch {
         indices: Vec::new(),
     }
 }
+
+/// Two remote rows of construction 3.2 km away and a 16 x 4 panel
+/// 160 m to the north. Sorted like a decoded save, outside all near radii.
+pub fn archive() -> crate::edit::Edits {
+    use crate::edit::{Change, Edits, MAX_EDITS};
+    let mut changes = Vec::with_capacity(MAX_EDITS);
+    for a in -1015..1015 {
+        for z in [-3200, 3200] {
+            for x in a * 16..a * 16 + 16 {
+                changes.push(Change {
+                    cell: [x, 94, z],
+                    material: 10,
+                });
+            }
+            if a == 0 && z < 0 {
+                for y in 60..64 {
+                    for x in 0..16 {
+                        changes.push(Change {
+                            cell: [x, y, -160],
+                            material: 10,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Edits(changes)
+}
