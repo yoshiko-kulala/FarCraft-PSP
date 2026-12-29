@@ -5,7 +5,7 @@ use farcraft::{
     camera,
     edit::{MATERIALS, NAMES},
     input::Input,
-    play::Game,
+    play::{Action, Game, Notice},
     simulation::Mode,
     terrain::Terrain,
     voxel::PALETTE,
@@ -86,9 +86,9 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     sceGuDisable(GuState::DepthTest);
     sceGuDepthMask(1);
     if game.paused {
-        sky::rect(120, 50, 240, 172, 0xff342319);
-        sky::rect(120, 50, 240, 3, 0xffa2eb65);
-        sky::rect(132, 94 + game.selected as i32 * 20, 216, 18, 0xff674630);
+        sky::rect(108, 28, 264, 216, 0xff342319);
+        sky::rect(108, 28, 264, 3, 0xffa2eb65);
+        sky::rect(120, 65 + game.selected as i32 * 20, 240, 18, 0xff674630);
     } else {
         sky::rect(12, 12, 110, 18, 0xff322318);
         sky::rect(12, 12, 4, 18, 0xffa2eb65);
@@ -119,11 +119,11 @@ unsafe fn label(x: i32, y: i32, s: &str) {
 pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
     let p = game.player;
     if game.paused {
-        label(144, 69, "FARCRAFT   /   PAUSED\0");
-        label(144, 99, "RESUME\0");
+        label(136, 44, "FARCRAFT   /   PAUSED\0");
+        label(136, 70, "RESUME\0");
         label(
-            144,
-            119,
+            136,
+            90,
             if p.mode == Mode::Walk {
                 "FREE FLIGHT\0"
             } else {
@@ -132,9 +132,22 @@ pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
         );
         line.clear();
         write!(line, "LOOK SPEED    < {} >\0", p.sensitivity).unwrap();
-        label(144, 139, line);
-        label(144, 159, "EXIT\0");
-        label(144, 195, "X OK      START BACK\0");
+        label(136, 110, line);
+        label(136, 130, "SAVE WORLD\0");
+        label(136, 150, "LOAD WORLD\0");
+        label(136, 170, "EXIT\0");
+        label(
+            128,
+            216,
+            match game.notice {
+                Some(Notice::Saved) => "SAVED AND VERIFIED\0",
+                Some(Notice::Loaded) => "WORLD LOADED\0",
+                Some(Notice::Recovered) => "USED VALID BACKUP\0",
+                Some(Notice::ConfirmLoad) => "X AGAIN TO REPLACE WORLD\0",
+                Some(Notice::Failed(e)) => crate::storage::message(e),
+                None => "X OK       START BACK\0",
+            },
+        );
     } else {
         label(
             23,
@@ -203,6 +216,29 @@ pub unsafe fn run() {
         previous = now;
         let input = read();
         game.advance(us, |_| input);
+        if let Some(action) = game.action.take() {
+            game.notice = Some(match action {
+                Action::Save => match crate::storage::write(&game) {
+                    Ok(_) => Notice::Saved,
+                    Err(e) => Notice::Failed(e),
+                },
+                Action::Load => match crate::storage::load() {
+                    Ok((s, backup)) => {
+                        s.restore(&mut game);
+                        game.old = input.keys;
+                        scene.preload_with(game.terrain, game.player.base, 6, &game.edits);
+                        scene.extend(512, true);
+                        if backup {
+                            Notice::Recovered
+                        } else {
+                            Notice::Loaded
+                        }
+                    }
+                    Err(e) => Notice::Failed(e),
+                },
+            });
+            previous = clock();
+        }
         let (faces, _) = frame(&mut game, &mut scene);
         sceGuFinish();
         ge::wait();
@@ -211,6 +247,7 @@ pub unsafe fn run() {
         sceGuSwapBuffers();
     }
     sceGuTerm();
+    crate::emit("FC EXIT\n");
 }
 
 // Headless PPSSPP only. A fixed step per frame keeps file I/O out of timing trials.

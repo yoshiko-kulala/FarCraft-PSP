@@ -1,0 +1,314 @@
+//! FarCraft development saves. All integers and IEEE-754 fields are little endian.
+use crate::{
+    edit::{order, Change, Edits, MATERIALS, MAX_EDITS},
+    play::Game,
+    simulation::{Blocks, Mode, Player},
+    terrain::{Terrain, HEIGHT, LIMIT},
+};
+use alloc::vec::Vec;
+const TAG: &[u8; 8] = b"FCPS\x01\0\0\0";
+pub const BASE: usize = 72;
+pub const MAX_BYTES: usize = BASE + 10 * MAX_EDITS;
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Error {
+    Empty,
+    Version,
+    Invalid,
+    Io,
+    Protected,
+}
+#[derive(Debug)]
+pub struct Snapshot {
+    pub sequence: u32,
+    pub terrain: Terrain,
+    pub player: Player,
+    pub edits: Edits,
+    pub ticks: u32,
+    pub material: usize,
+    pub building: bool,
+    pub debug: bool,
+}
+impl Snapshot {
+    pub fn restore(self, g: &mut Game) {
+        *g = Game::new(self.terrain);
+        g.player = self.player;
+        g.edits = self.edits;
+        g.material = self.material;
+        g.debug = self.debug;
+        g.building = self.building;
+        g.ticks = self.ticks;
+        g.origin = g.player.base.map(|x| x * 16);
+        g.tile.generate(g.terrain, g.origin[0], g.origin[1]);
+        g.paused = true;
+        g.selected = 4;
+    }
+}
+fn crc(bytes: &[u8]) -> u32 {
+    const TABLE: [u32; 16] = {
+        let mut table = [0; 16];
+        let mut i = 0;
+        while i < 16 {
+            let mut n = i as u32;
+            let mut j = 0;
+            while j < 4 {
+                n = (n >> 1) ^ if n & 1 == 1 { 0xedb88320 } else { 0 };
+                j += 1;
+            }
+            table[i] = n;
+            i += 1;
+        }
+        table
+    };
+    let mut c = !0u32;
+    for &v in bytes {
+        c ^= v as u32;
+        for _ in 0..2 {
+            c = (c >> 4) ^ TABLE[(c & 15) as usize];
+        }
+    }
+    !c
+}
+pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
+    let mut v = Vec::with_capacity(BASE + 10 * g.edits.0.len());
+    let p = g.player;
+    v.extend_from_slice(TAG);
+    v.extend(sequence.to_le_bytes());
+    v.extend(g.terrain.0.to_le_bytes());
+    for a in p.base {
+        v.extend(a.to_le_bytes());
+    }
+    for f in p.pos.into_iter().chain(p.velocity).chain([p.yaw, p.pitch]) {
+        v.extend(f.to_le_bytes());
+    }
+    let mode = match p.mode {
+        Mode::Walk => 0,
+        Mode::Fly => 1,
+        Mode::Glide => 2,
+    };
+    v.extend([
+        mode,
+        p.sensitivity,
+        g.material as u8,
+        g.debug as u8 | (g.building as u8) << 1 | (p.grounded as u8) << 2,
+    ]);
+    v.extend(g.ticks.to_le_bytes());
+    v.extend((g.edits.0.len() as u32).to_le_bytes());
+    for change in &g.edits.0 {
+        let [x, y, z] = change.cell;
+        v.extend(x.to_le_bytes());
+        v.extend(z.to_le_bytes());
+        v.extend([y as u8, change.material]);
+    }
+    v.extend(crc(&v).to_le_bytes());
+    v
+}
+pub fn decode(v: &[u8]) -> Result<Snapshot, Error> {
+    use Error::Invalid;
+    if v.len() < 8 || &v[..4] != b"FCPS" {
+        return Err(Invalid);
+    }
+    if &v[..8] != TAG {
+        return Err(Error::Version);
+    }
+    if !(BASE..=MAX_BYTES).contains(&v.len()) {
+        return Err(Invalid);
+    }
+    let word = |i: usize| u32::from_le_bytes(v[i..i + 4].try_into().unwrap());
+    let count = word(64) as usize;
+    if count > MAX_EDITS
+        || v.len() != BASE + count * 10
+        || word(v.len() - 4) != crc(&v[..v.len() - 4])
+    {
+        return Err(Invalid);
+    }
+    let sequence = word(8);
+    let terrain = Terrain(word(12));
+    let f = |i| f32::from_bits(word(i));
+    let p = Player {
+        base: [word(16) as i32, word(20) as i32],
+        pos: [f(24), f(28), f(32)],
+        velocity: [f(36), f(40), f(44)],
+        yaw: f(48),
+        pitch: f(52),
+        mode: match v[56] {
+            0 => Mode::Walk,
+            1 => Mode::Fly,
+            2 => Mode::Glide,
+            _ => return Err(Invalid),
+        },
+        sensitivity: v[57],
+        grounded: v[59] & 4 != 0,
+        impacts: 0,
+    };
+    let material = v[58] as usize;
+    let building = v[59] & 2 != 0;
+    if sequence == 0
+        || p.base.iter().any(|a| a.unsigned_abs() > LIMIT as u32 / 16)
+        || ![p.pos[0], p.pos[2]].iter().all(|x| (0.0..16.0).contains(x))
+        || !(0.0..=384.0).contains(&p.pos[1])
+        || !(-1.5..=1.5).contains(&p.pitch)
+        || !(-4.0..=4.0).contains(&p.yaw)
+        || !p.velocity.iter().all(|x| (-64.0..=64.0).contains(x))
+        || !(1..=6).contains(&p.sensitivity)
+        || material >= MATERIALS.len()
+        || v[59] > 7
+        || (building && p.mode == Mode::Glide)
+    {
+        return Err(Invalid);
+    }
+    let mut changes: Vec<Change> = Vec::with_capacity(count);
+    for i in (68..v.len() - 4).step_by(10) {
+        let cell = [word(i) as i32, v[i + 8] as i32, word(i + 4) as i32];
+        let m = v[i + 9];
+        if cell[0].unsigned_abs() > LIMIT as u32
+            || cell[2].unsigned_abs() > LIMIT as u32
+            || !(1..HEIGHT).contains(&cell[1])
+            || m > 15
+            || changes.last().is_some_and(|a| order(a.cell) >= order(cell))
+        {
+            return Err(Invalid);
+        }
+        changes.push(Change { cell, material: m });
+    }
+    let edits = Edits(changes);
+    struct Loaded<'a>(Terrain, &'a Edits);
+    impl Blocks for Loaded<'_> {
+        fn block(&self, x: i32, y: i32, z: i32) -> u8 {
+            self.1
+                .get([x, y, z])
+                .unwrap_or_else(|| self.0.block(x, y, z))
+        }
+    }
+    if p.blocked(&Loaded(terrain, &edits), p.pos) {
+        return Err(Invalid);
+    }
+    Ok(Snapshot {
+        sequence,
+        terrain,
+        player: p,
+        edits,
+        ticks: word(60),
+        material,
+        building,
+        debug: v[59] & 1 != 0,
+    })
+}
+/// The newest valid slot remains untouched throughout the next write.
+pub fn newest(slots: [Option<&[u8]>; 2]) -> Result<(usize, Snapshot, bool), Error> {
+    let mut best: Option<(usize, Snapshot)> = None;
+    let mut failure = Error::Empty;
+    for (i, v) in slots.into_iter().enumerate() {
+        if let Some(bytes) = v {
+            match decode(bytes) {
+                Ok(s) => {
+                    if best.as_ref().is_none_or(|(_, a)| s.sequence > a.sequence) {
+                        best = Some((i, s));
+                    }
+                }
+                Err(e) => failure = e,
+            }
+        }
+    }
+    best.map(|(i, s)| (i, s, failure != Error::Empty))
+        .ok_or(failure)
+}
+pub fn destination(slots: [Option<&[u8]>; 2]) -> Result<(usize, u32), Error> {
+    match newest(slots) {
+        Ok((i, s, _)) => {
+            if slots[1 - i].is_some_and(|v| !v.starts_with(TAG)) {
+                return Err(Error::Protected);
+            }
+            Ok((1 - i, s.sequence.checked_add(1).ok_or(Error::Protected)?))
+        }
+        Err(Error::Empty) => Ok((0, 1)),
+        Err(_) if slots.contains(&None) => Ok((slots[0].is_some() as usize, 1)),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::Input;
+    fn edited() -> Game {
+        let mut g = Game::new(Terrain(971));
+        g.player.pitch = -0.72;
+        for i in 0..120 {
+            g.tick(Input::build(i));
+        }
+        for x in [-1, 0, 15, 16] {
+            assert!(g.edits.set(g.terrain, [x, 88, -16], 6));
+        }
+        g.debug = true;
+        g.player.sensitivity = 6;
+        g
+    }
+    #[test]
+    fn restore_and_resume() {
+        assert_eq!(crc(b"123456789"), 0xcbf43926);
+        let mut g = edited();
+        let bytes = encode(&g, 8);
+        let mut b = Game::new(Terrain(1));
+        decode(&bytes).unwrap().restore(&mut b);
+        assert_eq!(encode(&b, 8), bytes);
+        assert_eq!(b.edits.get([-1, 88, -16]), Some(6));
+        b.paused = false;
+        for i in 0..240 {
+            g.tick(Input::demo(i));
+            b.tick(Input::demo(i));
+            assert_eq!(g.player, b.player);
+            assert_eq!(g.edits, b.edits);
+        }
+    }
+    #[test]
+    fn interrupted_writes_and_damaged_data() {
+        let g = edited();
+        let first = encode(&g, 1);
+        let second = encode(&g, 2);
+        assert_eq!(destination([None, None]), Ok((0, 1)));
+        assert_eq!(destination([Some(&first), None]), Ok((1, 2)));
+        assert_eq!(destination([Some(&first), Some(&second)]), Ok((0, 3)));
+        assert_eq!(
+            destination([Some(&first), Some(b"unrelated")]),
+            Err(Error::Protected)
+        );
+        for cut in 0..second.len() {
+            let (i, _, fallback) = newest([Some(&first), Some(&second[..cut])]).unwrap();
+            assert_eq!(i, 0);
+            assert!(fallback);
+            let mut bad = second.clone();
+            bad[cut] ^= 1;
+            assert!(decode(&bad).is_err());
+        }
+        let mut old = second.clone();
+        old[4] = 0;
+        assert_eq!(decode(&old).unwrap_err(), Error::Version);
+        for (pos, field) in [
+            (24, f32::NAN.to_bits()),
+            (16, i32::MAX as u32),
+            (64, u32::MAX),
+            (56, 128),
+            (8, 0),
+            (68, i32::MIN as u32),
+        ] {
+            let mut bad = second.clone();
+            bad[pos..pos + 4].copy_from_slice(&field.to_le_bytes());
+            let n = bad.len() - 4;
+            let c = crc(&bad[..n]);
+            bad[n..].copy_from_slice(&c.to_le_bytes());
+            assert_eq!(decode(&bad).unwrap_err(), Error::Invalid);
+        }
+    }
+    #[test]
+    fn large_world() {
+        let mut g = Game::new(Terrain(7));
+        for x in 0..MAX_EDITS {
+            assert!(g.edits.set(g.terrain, [x as i32, 94, 0], 10));
+        }
+        assert!(!g.edits.set(g.terrain, [0, 95, 0], 10));
+        let v = encode(&g, 1);
+        assert_eq!(v.len(), MAX_BYTES);
+        assert_eq!(decode(&v).unwrap().edits, g.edits);
+    }
+}

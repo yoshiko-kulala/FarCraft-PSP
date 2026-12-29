@@ -195,3 +195,20 @@ python3 tools/automation/run_benchmark.py --target ppsspp --scenario build --dur
 同フレームに収まった。工程途中での割り込みはなく、LOD 更新を含む総時間は配分を超える。
 負荷の高い境界では複数フレームになる。歩行時と滑空時は従来どおり 4 ms 配分を維持。
 負座標をまたぐ 2 ブロックが外面 10 枚になること、退避後の再訪、取り消し時の面数復元も検査。
+
+## Phase 9
+
+```sh
+(cd engine && cargo run --locked --release --example saves)
+python3 tools/automation/check_saves.py
+python3 tools/automation/check_saves.py --changes 65536
+python3 tools/automation/check_demo.py
+```
+
+ホストで編集済み小標本の全バイト位置について切断と 1 ビット反転を検査。
+旧版、無効な座標、非有限値、異常件数、負座標の境界、復元後 240 tick の一致を確認。
+復元検査での 18×18 地形生成は過剰だったため、体積に重なる列のみを直接参照する。
+PPSSPP の使い捨てメモリースティックで 2 世代作成、末尾 13 B 切断、前世代への復帰、
+次の保存、異種・過大ファイルの保護を検査した。検査用 PBP は専用の目印が必要。
+通常版の seed 7 でもボタン入力のみで設置、保存、終了、再起動、ロード、再開、終了を実施し、
+保存前後の建築画面 PNG が完全一致。実機の書き込み中断は試験しない。
