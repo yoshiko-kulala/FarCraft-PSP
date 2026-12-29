@@ -4,6 +4,7 @@ from sweep import out, root
 from stats import layout,fields,summary
 more="""capacity transfer sky rim retire seam cache offload defer force cap installed ready bypass estimate workload batches checksum cadence predicted align yaw pitch guard""".split()
 base=root/'results/parallel'
+if not all((base/x).is_file() for x in ('columns-quiet.bin','columns-quiet.csv','fixed-cpu.rgba','columns-me.rgba','columns-quiet.log')):base=out/"reference"
 def read(name):
     path=base/'columns-quiet.bin' if name=='base' else out/(name+'.bin')
     a=layout.iter_unpack(path.read_bytes())
