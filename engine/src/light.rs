@@ -3,7 +3,7 @@ use crate::{
     edit::{Cell, Edits},
     render::Vertex,
     stream::{key, Key},
-    terrain::{Terrain, Tile, HEIGHT},
+    terrain::{Column, Terrain, Tile, HEIGHT},
 };
 use alloc::vec::Vec;
 pub const DAY: u32 = 60 * 600;
@@ -21,17 +21,69 @@ fn cover(t: Terrain, e: &Edits, x: i32, z: i32) -> i32 {
             top = top.max(a.cell[1]);
         }
     }
+    column_top(c, e, x, z, top)
+}
+fn column_top(c: Column, e: &Edits, x: i32, z: i32, mut top: i32) -> i32 {
     while top > 0 && e.get([x, top, z]).unwrap_or_else(|| c.block(top)) == 0 {
         top -= 1;
     }
     top
 }
+// The local tile already holds the natural heights. Accumulate the highest
+// non-air override once and descend through any holes in the original roof.
+fn ceilings<const MERGE: bool>(t: Terrain, e: &Edits, k: Key, tile: &Tile) -> [u8; 324] {
+    const TOUCHED: u8 = 128;
+    const {
+        assert!(HEIGHT <= TOUCHED as i32);
+    }
+    let [a, b] = k.map(|x| x * 16);
+    let mut tops = [0u8; 324];
+    for z in -1..=16 {
+        for x in -1..=16 {
+            tops[((z + 1) * 18 + x + 1) as usize] = tile.col(x, z).crest() as u8;
+        }
+    }
+    if !e.0.is_empty() {
+        for u in -1..=1 {
+            for w in -1..=1 {
+                for change in e.region([k[0] + u, k[1] + w]) {
+                    let [x, y, z] = change.cell;
+                    if (-1..=16).contains(&(x - a)) && (-1..=16).contains(&(z - b)) {
+                        let height = &mut tops[((z - b + 1) * 18 + x - a + 1) as usize];
+                        if MERGE {
+                            let solid = if change.material == 0 { 0 } else { y as u8 };
+                            *height = TOUCHED | (*height & !TOUCHED).max(solid);
+                        } else {
+                            *height = 255;
+                        }
+                    }
+                }
+            }
+        }
+        for (i, h) in tops.iter_mut().enumerate() {
+            if *h & TOUCHED == 0 {
+                continue;
+            }
+            let x = (i % 18) as i32 - 1;
+            let z = (i / 18) as i32 - 1;
+            if MERGE {
+                let c = tile.col(x, z);
+                *h = column_top(c, e, a + x, b + z, (*h & !TOUCHED) as i32) as u8;
+            } else {
+                *h = cover(t, e, a + x, b + z) as u8;
+            }
+        }
+    }
+    tops
+}
+
 // A 16-cell section and a halo wider than the maximum reach. A cell is
 // enqueued once, starting from *all* lamps, so brighter paths win.
 #[derive(Default)]
 pub struct Field {
     values: Vec<u8>,
     todo: Vec<u16>,
+    columns: Vec<Option<Column>>,
     base: Cell,
 }
 pub fn lamps(e: &Edits, [a, b]: Key, mut visit: impl FnMut(Cell)) {
@@ -54,7 +106,18 @@ impl Field {
         let (u, v, w) = (x - a, y - b, z - c);
         (((u | v | w) as u32) < 32).then(|| (u + 32 * w + 1024 * v) as usize)
     }
-    fn fill(&mut self, t: Terrain, e: &Edits, [a, b]: Key, y: i32) {
+    fn fill(&mut self, t: Terrain, e: &Edits, k: Key, y: i32) {
+        self.propagate::<{ cfg!(feature = "lamp-columns") }, { cfg!(feature = "lamp-grid") }>(
+            t, e, k, y,
+        );
+    }
+    fn propagate<const CACHE: bool, const GRID: bool>(
+        &mut self,
+        t: Terrain,
+        e: &Edits,
+        [a, b]: Key,
+        y: i32,
+    ) {
         self.base = [a * 16 - 8, y - 8, b * 16 - 8];
         self.values.clear();
         self.todo.clear();
@@ -67,6 +130,36 @@ impl Field {
                 self.todo.push(i as u16);
             }
         });
+        if CACHE && !self.todo.is_empty() {
+            // Column candidates depend on the current tile and terrain seed.
+            // Reuse the allocation, never the previous flood's contents.
+            self.columns.clear();
+            self.columns.resize(32 * 32, None);
+        }
+        // The low nibble is always the final light level. Nonzero flags
+        // above it distinguish transparent edits from opaque obstacles.
+        const OPEN: u8 = 16;
+        const CLOSED: u8 = 32;
+        if GRID && !self.todo.is_empty() {
+            for x in a - 1..=a + 1 {
+                for z in b - 1..=b + 1 {
+                    let changes = e.region([x, z]);
+                    let first = changes.partition_point(|v| v.cell[1] < self.base[1]);
+                    for c in &changes[first..] {
+                        if c.cell[1] >= self.base[1] + 32 {
+                            break;
+                        }
+                        if let Some(j) = self.index(c.cell) {
+                            self.values[j] = match c.material {
+                                PEARL => 15,
+                                0 | 5 | 62 => OPEN,
+                                _ => CLOSED,
+                            };
+                        }
+                    }
+                }
+            }
+        }
         let mut i = 0;
         while i < self.todo.len() {
             let p = self.todo[i] as usize;
@@ -93,15 +186,31 @@ impl Field {
                     continue;
                 };
                 if self.values[j] != 0 {
+                    if GRID && self.values[j] == OPEN {
+                        self.values[j] = v;
+                        self.todo.push(j as u16);
+                    }
                     continue;
                 }
                 let [a, b, c] = cell;
                 if b >= HEIGHT || b < 1 {
                     continue;
                 }
-                if matches!(e.get(cell).unwrap_or_else(|| t.block(a, b, c)), 0 | 5 | 62) {
+                let edited = if GRID { None } else { e.get(cell) };
+                let block = edited.unwrap_or_else(|| {
+                    if CACHE {
+                        self.columns[j & 1023]
+                            .get_or_insert_with(|| t.column(a, c))
+                            .block(b)
+                    } else {
+                        t.block(a, b, c)
+                    }
+                });
+                if matches!(block, 0 | 5 | 62) {
                     self.values[j] = v;
                     self.todo.push(j as u16);
+                } else if GRID {
+                    self.values[j] = CLOSED;
                 }
             }
         }
@@ -116,7 +225,7 @@ impl Field {
         direct.max(
             self.index(cell)
                 .and_then(|i| self.values.get(i))
-                .copied()
+                .map(|v| v & 15)
                 .unwrap_or(0),
         )
     }
@@ -126,29 +235,7 @@ impl Field {
         }
         self.fill(t, e, k, y);
         let [a, b] = k.map(|x| x * 16);
-        let mut tops = [0u8; 324];
-        for z in -1..=16 {
-            for x in -1..=16 {
-                tops[((z + 1) * 18 + x + 1) as usize] = tile.col(x, z).crest() as u8;
-            }
-        }
-        if !e.0.is_empty() {
-            for u in -1..=1 {
-                for w in -1..=1 {
-                    for change in e.region([k[0] + u, k[1] + w]) {
-                        let [x, _, z] = change.cell;
-                        if (-1..=16).contains(&(x - a)) && (-1..=16).contains(&(z - b)) {
-                            tops[((z - b + 1) * 18 + x - a + 1) as usize] = 255;
-                        }
-                    }
-                }
-            }
-            for (i, h) in tops.iter_mut().enumerate() {
-                if *h == 255 {
-                    *h = cover(t, e, a + (i % 18) as i32 - 1, b + (i / 18) as i32 - 1) as u8;
-                }
-            }
-        }
+        let tops = ceilings::<{ cfg!(feature = "lamp-roofs") }>(t, e, k, tile);
         for vert in v {
             let [x, y, z] = vert.xyz.map(|q| q as i32);
             let p = ((z + 1) * 18 + x + 1) as usize;
@@ -158,7 +245,9 @@ impl Field {
             if !self.values.is_empty() {
                 let j = self.index([x + a, y, z + b]).unwrap();
                 for i in [j, j - 1, j - 32, j - 33] {
-                    lamp = lamp.max(self.values[i]).max(self.values[i - 1024]);
+                    lamp = lamp
+                        .max(self.values[i] & 15)
+                        .max(self.values[i - 1024] & 15);
                 }
             }
             if ambient == 16 && lamp == 0 {
@@ -192,4 +281,86 @@ fn roof_occlusion_and_seam_removal() {
     assert_eq!(light.amount(t, &e, target, 0), 0);
     assert!(e.set(t, [16, 92, 0], 0));
     assert_eq!(light.amount(t, &e, target, 0), 15);
+}
+
+#[test]
+fn cached_lighting_matches_every_cell_across_seams_and_seed_changes() {
+    let mut direct = Field::default();
+    let mut cached = Field::default();
+    for t in [
+        Terrain::islands(7),
+        Terrain::classic(7),
+        Terrain::islands(130),
+    ] {
+        let mut edits = Edits::default();
+        for x in -8..8 {
+            for z in -8..8 {
+                for y in [1, 16, 31, 47, 88] {
+                    let cell = [x, y, z];
+                    let m = match (x * 13 + z * 5 + y) & 15 {
+                        0 => PEARL,
+                        1 => 3,
+                        2 => 5,
+                        3 => 62,
+                        4 => 0,
+                        _ => continue,
+                    };
+                    edits.set(t, cell, m);
+                }
+            }
+        }
+        for k in [[-1, -1], [-1, 0], [0, 0], [0, -1], [2, 0]] {
+            for y in (0..HEIGHT).step_by(16) {
+                direct.propagate::<false, false>(t, &edits, k, y);
+                cached.propagate::<true, false>(t, &edits, k, y);
+                assert_eq!(cached.values, direct.values);
+                assert_eq!(cached.todo, direct.todo);
+                assert_eq!(cached.base, direct.base);
+                cached.propagate::<true, true>(t, &edits, k, y);
+                assert!(cached
+                    .values
+                    .iter()
+                    .map(|v| v & 15)
+                    .eq(direct.values.iter().copied()));
+                assert_eq!(cached.todo, direct.todo);
+            }
+        }
+    }
+    assert_eq!(cached.columns.capacity(), 1024);
+}
+
+#[test]
+fn merged_roofs_match_removing_crests_trees_and_tall_builds() {
+    let mut tile = Tile::default();
+    for t in [
+        Terrain::classic(7),
+        Terrain::islands(7),
+        Terrain::islands(8111),
+    ] {
+        for k in [[0, 0], [-1, -1], [-1, 2], [7, -4]] {
+            let [a, b] = k.map(|x| x * 16);
+            tile.generate(t, a, b);
+            let mut edits = Edits::default();
+            for x in -2..=17 {
+                for z in -2..=17 {
+                    let col = t.column(x + a, z + b);
+                    let n = (x + 3 * z).rem_euclid(6);
+                    for y in col.crest() - n..=col.crest() {
+                        edits.set(t, [x + a, y, z + b], 0);
+                    }
+                    if n % 2 == 0 {
+                        edits.set(t, [x + a, 70 + n, z + b], 3);
+                        edits.set(t, [x + a, 95, z + b], PEARL);
+                    }
+                    if n > 3 {
+                        edits.set(t, [x + a, 95, z + b], 0);
+                    }
+                }
+            }
+            assert_eq!(
+                ceilings::<true>(t, &edits, k, &tile),
+                ceilings::<false>(t, &edits, k, &tile)
+            );
+        }
+    }
 }

@@ -268,3 +268,46 @@ pub fn archive() -> crate::edit::Edits {
     }
     Edits(changes)
 }
+
+/// A roofed workshop above terrain. Reuse the building replay's aim and
+/// place lights on both sides of its line of sight.
+pub fn workshop(g: &mut crate::play::Game) {
+    use crate::{light::PEARL, simulation::Mode};
+    g.player.switch(Mode::Fly);
+    g.player.pos = [8.5, 81., 10.5];
+    g.player.yaw = 0.;
+    g.player.pitch = -0.72;
+    g.sun_offset = crate::light::DAY / 2;
+    for x in 0..16 {
+        for z in 0..16 {
+            for y in [78, 86] {
+                assert!(g.modify([x, y, z], 3));
+            }
+            if x % 4 == 1 && z % 4 == 1 {
+                assert!(g.modify([x, 85, z], PEARL));
+            }
+        }
+    }
+    for x in [2, 5, 11, 14] {
+        for z in [2, 6, 10, 14] {
+            for y in 79..=85 {
+                let m = if y == 81 { PEARL } else { 6 };
+                assert!(g.modify([x, y, z], m));
+            }
+        }
+    }
+    g.pending.clear();
+}
+
+#[test]
+fn workshop_lamp_count_and_build_actions() {
+    use crate::{input::Input, light::PEARL, play::Game, terrain::Terrain};
+    let mut g = Game::new(Terrain::islands(7));
+    workshop(&mut g);
+    assert_eq!(g.edits.0.len(), 640);
+    assert_eq!(g.edits.0.iter().filter(|e| e.material == PEARL).count(), 32);
+    for t in 0..119 {
+        g.tick(Input::build(t));
+    }
+    assert!(g.edit_count >= 2);
+}

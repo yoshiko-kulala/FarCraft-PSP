@@ -218,3 +218,22 @@ python3 tools/automation/check_demo.py --group archive
 left と right は 2 本の録画先。時間固定試験はフレーム数が変わるため、同じ入力を進めたフレーム単位での画像比較は固定刻みの録画で行う。[結果](optimization-history.md#大規模な建築と遠景の略画)。
 
 上と同じ手順で `for mode in ranges words` とすると遠景の探索方法を共通にして編集記録の移動だけを比べられる。時間測定は 2 秒に加え 10 秒、録画は 3 秒。大規模建築に限り PPSSPP の 1% Low が 29.97 から 59.94 fps になった。[測定値](optimization-history.md#編集記録の移動)。実機では未検証。
+
+## 光源を並べた作業場
+
+`workshop` は夜の島で天井と床、16 本の柱を組み、天井の下と柱の中に PEARL を 16 個ずつ置く。初期 640 件。通常の建築リプレイで床の 2 マスを撤去。開始前に変更を反映した地形を生成する。静止した視点で検査する PPSSPP 用の条件。
+
+```sh
+source tools/setup/env.sh
+for mode in stable lamps roofs lit reach lightwork litmask
+do
+  python3 tools/automation/run_benchmark.py --target ppsspp --scenario build --view workshop --renderer "$mode" --duration 2 --capture
+  python3 tools/automation/record.py workshop --renderer "$mode" --duration 3 --keep-source
+done
+python3 tools/automation/frame_diff.py "$left" "$right" --transitions
+python3 tools/automation/check_demo.py --group workshop
+```
+
+比較対象の録画先を left、right に指定する。各フレームを同時刻で比較し、追加で連続する同一画像をまとめた後の表示順と画素を検査する。後者は静止視点で更新時刻の違いを調べるための検査。fps とフレーム数は別途記録した VSync ありの数値を使う。[結果](optimization-history.md#光源を並べた作業場)。
+
+`compare.py` に `--check-building` を指定すると、両方が同じ建築条件であること、経過 tick・座標・編集回数・変更総数・保存サイズ・保存形式・復元成功・最終 PNG を検査する。描画総量の同一性とセーブの全バイト比較は別に検査する。

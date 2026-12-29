@@ -338,7 +338,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             Some((game.origin, &game.tile)),
         );
     }
-    if env!("FC_SCENE") == "play" {
+    if crate::SCENE == "play" || crate::VIEW == "workshop" || crate::MODE == "workshop" {
         scene.daylight = game.sun();
     }
     let metrics = scene.frame(p.eye(), p.yaw, p.pitch);
@@ -948,6 +948,7 @@ pub unsafe fn movie() {
             | "railstep"
             | "depot"
             | "shuttle"
+            | "workshop"
             | "herd12"
             | "herd24"
             | "herd48"
@@ -964,6 +965,7 @@ pub unsafe fn movie() {
         "underground" => underground(&mut g),
         "rail" | "railstep" => rail_course(&mut g),
         "depot" => depot_course(&mut g),
+        "workshop" => farcraft::benchmark::workshop(&mut g),
         "shuttle" => {
             depot_course(&mut g);
             g.player.pos = [8.5, 84., 14.];
@@ -1000,7 +1002,7 @@ pub unsafe fn movie() {
         } else {
             g.advance(33334, |tick| match crate::MODE {
                 "walk" | "geology" => Input::demo(tick),
-                "build" | "archive" => Input::build(tick),
+                "build" | "archive" | "workshop" => Input::build(tick),
                 "depot" if tick < 360 => Input {
                     x: 38,
                     ..Input::default()

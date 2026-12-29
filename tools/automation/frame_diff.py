@@ -1,5 +1,6 @@
 """Compare visible RGB samples from two matched record.py --keep-source runs."""
 import argparse
+from itertools import zip_longest
 from pathlib import Path
 from statistics import mean
 
@@ -30,6 +31,34 @@ def compare(a, b):
     return samples
 
 
+def transitions(folder):
+    """Yield each visible RGB change, preserving its zero-based frame number."""
+    previous = None
+    with (folder / "frames.rgba").open("rb") as movie:
+        step = 0
+        while raw := movie.read(SIZE):
+            if len(raw) != SIZE:
+                raise ValueError("incomplete recording")
+            area = b"".join(raw[y * 2048:y * 2048 + 1920] for y in range(272))
+            rgb = tuple(area[i::4] for i in range(3))
+            if rgb != previous:
+                yield step, rgb
+            previous = rgb
+            step += 1
+    if step == 0:
+        raise ValueError("empty recording")
+
+
+def match_transitions(before, after):
+    """For fixed cameras only. Frame diffs and frame times remain separate."""
+    shifts = []
+    for a, b in zip_longest(transitions(before), transitions(after)):
+        if a is None or b is None or a[1] != b[1]:
+            raise ValueError(f"different RGB state at transition {len(shifts)}")
+        shifts.append(b[0] - a[0])
+    return shifts
+
+
 def static_steps(folder):
     """Consecutive equal RGB regions in the centre of a fixed-tick movie."""
     previous = None
@@ -58,6 +87,8 @@ if __name__ == "__main__":
                         help="also count consecutive equal central RGB regions in each recording")
     parser.add_argument("--require-identical", action="store_true",
                         help="fail when any visible RGB sample differs before compression")
+    parser.add_argument("--transitions", action="store_true",
+                        help="check the order of all distinct views of a stationary scene")
     args = parser.parse_args()
     values = compare(args.before, args.after)
     counts, errors, peaks = zip(*values)
@@ -68,5 +99,8 @@ if __name__ == "__main__":
         for label, path in (("before", args.before), ("after", args.after)):
             total, repeats = static_steps(path)
             print(f"{label} equal_central_rgb={len(repeats)}/{total} last={repeats[-1:]}")
+    if args.transitions:
+        shifts = match_transitions(args.before, args.after)
+        print(f"states={len(shifts)} earliest_shift={min(shifts)} latest_shift={max(shifts)}")
     if args.require_identical and any(counts):
         raise SystemExit(1)

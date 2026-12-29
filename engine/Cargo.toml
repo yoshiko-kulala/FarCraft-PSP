@@ -7,6 +7,10 @@ license = "MIT"
 
 [features]
 edit-words = []
+lamp-columns = []
+lamp-roofs = []
+lamp-reach = []
+lamp-grid = ["lamp-columns"]
 equipment = []
 shade-table = []
 

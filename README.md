@@ -22,6 +22,8 @@ Open **`build/demo/EBOOT.PBP`** in PPSSPP, or copy it into a new `PSP/GAME/FARCR
 
 The PBP adds 15 original patterns to distinguish rails, crates and machinery. Run `FC_EQUIPMENT=classic ./tools/setup/demo.sh 7` to build it with the earlier textures. The short PSPLink build always uses the earlier textures.
 
+Rooms with many PEARL lights update nearby shadows when you build. To compare the original lighting code, use `FC_LIGHTING=classic ./tools/setup/demo.sh 7`. The short PSPLink build keeps the earlier settings.
+
 When building on large islands, the PBP shifts long runs of edits one record at a time. Use `FC_EDIT_SHIFT=bytes ./tools/setup/demo.sh 7` to compare the earlier implementation.
 
 The PBP smooths cart movement in single player and for the room host. Build mode and guests see the exact occupied cell. Use `FC_CARTS=step ./tools/setup/demo.sh 7` for the previous exterior view.

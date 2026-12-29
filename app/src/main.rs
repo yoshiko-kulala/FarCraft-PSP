@@ -92,7 +92,7 @@ unsafe fn benchmark() {
     let panorama = SCENE == "panorama" || stream;
     let mut landscape = panorama.then(scene::Scene::new);
     let seed = env!("FC_SEED").parse::<u32>().unwrap();
-    let world = if matches!(VIEW, "geology" | "underground") {
+    let world = if matches!(VIEW, "geology" | "underground" | "workshop") {
         farcraft::terrain::Terrain::islands(seed)
     } else {
         farcraft::terrain::Terrain::classic(seed)
@@ -107,6 +107,8 @@ unsafe fn benchmark() {
         g.player.pitch = -0.72;
         if VIEW == "archive" {
             g.edits = farcraft::benchmark::archive();
+        } else if VIEW == "workshop" {
+            farcraft::benchmark::workshop(g);
         }
     }
     if SCENE == "glide" {
@@ -122,17 +124,27 @@ unsafe fn benchmark() {
     let mut sim_us = 0;
     if stream {
         let scene = landscape.as_mut().unwrap();
-        scene.preload(
-            world,
-            session.as_ref().map_or([0, 0], |g| g.player.base),
-            if interactive {
-                env!("FC_RADIUS").parse().unwrap()
-            } else if MODE == "wide" {
-                8
-            } else {
-                6
-            },
-        );
+        if VIEW == "workshop" {
+            let g = session.as_ref().unwrap();
+            scene.preload_with(
+                world,
+                g.player.base,
+                env!("FC_RADIUS").parse().unwrap(),
+                &g.edits,
+            );
+        } else {
+            scene.preload(
+                world,
+                session.as_ref().map_or([0, 0], |g| g.player.base),
+                if interactive {
+                    env!("FC_RADIUS").parse().unwrap()
+                } else if MODE == "wide" {
+                    8
+                } else {
+                    6
+                },
+            );
+        }
         if lod {
             scene.extend(
                 match MODE {
@@ -533,6 +545,10 @@ unsafe fn benchmark() {
             if VIEW == "archive" {
                 line.clear();
                 writeln!(line, "PV {RUN} ARCHIVE {initial_changes}").unwrap();
+                emit(&line);
+            } else if VIEW == "workshop" {
+                line.clear();
+                writeln!(line, "PV {RUN} WORKSHOP {initial_changes}").unwrap();
                 emit(&line);
             }
 

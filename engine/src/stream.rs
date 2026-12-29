@@ -698,3 +698,63 @@ fn skipping_buried_materials_preserves_vertices_at_excavations() {
         }
     }
 }
+
+#[test]
+fn partial_light_updates_match_every_vertex_after_seam_edits() {
+    use crate::{light::PEARL, play::Game};
+    let t = Terrain::islands(7);
+    let mut g = Game::new(t);
+    let mut actual = Stream::new(t, 1, 8 << 20);
+    let settle = |s: &mut Stream, e: &Edits| {
+        s.focus([0, 0], [0., -1.], [0.; 2]);
+        while s.pending() != 0 {
+            s.step_with(e);
+        }
+    };
+    // A missing fourth corner exposes the blocks below to the sky.
+    for p in [[0, 78, 0], [-1, 85, 0], [0, 85, 0], [0, 85, -1]] {
+        assert!(g.modify(p, 3));
+    }
+    for x in -10..=10 {
+        for z in -3..=3 {
+            assert!(g.modify([x, 76, z], 3));
+        }
+    }
+    g.pending.clear();
+    settle(&mut actual, &g.edits);
+    for (p, m) in [
+        ([-1, 85, -1], 6),
+        ([-1, 85, -1], 0),
+        ([-7, 79, -1], PEARL),
+        ([0, 79, -1], 3),
+        ([0, 79, -1], 0),
+        ([1, 80, 0], PEARL),
+        ([0, 79, 0], 5),
+        ([0, 79, 0], 3),
+        ([0, 79, 0], 0),
+        ([1, 80, 0], 0),
+        ([-7, 79, -1], 0),
+        ([0, 80, 0], PEARL),
+        ([0, 78, 0], 0),
+        ([0, 80, 0], 0),
+        ([0, 85, 0], 0),
+        ([-1, 85, 0], 0),
+        ([0, 85, -1], 0),
+    ] {
+        assert!(g.modify(p, m));
+        for (k, mask) in g.pending.drain(..) {
+            actual.dirty_sections(k, mask);
+        }
+        settle(&mut actual, &g.edits);
+        let mut expected = Stream::new(t, 1, 8 << 20);
+        settle(&mut expected, &g.edits);
+        for (a, b) in actual.slots.iter().zip(expected.slots) {
+            assert!(
+                a.mesh.vertices == b.mesh.vertices,
+                "stale color in {:?} after setting {p:?} to {m}",
+                b.key
+            );
+            assert_eq!(a.rim, b.rim);
+        }
+    }
+}

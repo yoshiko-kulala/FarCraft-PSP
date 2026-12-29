@@ -71,6 +71,27 @@ def culling_issues(a, b, before, after, *, same_draws=False):
     return issues
 
 
+def building_issues(a, b, before, after):
+    """Compare completed edits independently of the number of frames presented."""
+    if any(r["target"] != "ppsspp" or r["scenario"] != "build" or not r["capture"] for r in (a, b)):
+        raise ValueError("building checks require two PPSSPP build captures")
+    if any(a[k] != b[k] for k in ("view", "terrain", "budget_ms", "rust_opt", "clip")):
+        raise ValueError("different building conditions")
+    issues = [k for k in ("ticks", "player_x", "player_y", "player_z", "edits", "changes",
+                          "ram_save_version", "ram_save_bytes", "ram_extension_bytes")
+              if a[k] != b[k]]
+    if a.get("initial_changes", 0) != b.get("initial_changes", 0):
+        issues.append("initial changes")
+    for r in (a, b):
+        if (r["rejected"] or r["center_misses"] or not r["ram_restored"]
+                or min(r["edits"], r["edit_batches"], r["sum_faces"], r["sum_calls"]) <= 0):
+            issues.append("incomplete building run")
+            break
+    if not before.startswith(b"\x89PNG\r\n\x1a\n") or before != after:
+        issues.append("final PNG")
+    return issues
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("before", type=Path)
@@ -81,9 +102,14 @@ def main():
                         help="require equal PPSSPP draw, state and upload counts as well as final PNG")
     checks.add_argument("--check-culling", action="store_true",
                         help="also compare PPSSPP simulation, mesh counts and final PNG")
+    checks.add_argument("--check-building", action="store_true",
+                        help="compare PPSSPP building counters, RAM restore and final PNG across frame rates")
     args = parser.parse_args()
     (a, first), (b, last) = map(read, (args.before, args.after))
     issues = regressions(a, b)
+    if args.check_building:
+        issues += building_issues(a, b, (args.before / "screen.png").read_bytes(),
+                                  (args.after / "screen.png").read_bytes())
     if args.check_culling or args.check_same_draws:
         issues += culling_issues(a, b, (args.before / "screen.png").read_bytes(),
                                  (args.after / "screen.png").read_bytes(), same_draws=args.check_same_draws)
@@ -115,7 +141,8 @@ def main():
                 "lod_us_per_frame", "guard_us_per_frame", "total_lod_us_per_frame",
                 "guard_prepared", "guard_used", "display_list_bytes", "matrix_sets_per_frame",
                 "partial_matrix_sets", "saved_matrix_bytes", "terrain_format_sets",
-                "reused_formats", "saved_format_bytes"):
+                "reused_formats", "saved_format_bytes", "ticks", "initial_changes", "changes",
+                "edits", "edit_batches", "edit_max_us", "max_update_us", "ram_save_bytes"):
         if key in a or key in b:
             cells = "".join(f'<td>{round(r[key], 3) if key in r else "—"}</td>' for r in (a, b))
             report.append(f'<tr><th>{key}</th>{cells}</tr>')

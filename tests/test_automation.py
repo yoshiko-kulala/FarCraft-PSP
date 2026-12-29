@@ -171,6 +171,13 @@ class AutomationTest(unittest.TestCase):
             return parse(log, "abc", "build", "head", 1, "build", view=view, renderer="ranges")
 
         self.assertEqual(measure(raw)["initial_changes"], 65024)
+        workshop = raw.replace("ARCHIVE 65024", "WORKSHOP 640").replace("65026", "642").replace("650332", "6492")
+        row = parse(workshop, "abc", "build", "head", 1, "build", view="workshop", renderer="lamps")
+        self.assertEqual((row["initial_changes"], row["changes"]), (640, 642))
+        for invalid in (raw, workshop.replace("640", "639"), workshop.replace("642", "650"), workshop.replace("6492", "6500")):
+            with self.assertRaises(ValueError):
+                parse(invalid, "abc", "build", "head", 1, "build", view="workshop", renderer="lamps")
+
         for old, new in [("PV abc ARCHIVE 65024\n", ""), ("65024", "65023"),
                          ("EDIT 4", "EDIT 1"), ("650332", "650312"), ("1000 1", "1000 0")]:
             with self.subTest(old=old), self.assertRaises(ValueError):
@@ -283,6 +290,20 @@ class AutomationTest(unittest.TestCase):
         from io import StringIO
         for target, scene in [("psp", "build"), ("ppsspp", "walk")]:
             argv = ["run_benchmark.py", "--target", target, "--scenario", scene, "--view", "archive"]
+            with patch.object(sys, "argv", argv), patch.object(runner, "run_one") as run:
+                with self.assertRaises(SystemExit) as err, redirect_stderr(StringIO()):
+                    runner.main()
+                self.assertEqual(err.exception.code, 2)
+                run.assert_not_called()
+
+    def test_workshop_and_lamp_cache_are_confined_to_ppsspp_builds(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        for target, scene, view, renderer in [("psp", "build", "workshop", "stable"),
+                ("psp", "build", "workshop", "lamps"), ("ppsspp", "walk", "workshop", "lamps"),
+                ("ppsspp", "build", "full", "lamps"), ("ppsspp", "build", "workshop", "words")]:
+            argv = ["run_benchmark.py", "--target", target, "--scenario", scene,
+                    "--view", view, "--renderer", renderer]
             with patch.object(sys, "argv", argv), patch.object(runner, "run_one") as run:
                 with self.assertRaises(SystemExit) as err, redirect_stderr(StringIO()):
                     runner.main()
@@ -574,6 +595,43 @@ class RegressionTest(unittest.TestCase):
                 herd_metrics(bad, 192, 2, "parcels", True)
         self.assertEqual(herd_metrics("FC YARD 2 192 172 1400 75604 102552 48\n", 192, 1,
                                       "stable", True)["min_submitted"], 172)
+
+    def test_build_checks_compare_work_even_when_the_frame_counts_differ(self):
+        from compare import building_issues
+        png = b"\x89PNG\r\n\x1a\n"
+        row = dict(target="ppsspp", scenario="build", capture=True, view="workshop",
+                   terrain="balanced", budget_ms=14, rust_opt=None, clip="standard",
+                   ticks=119, player_x=8, player_y=81, player_z=10, edits=2, changes=638,
+                   initial_changes=640, ram_save_version=2, ram_save_bytes=6467, ram_extension_bytes=15,
+                   ram_restored=True, rejected=0, center_misses=0, edit_batches=1, sum_faces=100,
+                   sum_calls=10, frames=98)
+        new = row | dict(frames=117, edit_batches=2, sum_faces=120, sum_calls=12)
+        self.assertEqual(building_issues(row, new, png, png), [])
+        for key in ("ticks", "edits", "changes", "ram_save_bytes", "initial_changes", "player_z"):
+            self.assertTrue(building_issues(row, new | {key: row[key]+1}, png, png))
+        for key in ("ram_restored", "edit_batches", "sum_faces", "sum_calls"):
+            self.assertTrue(building_issues(row, new | {key: 0}, png, png))
+        self.assertIn("final PNG", building_issues(row, new, png, png+b"x"))
+        for bad in ({"target": "psp"}, {"view": "archive"}, {"capture": False}):
+            with self.assertRaises(ValueError):
+                building_issues(row, new | bad, png, png)
+
+    def test_fixed_view_lighting_records_earlier_and_missing_changes(self):
+        from frame_diff import SIZE, match_transitions
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "left", Path(tmp) / "right"
+            a.mkdir()
+            b.mkdir()
+            dark = bytes(SIZE)
+            lit = bytearray(SIZE)
+            lit[(271 * 512 + 479) * 4 + 2] = 1
+            (a / "frames.rgba").write_bytes(dark * 2 + lit + dark)
+            (b / "frames.rgba").write_bytes(dark + lit * 2 + dark)
+            self.assertEqual(match_transitions(a, b), [0, -1, 0])
+            for bad in (lit + dark * 3, dark * 4, dark * 2 + lit * 2, dark * 2 + lit + dark[:-1]):
+                (b / "frames.rgba").write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    match_transitions(a, b)
 
     def test_motion_checks_successive_visible_rgb_without_the_edge_hud(self):
         from frame_diff import SIZE, static_steps

@@ -214,7 +214,48 @@ impl Game {
     pub fn changed(&mut self, cell: edit::Cell, old: Option<u8>) {
         let [x, y, z] = cell;
         let mut mask = edit::sections(y);
-        if self.terrain.islands {
+        if self.terrain.islands && cfg!(feature = "lamp-reach") {
+            // A solid override higher in this column prevents a change
+            // in direct sky illumination below the current block.
+            let k = crate::stream::key(x, z);
+            let covered = self
+                .edits
+                .region(k)
+                .iter()
+                .rev()
+                .take_while(|c| c.cell[1] > y)
+                .any(|c| c.cell[0] == x && c.cell[2] == z && c.material != 0);
+            if !covered {
+                mask |= (1 << (y / 16)) - 1;
+            }
+            // Light can take at most seven axial steps. Every changed
+            // path passes through this cell, consuming at least the
+            // Manhattan distance to the closest source. Include the
+            // previous source when removing a lamp.
+            let mut distance = if old == Some(crate::light::PEARL) {
+                0
+            } else {
+                8
+            };
+            crate::light::lamps(&self.edits, k, |p| {
+                let d = (x - p[0]).abs() + (y - p[1]).abs() + (z - p[2]).abs();
+                distance = distance.min(d);
+            });
+            if distance <= 7 {
+                let radius = 7 - distance;
+                let mut lit = 0;
+                for h in y - radius..=y + radius {
+                    lit |= edit::sections(h);
+                }
+                // The vertex samples also touch the adjacent cell.
+                let halo = radius + 1;
+                for a in (x - halo).div_euclid(16)..=(x + halo).div_euclid(16) {
+                    for b in (z - halo).div_euclid(16)..=(z + halo).div_euclid(16) {
+                        self.dirty([a, b], lit);
+                    }
+                }
+            }
+        } else if self.terrain.islands {
             mask |= (1 << (y / 16)) - 1;
             let mut near = old == Some(crate::light::PEARL);
             crate::light::lamps(&self.edits, crate::stream::key(x, z), |p| {

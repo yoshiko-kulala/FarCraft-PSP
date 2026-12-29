@@ -243,6 +243,7 @@ def save(batch, rows, planned):
 SCENES = ("hello", "triangle", "islands", "grid", "flat", "ridge", "caves", "checker", "arch", "panorama", "stream", "horizon", "walk", "pause", "glide", "build")
 MODES = ("baseline", "rgb565", "i8", "i16", "indexed", "strip", "small", "reuse", "overlap",
          "rgba", "clut4", "clut8", "swizzle", "vram", "flush")
+LIGHTING = ("lamps", "roofs", "lit", "reach", "lightwork", "litmask")
 FLIGHTS = ("summit", "high", "forest", "dive", "turn", "coast", "frontier")
 LOD_MODES = ("unculled", "far", "wide", "km")
 MESH_MODES = ("all", "visible", "greedy", "binary")
@@ -260,12 +261,12 @@ def main():
     parser.add_argument("--partition-mib", type=int, choices=range(1, 65), metavar="N",
                         help="require this PSP user partition size before launch")
     parser.add_argument("--capture", action="store_true")
-    parser.add_argument("--view", choices=("full","archive","geology","underground","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
+    parser.add_argument("--view", choices=("full","archive","workshop","geology","underground","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
     profiles = {"performance": (4, 512), "balanced": (6, 512), "quality": (8, 512), "extreme": (6, 1024)}
     parser.add_argument("--terrain", choices=profiles, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable","ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable",*LIGHTING,"ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
     parser.add_argument("--rust-opt", choices=("2", "3", "s", "z"),
                         help="override Cargo release optimization in a PPSSPP Rust build")
     parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)
@@ -287,7 +288,11 @@ def main():
         parser.error("command list diagnostics require PPSSPP and --view fixed")
     if args.view in ("geology","underground") and args.target!="ppsspp":
         parser.error("geology diagnostic requires PPSSPP")
-    if args.view == "archive":
+    if args.view == "workshop" or args.renderer in LIGHTING:
+        if (args.target != "ppsspp" or args.scenario != "build" or args.view != "workshop"
+                or args.renderer not in ("stable", *LIGHTING)):
+            parser.error("lighting experiments require the workshop build in PPSSPP")
+    elif args.view == "archive":
         if args.target != "ppsspp" or args.scenario != "build" or args.renderer not in ("stable", "ranges", "words"):
             parser.error("archive requires PPSSPP build with stable, ranges or words")
     elif args.view != "full" and args.scenario != "walk":

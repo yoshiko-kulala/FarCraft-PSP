@@ -86,9 +86,10 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
             raise ValueError("missing editing counters")
         edits, changes, batches, worst = map(int, rows.pop(1)[1:])
         initial = 0
-        if view == "archive":
-            if rows[1] != ["ARCHIVE", "65024"]:
-                raise ValueError("missing or inconsistent initial archive")
+        if view in ("archive", "workshop"):
+            expected = "65024" if view == "archive" else "640"
+            if rows[1] != [view.upper(), expected]:
+                raise ValueError(f"missing or inconsistent initial {view}")
             initial = int(rows.pop(1)[1])
             result["initial_changes"] = initial
         if not 0 < batches <= edits or abs(changes - initial) > edits or changes < 0 or worst <= 0 or result["rejected"]:
