@@ -568,7 +568,10 @@ unsafe fn benchmark() {
         .unwrap();
         emit(&line);
     }
-    if matches!(RENDER, "guard" | "splice-prepare" | "splice-lead") {
+    if matches!(
+        RENDER,
+        "guard" | "splice-prepare" | "splice-lead" | "splice-lead-strips" | "splice-cross"
+    ) {
         let land = landscape.as_ref().unwrap();
         let h = land.horizon.as_ref().unwrap();
         line.clear();

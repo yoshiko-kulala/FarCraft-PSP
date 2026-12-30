@@ -345,6 +345,8 @@ pub struct Horizon {
     skip_submerged: bool,
     #[cfg(any(test, feature = "splice-columns"))]
     columns: bool,
+    #[cfg(any(test, feature = "splice-strips"))]
+    new_strips: bool,
     border: bool,
     tile_edges: bool,
     terrain: Option<Terrain>,
@@ -563,6 +565,8 @@ impl Horizon {
             skip_submerged: false,
             #[cfg(any(test, feature = "splice-columns"))]
             columns: false,
+            #[cfg(any(test, feature = "splice-strips"))]
+            new_strips: false,
             border: false,
             tile_edges: false,
             terrain: None,
@@ -685,6 +689,21 @@ impl Horizon {
             return;
         };
         self.prepare_key(terrain, key);
+    }
+
+    /// A 16 m crossing can occur while the previous 64 m strip is still
+    /// being drained. Move the next queued sample ahead only near that crossing.
+    #[cfg(any(test, feature = "splice-columns"))]
+    pub fn prepare_crossing(&mut self, t: Terrain, p: crate::simulation::Player) {
+        if self.terrain == Some(t)
+            && self.deferred > 0
+            && [0, 2].into_iter().any(|a| {
+                let next = p.pos[a] + p.velocity[a] * (2. * crate::simulation::DT);
+                !(0.0..16.0).contains(&next)
+            })
+        {
+            self.prepare_guard(t);
+        }
     }
 
     /// Anticipate just the first outer patch of a 64 m crossing. Only a
@@ -822,6 +841,12 @@ impl Horizon {
     pub fn enable_columns(&mut self) {
         assert!(self.last.is_none() && self.skip_submerged && self.ordered_guard);
         self.columns = true;
+    }
+
+    #[cfg(any(test, feature = "splice-strips"))]
+    pub fn enable_strips(&mut self) {
+        assert!(self.last.is_none() && self.columns && self.ordered_guard);
+        self.new_strips = true;
     }
 
     // A private prediction and a synchronous miss must use the same
@@ -1581,13 +1606,29 @@ impl Horizon {
             let cold = (0..2).any(|i| self.anchor[i].abs_diff(anchor[i]) > 1);
             let previous = self.anchor;
             let stripes = self.rolling && !cold && self.deferred == 0;
+            #[cfg(any(test, feature = "splice-strips"))]
+            let complete = self.new_strips && !cold && self.deferred == 0;
             self.guard.clear();
             self.deferred = 0;
             let mut budget = 1i32;
             self.anchor = anchor;
             let side = 2 * r + 1;
             for z in anchor[1] - r..=anchor[1] + r {
-                for x in anchor[0] - r..=anchor[0] + r {
+                let xs = anchor[0] - r..=anchor[0] + r;
+                // Preserve scan order, even at diagonal corners. In a
+                // complete ring every overlapping slot already has its key.
+                // A reversal while a queue is pending still needs a full scan.
+                #[cfg(any(test, feature = "splice-strips"))]
+                let xs = if complete && z.abs_diff(previous[1]) <= r as u32 {
+                    if anchor[0] == previous[0] {
+                        continue;
+                    }
+                    let x = anchor[0] + (anchor[0] - previous[0]) * r;
+                    x..=x
+                } else {
+                    xs
+                };
+                for x in xs {
                     if stripes
                         && x.abs_diff(previous[0]) <= r as u32
                         && z.abs_diff(previous[1]) <= r as u32
@@ -2472,6 +2513,18 @@ fn focus_round_trips_cannot_leave_evicted_detail_in_far_masks() {
 }
 
 #[test]
+fn complete_strips_preserve_uploads_through_interruptions() {
+    verify_splices(Some(|h| {
+        h.enable_packing();
+        h.enable_scroll_reuse(true);
+        h.enable_patch_sampling(true);
+        h.enable_fringe();
+        h.enable_columns();
+        h.enable_strips();
+    }));
+}
+
+#[test]
 fn column_interpolation_preserves_every_ordered_upload() {
     verify_splices(Some(|h| {
         h.enable_packing();
@@ -3038,6 +3091,7 @@ fn first_strip_prediction_matches_all_directions_and_rejects_stale_samples() {
             h.enable_fringe();
             h.enable_columns();
         }
+        lead.enable_strips();
         let mut anchor = [-2, 1];
         for (index, [dx, dz]) in [
             [0, 1],
@@ -3100,6 +3154,17 @@ fn first_strip_prediction_matches_all_directions_and_rejects_stale_samples() {
             assert_eq!(normal.guard, lead.guard);
             assert_eq!(normal.fallback, lead.fallback);
             assert_eq!(normal.skirts, lead.skirts);
+            let n = lead.predictions;
+            lead.prepare_crossing(t, still);
+            assert_eq!(lead.predictions, n);
+            lead.prepare_crossing(t, p);
+            assert_eq!(lead.predictions, n + 1);
+            a.clear();
+            b.clear();
+            normal.sync(&s, |v| a.push(v.to_vec()));
+            lead.sync(&s, |v| b.push(v.to_vec()));
+            assert_eq!(a, b);
+            assert_eq!(lead.reused, used + u32::from(!changed_course) + 1);
         }
     }
 }

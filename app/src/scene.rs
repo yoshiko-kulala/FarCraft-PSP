@@ -388,6 +388,9 @@ impl Scene {
                 | "splice-prepare"
                 | "splice-columns"
                 | "splice-lead"
+                | "splice-strips"
+                | "splice-lead-strips"
+                | "splice-cross"
         ) && cull
         {
             h.enable_fringe();
@@ -413,6 +416,9 @@ impl Scene {
                     | "splice-prepare"
                     | "splice-columns"
                     | "splice-lead"
+                    | "splice-strips"
+                    | "splice-lead-strips"
+                    | "splice-cross"
             ) {
                 h.enable_scroll_reuse(crate::RENDER != "splice-scroll");
             }
@@ -425,12 +431,29 @@ impl Scene {
                     | "splice-prepare"
                     | "splice-columns"
                     | "splice-lead"
+                    | "splice-strips"
+                    | "splice-lead-strips"
+                    | "splice-cross"
             ) {
                 h.enable_patch_sampling(crate::RENDER != "splice-lattice");
             }
             #[cfg(feature = "splice-columns")]
-            if matches!(crate::RENDER, "splice-columns" | "splice-lead") {
+            if matches!(
+                crate::RENDER,
+                "splice-columns"
+                    | "splice-lead"
+                    | "splice-strips"
+                    | "splice-lead-strips"
+                    | "splice-cross"
+            ) {
                 h.enable_columns();
+                #[cfg(feature = "splice-strips")]
+                if matches!(
+                    crate::RENDER,
+                    "splice-strips" | "splice-lead-strips" | "splice-cross"
+                ) {
+                    h.enable_strips();
+                }
             }
             #[cfg(feature = "splice-rows")]
             if crate::RENDER == "splice-rows" {
@@ -581,13 +604,18 @@ impl Scene {
                 return;
             }
         }
-        let lead = crate::RENDER == "splice-lead";
+        let lead = matches!(
+            crate::RENDER,
+            "splice-lead" | "splice-lead-strips" | "splice-cross"
+        );
         let guard = lead || matches!(crate::RENDER, "guard" | "splice-prepare");
         let begin = if guard { crate::clock() } else { 0 };
         self.prepare_step(&g.edits, Some((g.origin, &g.tile)));
         if guard && self.edit_started.is_none() {
             if let Some(h) = self.horizon.as_mut().filter(|h| {
-                if lead {
+                if crate::RENDER == "splice-cross" {
+                    true
+                } else if lead {
                     h.deferred == 0
                 } else {
                     h.deferred > 0
@@ -607,7 +635,11 @@ impl Scene {
                     if lead {
                         // Include even the checks that predict no crossing.
                         #[cfg(feature = "splice-lead")]
-                        h.anticipate(g.terrain, g.player);
+                        if crate::RENDER == "splice-cross" && h.deferred > 0 {
+                            h.prepare_crossing(g.terrain, g.player);
+                        } else {
+                            h.anticipate(g.terrain, g.player);
+                        }
                     } else {
                         h.prepare_guard(g.terrain);
                     }
