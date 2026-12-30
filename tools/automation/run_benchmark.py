@@ -343,7 +343,8 @@ def main():
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable",*LIGHTING,"ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","crop","window","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","tileedges","gridfar",*SEAM_MODES,"aged","aged-ring","carry","postwait","postwait30","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
+    tower_trials = ("sky-limit", "sky-copy", "sky-merge")
+    parser.add_argument("--renderer", choices=("stable",*tower_trials,*LIGHTING,"ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","crop","window","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","tileedges","gridfar",*SEAM_MODES,"aged","aged-ring","carry","postwait","postwait30","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
     parser.add_argument("--rust-opt", choices=("2", "3", "s", "z"),
                         help="override Cargo release optimization in a PPSSPP Rust build")
     parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)
@@ -375,12 +376,14 @@ def main():
         parser.error("streaming list replays require PPSSPP, full view, Balanced and 14 ms")
     if args.renderer in ("linear", "direct", "buffered", "pipeline") and (args.view != "fixed" or args.target != "ppsspp"):
         parser.error("command list diagnostics require PPSSPP and --view fixed")
+    if args.renderer in tower_trials and args.view != "tower":
+        parser.error("tower lighting requires --view tower")
     if args.view == "tower" and (
             args.scenario != "walk" or args.duration != 4 or args.seed != 7 or args.repeat != 1
-            or args.renderer != "stable" or args.budget_ms != 14 or args.terrain != "balanced"
+            or args.renderer not in ("stable", *tower_trials) or args.budget_ms != 14 or args.terrain != "balanced"
             or args.clip != "standard" or args.rust_opt or args.target == "psp" and (
                 args.partition_mib != 55 or args.capture)):
-        parser.error("tower requires one four-second stable Balanced walk with seed 7, "
+        parser.error("tower requires one four-second Balanced walk with seed 7, "
                      "on PSP use --partition-mib 55 without capture")
     if args.view in ("geology","underground") and args.target!="ppsspp":
         parser.error("geology diagnostic requires PPSSPP")

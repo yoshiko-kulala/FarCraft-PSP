@@ -252,6 +252,15 @@ mod room_hour;
 mod trace;
 // Generate the exact same island as the normal PPSSPP test. The benchmark
 // PRX embeds only this first generation, never the expected results.
+fn tower_view(g: &mut Game) {
+    // The standard close-up crops the shafts. Back up in free flight,
+    // keeping every active machine in simulation range.
+    g.player.base = [1, 1];
+    g.player.pos = [9.5, 84., 13.5];
+    g.player.yaw = -0.60;
+    g.player.pitch = -0.37;
+}
+
 fn tower_reference(path: &str, mut continuous: Game) {
     let input = save::encode(&continuous, 1);
     std::fs::write(path, &input).unwrap();
@@ -298,12 +307,7 @@ fn main() {
         g.player.pos = [8.5, 83., 14.5];
         g.player.pitch = -0.24;
         if path == "--tower" {
-            // The standard close-up crops the shafts. Back up in free
-            // flight, keeping every active machine in simulation range.
-            g.player.base = [1, 1];
-            g.player.pos = [9.5, 84., 13.5];
-            g.player.yaw = -0.60;
-            g.player.pitch = -0.37;
+            tower_view(&mut g);
             tower_reference(&args[2], g);
             return;
         }
@@ -350,4 +354,62 @@ fn main() {
     let b = run(true, false);
     assert!(a == b);
     println!("byte-identical after 60 minutes");
+}
+
+// Step the same island at the measured four-VBlank cadence. No GPU
+// instructions or wall-clock assumptions enter the reference geometry.
+#[cfg(feature = "lamp-prefix")]
+#[test]
+fn tower_replacements_reach_the_renderer_during_production() {
+    use farcraft::stream::{Stream, DETAIL_LIMIT};
+    let mut g = start();
+    tower_view(&mut g);
+    let data = save::encode(&g, 1);
+    save::decode(&data).unwrap().restore(&mut g);
+    g.paused = false;
+    let fresh = |game: &Game| {
+        let mut s = Stream::new(game.terrain, 1, DETAIL_LIMIT);
+        s.focus(game.player.base, [-0.56, -0.82], [0.; 2]);
+        s.preload_batch(&game.edits, usize::MAX, |_, _| {});
+        s
+    };
+    let mut s = fresh(&g);
+    let mut updates = 0;
+    let mut published = 0;
+    for frame in 0..61 {
+        g.advance(
+            match frame {
+                0 => 0,
+                1 => 50050,
+                _ => 66733,
+            },
+            |_| Input::default(),
+        );
+        if !g.pending.is_empty() {
+            updates += 1;
+            for (k, mask) in g.pending.drain(..) {
+                assert_eq!(mask, 0b110000);
+                s.dirty_sections(k, mask);
+            }
+        }
+        s.focus(g.player.base, [-0.56, -0.82], [0.; 2]);
+        for _ in 0..3 {
+            if let Some(i) = s.step_with(&g.edits) {
+                published += 1;
+                let reference = fresh(&g);
+                let (a, b) = (&s.slots[i], &reference.slots[i]);
+                assert_eq!(a.key, b.key);
+                assert!(
+                    a.mesh.vertices == b.mesh.vertices,
+                    "stale vertices at tick {}",
+                    g.ticks
+                );
+                assert_eq!(a.rim, b.rim);
+                break;
+            }
+        }
+    }
+    assert_eq!(chests(&g), [7, 7]);
+    assert_eq!(updates, 39);
+    assert_eq!(published, updates);
 }

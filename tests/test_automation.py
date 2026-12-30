@@ -950,6 +950,17 @@ class AutomationTest(unittest.TestCase):
                 self.assertEqual(err.exception.code, 2)
                 run.assert_not_called()
 
+    def test_tower_lighting_does_not_select_an_unrelated_trial(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        for renderer in ("sky-limit", "sky-copy", "sky-merge"):
+            argv = ["run_benchmark.py", "--target", "psp", "--scenario", "walk", "--renderer", renderer]
+            with patch.object(sys, "argv", argv), patch.object(runner, "run_one") as run:
+                with self.assertRaises(SystemExit) as err, redirect_stderr(StringIO()):
+                    runner.main()
+                self.assertEqual(err.exception.code, 2)
+                run.assert_not_called()
+
     def test_archive_requires_an_emulated_build(self):
         from contextlib import redirect_stderr
         from io import StringIO

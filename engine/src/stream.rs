@@ -653,16 +653,31 @@ impl Stream {
                 self.work.tile.generate(self.terrain, k[0] * 16, k[1] * 16);
             }
             self.work.mesh.clear();
+            let top = self
+                .work
+                .tile
+                .max_height()
+                .max(edits.region(k).last().map_or(0, |v| v.cell[1]));
+            let mut y = 0;
+            if cfg!(feature = "lamp-prefix") && self.path == Path::Standard {
+                // Copy a short unchanged prefix into the private work buffer
+                // during the survey. Keep dense and split meshes resumable.
+                let old = &self.slots[self.index(k)];
+                if old.key == Some(k) && old.upper.is_none() && old.mesh.quads() <= 4096 {
+                    while y <= top && old.dirty_sections & (1 << (y / 16)) == 0 {
+                        if !self.work.mesh.copy_section(&old.mesh, y, LIMIT_QUADS) {
+                            break;
+                        }
+                        y += 16;
+                    }
+                }
+            }
             self.job = Some(Job {
                 key: k,
                 part: 0,
                 start: 0,
-                y: 0,
-                top: self
-                    .work
-                    .tile
-                    .max_height()
-                    .max(edits.region(k).last().map_or(0, |v| v.cell[1])),
+                y,
+                top,
             });
             return;
         };

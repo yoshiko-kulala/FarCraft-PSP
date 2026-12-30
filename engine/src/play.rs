@@ -244,6 +244,27 @@ impl Game {
         }
         self.replace(cell, m, self.bag.facing)
     }
+    fn sky_below(&self, [x, y, z]: edit::Cell) -> u8 {
+        let below = (1 << (y / 16)) - 1;
+        // A guest can receive several changes to the same column at once.
+        // Only rely on a stable lower block for local, single-cell changes.
+        if !cfg!(feature = "lamp-floor") || self.visitor || below == 0 {
+            return below;
+        }
+        let column = self.edits.region(crate::stream::key(x, z));
+        let end = column.partition_point(|c| c.cell[1] < y);
+        let Some(base) = column[..end]
+            .iter()
+            .rev()
+            .find(|c| c.cell[0] == x && c.cell[2] == z && c.material != 0)
+        else {
+            return below;
+        };
+        // The highest vertex of section n is 16*(n+1). Both ceilings
+        // exceed vertex_y + 1 below this base, even at a four-way corner.
+        let clean = (base.cell[1] - 2).max(0) / 16;
+        below & !((1 << clean) - 1)
+    }
     pub fn changed(&mut self, cell: edit::Cell, old: Option<u8>) {
         let [x, y, z] = cell;
         let mut mask = edit::sections(y);
@@ -259,7 +280,7 @@ impl Game {
                 .take_while(|c| c.cell[1] > y)
                 .any(|c| c.cell[0] == x && c.cell[2] == z && c.material != 0);
             if !covered {
-                mask |= (1 << (y / 16)) - 1;
+                mask |= self.sky_below(cell);
             }
             // Light can take at most seven axial steps. Every changed
             // path passes through this cell, consuming at least the
@@ -289,7 +310,7 @@ impl Game {
                 }
             }
         } else if self.terrain.islands {
-            mask |= (1 << (y / 16)) - 1;
+            mask |= self.sky_below(cell);
             let mut near = old == Some(crate::light::PEARL);
             crate::light::lamps(&self.edits, crate::stream::key(x, z), |p| {
                 near |= (0..3).map(|i| (cell[i] - p[i]).abs()).sum::<i32>() <= 7;
@@ -754,6 +775,24 @@ impl Game {
         }
     }
 }
+#[cfg(feature = "lamp-floor")]
+#[test]
+fn a_column_floor_must_clear_the_top_vertex_and_its_sky_sample() {
+    let mut game = Game::new(Terrain::islands(7));
+    let cell = [-1, 82, 15];
+    assert_eq!(game.sky_below(cell), 0b11111);
+    assert!(game.modify([-1, 65, 15], 3));
+    assert_eq!(game.sky_below(cell), 0b11000);
+    assert!(game.modify([-1, 66, 15], 3));
+    assert_eq!(game.sky_below(cell), 0b10000);
+    assert_eq!(game.sky_below([0, 82, 15]), 0b11111);
+    game.visitor = true;
+    assert_eq!(game.sky_below(cell), 0b11111);
+    game.visitor = false;
+    assert!(game.modify([-1, 66, 15], 0));
+    assert_eq!(game.sky_below(cell), 0b11000);
+}
+
 #[test]
 fn replay_at_multiple_frame_rates_and_pause() {
     let mut a = Game::new(Terrain::classic(73));

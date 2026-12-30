@@ -21,7 +21,7 @@ export FC_CLIP=${FC_CLIP:-standard}
 export FC_RENDER=${FC_RENDER:-stable} FC_BUDGET=${FC_BUDGET:-14}
 seam_traces='splice|fringe|splice-fringe|splice-pack|splice-align|splice-wide|splice-scroll|splice-retire|splice-lattice|splice-shade|splice-queue|splice-prepare|splice-columns|splice-lead|splice-strips|splice-lead-strips|splice-cross|splice-fused|splice-crest|splice-arrival|splice-next|splice-arrival-crest|splice-next-crest|splice-perimeter|splice-neighbors|splice-corners|splice-slopes|splice-slide|splice-prefix|splice-early|splice-xz|splice-quads'
 seam_modes="${seam_traces}|footprint|splice-mask|splice-rows"
-[[ $FC_RENDER =~ ^(stable|carts|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|crop|window|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|tileedges|gridfar|${seam_modes}|aged|aged-ring|postwait|postwait30|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|carry|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
+[[ $FC_RENDER =~ ^(stable|sky-limit|sky-copy|sky-merge|carts|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|crop|window|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|tileedges|gridfar|${seam_modes}|aged|aged-ring|postwait|postwait30|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|carry|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
 export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}
 [[ $FC_VIEW =~ ^(full|tower|archive|workshop|relamp|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
 [[ $FC_RADIUS =~ ^(4|6|8)$ && $FC_FAR =~ ^(512|1024)$ ]] || exit 2
@@ -69,10 +69,11 @@ export FC_PER_TICK=${FC_PER_TICK:-0}
 [[ $FC_PER_TICK == 0 || ( $FC_PER_TICK == 1 && $FC_COVERAGE == 1 ) ]] || exit 2
 export FC_SEED=${FC_SEED:-7}
 export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
+if [[ $FC_RENDER =~ ^(sky-limit|sky-copy|sky-merge)$ && $FC_VIEW != tower ]]; then exit 2; fi
 if [[ $FC_VIEW == tower ]]; then
     [[ $language == rust && $FC_SCENE == walk && $FC_MODE == baseline &&
        $FC_SEED == 7 && $FC_RADIUS == 6 && $FC_FAR == 512 && $FC_BUDGET == 14 &&
-       $FC_RENDER == stable && $FC_CLIP == standard && $PV_SECONDS == 4 ]] || exit 2
+       $FC_RENDER =~ ^(stable|sky-limit|sky-copy|sky-merge)$ && $FC_CLIP == standard && $PV_SECONDS == 4 ]] || exit 2
     # This ordinary game save is generated on the PC. Only the initial
     # island is embedded in the PRX. Expected results stay on the host.
     mkdir -p build/tower
@@ -244,7 +245,14 @@ else
                 early-five) features+=(--features span-five) ;;
             esac
         fi
-        if [[ $FC_VIEW == tower ]]; then features+=(--features tower); fi
+        if [[ $FC_VIEW == tower ]]; then
+            features+=(--features tower)
+            case "$FC_RENDER" in
+                sky-limit) features+=(--features farcraft/lamp-floor) ;;
+                sky-copy) features+=(--features farcraft/lamp-prefix) ;;
+                sky-merge) features+=(--features farcraft/lamp-prefix,farcraft/lamp-roofs) ;;
+            esac
+        fi
         if [[ $target == psp || $FC_DEPOT_POLICY == poll ]]; then
             features+=(--features farcraft/poll-depots)
         fi
