@@ -124,7 +124,7 @@ export FC_ANIMALS=${FC_ANIMALS:-cached}
 export FC_ROOM_TRACE=${FC_ROOM_TRACE:-0}
 export FC_RESTORE_TRIAL=${FC_RESTORE_TRIAL:-off}
 if [[ $FC_RESTORE_TRIAL != off ]]; then
-    [[ $FC_RESTORE_TRIAL =~ ^(full|reuse|far|packed|planned|repeat|reserve|shared|windowed|spans|early|early-align|early-words|reference|frustum)$ && $FC_SCENE == play && $target == ppsspp &&
+    [[ $FC_RESTORE_TRIAL =~ ^(full|reuse|far|packed|planned|repeat|reserve|shared|windowed|spans|early|early-align|early-words|early-five|reference|frustum)$ && $FC_SCENE == play && $target == ppsspp &&
        $language == rust && $FC_ROOM_TRACE == 0 && $FC_RENDER == stable ]] || exit 2
 fi
 export FC_ROOM_LOAD=${FC_ROOM_LOAD:-reuse}
@@ -224,12 +224,13 @@ else
         elif [[ $FC_RENDER == colors ]]; then
             features=(--features farcraft/shade-table)
         fi
-        if [[ $target == ppsspp && $FC_SCENE == play && ( $FC_RESTORE_TRIAL =~ ^(spans|early|early-align|early-words)$ ||
+        if [[ $target == ppsspp && $FC_SCENE == play && ( $FC_RESTORE_TRIAL =~ ^(spans|early|early-align|early-words|early-five)$ ||
             ( $FC_RESTORE_TRIAL == off && $FC_MESH_ALLOC == spans ) ) ]]; then
             features+=(--features spans)
             case "$FC_RESTORE_TRIAL" in
                 early-align) features+=(--features farcraft/span-align) ;;
                 early-words) features+=(--features farcraft/span-words) ;;
+                early-five) features+=(--features span-five) ;;
             esac
         fi
         if [[ $target == psp || $FC_DEPOT_POLICY == poll ]]; then

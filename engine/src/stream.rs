@@ -140,25 +140,33 @@ pub enum Allocation {
     /// Start the same capacity projection at 5/16 of the vertex budget.
     #[cfg(feature = "spans")]
     EarlySpans,
+    /// Compare up to five runs at the same 5/16 threshold.
+    #[cfg(feature = "span-five")]
+    FiveSpans,
 }
 impl Allocation {
     fn defers(self) -> bool {
         self == Self::Defer || self.shares()
     }
     #[cfg(feature = "spans")]
-    fn spans(self) -> bool {
-        matches!(self, Self::Spans | Self::EarlySpans)
+    pub fn run_limit(self) -> usize {
+        match self {
+            Self::Spans | Self::EarlySpans => 2,
+            #[cfg(feature = "span-five")]
+            Self::FiveSpans => 5,
+            _ => 0,
+        }
     }
     fn sharing_threshold(self, limit: usize) -> usize {
         #[cfg(feature = "spans")]
-        if self == Self::EarlySpans {
+        if self.run_limit() != 0 && self != Self::Spans {
             return limit / 16 * 5;
         }
         limit / 2
     }
     fn shares(self) -> bool {
         #[cfg(feature = "spans")]
-        if self.spans() {
+        if self.run_limit() != 0 {
             return true;
         }
         self == Self::Shared
@@ -329,9 +337,9 @@ impl Stream {
             return m.split_tail(Some(hit)).map(Layer::exact);
         }
         #[cfg(feature = "spans")]
-        if self.allocation.spans() {
+        if self.allocation.run_limit() != 0 {
             for base in &self.templates {
-                if let Some(layer) = Layer::split(m, base) {
+                if let Some(layer) = Layer::split(m, base, self.allocation.run_limit()) {
                     return Some(layer);
                 }
             }
@@ -345,8 +353,8 @@ impl Stream {
                 .take(4)
                 .any(|(_, s)| {
                     #[cfg(feature = "spans")]
-                    if self.allocation.spans() {
-                        return Layer::compatible(m, &s.mesh);
+                    if self.allocation.run_limit() != 0 {
+                        return Layer::compatible(m, &s.mesh, self.allocation.run_limit());
                     }
                     m.same_tail(&s.mesh)
                 })

@@ -306,6 +306,12 @@ impl Scene {
         stream.allocation = match effective_allocation() {
             Some("packed") => Allocation::Pack,
             Some("planned" | "repeat" | "reference" | "frustum") => Allocation::Plan,
+            #[cfg(feature = "span-five")]
+            Some("spans")
+                if sharing_enabled() && option_env!("FC_RESTORE_TRIAL") == Some("early-five") =>
+            {
+                Allocation::FiveSpans
+            }
             #[cfg(feature = "spans")]
             Some("spans") if sharing_enabled() => {
                 if early_sharing() {
@@ -1332,7 +1338,7 @@ impl Scene {
 pub(crate) fn early_sharing() -> bool {
     matches!(
         option_env!("FC_RESTORE_TRIAL"),
-        Some("early" | "early-align" | "early-words")
+        Some("early" | "early-align" | "early-words" | "early-five")
     ) || (cfg!(feature = "play-preview") && option_env!("FC_MESH_ALLOC") == Some("early-words"))
 }
 

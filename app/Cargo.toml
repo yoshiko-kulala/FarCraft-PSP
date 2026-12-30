@@ -48,6 +48,7 @@ splice-xz = ["splice-early", "farcraft/splice-xz"]
 splice-quads = ["splice-xz", "farcraft/splice-quads"]
 splice-rows = ["splice", "farcraft/splice-rows"]
 spans = ["farcraft/spans"]
+span-five = ["spans", "farcraft/span-five"]
 
 [dependencies]
 psp = { path = "../.local/src/overdrivenpotato-rust-psp/psp" }

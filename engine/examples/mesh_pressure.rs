@@ -175,7 +175,7 @@ fn main() {
         #[cfg(feature = "spans")]
         let compare_spans = matches!(
             std::env::args().nth(3).as_deref(),
-            Some("--spans" | "--early")
+            Some("--spans" | "--early" | "--five")
         );
         #[cfg(not(feature = "spans"))]
         let compare_spans = false;
@@ -189,6 +189,14 @@ fn main() {
             } else {
                 modes
             };
+            #[cfg(feature = "span-five")]
+            let modes = if std::env::args().nth(3).as_deref() == Some("--five") {
+                [Allocation::EarlySpans, Allocation::FiveSpans]
+            } else {
+                modes
+            };
+            #[cfg(not(feature = "span-five"))]
+            assert_ne!(std::env::args().nth(3).as_deref(), Some("--five"));
             for mode in modes.into_iter().chain(compare_spans.then_some(Plan)) {
                 let s = if mode == Plan {
                     generate(&g, 32 << 20, mode)
@@ -208,7 +216,7 @@ fn main() {
                     s.shared_bytes()
                 );
                 #[cfg(feature = "spans")]
-                if matches!(mode, Allocation::Spans | Allocation::EarlySpans) {
+                if mode.run_limit() != 0 {
                     let parts = s
                         .slots
                         .iter()
@@ -813,6 +821,24 @@ fn changing_only_the_last_exposed_quad_of_a_real_section() {
             changed += 1;
         }
         assert!(changed > 0);
+        match_geometry(&s, &g);
+    }
+}
+
+#[cfg(feature = "span-five")]
+#[test]
+fn five_runs_recover_all_chunks_and_release_every_template() {
+    for n in [224, 256] {
+        let mut g = world(n);
+        scatter(&mut g);
+        let mut s = balanced(&g, Allocation::FiveSpans);
+        assert_eq!((s.stats.generated, s.stats.rejected), (169, 0));
+        assert_eq!(s.uses_grid_reserve(), n == 256);
+        match_geometry(&s, &g);
+        s.focus([13, -4], [0., -1.], [0.; 2]);
+        assert_eq!((s.shared_bytes(), s.local_upper_bytes()), (0, 0));
+        s.focus([0; 2], [0., -1.], [0.; 2]);
+        s.preload_batch(&g.edits, usize::MAX, |_, _| {});
         match_geometry(&s, &g);
     }
 }

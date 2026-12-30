@@ -14,8 +14,11 @@ pub struct Layer {
 }
 
 #[cfg(feature = "spans")]
+const RUNS: usize = if cfg!(feature = "span-five") { 5 } else { 2 };
+
+#[cfg(feature = "spans")]
 struct Pieces {
-    shared: [Range<usize>; 2],
+    shared: [Range<usize>; RUNS],
     local: Vec<Vertex>,
 }
 
@@ -58,10 +61,10 @@ fn same_face(a: &[Vertex], b: &[Vertex]) -> Option<bool> {
 
 #[cfg(feature = "spans")]
 impl Pieces {
-    // Bound each input draw range to at most five slices. Any difference
+    // Bound each input draw range to at most 2 * limit + 1 slices. Any difference
     // in UV, color or material ends a run. Position changes disqualify
     // the entire section, since the base is used for plane selection.
-    fn runs(m: &Mesh, base: &Mesh) -> Option<[Range<usize>; 2]> {
+    fn runs(m: &Mesh, base: &Mesh, limit: usize) -> Option<[Range<usize>; RUNS]> {
         if m.height != base.height {
             return None;
         }
@@ -72,14 +75,18 @@ impl Pieces {
         let vertices = &m.vertices[start..];
         let offset = base.vertices.len().checked_sub(vertices.len())?;
         let reference = &base.vertices[offset..];
-        let mut best = [0..0, 0..0];
+        debug_assert!(limit == 2 || limit == RUNS);
+        let mut best = [const { 0..0 }; RUNS];
         let mut begin = 0;
         let mut record = |span: Range<usize>| {
-            if span.len() > best[1].len() {
-                best[1] = span;
-                if best[1].len() > best[0].len() {
-                    best.swap(0, 1);
-                }
+            let mut k = limit - 1;
+            if span.len() <= best[k].len() {
+                return;
+            }
+            best[k] = span;
+            while k > 0 && best[k].len() > best[k - 1].len() {
+                best.swap(k - 1, k);
+                k -= 1;
             }
         };
         for (i, (a, b)) in vertices
@@ -93,25 +100,24 @@ impl Pieces {
             }
         }
         record(begin..vertices.len());
-        if best[0].len() + best[1].len() < 4 * 256 {
+        if best.iter().map(Range::len).sum::<usize>() < 4 * 256 {
             return None;
         }
         // Runs are disjoint. Order by end so an unused 0..0 also
         // precedes a matching prefix starting at vertex zero.
-        if best[0].end > best[1].end {
-            best.swap(0, 1);
-        }
+        best.sort_unstable_by_key(|r| r.end);
         Some(best)
     }
-    fn new(vertices: &[Vertex], shared: [Range<usize>; 2]) -> Option<Self> {
-        let [left, right] = &shared;
+    fn new(vertices: &[Vertex], shared: [Range<usize>; RUNS]) -> Option<Self> {
         let mut local = Vec::new();
-        local
-            .try_reserve_exact(vertices.len() - left.len() - right.len())
-            .ok()?;
-        local.extend_from_slice(&vertices[..left.start]);
-        local.extend_from_slice(&vertices[left.end..right.start]);
-        local.extend_from_slice(&vertices[right.end..]);
+        let copied = vertices.len() - shared.iter().map(Range::len).sum::<usize>();
+        local.try_reserve_exact(copied).ok()?;
+        let mut cursor = 0;
+        for span in &shared {
+            local.extend_from_slice(&vertices[cursor..span.start]);
+            cursor = span.end;
+        }
+        local.extend_from_slice(&vertices[cursor..]);
         Some(Self { shared, local })
     }
     fn visit<'a>(
@@ -155,12 +161,12 @@ impl Layer {
         }
     }
     #[cfg(feature = "spans")]
-    pub(crate) fn compatible(m: &Mesh, base: &Mesh) -> bool {
-        Pieces::runs(m, base).is_some()
+    pub(crate) fn compatible(m: &Mesh, base: &Mesh, limit: usize) -> bool {
+        Pieces::runs(m, base, limit).is_some()
     }
     #[cfg(feature = "spans")]
-    pub(crate) fn split(m: &mut Mesh, base: &Rc<Mesh>) -> Option<Self> {
-        let spans = Pieces::runs(m, base)?;
+    pub(crate) fn split(m: &mut Mesh, base: &Rc<Mesh>, limit: usize) -> Option<Self> {
+        let spans = Pieces::runs(m, base, limit)?;
         let start = m.vertices.len() - base.vertices.len();
         let pieces = Pieces::new(&m.vertices[start..], spans)?;
         let base = m.split_tail(Some(base))?;
@@ -291,21 +297,21 @@ mod tests {
         let base = flat(257);
         let mut m = flat(257);
         m.vertices[1].uv[0] += 1;
-        let shared = Pieces::runs(&m, &base).unwrap();
-        assert_eq!(shared, [0..0, 4..1028]);
+        let shared = Pieces::runs(&m, &base, 2).unwrap();
+        assert_eq!(&shared[RUNS - 2..], &[0..0, 4..1028]);
         let parts = Pieces::new(&m.vertices, shared).unwrap();
         let mut out = Vec::new();
         parts.visit(&base.vertices, 0..1028, |v| out.extend_from_slice(v));
         assert_eq!(out, m.vertices);
         m.vertices[0].xyz[2] += 1;
-        assert!(Pieces::runs(&m, &base).is_none());
+        assert!(Pieces::runs(&m, &base, 2).is_none());
         m.vertices[0].xyz[2] -= 1;
         m.vertices[5].color += 1;
-        assert!(Pieces::runs(&m, &base).is_none());
+        assert!(Pieces::runs(&m, &base, 2).is_none());
         m.vertices[5].color -= 1;
         m.counts[0][0] -= 1;
         m.counts[0][1] += 1;
-        assert!(Pieces::runs(&m, &base).is_none());
+        assert!(Pieces::runs(&m, &base, 2).is_none());
     }
 
     #[test]
@@ -314,7 +320,7 @@ mod tests {
         let mut m = flat(257);
         m.vertices[256 * 4].pad += 1;
         let expected = m.vertices.clone();
-        let upper = Layer::split(&mut m, &base).unwrap();
+        let upper = Layer::split(&mut m, &base, 2).unwrap();
         assert_eq!(upper.private_vertices(), &expected[1024..]);
         let mut out = Vec::new();
         upper.all(|v| out.extend_from_slice(v));
@@ -324,6 +330,33 @@ mod tests {
         assert_eq!(out, expected[1020..]);
     }
 
+    #[cfg(feature = "span-five")]
+    #[test]
+    fn five_shared_runs_keep_every_cut_and_trailing_private_face() {
+        let base = flat(325);
+        let mut mesh = flat(325);
+        for end in (64..325).step_by(65) {
+            mesh.vertices[end * 4].color ^= 1;
+        }
+        assert!(Pieces::runs(&mesh, &base, 2).is_none());
+        let shared = Pieces::runs(&mesh, &base, 5).unwrap();
+        let parts = Pieces::new(&mesh.vertices, shared).unwrap();
+        assert_eq!(parts.local.len(), 20);
+        for start in 0..=325 {
+            for end in [start, (start + 67).min(325), 325] {
+                let mut out = Vec::new();
+                let mut draws = 0;
+                parts.visit(&base.vertices, 4 * start..4 * end, |slice| {
+                    assert!(!slice.is_empty());
+                    out.extend_from_slice(slice);
+                    draws += 1;
+                });
+                assert!(draws <= 11);
+                assert_eq!(out, mesh.vertices[4 * start..4 * end]);
+            }
+        }
+    }
+
     #[test]
     fn two_longest_runs_preserve_private_quads_and_all_clip_boundaries() {
         let base = flat(270);
@@ -331,8 +364,8 @@ mod tests {
         m.vertices[4 * 3].pad += 1;
         m.vertices[4 * 132 + 1].uv[1] += 1;
         m.vertices[4 * 266 + 3].color += 1;
-        let shared = Pieces::runs(&m, &base).unwrap();
-        assert_eq!(shared, [16..528, 532..1064]);
+        let shared = Pieces::runs(&m, &base, 2).unwrap();
+        assert_eq!(&shared[RUNS - 2..], &[16..528, 532..1064]);
         let parts = Pieces::new(&m.vertices, shared).unwrap();
         assert_eq!(parts.local.len(), 36);
         let edges = [0, 12, 16, 20, 524, 528, 532, 536, 1060, 1064, 1068, 1080];
