@@ -42,8 +42,12 @@ fn start(rescue: bool) -> Game {
 fn main() {
     let mut args = env::args_os().skip(1).peekable();
     let rescue = args.next_if(|arg| arg == "--rescue").is_some();
+    let contact = rescue && args.next_if(|arg| arg == "--wall").is_some();
     let source = args.next().unwrap();
     let mut g = start(rescue);
+    if contact {
+        g.player.pos[2] = 8.29;
+    }
     let bytes = save::encode(&g, 1);
     if let Some(saved) = args.next() {
         assert_eq!(fs::read(source).unwrap(), bytes);

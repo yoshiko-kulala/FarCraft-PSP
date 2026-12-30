@@ -1,7 +1,9 @@
 //! The GE can discard an entire primitive if a corner projects outside its
 //! coordinate guard band. Clip just the straddling faces in camera space.
+mod immersed;
 use crate::{camera::Mat, render::Vertex};
 use alloc::vec::Vec;
+pub use immersed::Pool;
 #[repr(C)]
 #[derive(Copy, Clone, Default, Debug)]
 pub struct Near {
@@ -11,10 +13,10 @@ pub struct Near {
 }
 pub const MAX_VERTICES: usize = 12288;
 impl Near {
-    fn distances(self) -> [f32; 5] {
+    fn distances(self, near: f32) -> [f32; 5] {
         let [x, y, z] = self.xyz;
         [
-            -z - 0.30,
+            -z - near,
             -z * 1.22 + x,
             -z * 1.22 - x,
             -z * 0.75 + y,
@@ -70,7 +72,7 @@ fn overlap(points: &mut [Near]) {
     }
 }
 
-fn clip<const OVERLAP: bool>(mut points: [Near; 10], out: &mut Vec<Near>) {
+fn clip<const OVERLAP: bool>(mut points: [Near; 10], out: &mut Vec<Near>, near: f32) {
     let mut n = 4;
     for plane in 0..5 {
         if n < 3 {
@@ -79,9 +81,9 @@ fn clip<const OVERLAP: bool>(mut points: [Near; 10], out: &mut Vec<Near>) {
         let mut temp = [Near::default(); 10];
         let mut m = 0;
         let mut a = points[n - 1];
-        let mut da = a.distances()[plane];
+        let mut da = a.distances(near)[plane];
         for &b in &points[..n] {
-            let db = b.distances()[plane];
+            let db = b.distances(near)[plane];
             if (da < 0.) != (db < 0.) {
                 temp[m] = a.lerp(b, da / (da - db));
                 m += 1;
@@ -159,13 +161,13 @@ pub fn repair_with<const OVERLAP: bool>(
             let [u, y, w] = xyz;
             clipped |= w >= -0.31 || u.abs() > -6. * w || y.abs() > -6. * w;
             let mut flags = 0;
-            for (a, b) in points[i].distances().iter().enumerate() {
+            for (a, b) in points[i].distances(0.30).iter().enumerate() {
                 flags |= ((*b < 0.) as u32) << a;
             }
             all &= flags;
         }
         if clipped && all == 0 {
-            clip::<OVERLAP>(points, out);
+            clip::<OVERLAP>(points, out, 0.30);
         }
     }
 }
@@ -181,10 +183,10 @@ fn straddling_plane_has_finite_clipped_vertices() {
         p.xyz = xyz;
     }
     let mut out = Vec::new();
-    clip::<false>(q, &mut out);
+    clip::<false>(q, &mut out, 0.30);
     assert!(!out.is_empty() && out.len() % 3 == 0);
     for p in out {
-        assert!(p.distances().iter().all(|&d| d >= -0.001));
+        assert!(p.distances(0.30).iter().all(|&d| d >= -0.001));
     }
 }
 

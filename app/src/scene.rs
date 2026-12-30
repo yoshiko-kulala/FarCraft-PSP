@@ -81,6 +81,7 @@ pub struct Scene {
     portals: farcraft::portals::Visibility,
     order: Vec<Key>,
     pub(crate) near: Vec<farcraft::clip::Near>,
+    pub(crate) pool: farcraft::clip::Pool,
     pub horizon: Option<Horizon>,
     pub daylight: u32,
     pub cull: bool,
@@ -112,6 +113,9 @@ pub struct Scene {
     pixels: psp::Align16<[u8; farcraft::voxel::BYTES]>,
     palette: psp::Align16<[u32; 16]>,
 }
+pub(crate) fn pool_walls_enabled() -> bool {
+    crate::SCENE == "play" && env!("PV_LINK") == "0" && option_env!("FC_POOL") != Some("off")
+}
 impl Scene {
     #[cfg(feature = "timeline")]
     pub fn terrain_counters(&self) -> (Key, u32, u32, u32) {
@@ -141,6 +145,7 @@ impl Scene {
             portals: Default::default(),
             order: Vec::new(),
             near: Vec::with_capacity(farcraft::clip::MAX_VERTICES),
+            pool: Default::default(),
             horizon: None,
             daylight: 0,
             cull: true,
@@ -245,6 +250,7 @@ impl Scene {
         }
     }
     fn reset_overlays(&mut self) {
+        self.pool = Default::default();
         self.edit_started = None;
         self.copies = None;
         self.marks = Default::default();
@@ -811,7 +817,14 @@ impl Scene {
         if self.horizon.is_some() {
             ge::matrix(
                 MatrixMode::Projection,
-                camera::perspective(0.30, far + 100.),
+                camera::perspective(
+                    if pool_walls_enabled() {
+                        self.pool.projection_near()
+                    } else {
+                        0.30
+                    },
+                    far + 100.,
+                ),
             );
             sceGuFog(far * 0.34, far, sky);
         } else {
@@ -1015,6 +1028,9 @@ impl Scene {
             }
         }
         detail_format.finish();
+        if pool_walls_enabled() {
+            faces += self.pool.submit(&mut near, &clip_view);
+        }
         if !near.is_empty() {
             ge::writeback(&near);
             let identity = camera::model(1., [0.; 3]);

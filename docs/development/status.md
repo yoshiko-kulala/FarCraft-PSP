@@ -134,3 +134,5 @@ PPSSPP の[遠景の補間](../benchmarks/optimization-history.md#地形の補�
 [共有バッグ導入後の 11 場面](../benchmarks/60fps.md#共有バッグを追加した後の基準)と[外周の高さの先読み](../benchmarks/optimization-history.md#外周で最初に必要になる高さを先読みする)を PPSSPP で検証。旋回動画は 180 組一致。0.5 ms を超えた枚数は 12 枚で変わらなかった。次は全域走査と前の外周更新が残る場合を切り分ける。
 
 [外周の走査と先読み](../benchmarks/optimization-history.md#64-m-の外周走査と-16-m-の移動が重なる場合)で PPSSPP 高空・沿岸・旋回 1,080 枚の遠景の最大は 488 µs。斜め 46 m/s は 964 µs、森林は 501 µs。森林の VBlank 逸失 1 回について、地形生成の残り予算を調べる。実機試験は中断中。
+
+[水中の壁と足元](../benchmarks/experiments.md#水中で消えた岩壁)を通常版に統合した。PPSSPP の水槽中央と壁際で旋回・復帰・保存を照合。海の広い場所と、流れ続ける水での処理時間は未検証。

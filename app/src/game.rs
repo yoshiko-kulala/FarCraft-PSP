@@ -360,6 +360,9 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     };
     let (s, c) = libm::sincosf(p.yaw);
     let speed = libm::sqrtf(p.velocity[0] * p.velocity[0] + p.velocity[2] * p.velocity[2]).max(1.);
+    if crate::scene::pool_walls_enabled() {
+        scene.pool.refresh(game, p.base, p.eye());
+    }
     if !game.pending.is_empty() {
         scene.edit_started.get_or_insert(clock());
         let stream = scene.stream.as_mut().unwrap();
