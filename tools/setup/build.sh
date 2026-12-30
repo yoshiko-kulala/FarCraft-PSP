@@ -162,6 +162,10 @@ if [[ $FC_RIPPLES != 0 ]]; then
     [[ $FC_RIPPLES == 1 && $FC_SHALLOWS == 4 && $target == ppsspp &&
        $FC_SCENE == play && $FC_TIMELINE == 1 && ${FC_WADE:-0} == 0 ]] || exit 2
 fi
+export FC_WATER_GRADE=${FC_WATER_GRADE:-0}
+if [[ $FC_WATER_GRADE != 0 ]]; then
+    [[ $FC_WATER_GRADE == 1 && $FC_RIPPLES == 1 && ${FC_LOCAL_TILES:-0} == 0 ]] || exit 2
+fi
 export FC_LOCAL_TILES=${FC_LOCAL_TILES:-0}
 if [[ $FC_LOCAL_TILES != 0 ]]; then
     [[ $FC_LOCAL_TILES == 1 && $FC_SHALLOWS == 4 && $target == ppsspp &&
@@ -334,6 +338,10 @@ else
                 if [[ $FC_RIPPLES == 1 ]]; then
                     features+=(--features ripples)
                     out=$out-ripples
+                fi
+                if [[ $FC_WATER_GRADE == 1 ]]; then
+                    features+=(--features water-grade)
+                    out=$out-grade
                 fi
                 if [[ $FC_LOCAL_TILES == 1 ]]; then
                     features+=(--features local-tiles)

@@ -27,6 +27,8 @@ struct Column {
     depth: usize,
     #[cfg(feature = "ripples")]
     flow: [i8; 2],
+    #[cfg(feature = "water-grade")]
+    drop_eighths: u8,
 }
 impl Column {
     fn sample(mut get: impl FnMut(i32) -> u8) -> Self {
@@ -107,7 +109,7 @@ impl Shallows {
         // repeat is 32 texels, independent of camera and chunk rebasing.
         let phase = ((g.ticks / 3) % 64) as u8;
         let [x, y, z] = self.center;
-        let edge = self.radius + 1;
+        let edge = self.side / 2;
         let mut changed = false;
         for (index, c) in self.columns.iter_mut().enumerate() {
             if c.depth == 0 || c.blocks[c.start] != STREAM {
@@ -127,6 +129,21 @@ impl Shallows {
             };
             changed |= flow != c.flow || (flow != [0, 0] && phase != self.phase);
             c.flow = flow;
+            #[cfg(feature = "water-grade")]
+            {
+                // A blocked outlet can still be shallow. Keep columns
+                // falling into another layer full to meet their side faces.
+                let drop = if c.depth == 1 {
+                    match g.sim.node(p).map(crate::fluid::strength) {
+                        Some(level @ 1..=6) => 7 - level,
+                        _ => 0,
+                    }
+                } else {
+                    0
+                };
+                changed |= c.drop_eighths != drop;
+                c.drop_eighths = drop;
+            }
         }
         self.phase = phase;
         if changed && !self.cached.is_empty() {
@@ -163,7 +180,16 @@ impl Shallows {
         if !matches!(radius, 4 | 8) || !(2..=HEIGHT + DROP as i32).contains(&y) {
             return;
         }
-        let edge = radius + 1;
+        // The last stream cell is six steps from a source. Extending
+        // geometry to that distance keeps a short channel from rising
+        // back to an opaque cube in front of a drifting player. The
+        // transparency radius stays unchanged, as do seas without nodes.
+        let span = if cfg!(feature = "water-grade") && g.sim.nodes != 0 {
+            radius.max(6)
+        } else {
+            radius
+        };
+        let edge = span + 1;
         self.side = edge * 2 + 1;
         self.columns.reserve((self.side * self.side) as usize);
         for wz in z - edge..=z + edge {
@@ -210,8 +236,19 @@ impl Shallows {
 
     fn index(&self, x: i32, z: i32) -> Option<usize> {
         let (a, b) = (x - self.center[0], z - self.center[2]);
-        let r = self.radius;
-        (a.abs() <= r && b.abs() <= r).then_some(((b + r + 1) * self.side + a + r + 1) as usize)
+        let edge = self.side / 2;
+        let distance = a.abs().max(b.abs());
+        if distance >= edge {
+            return None;
+        }
+        let i = ((b + edge) * self.side + a + edge) as usize;
+        if distance > self.radius {
+            let col = &self.columns[i];
+            if col.depth == 0 || col.blocks[col.start] != STREAM {
+                return None;
+            }
+        }
+        Some(i)
     }
 
     fn eligible(&self, x: i32, y: i32, z: i32, id: u8) -> Option<usize> {
@@ -236,10 +273,10 @@ impl Shallows {
         near: f32,
         mut opaque: impl FnMut(&'a [Vertex]),
     ) {
-        let r = self.radius;
+        let r = self.side / 2 - 1;
         let [u, _, v] = self.center;
         if self.splits == SPLITS
-            || r == 0
+            || self.radius == 0
             || x > u + r
             || x + 16 <= u - r
             || z > v + r
@@ -304,6 +341,31 @@ impl Shallows {
         if start < vertices.len() {
             opaque(&vertices[start..]);
         }
+    }
+
+    #[cfg(feature = "water-grade")]
+    fn waterline(&self, x: i32, y: i32, z: i32) -> f32 {
+        // The same four cells own this corner on either side of a chunk
+        // boundary. Meet the highest stream, or the full-height mesh at
+        // a source, a waterfall, an exposed wall or the sampled edge.
+        let h = (self.center[1] + 1 - y) as usize;
+        let edge = self.side / 2;
+        let mut drop = 6;
+        for b in [z - 1, z] {
+            for a in [x - 1, x] {
+                let u = a - self.center[0] + edge;
+                let v = b - self.center[2] + edge;
+                let c = &self.columns[(v * self.side + u) as usize];
+                match c.blocks[h] {
+                    STREAM if c.start == h && self.index(a, b).is_some() => {
+                        drop = drop.min(c.drop_eighths);
+                    }
+                    WATER | STREAM | 0 | OPEN => return y as f32,
+                    _ => {}
+                }
+            }
+        }
+        y as f32 - f32::from(drop) * 0.125
     }
 
     fn replace(&mut self, q: &[Vertex; 4], x: i32, z: i32, view: &Mat, near: f32) -> bool {
@@ -375,7 +437,16 @@ impl Shallows {
                         }
                         _ => uv,
                     };
-                    points[i] = projection.point([a, y, b], uv, base | (alpha << 24));
+                    #[cfg(feature = "water-grade")]
+                    let height = if id == STREAM && cell.is_some() {
+                        self.waterline(a, y, b)
+                    } else {
+                        y as f32
+                    };
+                    #[cfg(not(feature = "water-grade"))]
+                    let height = y as f32;
+                    points[i] =
+                        projection.point_at([a as f32, height, b as f32], uv, base | (alpha << 24));
                 }
                 if !projection.append(points, &mut self.surfaces)
                     || cell.is_some_and(|k| !self.interior(k, [u, y, w], &projection))
@@ -451,13 +522,16 @@ struct Projection<'a> {
     direct: bool,
 }
 impl Projection<'_> {
-    fn point(&self, [x, y, z]: Cell, uv: [f32; 2], color: u32) -> Near {
+    fn point(&self, pos: Cell, uv: [f32; 2], color: u32) -> Near {
+        self.point_at(pos.map(|v| v as f32), uv, color)
+    }
+    fn point_at(&self, [x, y, z]: [f32; 3], uv: [f32; 2], color: u32) -> Near {
         let m = self.view;
         Near {
             xyz: if self.direct {
-                [x as f32, y as f32, z as f32]
+                [x, y, z]
             } else {
-                from_fn(|a| m[0][a] * x as f32 + m[1][a] * y as f32 + m[2][a] * z as f32 + m[3][a])
+                from_fn(|a| m[0][a] * x + m[1][a] * y + m[2][a] * z + m[3][a])
             },
             uv,
             color,
@@ -629,6 +703,87 @@ mod tests {
         g.ticks += 3;
         draw(&mut s, &g);
         assert!(!s.dirty);
+    }
+
+    #[cfg(feature = "water-grade")]
+    #[test]
+    fn sloping_stream_shares_edges_across_zero_and_reacts_to_pressure_alone() {
+        let mut g = Game::new(Terrain::islands(7));
+        for x in -4..=4 {
+            assert!(g.replace([x, 80, -1], 3, 0));
+            for z in [-2, 0] {
+                assert!(g.replace([x, 81, z], 3, 0));
+            }
+            let p = [x, 81, -1];
+            let id = match x {
+                -4 | 4 => 3,
+                -3 => WATER,
+                _ => STREAM,
+            };
+            assert!(g.replace(p, id, 1));
+            if id == STREAM {
+                g.sim.change(p, |n| n.level = (4 - x) as u8);
+            }
+        }
+        let mut s = Shallows::default();
+        let draw = |s: &mut Shallows, g: &Game, base: i32| {
+            let shift = base * 16;
+            s.begin(g, [base, 0], [0.5 - shift as f32, 83.59, 0.5], 4);
+            for (origin, x, width) in [(-16, 14, 2), (0, 0, 4)] {
+                let v = top(x, 15, 1, width, 3, STREAM);
+                assert!(submit(s, &v, origin - shift, -16, 0.).is_empty());
+            }
+            s.finish();
+            assert!(s.direct);
+            assert_eq!(s.surfaces.len(), 36);
+            s.surfaces
+                .iter()
+                .map(|v| {
+                    let [x, y, z] = v.xyz;
+                    [x + shift as f32, y, z]
+                })
+                .collect::<Vec<_>>()
+        };
+        let original = draw(&mut s, &g, 0);
+        for [x, y, _] in &original {
+            assert_eq!(*y, 82. - (x + 2.) * 0.125);
+        }
+        assert_eq!(original.iter().filter(|p| p[0] == 0.).count(), 6);
+        g.pending.clear();
+        assert_eq!(draw(&mut s, &g, -1), original);
+        assert_eq!(draw(&mut s, &g, -1), original);
+        assert!(!s.dirty);
+        assert_eq!(g.current([3, 81, -1]), None);
+        g.sim.change([3, 81, -1], |n| n.level = 5);
+        let changed = draw(&mut s, &g, -1);
+        assert!(s.dirty && g.pending.is_empty());
+        assert_eq!(changed.last().unwrap()[1], 81.75);
+        assert_eq!(&changed[..24], &original[..24]);
+    }
+
+    #[cfg(feature = "water-grade")]
+    #[test]
+    fn downstream_grade_meets_opaque_edges_and_falling_water() {
+        let mut g = Game::new(Terrain::islands(7));
+        for z in -7..=1 {
+            for x in [-1, 1] {
+                assert!(g.replace([x, 81, z], 3, 0));
+            }
+            assert!(g.replace([0, 80, z], 3, 0));
+            assert!(g.replace([0, 81, z], STREAM, 0));
+            g.sim.change([0, 81, z], |n| n.level = 3);
+        }
+        let mut s = Shallows::default();
+        let read = |s: &mut Shallows, g: &Game| {
+            s.begin(g, [0, 0], [0.5, 83.59, 0.5], 4);
+            [-6, -5, -2, -1, 0].map(|z| s.waterline(1, 82, z))
+        };
+        assert_eq!(read(&mut s, &g), [82., 81.5, 81.5, 81.5, 81.5]);
+        assert!(g.replace([0, 79, -2], 3, 0));
+        assert!(g.replace([0, 80, -2], STREAM, 0));
+        assert_eq!(read(&mut s, &g), [82., 81.5, 82., 82., 81.5]);
+        assert!(g.replace([1, 81, -1], 0, 0));
+        assert_eq!(read(&mut s, &g)[4], 82.);
     }
 
     #[test]

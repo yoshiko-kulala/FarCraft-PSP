@@ -1655,6 +1655,8 @@ pub unsafe fn run() {
     timing.report(&mut line);
     #[cfg(feature = "ripples")]
     crate::emit("FC RIPPLES\n");
+    #[cfg(feature = "water-grade")]
+    crate::emit("FC GRADE\n");
     #[cfg(feature = "wade")]
     crate::emit("FC WADE\n");
     #[cfg(feature = "shallows")]
