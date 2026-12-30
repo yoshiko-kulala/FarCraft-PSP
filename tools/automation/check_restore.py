@@ -41,7 +41,7 @@ def pressure_metrics(log, mode, reference, require_exit=True):
         raise ValueError("incomplete pressure measurement")
     kept, built, rejected, loading, total = map(int, rows[0][1:])
     peak, packed, planned, quads, fallback = map(int, detail[0])
-    if mode in ("early", "early-align", "early-words"):
+    if mode in ("early", "early-align", "early-words", "early-five"):
         mode = "spans"  # Require the same physical memory checks after matching the build.
     limit = (32 if mode in ("reference", "frustum") else 8) << 20
     reserve = [line for line in log.splitlines() if line.startswith("FC RESERVE ")]
@@ -232,17 +232,21 @@ def replay_midpoints(dest, previous, source, full, parts):
         print(mode, "midpoint reproduced on both renderers at tick", ticks, flush=True)
 
 
-def run_early(dest, still, turn, scatter, compare_words):
-    case = "scatter224" if scatter else "varied224"
+def run_early(dest, still, turn, scatter, compare_words, compare_runs):
+    blocks = compare_runs or 224
+    case = f"scatter{blocks}" if scatter else "varied224"
+    control, trial = ("early-words", "early-five") if compare_runs else ("spans", "early")
     play = "film" if turn else "still" if still else None
     with TemporaryDirectory(dir=LOCAL) as tmp:
         path = Path(tmp) / "initial.fcs"
         rows = subprocess.check_output([ROOT / "engine/target/release/examples/mesh_pressure",
-                                        path, "224", "--early", "--scatter" if scatter else "--vary"],
+                                        path, str(blocks), "--five" if compare_runs else "--early",
+                                        "--scatter" if scatter else "--vary"],
                                        text=True, cwd=ROOT)
         old, early, full = [list(map(int, row.split())) for row in rows.splitlines()]
         source = path.read_bytes()
-    if (old[:2] != ([167, 2] if scatter else [169, 0])
+    expected = (11 if blocks == 256 else 0) if compare_runs else (2 if scatter else 0)
+    if (old[:2] != [169 - expected, expected]
             or early[:2] != [169, 0] or early[:2] != full[:2] or early[5] != full[5]
             or early[2] >= old[2] or min(early[6:]) <= 0 or early[6] <= old[6]):
         raise ValueError("early sharing did not reduce peak bytes and cover the entire island")
@@ -253,21 +257,21 @@ def run_early(dest, still, turn, scatter, compare_words):
                 raise ValueError(f"{mode} changed the loaded island")
         print(case, "all three captures match for unaligned, aligned and word comparisons", flush=True)
         return
-    before = run(case, "spans", dest, source, old, play)
-    after = run(case, "early", dest, source, early, play)
+    before = run(case, control, dest, source, old, play)
+    after = run(case, trial, dest, source, early, play)
     reference = run(case, "frustum", dest, source, full, play)
     static = 3 if turn else len(reference)
     if after[:static] != reference[:static]:
         raise ValueError("different geometry at the initial viewpoint")
-    if scatter and before[2] == reference[2]:
+    if expected and before[2] == reference[2]:
         raise ValueError("missing warning on overflow")
-    if not scatter and before[:static] != after[:static]:
+    if not expected and before[:static] != after[:static]:
         raise ValueError("unchanged coverage but static images differ")
     print(case, static, "static captures match the 32 MiB reference", flush=True)
     if turn:
         print(case, "turn frames matching the reference at the same requested time",
               sum(a == b for a, b in zip(after[3:], reference[3:])), "of 40", flush=True)
-        compare_endpoints(case, dest, source, {"frustum": full, "early": early})
+        compare_endpoints(case, dest, source, {"frustum": full, trial: early})
 
 
 def run_spans(dest, still, turn, scatter, equal_cull, midpoint):
@@ -444,6 +448,8 @@ def main():
                         help="compare planned meshes against borrowing space from a smaller far grid")
     parser.add_argument("--cycle", choices=("demo", "demo-spans", "reserve", "shared", "windowed", "spans", "early"),
                         help="repeat loads of three isolated dense islands in one process, without saving")
+    parser.add_argument("--compare-runs", type=int, choices=(224, 256),
+                        help="with --early --scatter, compare two vs five runs for this many blocks per chunk")
     parser.add_argument("--compare-words", action="store_true",
                         help="with --early, test vertex alignment and word comparisons separately")
     parser.add_argument("--early", action="store_true",
@@ -474,6 +480,8 @@ def main():
         parser.error("--midpoint requires --spans alone and a previous equal-cull rotation directory")
     if args.equal_cull and (not args.spans or args.scatter):
         parser.error("--equal-cull requires --spans without --scatter")
+    if args.compare_runs and (not args.early or not args.scatter or args.compare_words):
+        parser.error("--compare-runs requires --early --scatter without --compare-words")
     if args.compare_words and (not args.early or args.still or args.turn):
         parser.error("--compare-words requires --early, optionally with --scatter")
     if args.early and any((args.spans, args.pressure, args.windowed, args.shared, args.far,
@@ -515,11 +523,11 @@ def main():
     print(dest, flush=True)
     if args.pressure or args.cycle or args.spans or args.early:
         spans = args.early or args.spans or args.cycle in ("spans", "demo-spans", "early")
-        features = ["--features", "spans"] if spans else []
+        features = ["--features", "span-five" if args.compare_runs else "spans"] if spans else []
         subprocess.run(["cargo", "build", "--locked", "--quiet", "--release", "--manifest-path",
                         "engine/Cargo.toml", "--example", "mesh_pressure", *features], check=True, cwd=ROOT)
         if args.early:
-            run_early(dest, args.still, args.turn, args.scatter, args.compare_words)
+            run_early(dest, args.still, args.turn, args.scatter, args.compare_words, args.compare_runs)
             return
         if args.spans:
             run_spans(dest, args.still, args.turn, args.scatter, args.equal_cull, args.midpoint)

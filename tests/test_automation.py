@@ -529,7 +529,7 @@ class AutomationTest(unittest.TestCase):
                "FC LAYERS 94 43008\nFC PARTS 93 2839648\nFC EXIT\n")
         data = [169, 0, 8287936, 0, 169, 295251, 94, 43008, 93, 2839648]
         self.assertEqual(pressure_metrics(log, "spans", data)[2], data[2])
-        for mode in ("early", "early-align", "early-words"):
+        for mode in ("early", "early-align", "early-words", "early-five"):
             early = log.replace("spans", mode)
             self.assertEqual(pressure_metrics(early, mode, data), pressure_metrics(log, "spans", data))
             with self.assertRaises(ValueError):
