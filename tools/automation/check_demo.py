@@ -295,8 +295,9 @@ def main():
             snapshots = [(9, f"{location}-load"), (9.7, f"{location}-before"),
                          (10.75, f"{location}-after"), (13.6, f"{location}-saved")]
             if args.edit_frames:
+                from play_timing import EDIT_TIMES
                 for i, (when, _) in enumerate(build):
-                    for ms in (-24, 0, 17, 34, 51, 68, 85, 102, 119):
+                    for ms in EDIT_TIMES:
                         snapshots.append((round(when + ms / 1000, 4), f"{location}-edit-{i}-{ms:+04d}"))
             run(location, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                             (4.3, CROSS), (4.6, CROSS), (9.2, START), *build, (10.9, START),

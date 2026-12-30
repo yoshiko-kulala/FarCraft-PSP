@@ -126,7 +126,38 @@ def read_play(folder, name):
     return focus(name, rows), meta
 
 
-def compare_play(name, left, right):
+EDIT_TIMES = (-24, 0, 17, 34, 51, 68, 85, 102, 119)
+
+
+def edit_responses(name, folder, rows):
+    """Report when each fixed-view edit settles, without inferring display latency."""
+    masks = {"archive": (512,), "workshop": (256, 256)}
+    actions = [(i, r["buttons"]) for i, r in enumerate(rows)
+               if i and not rows[i-1]["buttons"] and r["buttons"] in (256, 512)]
+    if tuple(b for _, b in actions) != masks[name]:
+        raise ValueError("unexpected edit sequence")
+    results = []
+    for event, (start, _) in enumerate(actions):
+        data = [(folder / f"{name}-edit-{event}-{t:+04d}.png").read_bytes() for t in EDIT_TIMES]
+        if not data[0] or not data[-1] or data[0] == data[-1] or data[-1] != data[-2]:
+            raise ValueError("edit did not settle between distinct images")
+        first = 1 + max(i for i, image in enumerate(data) if image != data[-1])
+        before = rows[start-1]
+        stop = actions[event+1][0] if event+1 < len(actions) else len(rows)
+        for index in range(start, stop):
+            if rows[index]["terrain_faces"] != before["terrain_faces"]:
+                break
+        else:
+            raise ValueError("no change in terrain count after input")
+        if rows[index]["pending"] or rows[index]["fallback"]:
+            raise ValueError("incomplete edit when face count changed")
+        results.append(dict(input_tick=rows[start]["tick"], swaps=index+1-start,
+                            vblanks=sum(r["vblanks"] for r in rows[start:index+1]),
+                            settled_capture_ms=EDIT_TIMES[first]))
+    return results
+
+
+def compare_play(name, left, right, check_edits=False):
     x, a = read_play(left, name)
     y, b = read_play(right, name)
 
@@ -134,8 +165,19 @@ def compare_play(name, left, right):
         return dict(summary(rows), renderer=meta["renderer"], sha256=meta["sha256"],
                     start_tick=rows[0]["tick"], end_tick=rows[-1]["tick"])
 
-    return dict(scene=name, segment=WINDOWS[name][0], before=describe(x, a),
-                after=describe(y, b), paired=paired_views(x, y))
+    result = dict(scene=name, segment=WINDOWS[name][0], before=describe(x, a),
+                  after=describe(y, b), paired=paired_views(x, y))
+    if check_edits:
+        if name not in ("archive", "workshop"):
+            raise ValueError("edit checks need archive or workshop")
+        for label, folder, rows in [("before", left, x), ("after", right, y)]:
+            result[label]["edits"] = edit_responses(name, folder, rows)
+        for i in range(len(result["before"]["edits"])):
+            for t in (EDIT_TIMES[0], EDIT_TIMES[-1]):
+                screen = f"{name}-edit-{i}-{t:+04d}.png"
+                if (left / screen).read_bytes() != (right / screen).read_bytes():
+                    raise ValueError(f"edit endpoint changed: {screen}")
+    return result
 
 
 if __name__ == "__main__":
@@ -146,5 +188,7 @@ if __name__ == "__main__":
     cli.add_argument("scene", choices=WINDOWS)
     cli.add_argument("before", type=Path)
     cli.add_argument("after", type=Path)
+    cli.add_argument("--check-edits", action="store_true",
+                     help="compare the --edit-frames endpoints and the time of the first settled capture")
     args = cli.parse_args()
-    print(json.dumps(compare_play(args.scene, args.before, args.after), indent=2))
+    print(json.dumps(compare_play(args.scene, args.before, args.after, args.check_edits), indent=2))

@@ -1,10 +1,11 @@
 """The playable trace omits menus and never guesses a missing frame."""
 import sys
 import unittest
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/automation"))
-from play_timing import FIELDS, focus, paired_views, parse_play, summary
+from play_timing import EDIT_TIMES, FIELDS, edit_responses, focus, paired_views, parse_play, summary
 
 
 def sample(i=0, **kw):
@@ -54,3 +55,22 @@ class PlayTiming(unittest.TestCase):
                          {"left": 4, "right": 4, "same_view": 2, "same_view_and_counts": 1})
         with self.assertRaises(ValueError):
             focus("race", b)
+
+    def test_edit_frames_distinguish_first_change_from_settled_image(self):
+        log = (sample() + sample(1, buttons=512, vblanks=2, pending=1)
+               + sample(2, buttons=512, terrain_faces=12) + "FC INTERVALS stable 3 0")
+        rows = parse_play(log, "stable")
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for t, value in zip(EDIT_TIMES, b"aabcbcccc", strict=True):
+                path = folder / f"archive-edit-0-{t:+04d}.png"
+                path.write_bytes(bytes([value]))
+            self.assertEqual(edit_responses("archive", folder, rows),
+                             [dict(input_tick=2, swaps=2, vblanks=3, settled_capture_ms=68)])
+            rows[2]["pending"] = 1
+            with self.assertRaises(ValueError):
+                edit_responses("archive", folder, rows)
+            rows[2]["pending"] = 0
+            path.write_bytes(b"x")
+            with self.assertRaises(ValueError):
+                edit_responses("archive", folder, rows)
