@@ -96,7 +96,7 @@ def main():
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable", *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable", *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "tileedges", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     args = parser.parse_args()
     if args.route in ("workshop", "relamp") and args.renderer not in ("stable", *LIGHTING):

@@ -116,6 +116,7 @@ pub struct Horizon {
     rolling: bool,
     lattice: bool,
     border: bool,
+    tile_edges: bool,
     terrain: Option<Terrain>,
     pub shared_samples: u32,
     incremental: bool,
@@ -274,6 +275,7 @@ impl Horizon {
             rolling: false,
             lattice: false,
             border: false,
+            tile_edges: false,
             terrain: None,
             shared_samples: 0,
             incremental: false,
@@ -586,6 +588,12 @@ impl Horizon {
             }
         }
     }
+    pub fn tile_edges(distance: i32, terrain: Terrain) -> Self {
+        Self {
+            tile_edges: true,
+            ..Self::border(distance, terrain)
+        }
+    }
     pub fn border(distance: i32, terrain: Terrain) -> Self {
         Self {
             border: true,
@@ -623,6 +631,34 @@ impl Horizon {
         }
         flags
     }
+    // The far tile behind the near chunk remains resident when its
+    // visibility bit is masked. Its last quad already owns the endpoint,
+    // including edges on the next patch. No adjacent lookup is needed.
+    fn edge_heights(&self, [x, z]: Key, side: usize) -> [i32; 3] {
+        let key = [x.div_euclid(4), z.div_euclid(4)];
+        let i = self.patch_index(key);
+        debug_assert_eq!(self.patches[i].key, Some(key));
+        let tile = (z.rem_euclid(4) * 4 + x.rem_euclid(4)) as usize;
+        let v = &self.patch(i)[tile * self.count..][..self.count];
+        let h = |j: usize| v[j].xyz[1] as i32;
+        // Each quad orders its corners by x, then z. The step is
+        // 8 m (four quads per tile) or 16 m (one quad per tile).
+        if self.step == 8 {
+            match side {
+                0 => [h(0), h(2), h(10)],
+                1 => [h(5), h(7), h(15)],
+                2 => [h(0), h(1), h(5)],
+                _ => [h(10), h(11), h(15)],
+            }
+        } else {
+            match side {
+                0 => [h(0), h(2), 0],
+                1 => [h(1), h(3), 0],
+                2 => [h(0), h(1), 0],
+                _ => [h(2), h(3), 0],
+            }
+        }
+    }
     fn stitch(&self, stream: &Stream, center: Key, i: usize, open: u8, out: &mut Vec<FarVertex>) {
         let slot = &stream.slots[i];
         let [x, z] = slot.key.unwrap();
@@ -633,14 +669,22 @@ impl Horizon {
             let edge = [x * 16 + dx.max(0) * 16, z * 16 + dz.max(0) * 16];
             let along = [dz.abs(), dx.abs()];
             let point = |i: i32| [edge[0] + i * along[0], edge[1] + i * along[1]];
-            let mut h0 = 0;
-            let mut h1 = 0;
+            let [mut h0, mut h1, last] = if self.tile_edges {
+                self.edge_heights([x, z], side)
+            } else {
+                [0; 3]
+            };
             for i in 0..16 {
                 if i % self.step == 0 {
-                    let [a, b] = point(i);
-                    let [c, d] = point(i + self.step);
-                    h0 = self.node_height(a, b);
-                    h1 = self.node_height(c, d);
+                    if !self.tile_edges {
+                        let [a, b] = point(i);
+                        let [c, d] = point(i + self.step);
+                        h0 = self.node_height(a, b);
+                        h1 = self.node_height(c, d);
+                    } else if i != 0 {
+                        h0 = h1;
+                        h1 = last;
+                    }
                 }
                 let (height, material) = slot.rim[side][i as usize];
                 let y = height as i32 * 16;
@@ -1372,10 +1416,17 @@ fn cached_edges_match_full_scan() {
     check_edges(Horizon::lattice(512));
     check_edges(Horizon::border(512, Terrain::islands(7)));
 }
+
+#[test]
+fn masked_tiles_match_neighbor_sampling_at_all_distances() {
+    for distance in [256, 512, 1024] {
+        check_edges(Horizon::tile_edges(distance, Terrain::islands(7)));
+    }
+}
 #[cfg(test)]
 fn check_edges(mut delta: Horizon) {
     let mut s = Stream::new(Terrain::islands(7), 3, 8 << 20);
-    let mut reference = Horizon::new(512);
+    let mut reference = Horizon::new(delta.distance);
 
     let mut transferred = [0; 2];
     for center in [

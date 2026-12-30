@@ -274,3 +274,7 @@ slabs、crop、window には各 result.json のあるディレクトリ、left�
 ## 建築が密集した場合
 
 [頂点の確保量と詳細地形の欠落](optimization-history.md#密集した建築と頂点の確保量)を PC と PPSSPP で比較した。通常版は面数を確認してから確保する。従来版で 44 チャンクが遠景だった条件でも 169 チャンクを表示するため、処理する面数が変わる。建築速度を比較するときはカメラと編集数に加えて詳細を表示できた数も揃える。
+
+## 接続面での高さの取得
+
+[境界の高さ](../research/psp-rendering.md#詳細地形の下にある遠景の高さ)を比較する。`cargo run --release --locked --manifest-path engine/Cargo.toml --example horizon -- --edges` は詳細地形を生成したあと、同じ外周の 48 チャンクを再公開した場合の処理を繰り返す。移動、描画、GE 待ちは含まない。PPSSPP では[外周の高さと色の再利用](#外周の高さと色の再利用)の比較を `border` と `tileedges` に変更。3 秒 1 回ずつ。沿岸の 1024 m は `--mode coast --terrain extreme` を指定。録画は 512 m のみ。[比較表](optimization-history.md#詳細地形に隠れた遠景から高さを読む)。

@@ -60,7 +60,66 @@ fn border_benchmark() {
     }
 }
 
+// Re-publish a completed perimeter to isolate the cost of generating the
+// seams, without including terrain generation or a moving camera.
+fn edge_benchmark() {
+    let terrain = Terrain::islands(7);
+    let mut s = Stream::new(terrain, 6, 8 << 20);
+    s.focus([-4, 3], [0., -1.], [0., -1.]);
+    while s.pending() > 0 {
+        s.step();
+    }
+    let perimeter: Vec<_> = s
+        .slots
+        .iter()
+        .enumerate()
+        .filter_map(|(i, slot)| {
+            let [x, z] = slot.key.unwrap();
+            ((x + 4).abs().max((z - 3).abs()) == 6).then_some(i)
+        })
+        .collect();
+    assert_eq!(perimeter.len(), 48);
+    for d in [512, 1024] {
+        let mut versions = [Horizon::border(d, terrain), Horizon::tile_edges(d, terrain)];
+        let mut times = [[0; 7]; 2];
+        for pass in 0..8 {
+            let mut totals = [0usize; 2];
+            for j in 0..2 {
+                let k = j ^ (pass & 1);
+                let h = &mut versions[k];
+                h.sync(&s, |_| {});
+                let start = Instant::now();
+                for _ in 0..512 {
+                    for &i in &perimeter {
+                        s.last_slot = i;
+                        s.stats.generated += 1;
+                        h.sync(&s, |v| totals[k] += core::mem::size_of_val(black_box(v)));
+                    }
+                }
+                if pass != 0 {
+                    times[k][pass - 1] = start.elapsed().as_nanos();
+                }
+            }
+            assert!(totals[0] > 0);
+            assert_eq!(totals[0], totals[1]);
+            if pass == 7 {
+                println!("{d}m bytes={} perimeters=512", totals[0]);
+            }
+        }
+        for (k, row) in times.iter_mut().enumerate() {
+            row.sort_unstable();
+            println!(
+                "{d}m tile_edges={k} median_ns_per_perimeter={} passes_ns={row:?}",
+                row[3] / 512
+            );
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--edges") {
+        return edge_benchmark();
+    }
     if std::env::args().nth(1).as_deref() == Some("--border") {
         return border_benchmark();
     }
