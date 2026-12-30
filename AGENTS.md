@@ -64,3 +64,5 @@
 - 流体を変更したときは[通常版の回収・再起動・再設置](docs/benchmarks/experiments.md#空の水路を読み直して再設置)と[試験版の水面と保存](docs/benchmarks/experiments.md#水源を回収して流れを戻す)を分けて検査する。試験版の違いを通常版や実機の到達点として扱わない。
 
 - 持ち物・保存の変更では [v3 の対象](docs/development/save-format.md#バケツを含む-v3)を確認し、旧世代の再符号化、収納・死亡回収・共有在庫と画面を検査する。バケツは通常 PBP の `check_demo.py --group first_bucket`（新規の島での製作と復元）と `--group bucket`（準備した水路で回収・再起動・再設置）を区別する。
+
+- 流れと搬送の変更は [曲がる水路](docs/development/simulation.md#曲がり角と落ち口の搬送)を含めて検証する。`cargo test --locked --manifest-path engine/Cargo.toml --example current --example shallows`、通常 PPSSPP 版の `check_demo.py --group bend --group elbow` で泳ぎと照準の方向を確認する。滝の比較とフレーム記録は [PPSSPP 専用](docs/benchmarks/60fps.md#落ち口と下段のフレーム時間)。実機の保護条件を緩めない。

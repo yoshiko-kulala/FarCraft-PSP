@@ -1656,3 +1656,21 @@ python3 tools/automation/check_demo.py --group bucket_backup --group recovery
 ```
 
 ローカルの試遊用 ZIP は通常版 c00c9576 と水路の 2 枠を収録。空の一時領域に展開し、枠 2 の水と枠 3 の溶岩で各 1 回起動した。各 3 枚（開始、製作、回収）を操作試験の画像と照合し、終了後も同梱した 2 枠の原本に変更がないことを確認。既存のメモリースティックへの上書きは避ける。
+
+## 曲がり角から滝へ
+
+7c959ee。上段の (15,83,14) で水位 5/7。東から流入し、南にだけ下流がある。修正前は通常 PBP の定点 `elbow` に STILL が出て、`bend` で無操作のまま 275 tick 経過しても X=15.112453 で止まった。PC の物と泳ぎでも停止を再現。方向だけ直すとアイテムは通るが、人の幅が残って 270 tick で衝突 237 回。内壁や床に体がかかる間の押し出しを加えて衝突 0。通常版で S 表示、(17,81,16) への到着、PC と 1,088 B の一致を確認した。試験用セーブで開始。通常版の直線、回収後の空の水路の再読込と再設置、水と溶岩のバケツ往復も通過した。専用 PRX と[実機](../hardware/psp-go.md#2-回曲がる水路)では同じ初期データで終点と復元を確認した。
+
+## 滝の側面のアニメーション
+
+`water-falls` は PPSSPP の比較専用。水位・半透明・水面の流れを有効にした上で、近くの滝の側面だけを比較する。流れが重なる目線付近の列で、幅 1、高さ 2〜4 の側面に限り、既存の水の模様を下に動かす。水面と異なり側面は不透明。目線を越える面はカメラ座標で切り、前フレームの投影を流用しない。遠方・幅広い面・高所視点・頂点不足では元の面を残す。目線より上だけの区間や 1 m ごとに分割された側面には対応しない。汎用の液体表現としては未完成。
+
+```sh
+source tools/setup/env.sh
+cargo build --release --locked --manifest-path engine/Cargo.toml --example shallows
+FC_SCENE=play FC_TIMELINE=1 FC_SHALLOWS=4 FC_RIPPLES=1 FC_WATER_GRADE=1 ./tools/setup/build.sh rust ppsspp 1
+FC_SCENE=play FC_TIMELINE=1 FC_SHALLOWS=4 FC_RIPPLES=1 FC_WATER_GRADE=1 FC_WATER_FALLS=1 ./tools/setup/build.sh rust ppsspp 1
+python3 tools/automation/check_shallows.py --falls
+```
+
+`cascade` は正面から 80 枚を 20 Hz で撮影。480×272 の壁領域の外は全画素一致。照準より上の模様は無効時の移動 0 に対し有効時に毎コマ下へ約 9 px。目視でも縦に動く。操作と照準を含め上段 `elbow` と直線 `east` はそれぞれ全 80 枚一致。移動する `bend` は両版で各 267 姿勢が PC と一致し、共通 tick の同一姿勢 266 点、276 tick 後に同じセーブ。画面 42 の下段右岸に短い明線が両版で残る。改善の対象に含めていない。
