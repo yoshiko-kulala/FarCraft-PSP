@@ -239,7 +239,8 @@ impl Scene {
         };
         stream.allocation = match allocation {
             Some("packed") => Allocation::Pack,
-            Some("planned" | "reserve") => Allocation::Plan,
+            Some("planned" | "repeat") => Allocation::Plan,
+            Some("reserve") => Allocation::Defer,
             _ => Allocation::Grow,
         };
         if crate::RENDER == "occlusion" {
@@ -420,10 +421,14 @@ impl Scene {
             self.peak_fallback = self.peak_fallback.max(h.fallback);
         }
         if let Some(start) = self.edit_started {
-            if !stream.slots.iter().any(|s| s.dirty_sections != 0) {
+            if !stream.pending_edits() {
                 self.edit_started = None;
-                self.edit_batches += 1;
-                self.edit_worst = self.edit_worst.max(crate::clock().wrapping_sub(start));
+                // A deferred replacement still has a dirty resident mesh.
+                // Do not count that batch as successfully displayed.
+                if !stream.detail_limited || stream.slots.iter().all(|s| s.dirty_sections == 0) {
+                    self.edit_batches += 1;
+                    self.edit_worst = self.edit_worst.max(crate::clock().wrapping_sub(start));
+                }
             }
         }
         self.front_us = crate::clock().wrapping_sub(t);
@@ -911,7 +916,7 @@ fn grid_reserve_enabled() -> bool {
         && crate::SCENE == "play"
         && crate::RENDER == "stable"
         && option_env!("FC_ROOM_TRACE") != Some("1")
-        && (option_env!("FC_RESTORE_TRIAL") == Some("reserve")
+        && (matches!(option_env!("FC_RESTORE_TRIAL"), Some("repeat" | "reserve"))
             || (option_env!("FC_RESTORE_TRIAL") == Some("off")
                 && option_env!("FC_MESH_ALLOC") == Some("reserve")))
 }

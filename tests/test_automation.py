@@ -307,6 +307,35 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 check_cart_path(path, seats, mode)
 
+    def test_dense_cycle_checks_each_slot_and_memory_after_swap(self):
+        from check_restore import cycle_metrics
+        ref = [[169, 0, 8409696, 0, 169, 262803]]
+        slot = ("FC RESTORE reserve 0 169 0 4000000 4100000\n"
+                "FC RESERVE 1 233928\nFC DETAIL 8409696 0 169 262803 0\n"
+                "FC SPACE 0 2048 1024\n")
+        log = slot * 2 + "FC EXIT\n"
+        self.assertEqual(cycle_metrics(log, ref, 2), [(2048, 1024)]*2)
+        for bad in (log.replace("FC EXIT", ""), log.replace("SPACE 0", "SPACE 1", 1),
+                    log.replace("1024", "0"), log.replace("2048", "512"),
+                    log.replace("233928", "739328", 1), slot+log):
+            with self.assertRaises(ValueError):
+                cycle_metrics(bad, ref, 2)
+
+    def test_dense_rotation_requires_stable_coverage_and_a_drained_queue(self):
+        from check_restore import turn_metrics
+        ref = [158, 11, 8845504, 0, 169, 276422]
+        before = "FC QUEUE 158 96 4 11 18250 53120 87"
+        after = "FC QUEUE 158 11 0 11 0 0 0"
+        self.assertEqual(turn_metrics(before, ref, False), (85, 4, 18250, 53120, 87))
+        self.assertEqual(turn_metrics(after, ref, True), (0, 0, 0, 0, 0))
+        with self.assertRaises(ValueError):
+            turn_metrics(after, ref, False)
+        for bad in ("", before, after+"\n"+after, after.replace("158", "157"),
+                    after.replace("11", "12"), after.replace("0 11", "1 11"),
+                    after.replace("0 0 0", "0 1 0")):
+            with self.assertRaises(ValueError):
+                turn_metrics(bad, ref, True)
+
     def test_detail_reserve_requires_releasing_far_vertices(self):
         from check_restore import pressure_metrics
         counts = [169, 0, 8409696, 0, 169, 262803]

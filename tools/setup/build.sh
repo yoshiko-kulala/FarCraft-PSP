@@ -74,7 +74,7 @@ export FC_ANIMALS=${FC_ANIMALS:-cached}
 export FC_ROOM_TRACE=${FC_ROOM_TRACE:-0}
 export FC_RESTORE_TRIAL=${FC_RESTORE_TRIAL:-off}
 if [[ $FC_RESTORE_TRIAL != off ]]; then
-    [[ $FC_RESTORE_TRIAL =~ ^(full|reuse|far|packed|planned|reserve)$ && $FC_SCENE == play && $target == ppsspp &&
+    [[ $FC_RESTORE_TRIAL =~ ^(full|reuse|far|packed|planned|repeat|reserve)$ && $FC_SCENE == play && $target == ppsspp &&
        $language == rust && $FC_ROOM_TRACE == 0 && $FC_RENDER == stable ]] || exit 2
 fi
 export FC_ROOM_LOAD=${FC_ROOM_LOAD:-reuse}

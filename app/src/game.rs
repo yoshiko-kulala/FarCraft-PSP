@@ -963,7 +963,10 @@ pub unsafe fn run() {
                         // The old scene is still valid until Snapshot::restore
                         // replaces the world. Compare both edit maps here.
                         let mut kept = if !linked
-                            && !matches!(restore_trial, "full" | "packed" | "planned" | "reserve")
+                            && !matches!(
+                                restore_trial,
+                                "full" | "packed" | "planned" | "repeat" | "reserve"
+                            )
                             && crate::RENDER == "stable"
                             && option_env!("FC_ROOM_TRACE") != Some("1")
                             && game.terrain == s.terrain
@@ -1038,7 +1041,7 @@ pub unsafe fn run() {
             if restore_trial == "far" {
                 writeln!(line, "FC HORIZON {far}").unwrap();
             }
-            if restore_trial == "reserve" {
+            if matches!(restore_trial, "repeat" | "reserve") {
                 let h = scene.horizon.as_ref().unwrap();
                 writeln!(
                     line,
@@ -1048,7 +1051,10 @@ pub unsafe fn run() {
                 )
                 .unwrap();
             }
-            if matches!(restore_trial, "full" | "packed" | "planned" | "reserve") {
+            if matches!(
+                restore_trial,
+                "full" | "packed" | "planned" | "repeat" | "reserve"
+            ) {
                 let stream = scene.stream.as_ref().unwrap();
                 let quads: usize = stream.slots.iter().map(|s| s.mesh.quads()).sum();
                 writeln!(
@@ -1063,7 +1069,36 @@ pub unsafe fn run() {
                 .unwrap();
             }
             crate::emit(&line);
+            if restore_trial == "reserve" {
+                line.clear();
+                writeln!(
+                    line,
+                    "FC SPACE {} {} {}",
+                    game.world,
+                    sceKernelTotalFreeMemSize(),
+                    sceKernelMaxFreeMemSize()
+                )
+                .unwrap();
+                crate::emit(&line);
+            }
         }
+    }
+    if !linked && matches!(restore_trial, "repeat" | "reserve") {
+        let stream = scene.stream.as_ref().unwrap();
+        line.clear();
+        writeln!(
+            line,
+            "FC QUEUE {} {} {} {} {} {} {}",
+            stream.stats.generated,
+            stream.stats.rejected,
+            stream.pending(),
+            scene.horizon.as_ref().unwrap().fallback,
+            scene.profile[0],
+            scene.profile[1],
+            scene.late
+        )
+        .unwrap();
+        crate::emit(&line);
     }
     sceGuTerm();
     crate::emit("FC EXIT\n");

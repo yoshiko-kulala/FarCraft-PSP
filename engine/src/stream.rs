@@ -19,7 +19,15 @@ pub struct Slot {
     pub key: Option<Key>,
     pub mesh: Mesh,
     pub dirty_sections: u8,
+    blocked: Blocked,
     pub rim: [[(u8, u8); 16]; 4],
+}
+#[derive(Default, PartialEq, Eq)]
+enum Blocked {
+    #[default]
+    No,
+    Bytes,
+    Faces,
 }
 #[derive(Default)]
 pub struct Stats {
@@ -48,6 +56,8 @@ pub enum Allocation {
     Grow,
     Pack,
     Plan,
+    /// Plan dense sections and retry failed jobs only when their inputs change.
+    Defer,
 }
 struct Job {
     part: usize,
@@ -156,6 +166,13 @@ impl Stream {
     pub fn bytes(&self) -> usize {
         self.slots.iter().map(|s| s.mesh.bytes()).sum::<usize>() + self.work.mesh.bytes()
     }
+    /// A failed edit stays marked dirty for a later rebuild, but must
+    /// not keep the synchronous editing path active every frame.
+    pub fn pending_edits(&self) -> bool {
+        self.slots
+            .iter()
+            .any(|s| s.dirty_sections != 0 && s.blocked == Blocked::No)
+    }
     pub fn dirty(&mut self, key: Key) {
         self.dirty_sections(key, 0b111111);
     }
@@ -165,6 +182,13 @@ impl Stream {
             self.job = None;
         }
         let i = self.index(key);
+        // A missing slot has no key. An edit to an off-screen chunk can
+        // share its index, so check coverage before allowing another try.
+        if self.detail_limited
+            && (0..2).all(|a| key[a].abs_diff(self.center[a]) <= self.radius as u32)
+        {
+            self.slots[i].blocked = Blocked::No;
+        }
         if self.has(key) {
             self.slots[i].dirty_sections |= mask;
             if let Some(field) = &mut self.occlusion {
@@ -181,6 +205,7 @@ impl Stream {
             return;
         }
         self.preview = false;
+        let moved = self.center != center;
         self.center = center;
         self.direction = direction;
         let r = self.radius;
@@ -197,6 +222,11 @@ impl Stream {
                 let k = [center[0] + x, center[1] + z];
                 let i = self.index(k);
                 let slot = &mut self.slots[i];
+                // On a shift, aliases change and outgoing meshes become
+                // reclaimable. A new viewing direction alone does neither.
+                if moved {
+                    slot.blocked = Blocked::No;
+                }
                 if slot.key != Some(k) {
                     if slot.key.take().is_some() {
                         if let Some(field) = &mut self.occlusion {
@@ -208,6 +238,7 @@ impl Stream {
                     slot.dirty_sections = 0;
                 }
                 if (slot.key.is_none() || slot.dirty_sections != 0)
+                    && slot.blocked == Blocked::No
                     && !self.job.as_ref().is_some_and(|j| j.key == k)
                 {
                     self.queue.push(k);
@@ -439,10 +470,12 @@ impl Stream {
             }
             let start = self.work.mesh.vertices.len();
             // Only a dense final section knows the final allocation size.
-            let plan = self.allocation == Allocation::Plan && job.y + 16 > job.top && {
-                let changes = edits.region(job.key);
-                changes.len() >= 64 && changes[changes.len() - 64].cell[1] >= job.y
-            };
+            let plan = matches!(self.allocation, Allocation::Plan | Allocation::Defer)
+                && job.y + 16 > job.top
+                && {
+                    let changes = edits.region(job.key);
+                    changes.len() >= 64 && changes[changes.len() - 64].cell[1] >= job.y
+                };
             let ok = if plan
                 && self.work.mesh.append_planned(
                     &self.work.section,
@@ -470,6 +503,11 @@ impl Stream {
             ok
         };
         if !ok {
+            if self.allocation == Allocation::Defer && !self.preview {
+                let i = self.index(job.key);
+                self.slots[i].blocked = Blocked::Faces;
+                self.work.mesh = Mesh::default();
+            }
             self.detail_limited |= !self.preview;
             self.preview = false;
             self.stats.rejected += 1;
@@ -486,13 +524,15 @@ impl Stream {
         let job = self.job.take()?;
         let i = self.index(job.key);
         // A single large section can nearly double a growing Vec. Only
-        // pack edited candidates over their share of the cache. Never
-        // relocate a resident mesh or require a second GE upload.
+        // pack oversized edited candidates, except during recovery: a
+        // freshly cleared chunk can still hold the previous build's
+        // allocation. Never relocate a resident mesh in the GE queue.
+        let recovering = self.detail_limited && self.allocation == Allocation::Defer;
         let v = &mut self.work.mesh.vertices;
         if self.allocation != Allocation::Grow
             && v.capacity() > v.len()
             && v.capacity() * size_of::<crate::render::Vertex>() * self.slots.len() > self.limit
-            && !edits.region(job.key).is_empty()
+            && (recovering || !edits.region(job.key).is_empty())
         {
             let mut exact = Vec::new();
             if exact.try_reserve_exact(v.len()).is_ok() {
@@ -501,6 +541,7 @@ impl Stream {
                 self.stats.packed += 1;
             }
         }
+        let released = recovering && self.slots[i].mesh.bytes() > self.work.mesh.bytes();
         if self.bytes() > self.limit {
             // Reclaim oversized capacities before rejecting the candidate.
             for s in &mut self.slots {
@@ -513,6 +554,9 @@ impl Stream {
             let limit = self.limit + if self.grid_reserve { GRID_RESERVE } else { 0 };
             if self.bytes() - self.slots[i].mesh.bytes() > limit {
                 self.work.mesh = Mesh::default();
+                if self.allocation == Allocation::Defer {
+                    self.slots[i].blocked = Blocked::Bytes;
+                }
                 self.detail_limited = true;
                 self.stats.rejected += 1;
                 return None;
@@ -567,6 +611,16 @@ impl Stream {
         }
         slot.key = Some(job.key);
         slot.dirty_sections = 0;
+        if released {
+            // A smaller replacement can make an earlier candidate fit
+            // even if the player never moves or turns the camera again.
+            for s in &mut self.slots {
+                if s.blocked == Blocked::Bytes {
+                    s.blocked = Blocked::No;
+                    self.direction = [99, 99];
+                }
+            }
+        }
         if self.detail_limited
             && self.queue.is_empty()
             && self
@@ -620,6 +674,41 @@ mod tests {
         s.focus([0, 0], [0., -1.], [0., 0.]);
         settle(&mut s);
         assert_eq!(s.stats.generated, generated + 1);
+    }
+    #[test]
+    fn oversized_edit_waits_for_an_actual_change_and_keeps_resident_vertices() {
+        let t = Terrain::classic(7);
+        let mut s = Stream::new(t, 1, 1 << 20);
+        s.allocation = Allocation::Defer;
+        s.focus([0; 2], [0., -1.], [0.; 2]);
+        settle(&mut s);
+        let before = s.slots[0].mesh.vertices.clone();
+        let mut e = Edits::default();
+        for y in 54..96 {
+            for z in 1..15 {
+                for x in 1..15 {
+                    if (x + y + z) % 2 == 0 {
+                        assert!(e.set(t, [x, y, z], 10));
+                    }
+                }
+            }
+        }
+        s.dirty([0; 2]);
+        s.focus([0; 2], [0., -1.], [0.; 2]);
+        assert!(s.pending_edits());
+        s.preload_batch(&e, usize::MAX, |_, _| panic!("published over-limit mesh"));
+        assert_eq!(s.stats.rejected, 1);
+        assert!(s.detail_limited && !s.pending_edits());
+        assert!(s.bytes() <= s.limit);
+        assert!(s.slots[0].mesh.vertices == before);
+        s.focus([0; 2], [1., 0.], [0.; 2]);
+        assert_eq!(s.pending(), 0);
+        s.dirty([0; 2]);
+        s.focus([0; 2], [1., 0.], [0.; 2]);
+        assert!(s.pending_edits());
+        settle(&mut s);
+        assert!(!s.detail_limited && !s.pending_edits());
+        assert!(s.slots[0].mesh.vertices == before);
     }
     #[test]
     fn cancellation_priority_and_limits() {

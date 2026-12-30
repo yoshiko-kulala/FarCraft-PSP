@@ -41,7 +41,7 @@ fn generate(g: &Game, budget: usize, pack: Allocation) -> Stream {
 
 fn reserved(g: &Game) -> Stream {
     let mut s = Stream::new(g.terrain, 6, DETAIL_LIMIT);
-    s.allocation = Plan;
+    s.allocation = Allocation::Defer;
     s.focus([0, 0], [0., -1.], [0.; 2]);
     s.preload_balanced(&g.edits, |_, _| {});
     s
@@ -207,5 +207,82 @@ fn dense_grid_reserve_stays_within_the_combined_budget() {
                 assert!(a.mesh.vertices == b.mesh.vertices);
             }
         }
+    }
+}
+
+#[test]
+fn turns_do_not_retry_missing_chunks_until_space_or_terrain_changes() {
+    use farcraft::{
+        lod::Horizon,
+        stream::{key, GRID_RESERVE},
+    };
+    let mut g = world(224);
+    let mut s = reserved(&g);
+    let mut h = Horizon::shared_grid(512);
+    let cover = |h: &mut Horizon, s: &Stream| {
+        h.sync(s, |_| {});
+        let missing = s.slots.iter().filter(|v| v.key.is_none()).count();
+        assert_eq!(h.fallback, missing);
+        assert_eq!(s.detail_limited, missing > 0);
+        assert!(s.has(s.center));
+        assert!(s.stats.peak <= DETAIL_LIMIT + GRID_RESERVE);
+        for p in &h.patches {
+            let [x, z] = p.key.unwrap().map(|a| a * 4);
+            for i in 0..16 {
+                assert_eq!(p.mask & (1 << i) != 0, s.has([x + i % 4, z + i / 4]));
+            }
+        }
+    };
+    cover(&mut h, &s);
+    let missing = s.stats.rejected;
+    assert!(missing > 0);
+    let k = (-6..=6)
+        .flat_map(|x| (-6..=6).map(move |z| [x, z]))
+        .find(|&k| !s.has(k))
+        .unwrap();
+    s.dirty([k[0] + 13, k[1]]);
+    for n in 0..360 {
+        let (x, z) = (n as f32).to_radians().sin_cos();
+        s.focus([0, 0], [x, z], [0.; 2]);
+        assert_eq!(s.pending(), 0);
+    }
+    s.dirty(k);
+    s.focus([0, 0], [0., -1.], [0.; 2]);
+    assert_eq!(s.pending(), 1);
+    s.preload_batch(&g.edits, usize::MAX, |_, _| {});
+    assert_eq!(s.stats.rejected, missing + 1);
+
+    // Reuse the same ring positions in both directions. Detailed geometry
+    // must return over sparse terrain, including west of the origin.
+    for center in [[-5, -4], [0, 0], [13, -1], [0, 0]] {
+        s.focus(center, [0., -1.], [0.; 2]);
+        s.preload_batch(&g.edits, usize::MAX, |_, _| {});
+        cover(&mut h, &s);
+        assert_eq!(s.detail_limited, center == [0, 0]);
+    }
+
+    // A local demolition frees space. No further motion or turns should
+    // be needed to recover all distant chunks from the unchanged ring.
+    g.edits.0.retain(|e| {
+        let [x, _, z] = e.cell;
+        let [a, b] = key(x, z);
+        a.abs() > 2 || b.abs() > 2
+    });
+    for x in -3..=3 {
+        for z in -3..=3 {
+            s.dirty([x, z]);
+        }
+    }
+    for _ in 0..2 {
+        s.focus([0, 0], [0., -1.], [0.; 2]);
+        s.preload_batch(&g.edits, usize::MAX, |_, _| {});
+    }
+    cover(&mut h, &s);
+    assert!(!s.detail_limited);
+    let reference = generate(&g, 32 << 20, Grow);
+    for (a, b) in s.slots.iter().zip(&reference.slots) {
+        assert_eq!(a.key, b.key);
+        assert_eq!(a.rim, b.rim);
+        assert!(a.mesh.vertices == b.mesh.vertices);
     }
 }
