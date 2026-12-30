@@ -115,6 +115,15 @@ pub enum Path {
     PatchBits,
     Sliced,
 }
+
+impl Path {
+    // Crest skips natural air above the canopy but preserves the binary
+    // order, section ranges and per-vertex shading used by shared layers.
+    fn reusable_sections(self) -> bool {
+        matches!(self, Self::Standard | Self::Crest)
+    }
+}
+
 #[derive(Default, Copy, Clone, PartialEq, Eq)]
 pub enum Allocation {
     #[default]
@@ -284,7 +293,7 @@ impl Stream {
         // identical runs exist in another slot or a live template.
         if !self.allocation.shares()
             || self.stats.peak < self.limit / 2
-            || self.path != Path::Standard
+            || !self.path.reusable_sections()
         {
             return None;
         }
@@ -496,7 +505,7 @@ impl Stream {
         let r = self.radius;
         if !(1..=8).contains(&r)
             || self.terrain != terrain
-            || self.path != Path::Standard
+            || !self.path.reusable_sections()
             || self.occlusion.is_some()
             || self.job.is_some()
             || !self.queue.is_empty()
@@ -1446,8 +1455,9 @@ fn room_pages_can_arrive_between_complete_chunk_batches() {
 #[test]
 fn switching_islands_preserves_only_unedited_neighborhoods() {
     let t = Terrain::islands(7);
-    let init = |r, center, e: &Edits| {
+    let init = |r, center, e: &Edits, path| {
         let mut s = Stream::new(t, r, 8 << 20);
+        s.path = path;
         s.focus(center, [0., -1.], [0.; 2]);
         assert_eq!(s.preload_batch(e, usize::MAX, |_, _| {}), 0);
         assert_eq!(s.stats.rejected, 0);
@@ -1468,28 +1478,30 @@ fn switching_islands_preserves_only_unedited_neighborhoods() {
             assert!(e.set(t, [x, 95, z + 16 * r], 10));
             assert!(e.set(t, [x + 15, 30, z + 16], 0) || t.block(x + 15, 30, z + 16) == 0);
         }
-        let mut s = init(r, center, &old);
-        let pointers: Vec<_> = s.slots.iter().map(|v| v.mesh.vertices.as_ptr()).collect();
-        let kept = s.retain_natural(t, next, &old, &new).unwrap();
-        assert!(kept > 0);
-        assert_eq!(kept + s.pending(), s.slots.len());
-        assert!(!s.has([next[0] - r, next[1]]));
-        assert!(!s.has([next[0] + 1, next[1]]));
-        for (slot, ptr) in s.slots.iter().zip(pointers) {
-            if slot.key.is_some() {
-                assert_eq!(slot.mesh.vertices.as_ptr(), ptr);
+        let reference = init(r, next, &new, Path::Standard);
+        for path in [Path::Standard, Path::Crest] {
+            let mut s = init(r, center, &old, path);
+            let pointers: Vec<_> = s.slots.iter().map(|v| v.mesh.vertices.as_ptr()).collect();
+            let kept = s.retain_natural(t, next, &old, &new).unwrap();
+            assert!(kept > 0);
+            assert_eq!(kept + s.pending(), s.slots.len());
+            assert!(!s.has([next[0] - r, next[1]]));
+            assert!(!s.has([next[0] + 1, next[1]]));
+            for (slot, ptr) in s.slots.iter().zip(pointers) {
+                if slot.key.is_some() {
+                    assert_eq!(slot.mesh.vertices.as_ptr(), ptr);
+                }
             }
-        }
-        let mut uploads = 0;
-        while s.preload_batch(&new, 3, |_, _| uploads += 1) != 0 {}
-        assert_eq!(uploads + kept, s.slots.len());
-        assert_eq!(s.stats.rejected, 0);
-        let reference = init(r, next, &new);
-        for (a, b) in s.slots.iter().zip(&reference.slots) {
-            assert_eq!(a.key, b.key);
-            assert_eq!(a.rim, b.rim);
-            assert_eq!(a.mesh.open, b.mesh.open);
-            assert!(a.mesh.vertices == b.mesh.vertices);
+            let mut uploads = 0;
+            while s.preload_batch(&new, 3, |_, _| uploads += 1) != 0 {}
+            assert_eq!(uploads + kept, s.slots.len());
+            assert_eq!(s.stats.rejected, 0);
+            for (a, b) in s.slots.iter().zip(&reference.slots) {
+                assert_eq!(a.key, b.key);
+                assert_eq!(a.rim, b.rim);
+                assert_eq!(a.mesh.open, b.mesh.open);
+                assert!(a.mesh.vertices == b.mesh.vertices);
+            }
         }
     }
 }

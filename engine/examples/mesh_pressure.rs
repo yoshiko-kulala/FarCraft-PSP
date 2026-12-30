@@ -654,3 +654,56 @@ fn scattered_materials_keep_the_warning_and_never_change_resident_faces() {
         assert!(v == b.mesh.vertices);
     }
 }
+
+#[cfg(feature = "spans")]
+#[test]
+fn crest_preserves_shared_layers_and_the_dense_budget() {
+    use farcraft::stream::Path;
+    for variant in ["repeat", "vary", "scatter"] {
+        let mut g = world(224);
+        match variant {
+            "vary" => vary(&mut g),
+            "scatter" => scatter(&mut g),
+            _ => (),
+        }
+        let mut s = Stream::new(g.terrain, 6, DETAIL_LIMIT);
+        s.path = Path::Crest;
+        s.allocation = Allocation::Spans;
+        s.focus([0; 2], [0., -1.], [0.; 2]);
+        s.preload_balanced(&g.edits, |_, _| {});
+        let reference = balanced(&g, Allocation::Spans);
+        println!(
+            "{variant} generated={} rejected={} peak={} layers={} local={}",
+            s.stats.generated,
+            s.stats.rejected,
+            s.stats.peak,
+            s.shared_bytes(),
+            s.local_upper_bytes()
+        );
+        assert_eq!(s.stats.generated, reference.stats.generated);
+        assert_eq!(s.stats.rejected, reference.stats.rejected);
+        assert_eq!(s.detail_limited, reference.detail_limited);
+        assert_eq!(s.uses_grid_reserve(), reference.uses_grid_reserve());
+        assert_eq!(s.shared_bytes(), reference.shared_bytes());
+        assert_eq!(s.local_upper_bytes(), reference.local_upper_bytes());
+        if variant != "scatter" {
+            match_geometry(&s, &g);
+            let i = s.slots.iter().position(|k| k.upper().is_some()).unwrap();
+            let key = s.slots[i].key.unwrap();
+            for (y, id) in [(72, 10), (80, 0), (80, 10)] {
+                g.edits
+                    .set(g.terrain, [key[0] * 16 + 8, y, key[1] * 16 + 8], id);
+                s.dirty_sections(key, 1 << (y / 16));
+                s.focus([0; 2], [0., -1.], [0.; 2]);
+                s.preload_batch(&g.edits, usize::MAX, |_, _| {});
+                match_geometry(&s, &g);
+            }
+        } else {
+            assert!(s.detail_limited && s.stats.rejected > 0);
+            for (slot, old) in s.slots.iter().zip(&reference.slots) {
+                assert_eq!(slot.key, old.key);
+                assert!(slot.mesh.vertices == old.mesh.vertices);
+            }
+        }
+    }
+}
