@@ -1,4 +1,5 @@
 """Two to four ordinary PBP processes inside a private Linux loopback namespace."""
+import hashlib
 import os
 import argparse
 from pathlib import Path
@@ -502,6 +503,21 @@ def check_shoulder(log, clear):
         raise RuntimeError(f"unexpected guest placement: {edits}")
 
 
+def save_folder(preview):
+    return "FARCRAFT_PREVIEW" if preview else "FARCRAFT_DEV"
+
+
+def check_variant(log, root, preview):
+    lines = log.splitlines()
+    for marker in ("FC PREVIEW QUADS", "FC EDIT AUTO"):
+        if lines.count(marker) != int(preview):
+            raise RuntimeError("unexpected room renderer")
+    if any(line.startswith("FC INTERVALS ") for line in lines):
+        raise RuntimeError("unexpected timing build in the room")
+    if (root / save_folder(not preview)).exists():
+        raise RuntimeError("room used the other build's save folder")
+
+
 def main():
     parser = argparse.ArgumentParser()
     layouts = parser.add_mutually_exclusive_group()
@@ -509,6 +525,8 @@ def main():
                          help="guest aims at the corner of a host standing across a chunk boundary")
     parser.add_argument("--require-bounds", action="store_true",
                         help="check every initial guest negotiated the collision layout")
+    parser.add_argument("--auto-peer", choices=("host", "guest"),
+                        help="run the adaptive PPSSPP preview on one ordinary seat")
     parser.add_argument("--classic-room", choices=("host","guest"),
                         help="use a previous ordinary PBP for one seat and check fallback")
     layouts.add_argument("--team-rescue", action="store_true", help="drown and respawn the host by camp")
@@ -613,6 +631,12 @@ def main():
     legacy_pbp = ROOT / "build/trace-ppsspp/EBOOT.PBP"
     if options.legacy_peer and not legacy_pbp.is_file():
         parser.error("build trace-ppsspp first")
+    if options.auto_peer:
+        if folder != "demo-ppsspp" or options.classic_room or options.legacy_peer:
+            parser.error("--auto-peer uses uninstrumented builds without a legacy peer")
+        preview_pbp = ROOT / "build/preview-ppsspp-auto/EBOOT.PBP"
+        if not preview_pbp.is_file():
+            parser.error("build the adaptive PPSSPP preview first")
     if options.classic_room:
         legacy_pbp = ROOT / "build/demo-ppsspp-classic/EBOOT.PBP"
         if not legacy_pbp.is_file() or legacy_pbp.read_bytes() == pbp.read_bytes():
@@ -633,6 +657,17 @@ def main():
     dest.mkdir(parents=True)
     print(dest, flush=True)
     with TemporaryDirectory(dir=LOCAL) as tmp:
+        if options.auto_peer:
+            # Pin both packages for this run, including while other builds finish.
+            def checked_copy(source, name):
+                data = source.read_bytes()
+                print(name, hashlib.sha256(data).hexdigest(), flush=True)
+                local = Path(tmp) / name / "EBOOT.PBP"
+                local.parent.mkdir()
+                local.write_bytes(data)
+                return local
+            pbp = checked_copy(pbp, "ordinary")
+            preview_pbp = checked_copy(preview_pbp, "adaptive")
         sync = Path(tmp) / "timing"
         sync.write_bytes(bytes(4096))
         processes = []
@@ -658,7 +693,7 @@ def main():
                     keys += ",16.4:8:0.12,20:16:0.1,20.4:16384:0.1"
                 if fixture:
                     if i==1:
-                        path=mem / "PSP/FARCRAFT_DEV"
+                        path=mem / "PSP" / save_folder(role == options.auto_peer)
                         path.mkdir()
                         args = (["--seated"] if options.ride else ["--stride"] if options.stride
                                 else ["--same"] if options.same else ["--turn"] if options.turn else [])
@@ -756,7 +791,8 @@ def main():
                         f"--screenshot-at={screens}", f"--timeout-emulated={duration}",f"--adhoc-loss={options.loss}", f"--adhoc-delay={options.delay_ms}", f"--timeout-wall={limit}"]
                 if i == 1:
                     args.append("--adhoc-server")
-                args.append(legacy_pbp if role in (options.legacy_peer, options.classic_room) else pbp)
+                package = legacy_pbp if role in (options.legacy_peer, options.classic_room) else pbp
+                args.append(preview_pbp if role == options.auto_peer else package)
                 with (dest / f"{role}.log").open("wb") as log:
                     processes.append(subprocess.Popen(args, cwd=mem, env=dict(os.environ, HOME=str(mem)),
                                                    stdout=log, stderr=subprocess.STDOUT))
@@ -771,6 +807,8 @@ def main():
         meals = 0
         for role in roles:
             log = (dest / f"{role}.log").read_text(errors="replace")
+            if options.auto_peer:
+                check_variant(log, Path(tmp) / role / "PSP", role == options.auto_peer)
             if "TIMEOUT" in log.splitlines():
                 raise TimeoutError(f"{role} exceeded the PPSSPP wall time limit")
             print(role, [s for s in log.splitlines()
@@ -850,7 +888,7 @@ def main():
                     check_rescue(log, len(roles), role == "host")
                 else:
                     meals += check_team(log, len(roles), role == "host")
-                directory = Path(tmp) / role / "PSP/FARCRAFT_DEV"
+                directory = Path(tmp) / role / "PSP" / save_folder(role == options.auto_peer)
                 if role == "host":
                     args = ["--rescue"] if options.team_rescue else []
                     subprocess.run([ROOT / "engine/target/release/examples/team", *args,

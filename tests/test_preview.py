@@ -3,11 +3,34 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/automation"))
+from check_adhoc import check_variant
+
+
 class PreviewBuild(unittest.TestCase):
+    def test_room_variants_use_separate_saves(self):
+        trace = "FC PREVIEW QUADS\nFC EDIT AUTO\nFC EXIT\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            check_variant("FC EXIT", root, False)
+            check_variant(trace, root, True)
+            for malformed in (trace + trace, "FC PREVIEW QUADS", trace + "FC INTERVALS stable 1 0"):
+                with self.assertRaises(RuntimeError):
+                    check_variant(malformed, root, True)
+            with self.assertRaises(RuntimeError):
+                check_variant(trace, root, False)
+            (root / "FARCRAFT_DEV").mkdir()
+            with self.assertRaises(RuntimeError):
+                check_variant(trace, root, True)
+            (root / "FARCRAFT_PREVIEW").mkdir()
+            with self.assertRaises(RuntimeError):
+                check_variant("FC EXIT", root, False)
+
     def test_rejects_unsupported_combinations_before_build(self):
         setup = Path(__file__).resolve().parents[1] / "tools/setup"
         with tempfile.TemporaryDirectory() as tmp:
