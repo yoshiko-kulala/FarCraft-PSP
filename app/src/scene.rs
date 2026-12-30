@@ -1333,15 +1333,15 @@ pub(crate) fn early_sharing() -> bool {
     matches!(
         option_env!("FC_RESTORE_TRIAL"),
         Some("early" | "early-align" | "early-words")
-    )
+    ) || (cfg!(feature = "play-preview") && option_env!("FC_MESH_ALLOC") == Some("early-words"))
 }
 
 fn effective_allocation() -> Option<&'static str> {
     match option_env!("FC_RESTORE_TRIAL") {
+        _ if early_sharing() => Some("spans"),
         Some("off") if crate::SCENE == "play" && env!("PV_LINK") == "0" => {
             option_env!("FC_MESH_ALLOC")
         }
-        _ if early_sharing() => Some("spans"),
         trial => trial,
     }
 }

@@ -95,7 +95,12 @@ if [[ $FC_EDIT_MS != 8 ]]; then
 fi
 [[ $FC_LIGHTING =~ ^(classic|local|deferred)$ ]] || exit 2
 export FC_MESH_ALLOC=${FC_MESH_ALLOC:-spans}
-[[ $FC_MESH_ALLOC =~ ^(grow|packed|planned|reserve|shared|windowed|spans)$ ]] || exit 2
+if [[ $FC_MESH_ALLOC == early-words ]]; then
+    [[ $FC_SCENE == play && $target == ppsspp && $FC_RENDER == splice-quads &&
+       $FC_TIMELINE == 0 && $FC_EDIT_MS == auto ]] || exit 2
+else
+    [[ $FC_MESH_ALLOC =~ ^(grow|packed|planned|reserve|shared|windowed|spans)$ ]] || exit 2
+fi
 export FC_DEPOT_POLICY=${FC_DEPOT_POLICY:-events}
 [[ $FC_DEPOT_POLICY =~ ^(events|poll)$ ]] || exit 2
 export FC_EDIT_SHIFT=${FC_EDIT_SHIFT:-words}
@@ -192,6 +197,7 @@ else
             if [[ $FC_RENDER == splice-quads ]]; then
                 out=$ROOT/build/preview-ppsspp
                 if [[ $FC_EDIT_MS == auto ]]; then out=$out-auto; fi
+                if [[ $FC_MESH_ALLOC == early-words ]]; then out=$out-dense; fi
             fi
             if [[ $FC_TIMELINE == 1 ]]; then
                 out=$ROOT/build/timing-ppsspp-$FC_RENDER
@@ -274,12 +280,17 @@ else
         fi
         if [[ $FC_SCENE == play && $FC_RENDER == splice-quads ]]; then
             features+=(--features play-preview)
+            if [[ $FC_MESH_ALLOC == early-words ]]; then
+                features+=(--features spans,farcraft/span-words)
+            fi
         fi
         cargo psp --release --locked "${features[@]}"
         cp target/mipsel-sony-psp/release/farcraft-psp.prx "$out/farcraft-psp.prx"
         if [[ $FC_SCENE == play ]]; then
             if [[ $FC_TIMELINE == 1 ]]; then
                 mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00003 "FarCraft PSP - PPSSPP Timing" "$out/PARAM.SFO"
+            elif [[ $FC_MESH_ALLOC == early-words ]]; then
+                mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00005 "FarCraft PSP - PPSSPP Dense" "$out/PARAM.SFO"
             elif [[ $FC_EDIT_MS == auto ]]; then
                 mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00004 "FarCraft PSP - PPSSPP Auto" "$out/PARAM.SFO"
             elif [[ $FC_RENDER == splice-quads ]]; then

@@ -1012,6 +1012,9 @@ pub unsafe fn run() {
     #[cfg(feature = "play-preview")]
     if option_env!("FC_EDIT_MS") == Some("auto") {
         crate::emit("FC EDIT AUTO\n");
+        if crate::scene::early_sharing() {
+            crate::emit("FC DENSE WORDS\n");
+        }
     }
     if env!("PV_LINK") == "0" {
         psp::enable_home_button();
@@ -1031,7 +1034,7 @@ pub unsafe fn run() {
     let linked = env!("PV_LINK") == "1";
     let restore_name = option_env!("FC_RESTORE_TRIAL").unwrap_or("off");
     // Both sharing thresholds use the same load and timing protocol.
-    let restore_trial = if crate::scene::early_sharing() {
+    let restore_trial = if restore_name != "off" && crate::scene::early_sharing() {
         "spans"
     } else {
         restore_name

@@ -79,11 +79,14 @@ fn balanced(g: &Game, mode: Allocation) -> Stream {
     s
 }
 
-fn build_fixture(path: &str, saved: Option<&str>, varied: bool) {
+fn build_fixture(path: &str, saved: Option<&str>, pattern: &str) {
     use farcraft::input::{Input, L, R};
     let mut g = world(224);
-    if varied {
-        vary(&mut g);
+    match pattern {
+        "--build-varied" => vary(&mut g),
+        "--build-scatter" => scatter(&mut g),
+        "--build" => (),
+        _ => unreachable!(),
     }
     g.player.pos = [8.5, 84.5, 8.5];
     g.player.yaw = 0.;
@@ -122,11 +125,14 @@ fn build_fixture(path: &str, saved: Option<&str>, varied: bool) {
 
 fn main() {
     if let Some(output) = std::env::args().nth(1) {
-        if output == "--build" || output == "--build-varied" {
+        if matches!(
+            output.as_str(),
+            "--build" | "--build-varied" | "--build-scatter"
+        ) {
             build_fixture(
                 &std::env::args().nth(2).unwrap(),
                 std::env::args().nth(3).as_deref(),
-                output == "--build-varied",
+                &output,
             );
             return;
         }
@@ -137,7 +143,7 @@ fn main() {
             assert_eq!(n, 224);
             vary(&mut g);
         } else if std::env::args().nth(4).as_deref() == Some("--scatter") {
-            assert_eq!(n, 224);
+            assert!(matches!(n, 224 | 256));
             scatter(&mut g);
         }
         let compare_reserve = std::env::args().nth(3).as_deref() == Some("--reserve");

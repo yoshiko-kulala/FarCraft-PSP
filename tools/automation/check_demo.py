@@ -229,6 +229,11 @@ def main():
             folder = folder.with_name(folder.name + "-edit-" + edit_ms)
     elif edit_ms == "auto":
         folder = ROOT / "build/preview-ppsspp-auto"
+    early = os.environ.get("FC_MESH_ALLOC") == "early-words"
+    if early:
+        if not args.preview_quads or args.time_play or edit_ms != "auto":
+            parser.error("early-words requires the automatic PPSSPP preview without timing")
+        folder = ROOT / "build/preview-ppsspp-auto-dense"
     isolated = args.preview_quads or args.time_play
     save_folder = "FARCRAFT_PREVIEW" if isolated else "FARCRAFT_DEV"
     if args.reuse_pbp is None:
@@ -273,6 +278,8 @@ def main():
                 raise ValueError("unexpected PBP variant")
             if (b"FC EDIT AUTO" in trace) != (edit_ms == "auto"):
                 raise ValueError("unexpected edit scheduler")
+            if (b"FC DENSE WORDS" in trace) != early:
+                raise ValueError("unexpected dense allocation policy")
             if isolated and (root / "FARCRAFT_DEV").exists():
                 raise ValueError("preview accessed the normal save directory")
             if b"FC EXIT" not in trace:
@@ -495,7 +502,12 @@ def main():
             subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
                             str(ROOT / "engine/Cargo.toml"), "--example", "mesh_pressure"], cwd=ROOT, check=True)
             probe = ROOT / "engine/target/release/examples/mesh_pressure"
-            for n, variant in ((175, ""), (192, ""), (224, ""), (224, "vary"), (224, "scatter")):
+            cases = [(175, ""), (192, ""), (224, ""), (224, "vary"), (224, "scatter")]
+            if early:
+                # The 256-block island retains the original scattered
+                # lower layers and adds 32 identical blocks per chunk.
+                cases.append((256, "scatter"))
+            for n, variant in cases:
                 name = f"dense{n}" + {"": "", "vary": "-unique", "scatter": "-scatter"}[variant]
                 root = Path(tmp) / name / "PSP"
                 base = root / save_folder
@@ -517,16 +529,17 @@ def main():
                                                    "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
                                                    "-f", "rawvideo", "-"])
                     allocation = os.environ.get("FC_MESH_ALLOC") or "spans"
-                    sharing = allocation in ("shared", "windowed", "spans")
+                    sharing = early or allocation in ("shared", "windowed", "spans")
                     limited = (allocation == "grow" or (n == 192 and not sharing and allocation != "reserve")
-                               or (n == 224 and not sharing) or variant == "scatter"
-                               or (variant == "vary" and allocation != "spans"))
+                               or (n == 224 and not sharing)
+                               or (variant == "scatter" and (n > 224 or not early))
+                               or (variant == "vary" and allocation != "spans" and not early))
                     check_detail_warning(raw, limited)
                     print(name, "detail warning", limited, flush=True)
                 else:
                     print("FFmpeg missing, skipping detail warning pixel checks", flush=True)
 
-            for suffix in ("", "-varied"):
+            for suffix in (("", "-varied", "-scatter") if early else ("", "-varied")):
                 name = "dense-build"+suffix
                 root = Path(tmp) / name / "PSP"
                 base = root / save_folder
