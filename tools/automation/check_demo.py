@@ -38,13 +38,14 @@ def check_placement_pixels(frame, stage):
     return total
 
 
-def check_equipped_pick(frame):
-    """An equipped pick with no spare must not show the stock warning."""
+def check_pick_stock(frame, empty=False):
+    """Only show the warning after breaking the pick and before crafting another."""
     if len(frame) != 480 * 272 * 3:
         raise ValueError("incomplete equipment frame")
     stripe = bytes.fromhex("ffdc80") * 4
-    if all(frame.startswith(stripe, (480*y + 326)*3) for y in range(205, 224)):
-        raise ValueError("unexpected placement warning with pick equipped")
+    rows = sum(frame.startswith(stripe, (480*y + 326)*3) for y in range(205, 224))
+    if rows != (19 if empty else 0):
+        raise ValueError("wrong placement warning for current pick stock")
 
 
 def check_sorter_pixels(frame, jammed):
@@ -146,7 +147,7 @@ def ascent_route(script, buttons, screens, prefix):
 
 def main():
     parser = argparse.ArgumentParser()
-    choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "race",
+    choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
                "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln", "sorting")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
@@ -778,30 +779,39 @@ def main():
             if (dest / "day.png").read_bytes() == (dest / "night.png").read_bytes():
                 raise ValueError("day and night should differ")
 
-        if "shafts" in groups:
+        if groups & {"shafts", "replacement"}:
             # Generate a new save by walking and mining on the host. From
             # the first use of the pick, all inputs here are digital.
             program = ["cargo", "run", "--quiet", "--locked", "--manifest-path",
                        str(ROOT / "engine/Cargo.toml"), "--example", "first_materials", "--"]
-            for seed in dict.fromkeys(args.shaft_seed or islands):
-                name = "shaft-" + seed
+            routes = []
+            if "shafts" in groups:
+                routes.extend(("shaft-" + s, s, "--shaft", "--check")
+                              for s in dict.fromkeys(args.shaft_seed or islands))
+            if "replacement" in groups:
+                routes.append(("worn", "8111", "--worn", "--check-worn"))
+            for name, seed, write_mode, check_mode in routes:
                 root = Path(tmp) / name / "PSP"
                 base = root / "FARCRAFT_DEV"
                 base.mkdir(parents=True)
                 a, b = base / "A.FCS", base / "B.FCS"
-                script = subprocess.check_output([*program, "--shaft", seed, a], text=True)
+                script = subprocess.check_output([*program, write_mode, seed, a], text=True)
                 original = a.read_bytes()
                 load = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                         (4.3, CROSS), (4.6, CROSS), (9.7, START)]
                 run(name, *ascent_route(script, load, [], name))
                 if a.read_bytes() != original:
                     raise ValueError("ascent overwrote the mining checkpoint")
-                subprocess.run([*program, "--check", seed, b], check=True)
+                subprocess.run([*program, check_mode, seed, b], check=True)
                 if ffmpeg := shutil.which("ffmpeg"):
-                    bottom = dest / f"{name}-bottom.png"
-                    check_equipped_pick(subprocess.check_output([
-                        ffmpeg, "-v", "error", "-i", bottom, "-vf", "crop=480:272:0:0",
-                        "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]))
+                    stages = ["bottom"]
+                    if name == "worn":
+                        stages += ["last", "spent", "ready", "equipped", "used"]
+                    for stage in stages:
+                        frame = subprocess.check_output([
+                            ffmpeg, "-v", "error", "-i", dest / f"{name}-{stage}.png",
+                            "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+                        check_pick_stock(frame, empty=stage == "spent")
                 else:
                     print("FFmpeg missing, skipping equipment pixel check", flush=True)
             root = Path(tmp) / "PSP"

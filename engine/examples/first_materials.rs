@@ -1,6 +1,7 @@
 //! Reproducible routes to a usable pick on every island in WORLD.
 //! --shaft SEED PATH writes an exclusive replay fixture and prints its ascent.
 //! --check SEED PATH verifies the normal game save after that button sequence.
+//! --worn and --check-worn start one block before the pick breaks on island 8111.
 //! Stick coordinates and all hold durations are controller input at 60 Hz.
 use farcraft::{input::*, life::PICK, play::Game, save, terrain::Terrain};
 
@@ -34,14 +35,18 @@ fn gather(g: &mut Game, id: u8, quantity: u16, limit: usize) {
     hold(g, 0, 1);
 }
 
-fn climb(g: &mut Game, dig: [i32; 3], emit: bool) {
-    let input = |g: &mut Game, keys, ticks, label: &str| {
+fn controller(emit: bool) -> impl Fn(&mut Game, u16, u32, &str) {
+    move |g, keys, ticks, label| {
         if emit {
             println!("{keys} {ticks} {label}");
         }
         hold(g, keys, ticks);
         hold(g, 0, 7);
-    };
+    }
+}
+
+fn climb(g: &mut Game, dig: [i32; 3], emit: bool) {
+    let input = controller(emit);
     let press = |g: &mut Game, keys| input(g, keys, 5, "");
     let basalt = g.bag.count(12);
     input(g, 0, 12, "bottom");
@@ -122,7 +127,7 @@ fn restore(g: &Game) -> Game {
     restored
 }
 
-fn mine(seed: u32) -> (Game, [i32; 3]) {
+fn mine(seed: u32, logs: u16) -> (Game, [i32; 3]) {
     let mut g = Game::new(Terrain::islands(seed));
     for key in [START, DOWN, TRIANGLE, START, 0] {
         hold(&mut g, key, 1);
@@ -167,13 +172,20 @@ fn mine(seed: u32) -> (Game, [i32; 3]) {
     gather(&mut g, 6, 1, 100);
     hold(&mut g, TRIANGLE, up);
     gather(&mut g, 6, 2, 100);
+    if logs == 4 {
+        assert_eq!(seed, 8111);
+        hold(&mut g, TRIANGLE, 5);
+        gather(&mut g, 6, 3, 110);
+        hold(&mut g, TRIANGLE, 4);
+        gather(&mut g, 6, 4, 110);
+    }
     let [tx, tz] = tree;
     let c = g.terrain.column(tx, tz);
     assert_eq!(
         (c.ground + 1..=c.trunk)
             .filter(|&h| g.block([tx, h as i32, tz]) == 0)
             .count(),
-        2
+        logs as usize
     );
     if seed == 3419 {
         // The ground under this tree has two stacked caverns.
@@ -197,7 +209,7 @@ fn mine(seed: u32) -> (Game, [i32; 3]) {
             g.bag.count(PICK),
             g.life.wear
         ),
-        (0, 0, 0, 64)
+        (logs - 2, 0, 0, 64)
     );
     assert_eq!(g.gathering(), Some((ore, if ore == 3 { 0 } else { stock })));
     // A stone block normally takes 45 ticks. The pick cuts it in 15.
@@ -212,8 +224,82 @@ fn mine(seed: u32) -> (Game, [i32; 3]) {
     (g, dig)
 }
 
+// Mine a distinct ring of underground blocks, without manufacturing damage
+// or injecting items. Keep the two spare logs for a second pick.
+fn worn_pick() -> (Game, [i32; 3]) {
+    let (mut g, dig) = mine(8111, 4);
+    hold(&mut g, TRIANGLE, 50);
+    let origin = g.player.xyz();
+    let mut cells = std::collections::BTreeSet::new();
+    for _ in 0..41 {
+        for _ in 0..7 {
+            if g.life.wear == 1 {
+                break;
+            }
+            let Some((m, _)) = g.gathering() else {
+                break;
+            };
+            if !matches!(m, 3 | 12) {
+                break;
+            }
+            let p = g.hit.unwrap().cell;
+            let before = g.life.wear;
+            hold(&mut g, L, 15);
+            hold(&mut g, 0, 1);
+            assert!(cells.insert(p));
+            assert_eq!(g.life.wear + 1, before);
+            assert_eq!(g.block(p), 0);
+            assert_eq!(g.player.xyz(), origin);
+        }
+        if g.life.wear == 1 {
+            break;
+        }
+        hold(&mut g, CIRCLE, 4);
+    }
+    assert_eq!(cells.len(), 62);
+    assert_eq!((g.life.wear, g.life.hp, g.life.deaths), (1, 20, 0));
+    assert!(g.bag.count(3) >= 12);
+    assert_eq!(g.bag.count(6), 2);
+    hold(&mut g, CROSS, 65);
+    hold(&mut g, 0, 12);
+    (g, dig)
+}
+
+fn replace_pick(g: &mut Game, dig: [i32; 3], emit: bool) {
+    let input = controller(emit);
+    input(g, 0, 12, "last");
+    assert!(g.life.equipped(PICK));
+    assert_eq!(g.bag.bar[g.material], PICK);
+    input(g, L, 18, "");
+    input(g, 0, 45, "spent");
+    assert_eq!((g.life.wear, g.bag.count(PICK)), (0, 0));
+    let stock = g.bag.count(3);
+    input(g, SELECT, 5, "recipe");
+    input(g, START, 5, "");
+    input(g, CROSS, 5, "ready");
+    assert_eq!(g.bag.count(PICK), 1);
+    assert_eq!(g.bag.count(3) + 2, stock);
+    assert_eq!(g.bag.count(6), 0);
+    input(g, R, 5, "equipped");
+    assert_eq!((g.life.wear, g.bag.count(PICK)), (64, 0));
+    input(g, L, 18, "");
+    input(g, 0, 45, "used");
+    assert_eq!(g.life.wear, 63);
+    climb(g, dig, emit);
+}
+
+#[test]
+fn replace_a_worn_pick_in_the_mine() {
+    let (mut g, dig) = worn_pick();
+    let mut b = restore(&g);
+    replace_pick(&mut g, dig, false);
+    replace_pick(&mut b, dig, false);
+    assert_eq!(save::encode(&g, 1), save::encode(&b, 1));
+    assert_eq!((g.player.xyz(), g.life.wear), (dig, 63));
+}
+
 fn play(seed: u32) {
-    let (mut g, dig) = mine(seed);
+    let (mut g, dig) = mine(seed, 2);
     let mut resumed = restore(&g);
     let depth = dig[1] - g.player.xyz()[1];
     for player in [&mut g, &mut resumed] {
@@ -263,19 +349,26 @@ fn main() {
         return islands();
     }
     let [mode, seed, path] = args.as_slice() else {
-        panic!("expected --shaft or --check with seed and path");
+        panic!("expected a replay mode, seed and save path");
     };
     let seed = seed.parse().unwrap();
-    let (bottom, dig) = mine(seed);
+    let worn = matches!(mode.as_str(), "--worn" | "--check-worn");
+    let (bottom, dig) = if worn {
+        assert_eq!(seed, 8111);
+        worn_pick()
+    } else {
+        mine(seed, 2)
+    };
+    let route = if worn { replace_pick } else { climb };
     let mut g = restore(&bottom);
     match mode.as_str() {
-        "--shaft" => {
+        "--shaft" | "--worn" => {
             let mut file = fs::File::create_new(path).unwrap();
             file.write_all(&save::encode(&bottom, 1)).unwrap();
-            climb(&mut g, dig, true);
+            route(&mut g, dig, true);
         }
-        "--check" => {
-            climb(&mut g, dig, false);
+        "--check" | "--check-worn" => {
+            route(&mut g, dig, false);
             let b = fs::read(path).unwrap();
             let s = save::decode(&b).unwrap();
             assert_eq!(s.sequence, 2);

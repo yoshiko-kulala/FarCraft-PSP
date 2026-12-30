@@ -26,16 +26,21 @@ def sfo(keys):
 
 class AutomationTest(unittest.TestCase):
     def test_equipped_pick_does_not_show_an_empty_slot_warning(self):
-        from check_demo import check_equipped_pick
+        from check_demo import check_pick_stock
         frame = bytearray(480*272*3)
-        check_equipped_pick(frame)
+        check_pick_stock(frame)
         for y in range(205, 224):
             pos = (y*480 + 326)*3
             frame[pos:pos+12] = bytes.fromhex("ffdc80")*4
+        check_pick_stock(frame, empty=True)
         with self.assertRaisesRegex(ValueError, "warning"):
-            check_equipped_pick(frame)
+            check_pick_stock(frame)
+        frame[pos] = 0
+        for expected in (True, False):
+            with self.assertRaisesRegex(ValueError, "warning"):
+                check_pick_stock(frame, empty=expected)
         with self.assertRaisesRegex(ValueError, "incomplete"):
-            check_equipped_pick(frame[:-1])
+            check_pick_stock(frame[:-1])
 
     def test_ascent_button_spacing_and_capture_names(self):
         from check_demo import ascent_route
