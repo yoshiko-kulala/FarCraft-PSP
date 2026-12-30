@@ -430,10 +430,14 @@ def check_rescue(log, players, host):
         raise RuntimeError(f"missing or duplicated team rescue: {rows}")
 
 
-def check_bounds(log, enabled):
+def check_bounds(log, enabled, rejoin=False):
     events = [line for line in log.splitlines() if line in ("FC ROOM JOINED", "FC ROOM BOUNDS")]
     if events != (["FC ROOM JOINED", "FC ROOM BOUNDS"] if enabled else ["FC ROOM JOINED"]):
         raise RuntimeError(f"unexpected guest collision layout: {events}")
+    resumed = [line for line in log.splitlines() if line in ("FC ROOM RESUMED", "FC ROOM RENEWED")]
+    expected = ["FC ROOM RESUMED"] + (["FC ROOM RENEWED"] if enabled else []) if rejoin else []
+    if resumed != expected:
+        raise RuntimeError(f"unexpected rejoin collision layout: {resumed}")
 
 
 def check_shoulder_frame(frame, expected):
@@ -760,7 +764,7 @@ def main():
             if role not in ("host","harbor") and "FC ROOM JOINED" not in log:
                 raise RuntimeError(f"{role} never received a world")
             if (options.require_bounds or options.classic_room) and role not in ("host", "harbor"):
-                check_bounds(log, options.classic_room not in ("host", role))
+                check_bounds(log, options.classic_room not in ("host", role), options.rejoin)
             if options.transfer and role == "host":
                 mode = "classic" if options.legacy_peer == "host" else options.transfer
                 one_classic = options.legacy_peer == "guest" and len(roles) == 2

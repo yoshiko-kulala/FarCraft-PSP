@@ -140,6 +140,14 @@ class AutomationTest(unittest.TestCase):
         built = wall + "FC ROOM EDITS 2 BODIES 0\n"
         check_bounds(joined, False)
         check_bounds(joined + bounds, True)
+        rejoin = "FC ROOM LOST\nFC ROOM RESUMED\n"
+        renewed = "FC ROOM RENEWED\n"
+        check_bounds(joined + bounds + rejoin + renewed, True, True)
+        check_bounds(joined + rejoin, False, True)
+        with self.assertRaises(RuntimeError):
+            check_bounds(joined + bounds + rejoin, True, True)
+        with self.assertRaises(RuntimeError):
+            check_bounds(joined + rejoin + renewed, False, True)
         for bad in (joined, bounds + joined, joined + bounds * 2):
             with self.assertRaises(RuntimeError):
                 check_bounds(bad, True)

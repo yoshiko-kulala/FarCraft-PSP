@@ -205,6 +205,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     let mut found = None;
     let mut joined = false;
     let mut preferred = None;
+    let mut recheck = rooms::Recheck::default();
     let mut guest = if hosting {
         None
     } else {
@@ -309,7 +310,21 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
             } else if b.starts_with(beacon) {
                 // Never let a beacon from another island change the destination,
                 // or make a host that stopped answering appear responsive.
-                if b == beacon && found.is_none() && preferred == Some(addr) {
+                if found.is_none() && preferred == Some(addr) {
+                    if tracing {
+                        if b != beacon {
+                            continue;
+                        }
+                    } else {
+                        match recheck.observe(now, preferred, addr, b, team) {
+                            rooms::Notice::Ignore => continue,
+                            rooms::Notice::Query => {
+                                link.send(addr, query);
+                                continue;
+                            }
+                            rooms::Notice::Bounds => client = client.with_bounds(),
+                        }
+                    }
                     found = Some(addr);
                     last_seen = now;
                 }
@@ -338,6 +353,9 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                                 // Never connect that pose to the resumed room.
                                 scene.fleet = Default::default();
                                 emit("FC ROOM RESUMED\n");
+                                if b.starts_with(b"FCN3") || b.starts_with(b"FCT2") {
+                                    emit("FC ROOM RENEWED\n");
+                                }
                             }
                             lost = false;
                             // The returning host may have loaded a different
@@ -510,6 +528,10 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                     crate::ui::islands(&lobby, line);
                     continue;
                 }
+            }
+            if let Some(addr) = recheck.fallback(now) {
+                found = Some(addr);
+                last_seen = now;
             }
             if let Some(addr) = found {
                 if now.wrapping_sub(last_seen) > TIMEOUT_US {

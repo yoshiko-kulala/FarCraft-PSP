@@ -260,3 +260,144 @@ mod tests {
         assert!(b.expire(TIMEOUT_US + 2));
     }
 }
+
+// The same address can reopen the room with a different version. Ask it
+// once, then resume in the base format if no extension arrives. Broadcast
+// repeats must not postpone the deadline or refresh the last snapshot.
+const RECHECK_US: u32 = 150_000;
+#[derive(Default)]
+pub struct Recheck(Option<(Address, u32)>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    Ignore,
+    Query,
+    Bounds,
+}
+
+impl Recheck {
+    pub fn observe(
+        &mut self,
+        now: u32,
+        preferred: Option<Address>,
+        sender: Address,
+        packet: &[u8],
+        team: bool,
+    ) -> Notice {
+        if preferred != Some(sender) {
+            return Notice::Ignore;
+        }
+        let beacon = if team { TEAM_BEACON } else { BEACON };
+        match self.0 {
+            None if packet == beacon => {
+                self.0 = Some((sender, now));
+                Notice::Query
+            }
+            Some((address, start))
+                if sender == address
+                    && now.wrapping_sub(start) < RECHECK_US
+                    && packet.len() == 13 =>
+            {
+                let mut fresh = if team {
+                    Lobby::team()
+                } else {
+                    Lobby::default()
+                };
+                if fresh.observe(now, sender, packet)
+                    && fresh.current().is_some_and(|room| room.bounds)
+                {
+                    self.0 = None;
+                    return Notice::Bounds;
+                }
+                Notice::Ignore
+            }
+            _ => Notice::Ignore,
+        }
+    }
+
+    pub fn fallback(&mut self, now: u32) -> Option<Address> {
+        let (address, start) = self.0?;
+        if now.wrapping_sub(start) < RECHECK_US {
+            return None;
+        }
+        self.0 = None;
+        Some(address)
+    }
+}
+
+#[cfg(test)]
+mod renewal {
+    use super::*;
+    #[test]
+    fn only_the_returning_host_can_renew_after_an_unconfirmed_gap() {
+        let addr = [17; 6];
+        let other = [27; 6];
+        let now = u32::MAX - 70000;
+        for team in [false, true] {
+            let (beacon, info, wrong) = if team {
+                (TEAM_BEACON, team_details(1234, 2), details(1234, 2))
+            } else {
+                (BEACON, details(1234, 2), team_details(1234, 2))
+            };
+            let mut r = Recheck::default();
+            let observe =
+                |r: &mut Recheck, sender, p: &[u8]| r.observe(now, Some(addr), sender, p, team);
+            assert_eq!(observe(&mut r, addr, &body_details(info)), Notice::Ignore);
+            assert_eq!(observe(&mut r, other, beacon), Notice::Ignore);
+            assert_eq!(observe(&mut r, addr, beacon), Notice::Query);
+            for (sender, p) in [
+                (addr, beacon),
+                (addr, &info[..]),
+                (addr, &body_details(wrong)[..]),
+                (addr, &packed_details(1234, 2)[..]),
+                (other, &body_details(info)[..]),
+            ] {
+                assert_eq!(observe(&mut r, sender, p), Notice::Ignore);
+            }
+            let later = now.wrapping_add(RECHECK_US - 1);
+            assert_eq!(r.fallback(later), None);
+            assert_eq!(
+                r.observe(later, Some(addr), addr, &body_details(info), team),
+                Notice::Bounds
+            );
+            assert_eq!(r.fallback(later + 1), None);
+        }
+    }
+    #[test]
+    fn duplicate_beacons_do_not_postpone_legacy_fallback() {
+        let addr = [13; 6];
+        let start = u32::MAX - 10;
+        let late = start.wrapping_add(RECHECK_US);
+        let mut r = Recheck::default();
+        assert_eq!(
+            r.observe(start, Some(addr), addr, BEACON, false),
+            Notice::Query
+        );
+        assert_eq!(
+            r.observe(late - 1, Some(addr), addr, BEACON, false),
+            Notice::Ignore
+        );
+        assert_eq!(
+            r.observe(
+                late,
+                Some(addr),
+                addr,
+                &body_details(details(1234, 2)),
+                false
+            ),
+            Notice::Ignore
+        );
+        assert_eq!(r.fallback(late), Some(addr));
+        assert_eq!(r.fallback(late + 1), None);
+        assert_eq!(
+            r.observe(
+                late + 2,
+                Some(addr),
+                addr,
+                &body_details(details(1234, 2)),
+                false
+            ),
+            Notice::Ignore
+        );
+    }
+}
