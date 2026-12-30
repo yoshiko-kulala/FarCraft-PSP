@@ -186,7 +186,12 @@ impl Game {
                 self.consume(p, 1);
             }
         }
-        if n.kind != CHEST && (n.count != 0 || matches!(n.kind, PIPE | EJECT)) {
+        // Empty inlets need no timer. The first unit entering a chest
+        // raises its output from zero and schedules all six neighbors.
+        // Direct deposits and edits also schedule work. Keep retrying an
+        // occupied line even if the destination or trigger isn't ready.
+        let poll = cfg!(feature = "poll-depots") && matches!(n.kind, PIPE | EJECT);
+        if n.kind != CHEST && (n.count != 0 || poll) {
             self.sim.schedule(p, 2);
         }
     }
@@ -324,6 +329,130 @@ mod tests {
         }
         assert_eq!(g.sim.node([18, 90, 1]).unwrap().count, 12);
     }
+    #[cfg(not(feature = "poll-depots"))]
+    #[test]
+    fn empty_lines_drain_the_work_queue_but_both_inlets_wake_across_seams() {
+        use crate::pulse::LEVER;
+        for id in [PIPE, EJECT] {
+            let mut g = Game::new(Terrain::islands(7));
+            g.bag.facing = 1;
+            let p = [-1, 89, 2];
+            let line = [0, 89, 2];
+            let dst = [1, 89, 2];
+            assert!(g.modify(p, CHEST));
+            assert!(g.modify(line, id));
+            if id == PIPE {
+                assert!(g.modify(dst, CHEST));
+            } else {
+                assert!(g.modify([1, 88, 2], 3));
+                assert!(g.modify([0, 89, 3], LEVER));
+                assert!(g.interact([0, 89, 3]));
+            }
+            for _ in 0..10 {
+                g.dynamics();
+            }
+            let before = g.sim.sequence;
+            for _ in 0..50 {
+                g.dynamics();
+            }
+            assert_eq!(g.sim.sequence, before, "empty line still polling");
+            assert_eq!(g.sim.node(line).unwrap().order, 0);
+            save::decode(&save::encode(&g, 1)).unwrap().restore(&mut g);
+            // The source remains awake one chunk beyond the active line.
+            g.player.base = [-3, 0];
+            assert!(g.deposit(p, 10, 3));
+            assert_ne!(g.sim.node(line).unwrap().order, 0);
+            for _ in 0..10 {
+                g.dynamics();
+            }
+            assert_eq!(g.sim.node(p).unwrap().count, 3);
+            g.player.base = [0, 0];
+            for _ in 0..10 {
+                g.dynamics();
+                assert_eq!(g.total(10), 3);
+            }
+            assert_eq!(g.sim.node(p).unwrap().count, 0);
+            assert_eq!(g.sim.node(line).unwrap().count, 0);
+            if id == PIPE {
+                assert_eq!(g.sim.node(dst).unwrap().count, 3);
+            } else {
+                assert_eq!(
+                    g.sim.active([0, 0]).find(|v| v.cell == dst).unwrap().count,
+                    3
+                );
+            }
+            assert_eq!(g.sim.node(line).unwrap().order, 0);
+        }
+    }
+
+    #[cfg(not(feature = "poll-depots"))]
+    #[test]
+    fn inactive_conveyors_release_budget_and_replay_interrupted_work() {
+        let mut g = Game::new(Terrain::islands(7));
+        g.bag.facing = 1;
+        for i in 0..1024 {
+            assert!(g.modify(
+                [i % 32, 88, i / 32 - 24],
+                if i % 2 == 0 { PIPE } else { EJECT }
+            ));
+        }
+        for (x, id) in [(14, CHEST), (15, PIPE), (16, CHEST)] {
+            assert!(g.modify([x, 88, 9], id));
+        }
+        assert!(g.deposit([14, 88, 9], 6, 64));
+        for _ in 0..3 {
+            g.dynamics();
+        }
+        let mut loaded = Game::new(g.terrain);
+        save::decode(&save::encode(&g, 1))
+            .unwrap()
+            .restore(&mut loaded);
+        for i in 3..100 {
+            g.dynamics();
+            loaded.dynamics();
+            assert_eq!(g.total(6), 64);
+            if i < 8 {
+                assert!(g.sim.deferred > 0);
+            }
+        }
+        assert!(save::encode(&g, 2) == save::encode(&loaded, 2));
+        assert_eq!(g.sim.node([16, 88, 9]).unwrap().count, 64);
+        assert_eq!(g.sim.deferred, 8);
+        let before = g.sim.sequence;
+        for _ in 0..100 {
+            g.dynamics();
+        }
+        assert_eq!(g.sim.sequence, before);
+    }
+    #[test]
+    fn occupied_pipe_retries_without_a_signal_change_after_restore() {
+        let mut g = Game::new(Terrain::islands(7));
+        g.bag.facing = 1;
+        let line = [15, 89, 2];
+        let dst = [16, 89, 2];
+        assert!(g.modify(line, PIPE));
+        assert!(g.modify(dst, CHEST));
+        assert!(g.deposit(dst, 10, MAX_STACK));
+        for _ in 0..8 {
+            g.dynamics();
+        }
+        assert!(g.deposit(line, 10, 1));
+        for _ in 0..5 {
+            g.dynamics();
+        }
+        assert_eq!(g.sim.node(line).unwrap().count, 1);
+        assert_ne!(g.sim.node(line).unwrap().order, 0);
+        save::decode(&save::encode(&g, 1)).unwrap().restore(&mut g);
+        g.consume(dst, 1);
+        assert_eq!(g.sim.node(dst).unwrap().signal, 15);
+        for _ in 0..3 {
+            g.dynamics();
+        }
+        assert_eq!(g.sim.node(dst).unwrap().count, MAX_STACK);
+        assert_eq!(g.sim.node(line).unwrap().count, 0);
+        assert_eq!(g.total(10), usize::from(MAX_STACK));
+    }
+
     #[test]
     fn freight_round_trip() {
         let mut g = Game::new(Terrain::islands(7));

@@ -58,6 +58,8 @@ export FC_LIGHTING=${FC_LIGHTING:-local}
 [[ $FC_LIGHTING =~ ^(classic|local|deferred)$ ]] || exit 2
 export FC_MESH_ALLOC=${FC_MESH_ALLOC:-spans}
 [[ $FC_MESH_ALLOC =~ ^(grow|packed|planned|reserve|shared|windowed|spans)$ ]] || exit 2
+export FC_DEPOT_POLICY=${FC_DEPOT_POLICY:-events}
+[[ $FC_DEPOT_POLICY =~ ^(events|poll)$ ]] || exit 2
 export FC_EDIT_SHIFT=${FC_EDIT_SHIFT:-words}
 [[ $FC_EDIT_SHIFT =~ ^(bytes|words)$ ]] || exit 2
 export FC_CARTS=${FC_CARTS:-smooth}
@@ -165,6 +167,9 @@ else
         if [[ $target == ppsspp && $FC_SCENE == play && ( $FC_RESTORE_TRIAL == spans ||
             ( $FC_RESTORE_TRIAL == off && $FC_MESH_ALLOC == spans ) ) ]]; then
             features+=(--features spans)
+        fi
+        if [[ $target == psp || $FC_DEPOT_POLICY == poll ]]; then
+            features+=(--features farcraft/poll-depots)
         fi
         if [[ $FC_RENDER == splice ]]; then
             features+=(--features splice)

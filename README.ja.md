@@ -123,6 +123,9 @@ python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mod
 通常版 PBP にボタン入力を送り、建築、保存、再起動、復元、飛行、終了を確認します。
 生物 48 体の動作と保存を PC と比較するには `python3 tools/automation/check_demo.py --group fauna` を使います。
 砂と砂利が落下中の保存をアイテム 96 スタックと一緒に復元するには `--group yard` を使います。
+箱の一部取り出しと精錬中の再開は `--group chest` で検査します。
+`--group warehouse` では空の搬送機と射出機 1,024 台がある島で、搬送と精錬を行います。
+空の機器は入荷時に動き始めます。倉庫の比較時は `FC_DEPOT_POLICY=poll` で従来の定期確認に戻せます。
 結果は `results/` に残ります。従来の三角形試験には `--scenario hello --language rust`
 または `--language cpp` を使います。PSP go で 1 秒の Rust 三角形試験を 100 回連続で完走しました。
 エミュレーター上の時間から実機性能は判断できません。

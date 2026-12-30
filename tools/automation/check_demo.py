@@ -62,12 +62,14 @@ def verify_placement(folder, stages):
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     groups = set(parser.parse_args().group or ["all"])
     if "all" in groups:
         groups = set(choices)
+    if os.environ.get("FC_DEPOT_POLICY") == "poll" and groups != {"warehouse"}:
+        parser.error("the polling comparison requires --group warehouse alone")
     os.umask(0o077)
     dest = ROOT / "results/screenshots" / f"demo-{secrets.token_hex(4)}"
     dest.mkdir(parents=True)
@@ -165,6 +167,26 @@ def main():
                 raise ValueError("recovery changed an input generation")
             if (dest / "ride-recovered.png").read_bytes() != (dest / "ride-resumed.png").read_bytes():
                 raise ValueError("recovered seat differs from clean reload")
+            root = Path(tmp) / "PSP"
+        if "warehouse" in groups:
+            root = Path(tmp) / "warehouse" / "PSP"
+            base = root / "FARCRAFT_DEV"
+            base.mkdir(parents=True)
+            a, b = base / "A.FCS", base / "B.FCS"
+            probe = ["cargo", "run", "--quiet", "--locked", "--release",
+                     "--manifest-path", str(ROOT / "engine/Cargo.toml"),
+                     "--example", "warehouse"]
+            if os.environ.get("FC_DEPOT_POLICY") == "poll":
+                probe += ["--features", "poll-depots"]
+            probe += ["--", str(a)]
+            subprocess.run(probe, cwd=ROOT, check=True)
+            run("warehouse", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN),
+                (4, DOWN), (4.3, CROSS), (4.6, CROSS), (9.4, START),
+                (19.4, START), (19.7, DOWN), (20, DOWN), (20.3, DOWN), (20.6, CROSS),
+                (21.5, START), (21.8, START), (22.1, UP), (22.4, CROSS)],
+                [(9.1, "warehouse-load"), (10.9, "warehouse-start"), (14.4, "warehouse-half"),
+                 (19.2, "warehouse-end"), (21.3, "warehouse-save")], 25)
+            subprocess.run(probe + [str(b)], cwd=ROOT, check=True)
             root = Path(tmp) / "PSP"
         if "chest" in groups:
             subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",

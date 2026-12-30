@@ -326,3 +326,7 @@ python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
 ## 素材の違いと容量不足
 
 [素材を変えた 224 個の建築](optimization-history.md#素材が異なる密集建築)を 13×13 区画に置いた。通常版と同じ 30 fps 目標の PPSSPP で、部分共有により詳細が 158 から 169 区画に増えた。画面交換回数は静止と旋回のどちらも約 4.3 秒に 129 回。実機の Balanced 59.94 fps は未確認。
+
+## 設備の負荷と描画の区別
+
+[倉庫の試験](optimization-history.md#空の搬送機の予約)は空の機器が多いときのシミュレーション負荷を対象にした。PC では設備 1 更新を含む 6 tick の経過時間、PPSSPP では通常版の出力と保存を比較した。描画を含む PSP go の 1 フレームの所要時間や GE の処理時間はこの結果から推定しない。
