@@ -1191,3 +1191,33 @@ FC_LIGHTING=deferred FC_EDIT_MS=auto python3 tools/automation/check_demo.py \
 14 起動で 49 枚を記録し、試験版の識別、編集方式、終了を確認。大きな島、作業場、密集した島の 33 枚は b7e76fb の通常版と一致。滑空は通常版と比較して崖へ向かう出発と 100 m 競技の終了に差があり、768a1c7 の試験版と比較した 11 枚は一致。上昇後の完走記録は 200 tick。加速中の保存から再開した 468 tick で自己ベスト 277 tick、保存 238 B が PC と一致した。
 
 サバイバルで MEADOW を採取し、SEED を 1 個作った。採取中のゲージと持ち物の変化を画像で確認し、作成した種が保存内容に含まれることを検査した。
+
+## 最後の 1 面だけ素材が違うときの停止
+
+別の頂点配分を調べている途中で、先頭が一致し末尾だけが異なるときの範囲の逆転を発見した。既存の通常版でも起こる。PC で 257 面のうち最初の 256 面を共有し、最後の 1 面だけを専用配列に入れる単体試験を追加したところ、4dc7993 の前は `1024..0` で停止した。
+
+再現する島はシード 7、13×13 の各区画に 224 ブロック。区画の角の標高 92 に別のブロックを置き、5 方向を隣の区画にまたがる形で囲む。Z の正方向だけが見える面に素材 10 と 11 を交互に使う。7e0d0b5 の共有処理に新しい配置試験を追加し、1,374 面のうち 1,373 面を共有するときにも `5492..0` で停止することを確認した。実機では再現させていない。
+
+共有する範囲は重ならず、使わない範囲は `0..0`。開始位置だけで並べると、先頭からの範囲と未使用の範囲が同じ順位になる。4dc7993 で終端順に並べて空の範囲を先にし、専用部分の頂点列と切り出した描画範囲を検査した。外周は陰影の差で 2 面以上異なることがあるため、全区画の頂点と 3 視点の面を PC の共有なしの結果と照合した。通常と早期共有の両方で 169 区画、拒否 0。
+
+```sh
+source tools/setup/env.sh
+cargo test --locked --manifest-path engine/Cargo.toml --features spans --lib render::layer
+cargo test --locked --release --manifest-path engine/Cargo.toml --features spans --example mesh_pressure changing_only
+python3 tools/automation/check_demo.py --group prefix
+```
+
+PPSSPP で 4dc7993 の通常版、遠景の試験版、自動予算版、密集建築向け試験版を起動し、問題の島の読込・保存・再開で容量警告が出ず、各 3 枚の画像が一致した。すべて一時的な保存先を使い、元の世代を保持し、次の世代と検査値を PC と照合した。PSPLink 用の PRX はビルドのみ。
+
+## 密集建築向けの操作版
+
+[頂点の照合](optimization-history.md#密集した区画の頂点を-4-バイトずつ照合)を自動予算版に加えた。PPSSPP 専用、詳細 13×13、遠景 512 m、試験版共通の 3 枠に保存。出力先は `build/preview-ppsspp-auto-dense/EBOOT.PBP`。通常版と PSPLink 用のメッシュ設定は変えない。
+
+```sh
+FC_MESH_ALLOC=early-words FC_LIGHTING=deferred FC_EDIT_MS=auto \
+  python3 tools/automation/check_demo.py --preview-quads --group density --group prefix
+```
+
+最初に aa6b837 で `--group density --group archive --group workshop --group race --group survival` を実行した。16 起動、57 枚。d1fee82 と比較できた 49 枚中 46 枚が一致した。異なるのは 224 個の分散配置の容量警告を含む画面、競技の終了、加速中の再開。100 m を 200 tick で完走し、途中から再開した 468 tick の保存は PC と一致した。
+
+4dc7993 の修正後に上のコマンドで 10 起動。共通の 33 枚が修正前と一致し、最後の 1 面だけが異なる島も正常に開けた。各区画の 224 個の素材差を分散させた島で容量警告が消え、さらに各 32 個ずつ追加した 256 個の島では警告が残った。PC では後者が詳細 158 区画、補完 11 区画。PPSSPP で 224 個の同じ配列、各区画で 1 個だけ素材を変更、素材を分散の 3 通りで設置、撤去、再設置、保存、再開を確認。いずれも 173 tick、37,857 件の編集、保存 378,648 B が PC の再生と一致した。実機の計測は更新していない。
