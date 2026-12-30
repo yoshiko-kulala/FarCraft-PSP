@@ -38,6 +38,15 @@ def check_placement_pixels(frame, stage):
     return total
 
 
+def check_equipped_pick(frame):
+    """An equipped pick with no spare must not show the stock warning."""
+    if len(frame) != 480 * 272 * 3:
+        raise ValueError("incomplete equipment frame")
+    stripe = bytes.fromhex("ffdc80") * 4
+    if all(frame.startswith(stripe, (480*y + 326)*3) for y in range(205, 224)):
+        raise ValueError("unexpected placement warning with pick equipped")
+
+
 def check_sorter_pixels(frame, jammed):
     if len(frame) != 480 * 272 * 3:
         raise ValueError("incomplete filter frame")
@@ -114,6 +123,10 @@ def survival_route(script):
                (4.3, 4096), (4.6, 4096), (4.9, 4096), (5.2, 4096),
                (5.5, 32768), (5.8, 32768), (9.7, START)]
     screens = [(9.55, "first-island")]
+    return ascent_route(script, buttons, screens, "first")
+
+
+def ascent_route(script, buttons, screens, prefix):
     # Each press is followed by seven released ticks in the Rust simulation.
     tick = 0
     for event in script.splitlines():
@@ -122,27 +135,32 @@ def survival_route(script):
         if int(key):
             buttons.append((round(10.1 + tick / 59.94, 5), int(key), round(length / 59.94, 5)))
         if label:
-            screens.append((round(10.1 + (tick + length + 4) / 59.94, 5), "first-" + label[0]))
+            screens.append((round(10.1 + (tick + length + 4) / 59.94, 5), prefix + "-" + label[0]))
         tick += length + 7
     start = 10.1 + tick / 59.94
     for i, key in enumerate((START, DOWN, DOWN, DOWN, CROSS, START, START, UP, CROSS)):
         buttons.append((round(start + 0.4 * i, 4), key))
-    screens.extend([(round(start + 0.25, 5), "first-controls"), (round(start + 1.92, 5), "first-save")])
+    screens.extend([(round(start + 0.25, 5), prefix + "-controls"), (round(start + 1.92, 5), prefix + "-save")])
     return buttons, screens, int(start + 6)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "race",
+    choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "race",
                "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln", "sorting")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
+    islands = ("7", "73", "971", "3419", "8111", "54321")
+    parser.add_argument("--shaft-seed", choices=islands, action="append",
+                        help="limit --group shafts to specific islands")
     parser.add_argument("--reuse-pbp", metavar="SHA256",
                         help="test the existing normal PBP only if it matches this SHA-256")
     args = parser.parse_args()
     groups = set(args.group or ["all"])
     if "all" in groups:
         groups = set(choices)
+    if args.shaft_seed and "shafts" not in groups:
+        parser.error("--shaft-seed requires the shafts group")
     if os.environ.get("FC_DEPOT_POLICY") == "poll" and groups - {"warehouse", "sorting"}:
         parser.error("the polling comparison requires --group warehouse or --group sorting")
     os.umask(0o077)
@@ -760,6 +778,33 @@ def main():
             if (dest / "day.png").read_bytes() == (dest / "night.png").read_bytes():
                 raise ValueError("day and night should differ")
 
+        if "shafts" in groups:
+            # Generate a new save by walking and mining on the host. From
+            # the first use of the pick, all inputs here are digital.
+            program = ["cargo", "run", "--quiet", "--locked", "--manifest-path",
+                       str(ROOT / "engine/Cargo.toml"), "--example", "first_materials", "--"]
+            for seed in dict.fromkeys(args.shaft_seed or islands):
+                name = "shaft-" + seed
+                root = Path(tmp) / name / "PSP"
+                base = root / "FARCRAFT_DEV"
+                base.mkdir(parents=True)
+                a, b = base / "A.FCS", base / "B.FCS"
+                script = subprocess.check_output([*program, "--shaft", seed, a], text=True)
+                original = a.read_bytes()
+                load = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                        (4.3, CROSS), (4.6, CROSS), (9.7, START)]
+                run(name, *ascent_route(script, load, [], name))
+                if a.read_bytes() != original:
+                    raise ValueError("ascent overwrote the mining checkpoint")
+                subprocess.run([*program, "--check", seed, b], check=True)
+                if ffmpeg := shutil.which("ffmpeg"):
+                    bottom = dest / f"{name}-bottom.png"
+                    check_equipped_pick(subprocess.check_output([
+                        ffmpeg, "-v", "error", "-i", bottom, "-vf", "crop=480:272:0:0",
+                        "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]))
+                else:
+                    print("FFmpeg missing, skipping equipment pixel check", flush=True)
+            root = Path(tmp) / "PSP"
         if "first_tools" in groups:
             root = Path(tmp) / "first_tools/PSP"
             root.mkdir(parents=True)

@@ -51,6 +51,14 @@ impl Default for Life {
     }
 }
 impl Life {
+    /// An equipped item has left the bag. Spare stock is independent.
+    pub fn equipped(&self, item: u8) -> bool {
+        match item {
+            PICK => self.wear != 0,
+            GUARD => self.armor != 0,
+            _ => false,
+        }
+    }
     pub fn valid(&self) -> bool {
         self.hp <= 20
             && self.breath <= 100
@@ -94,6 +102,7 @@ pub enum Placement {
     Block(Cell),
     Vehicle(Cell),
     Personal,
+    Equipped,
     Supply,
     Empty,
     NeedTrack,
@@ -146,12 +155,12 @@ impl Game {
         }
     }
     pub fn use_item(&mut self, id: u8) -> bool {
-        if !self.bag.creative && self.bag.count(id) == 0 {
+        if self.life.equipped(id) || (!self.bag.creative && self.bag.count(id) == 0) {
             return false;
         }
         match id {
-            PICK if self.life.wear == 0 => self.life.wear = 64,
-            GUARD if self.life.armor == 0 => self.life.armor = 80,
+            PICK => self.life.wear = 64,
+            GUARD => self.life.armor = 80,
             RATION if self.life.food < 20 || self.life.hp < 20 => {
                 self.life.food = (self.life.food + 6).min(20);
                 self.life.hp = (self.life.hp + 3).min(20);
@@ -167,6 +176,9 @@ impl Game {
     /// check at the time of the action and never trusts the guest's HUD.
     pub fn placement(&self, hit: Hit, id: u8) -> Placement {
         use crate::rail::{track, CARGO, CART};
+        if self.life.equipped(id) {
+            return Placement::Equipped;
+        }
         if !self.bag.creative && self.bag.count(id) == 0 {
             return Placement::Empty;
         }
@@ -256,6 +268,36 @@ impl Game {
 mod tests {
     use super::*;
     use crate::{depot::CHEST, terrain::Terrain};
+    #[test]
+    fn worn_gear_is_distinct_from_an_empty_slot_or_a_spare() {
+        let mut g = Game::new(Terrain::islands(7));
+        g.bag.creative = false;
+        let hit = Hit {
+            cell: [0, 60, 0],
+            adjacent: [0, 61, 0],
+        };
+        for item in [PICK, GUARD] {
+            assert_eq!(g.placement(hit, item), Placement::Empty);
+            assert!(g.bag.add(item, 1));
+            assert_eq!(g.placement(hit, item), Placement::Personal);
+            assert!(g.use_item(item));
+            assert_eq!(g.bag.count(item), 0);
+            assert_eq!(g.placement(hit, item), Placement::Equipped);
+            assert!(g.bag.add(item, 1));
+            assert_eq!(g.placement(hit, item), Placement::Equipped);
+            assert!(!g.use_item(item));
+            assert!(!g.build_action(hit, item));
+            assert_eq!(g.bag.count(item), 1);
+            if item == PICK {
+                g.life.wear = 0;
+            } else {
+                g.life.armor = 0;
+            }
+            assert_eq!(g.placement(hit, item), Placement::Personal);
+            assert!(g.use_item(item));
+        }
+        assert_eq!(g.placement(hit, RATION), Placement::Empty);
+    }
     #[test]
     fn placement_matches_the_cell_used_by_the_action() {
         use crate::rail::{CARGO, CART, RAIL};

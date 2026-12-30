@@ -314,7 +314,7 @@ unsafe fn outline(game: &Game) -> Option<&'static str> {
             wire(game, cell, 0xffabea67);
             None
         }
-        Placement::Personal => None,
+        Placement::Personal | Placement::Equipped => None,
         Placement::Supply => Some("NOT A BLOCK\0"),
         Placement::Empty => Some("OUT OF STOCK\0"),
         Placement::NeedField => Some("PLANT ON FIELD\0"),
@@ -814,6 +814,8 @@ pub(crate) unsafe fn overlay(
             })
         {
             write!(line, "{}   SELECT CHEST\0", name(m)).unwrap();
+        } else if game.life.equipped(m) {
+            write!(line, "{} EQUIPPED  SELECT BAG\0", name(m)).unwrap();
         } else if farcraft::life::personal(m) && !game.bag.creative && game.bag.count(m) == 0 {
             write!(line, "{}  EMPTY   SELECT BAG\0", name(m)).unwrap();
         } else if farcraft::life::personal(m) {

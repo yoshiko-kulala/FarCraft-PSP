@@ -25,6 +25,27 @@ def sfo(keys):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_equipped_pick_does_not_show_an_empty_slot_warning(self):
+        from check_demo import check_equipped_pick
+        frame = bytearray(480*272*3)
+        check_equipped_pick(frame)
+        for y in range(205, 224):
+            pos = (y*480 + 326)*3
+            frame[pos:pos+12] = bytes.fromhex("ffdc80")*4
+        with self.assertRaisesRegex(ValueError, "warning"):
+            check_equipped_pick(frame)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            check_equipped_pick(frame[:-1])
+
+    def test_ascent_button_spacing_and_capture_names(self):
+        from check_demo import ascent_route
+        presses, shots, _ = ascent_route("0 12 bottom\n768 10 jump\n512 5", [], [], "shaft-7")
+        self.assertEqual(presses[0][1], 768)
+        self.assertEqual(presses[1][1], 512)
+        self.assertAlmostEqual(presses[1][0] - presses[0][0], 17 / 59.94, places=4)
+        self.assertEqual([name for _,name in shots],
+                         ["shaft-7-bottom", "shaft-7-jump", "shaft-7-controls", "shaft-7-save"])
+
     def test_reuse_requires_exact_package_before_launch(self):
         import check_demo
         from contextlib import redirect_stdout, redirect_stderr

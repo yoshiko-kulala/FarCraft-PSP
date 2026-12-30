@@ -1,4 +1,6 @@
 //! Reproducible routes to a usable pick on every island in WORLD.
+//! --shaft SEED PATH writes an exclusive replay fixture and prints its ascent.
+//! --check SEED PATH verifies the normal game save after that button sequence.
 //! Stick coordinates and all hold durations are controller input at 60 Hz.
 use farcraft::{input::*, life::PICK, play::Game, save, terrain::Terrain};
 
@@ -31,7 +33,96 @@ fn gather(g: &mut Game, id: u8, quantity: u16, limit: usize) {
     assert_eq!(g.bag.count(id), quantity);
     hold(g, 0, 1);
 }
-fn play(seed: u32) {
+
+fn climb(g: &mut Game, dig: [i32; 3], emit: bool) {
+    let input = |g: &mut Game, keys, ticks, label: &str| {
+        if emit {
+            println!("{keys} {ticks} {label}");
+        }
+        hold(g, keys, ticks);
+        hold(g, 0, 7);
+    };
+    let press = |g: &mut Game, keys| input(g, keys, 5, "");
+    let basalt = g.bag.count(12);
+    input(g, 0, 12, "bottom");
+    let bottom = g.player.xyz();
+    let depth = dig[1] - bottom[1];
+    assert!(depth >= 0);
+    let stock = |g: &Game| g.bag.count(1) + g.bag.count(2) + g.bag.count(3);
+    // Cut a side niche for building stone. Save the basalt for a kiln.
+    if stock(g) < depth as u16 {
+        let slate = g.bag.count(3);
+        input(g, TRIANGLE, 50, "");
+        assert_eq!(g.gathering().unwrap().0, 3);
+        input(g, L, 64, "stone");
+        assert_eq!(g.bag.count(3), slate + 4);
+        input(g, CROSS, 60, "");
+    }
+    let before = stock(g);
+    assert!(before >= depth as u16);
+    if depth > 0 {
+        press(g, RIGHT);
+        press(g, RIGHT);
+        assert_eq!(g.bag.bar[g.material], 3);
+    }
+    let floor = g.hit.map_or(bottom, |h| h.cell);
+    for y in bottom[1]..dig[1] {
+        if g.bag.count(g.bag.bar[g.material]) == 0 {
+            match g.bag.bar[g.material] {
+                3 => {
+                    for key in [SELECT, LEFT, CROSS] {
+                        press(g, key);
+                    }
+                }
+                2 => press(g, LEFT),
+                _ => unreachable!(),
+            }
+        }
+        let id = g.bag.bar[g.material];
+        let start = g.bag.count(id);
+        input(g, L | R, 10, if y == bottom[1] { "jump" } else { "" });
+        let at = [floor[0], y, floor[2]];
+        assert_eq!(g.hit.unwrap().adjacent, at, "step {y}");
+        press(g, R);
+        input(g, 0, 9, "");
+        assert_eq!(g.block(at), id);
+        assert_eq!(g.bag.count(id) + 1, start);
+        assert!(g.player.grounded);
+        assert_eq!(g.player.xyz(), [dig[0], y + 1, dig[2]]);
+    }
+    assert_eq!(g.player.xyz(), dig);
+    assert_eq!(stock(g) + depth as u16, before);
+    assert_eq!(g.bag.count(12), basalt);
+    input(g, TRIANGLE, 48, "top");
+}
+
+fn step_clear(g: &mut Game, seed: u32, dig: [i32; 3]) {
+    // On these routes a foot still rests on the lip. Center the player on
+    // the adjacent support before saving rather than relying on edge contact.
+    match seed {
+        73 => walk(g, -105, -51, 7, false),
+        3419 => walk(g, 120, 0, 9, false),
+        _ => {}
+    }
+    let [x, y, z] = g.player.xyz();
+    assert!(g.player.grounded && y == dig[1]);
+    assert!(matches!(g.block([x, y - 1, z]), 1..=4));
+    assert_eq!((g.life.hp, g.life.deaths), (20, 0));
+}
+
+fn restore(g: &Game) -> Game {
+    let bytes = save::encode(g, 1);
+    let mut restored = Game::new(Terrain::classic(0));
+    save::decode(&bytes).unwrap().restore(&mut restored);
+    assert_eq!(restored.life.wear, g.life.wear);
+    assert_eq!(save::encode(&restored, 1), bytes);
+    assert!(restored.paused);
+    hold(&mut restored, START, 1);
+    assert!(!restored.paused);
+    restored
+}
+
+fn mine(seed: u32) -> (Game, [i32; 3]) {
     let mut g = Game::new(Terrain::islands(seed));
     for key in [START, DOWN, TRIANGLE, START, 0] {
         hold(&mut g, key, 1);
@@ -62,7 +153,6 @@ fn play(seed: u32) {
         }
         _ => panic!("add a gathering route for seed {seed}"),
     };
-    let stand = g.player.xyz();
     hold(&mut g, DOWN, 1);
     hold(
         &mut g,
@@ -119,13 +209,26 @@ fn play(seed: u32) {
         (g.bag.count(ore), g.life.wear, g.life.hp, g.life.deaths),
         (1, 63, 20, 0)
     );
+    (g, dig)
+}
+
+fn play(seed: u32) {
+    let (mut g, dig) = mine(seed);
+    let mut resumed = restore(&g);
+    let depth = dig[1] - g.player.xyz()[1];
+    for player in [&mut g, &mut resumed] {
+        climb(player, dig, false);
+        step_clear(player, seed, dig);
+    }
     let bytes = save::encode(&g, 1);
-    let mut restored = Game::new(Terrain::classic(0));
-    save::decode(&bytes).unwrap().restore(&mut restored);
-    assert_eq!(restored.life.wear, 63);
-    assert_eq!(save::encode(&restored, 1), bytes);
+    assert_eq!(bytes, save::encode(&resumed, 1));
+    let mut top = restore(&resumed);
+    hold(&mut top, 0, 120);
+    assert!(top.player.grounded);
+    assert_eq!(top.player.xyz(), g.player.xyz());
+    assert_eq!((top.life.hp, top.life.deaths), (20, 0));
     println!(
-        "{seed} tree={tree:?} stand={stand:?} dig={dig:?} at={:?} ticks={} hp={} wear={} bytes={}",
+        "{seed} dig={dig:?} depth={depth} at={:?} ticks={} hp={} wear={} bytes={}",
         g.player.xyz(),
         g.ticks,
         g.life.hp,
@@ -134,7 +237,7 @@ fn play(seed: u32) {
     );
 }
 
-fn main() {
+fn islands() {
     let mut menu = Game::new(Terrain::islands(7));
     for key in [START, DOWN, 0, DOWN, 0, DOWN, 0, DOWN, 0] {
         hold(&mut menu, key, 1);
@@ -153,7 +256,52 @@ fn main() {
     assert_eq!(seeds.len(), 6);
 }
 
+fn main() {
+    use std::{fs, io::Write};
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    if args.is_empty() {
+        return islands();
+    }
+    let [mode, seed, path] = args.as_slice() else {
+        panic!("expected --shaft or --check with seed and path");
+    };
+    let seed = seed.parse().unwrap();
+    let (bottom, dig) = mine(seed);
+    let mut g = restore(&bottom);
+    match mode.as_str() {
+        "--shaft" => {
+            let mut file = fs::File::create_new(path).unwrap();
+            file.write_all(&save::encode(&bottom, 1)).unwrap();
+            climb(&mut g, dig, true);
+        }
+        "--check" => {
+            climb(&mut g, dig, false);
+            let b = fs::read(path).unwrap();
+            let s = save::decode(&b).unwrap();
+            assert_eq!(s.sequence, 2);
+            assert_eq!(s.terrain, g.terrain);
+            assert!(s.building && !s.bag.creative && s.player.grounded);
+            assert_eq!(s.player.xyz(), dig);
+            assert_eq!(s.bag, g.bag);
+            assert_eq!(s.material, g.material);
+            assert_eq!(s.edits, g.edits);
+            assert_eq!(
+                (s.life.hp, s.life.deaths, s.life.wear),
+                (20, 0, g.life.wear)
+            );
+            let ticks = s.ticks;
+            s.restore(&mut g);
+            assert_eq!(save::encode(&g, 2), b);
+            println!(
+                "island {seed} at {dig:?} HP 20 wear {} ticks {ticks}",
+                g.life.wear
+            );
+        }
+        _ => panic!("unknown replay mode"),
+    }
+}
+
 #[test]
-fn make_use_and_restore_a_pick_on_each_island() {
-    main();
+fn make_a_pick_and_climb_home_on_each_island() {
+    islands();
 }
