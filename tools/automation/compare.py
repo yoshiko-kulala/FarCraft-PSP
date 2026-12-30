@@ -9,11 +9,23 @@ CONDITIONS = ("target", "scenario", "mode", "language", "seed", "duration_s", "c
               "emulator", "firmware", "model_id", "sdk")
 
 
-def read(folder):
+def read(folder, *, frame_rows=None):
     r = json.loads((folder / "result.json").read_text())
-    prefix = f"PV {r['run_id']} US "
-    samples = [int(us) for line in (folder / "stdout.log").read_text().splitlines()
-               if line.startswith(prefix) for us in line[len(prefix):].split()]
+    if r.get("timeline"):
+        from render_baseline import trial
+        frames = []
+        r = trial(folder, frame_rows=frames)
+        prepared = [row["survey_us"] + row["meshing_us"] for row in frames]
+        r.update(peak_preparation_us=max(prepared),
+                 over_budget_frames=sum(t > r["budget_ms"] * 1000 for t in prepared),
+                 final_pending=frames[-1]["pending"])
+        if frame_rows is not None:
+            frame_rows.extend(frames)
+        samples = [row["frame_us"] for row in frames]
+    else:
+        prefix = f"PV {r['run_id']} US "
+        samples = [int(us) for line in (folder / "stdout.log").read_text().splitlines()
+                   if line.startswith(prefix) for us in line[len(prefix):].split()]
     if (r["result"] != "ok" or len(samples) != r["frames"] or
             sum(samples) != r["elapsed_us"] or min(samples) <= 0):
         raise ValueError("invalid samples")
@@ -26,6 +38,8 @@ def read(folder):
 
 
 def regressions(a, b):
+    if bool(a.get("timeline")) != bool(b.get("timeline")):
+        raise ValueError("different flight instrumentation")
     if ("ahead_frames" in a) != ("ahead_frames" in b):
         raise ValueError("different simulation clocks")
     if a.get("view","full") != b.get("view","full"):
@@ -125,6 +139,25 @@ def building_issues(a, b, before, after):
     return issues
 
 
+def flight_chart(rows, queue_limit):
+    """Show measured work and outstanding terrain on separate shared scales."""
+    total = sum(r["frame_us"] for r in rows)
+    elapsed = 0
+    work, queue = [], []
+    for row in rows:
+        elapsed += row["frame_us"]
+        x = 40 + 840 * elapsed / total
+        work.append(f'{x:.2f},{153 - min(row["work_us"], 32000) * 0.004:.2f}')
+        queue.append(f'{x:.2f},{268 - row["pending"] * 75 / queue_limit:.2f}')
+    return ('<svg viewBox="0 0 900 280" role="img" aria-label="画面交換前の処理時間と生成待ち">'
+            '<g fill="white" font-size="14"><text x="40" y="17">CPU 処理と GE 完了待ち　上限 32 ms</text>'
+            '<text x="2" y="91">16.68</text><text x="40" y="185">詳細地形の生成待ち</text>'
+            f'<text x="5" y="202">{queue_limit}</text><text x="20" y="270">0</text></g>'
+            '<path d="M40 86.27h840 M40 153h840 M40 193h840 M40 268h840" stroke="#617a88"/>'
+            f'<polyline stroke="#c0a9f5" fill="none" points="{" ".join(work)}"/>'
+            f'<polyline stroke="#88dfc5" fill="none" points="{" ".join(queue)}"/></svg>')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("before", type=Path)
@@ -142,7 +175,9 @@ def main():
     checks.add_argument("--check-building", action="store_true",
                         help="compare PPSSPP building counters, RAM restore and final PNG across frame rates")
     args = parser.parse_args()
-    (a, first), (b, last) = map(read, (args.before, args.after))
+    before_frames, after_frames = [], []
+    a, first = read(args.before, frame_rows=before_frames)
+    b, last = read(args.after, frame_rows=after_frames)
     issues = regressions(a, b)
     if args.check_splice:
         issues += splice_issues(a, b, (args.before / "screen.png").read_bytes(),
@@ -160,8 +195,12 @@ def main():
     report = ['<!doctype html><meta charset="utf-8"><title>FarCraft PSP</title>',
               '<style>body{margin:4% auto;max-width:900px;background:#142634;color:#eff9ff;font:16px system-ui}td,th{padding:6px;text-align:right}svg{width:100%;background:#20394a}</style>',
               f"<h1>FarCraft PSP</h1><h2>{title}</h2>"]
-    for row, times, label, color in [(a, first, "変更前", "#ffe19a"), (b, last, "変更後", "#86e5d3")]:
+    for row, times, samples, label, color in [
+            (a, first, before_frames, "変更前", "#ffe19a"),
+            (b, last, after_frames, "変更後", "#86e5d3")]:
         renderer = html.escape(str(row.get("renderer", "stable")))
+        if samples:
+            renderer += f'　{int(row["budget_ms"])} ms'
         if row.get("clip","standard") != "standard":
             renderer += " / clip " + html.escape(row["clip"])
         report.append(f'<h3>{label}　{renderer}　{row["fps"]:.2f} fps　1% Low {row["low_1pct_fps"]:.2f}　'
@@ -175,11 +214,20 @@ def main():
         for y in (16, 33, 50):
             report.append(f'<path d="M40 {168-y*2.5}h840" stroke="#617a88"/><text x="4" y="{172-y*2.5}" fill="white">{y}</text>')
         report.append(f'<polyline stroke="{color}" fill="none" points="{" ".join(points)}"/></svg>')
-    report.append("<p>各フレームの時間（ms、64 ms で上限表示）を経過時間順に表示。</p><table>")
+        if samples:
+            report.append(flight_chart(samples, max(1, a["peak_pending"], b["peak_pending"])))
+    if before_frames:
+        report.append("<p>各条件の上段は画面交換間隔、紫は VBlank 待ちに入るまでの時間、緑は生成待ちの区画数。GE 完了待ちは CPU が同期待ちした時間。GPU の実行時間は未測定。予算超過は測量とメッシュ生成の合計と設定値で比較し、繰り越しで使える分も超過に含める。</p>")
+        change = b["sum_fallback"] / b["frames"] - a["sum_fallback"] / a["frames"]
+        peak = b["peak_work_us"] - a["peak_work_us"]
+        report.append(f'<p>変更前からの差　1 枚あたりの平均補完 {change:+.2f} 区画　最長処理 {peak:+d} µs</p>')
+    report.append("<p>画面交換間隔は ms 単位で経過時間順に表示し、上限は 64 ms。</p><table>")
     report.append("<tr><th>指標</th><th>変更前</th><th>変更後</th></tr>")
     for key in ("frames", "sum_faces_per_frame", "sum_vertices_per_frame", "sum_calls_per_frame",
                 "outside_vblank_wait_ms", "low_1pct_fps", "p95_ms", "p99_ms", "max_ms", "mesh_peak_bytes", "free_bytes",
                 "cpu_us_per_frame", "ge_wait_us_per_frame", "vblank_us_per_frame", "peak_fallback",
+                "peak_work_frame", "peak_work_us", "peak_preparation_us", "over_budget_frames",
+                "missed_vblanks", "peak_pending", "pending_frames", "sum_fallback", "final_pending",
                 "center_misses", "rejected", "sim_us", "survey_us", "meshing_us", "lod_us", "submit_us",
                 "lod_us_per_frame", "guard_us_per_frame", "total_lod_us_per_frame",
                 "guard_prepared", "guard_used", "display_list_bytes", "matrix_sets_per_frame",

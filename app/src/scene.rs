@@ -95,6 +95,8 @@ pub struct Scene {
     extra: [u32; 4],
     #[cfg(feature = "postwait")]
     first_pass: u32,
+    #[cfg(feature = "carry")]
+    allowance: farcraft::stream::MeshBudget,
     frame_start: u32,
     front_us: u32,
     pub profile: [u32; 4],
@@ -144,6 +146,8 @@ impl Scene {
             extra: [0; 4],
             #[cfg(feature = "postwait")]
             first_pass: 0,
+            #[cfg(feature = "carry")]
+            allowance: Default::default(),
             frame_start: 0,
             front_us: 0,
             profile: [0; 4],
@@ -300,7 +304,7 @@ impl Scene {
             "materials" => farcraft::stream::Path::Materials,
             "masks" => farcraft::stream::Path::Masked,
             "buried" => farcraft::stream::Path::Buried,
-            "slices" | "adaptive" => farcraft::stream::Path::Sliced,
+            "slices" | "adaptive" | "carry" => farcraft::stream::Path::Sliced,
             _ => farcraft::stream::Path::Standard,
         };
         stream.focus(center, [0., -1.], [0.; 2]);
@@ -534,16 +538,29 @@ impl Scene {
         }
     }
     pub fn prepare_step(&mut self, edits: &Edits, cache: Option<(Key, &farcraft::terrain::Tile)>) {
+        // A flight calls this once per frame, including after the queue drains.
+        // Idle frames earn credit but cannot accumulate an unbounded burst.
+        #[cfg(feature = "carry")]
+        let credit = self
+            .allowance
+            .begin(env!("FC_BUDGET").parse::<u32>().unwrap() * 1000);
+        #[cfg(feature = "carry")]
+        if credit == 0 {
+            return;
+        }
         let s = self.stream.as_mut().unwrap();
         if (self.edit_started.is_some() && !background_edit()) || !s.preparing() {
             return;
         }
         let start = crate::clock();
+        #[cfg(not(feature = "carry"))]
         let budget = env!("FC_BUDGET").parse::<u32>().unwrap() * 1000;
+        #[cfg(feature = "carry")]
+        let budget = credit;
         let sliced = s.path == farcraft::stream::Path::Sliced;
         let budget = if self.edit_started.is_some() && crate::SCENE == "play" {
             budget.min(8000)
-        } else if crate::RENDER == "adaptive" {
+        } else if matches!(crate::RENDER, "adaptive" | "carry") {
             let slack = 15_500u32.saturating_sub(start.wrapping_sub(self.frame_start));
             // Never starve an old frontier under sustained pressure.
             let floor = match s.pending() {
@@ -565,6 +582,8 @@ impl Scene {
             }
         }
         let us = crate::clock().wrapping_sub(start);
+        #[cfg(feature = "carry")]
+        self.allowance.charge(us);
         self.worst_step = self.worst_step.max(self.front_us + us);
         #[cfg(feature = "postwait")]
         {

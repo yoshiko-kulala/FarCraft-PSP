@@ -25,7 +25,7 @@ TIMINGS = ("cpu_us", "submit_us", "ge_wait_us", "vblank_us", "meshing_us", "lod_
 COUNTERS = ("sum_faces", "sum_vertices", "sum_calls", "matrix_sets", "texture_sets", "writeback_bytes")
 
 
-def trial(folder):
+def trial(folder, *, frame_rows=None):
     info = json.loads((folder / "result.json").read_text())
     if info["result"] != "ok" or info["phase"] != "done":
         raise ValueError("incomplete trial")
@@ -48,6 +48,10 @@ def trial(folder):
                 "center_misses", "rejected", "missed_vblanks", "swaps_without_vblank")
     if not measured.keys() >= set(expected):
         raise ValueError(f"{folder.name}: missing raw counters")
+    if frame_rows is not None:
+        if timeline is None:
+            raise ValueError("missing flight timeline")
+        frame_rows.extend(timeline)
     return info
 
 

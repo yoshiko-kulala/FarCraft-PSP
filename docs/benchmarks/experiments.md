@@ -999,7 +999,7 @@ PC の `cargo run --locked --manifest-path engine/Cargo.toml --example first_mat
 python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode turn --renderer stable --budget-ms 14 --duration 6 --capture --timeline
 ```
 
-- 同じ引数から `--timeline` を外して対照を取る。比較対象は stable、masks、slices、adaptive。Rust、PPSSPP、滑空の full 限定。11 場面の基準値からは時系列を除外。
+- 同じ引数から `--timeline` を外して対照を取る。比較対象は stable、masks、slices、adaptive、[carry](#滑空中の生成時間を繰り越す)。Rust、PPSSPP、滑空の full 限定。11 場面の基準値からは時系列を除外。
 - 開始前に記録領域を確保し、既存の時刻と累積カウンタの差分を保存。画面交換後の記録を含む時間が `tail_us`。測定後に出力し、ログと間隔から試行別に `timeline.csv` を生成する。
 - 通し番号、項目数、非負、フレーム内の時間配分、15 項目の合計、補完と待ちの最大値、待ちのある枚数を検査する。`render_baseline.trial` は生ログから CSV と結果を再検査する。行の欠落、順番の違い、二重計上、改変、対象外の起動要求を PC で検査した。
 - [旋回 6 秒と 12 秒、高空 6 秒](60fps.md#旋回で画面交換が遅れたフレーム)で、記録を有効にすると開始時の空きがそれぞれ 23,808 B、45,568 B、23,808 B 減った。時系列の分は通常のビルドには入らない。
@@ -1023,3 +1023,15 @@ python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mod
 - 通常版の最初の連続試験は 4 島目でホスト側が終了したため、完了した 3 島だけを変更前の画像比較に使った。変更後は同じ PBP を `--reuse-pbp` で指定し、`--shaft-seed` ごとに独立した 6 起動、計 33 枚を検査。
 - 変更前は選択中の PICK が装備中でも予備がなければ EMPTY と OUT OF STOCK を表示していた。PICK と GUARD の装備時に EQUIPPED を表示するよう変更。6 島で在庫警告の帯がないことを検査。7、73、971 の変更前後 17 組の画像では 12 組が一致し、残り 5 組は各 2,895 画素の差が装備名と警告の範囲内だった。予備を持っているときの再装備と耐久度切れは PC で検査した。
 - 同じ通常版の PPSSPP で GUARD EQUIPPED、TOOL 64、DEF 80、予備 0 を目視し、食事 1 回と 214 tick の保存を照合。設置枠と車両、サバイバル、島 8111 の手ぶらからの精錬・搬送・再開も再検査した。
+
+## 滑空中の生成時間を繰り越す
+
+```sh
+python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode turn --renderer adaptive --duration 6 --budget-ms 6 --capture --timeline
+python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode turn --renderer carry --duration 6 --budget-ms 6 --capture --timeline
+python3 tools/automation/compare.py "$BEFORE" "$AFTER" --out results/reports/turn-6ms-carry.html
+```
+
+`BEFORE` と `AFTER` には各試行の result.json があるディレクトリを指定する。時系列の比較時は両方の CSV を検証し、記録の有無が異なる組み合わせは拒否する。画面交換間隔の下に CPU 処理と GE 同期待ちの和、詳細の生成待ちを別々のグラフで示す。2 回の縦軸は共通。設定した予算を超える測量とメッシュ生成の回数には、繰り越した時間で作業した分も含む。
+
+`carry` は PPSSPP の滑空と同じコースの録画に限定。描画方法、再開地点、待ちの優先順位、発行と同期の順は `adaptive` と共通。各フレームで設定時間を追加し、残高の上限は 2 回分。途中で中断できない作業が長引いても、実際に準備に使った時間を丸ごと引く。負の残高も引き継ぐ。設定時間を追加しても残高が 0 以下ならその回の準備は休む。フレーム中の目安は更新開始から 15.5 ms、生成待ちに応じて 2 / 4 / 6 ms を下限にする既存の計算を使う。実際の上限は残高とこの目安の小さい方。開始済みの方向の処理は完了させるため、ここでも超過はあり得る。

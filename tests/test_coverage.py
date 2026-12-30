@@ -152,7 +152,7 @@ class CoverageTest(unittest.TestCase):
             parse(log.replace("PV id FRAME", "ignored"), *args, timeline=[])
         info.update(run_id="id", build_id="build", git="head", duration_s=0, scenario="glide",
                     mode="turn", seed=7, view="full", detail_radius=6, far_m=512, renderer="stable",
-                    timeline=True, phase="done", result="ok", target="ppsspp")
+                    timeline=True, phase="done", result="ok", target="ppsspp", budget_ms=6)
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
             (folder/"result.json").write_text(json.dumps(info))
@@ -163,9 +163,22 @@ class CoverageTest(unittest.TestCase):
                 writer.writeheader()
                 writer.writerows(trace)
             self.assertEqual(trial(folder), info)
+            from compare import flight_chart, read, regressions
+            samples = []
+            timed, intervals = read(folder, frame_rows=samples)
+            self.assertEqual(samples, trace)
+            self.assertEqual(intervals, [33367])
+            self.assertEqual(timed["peak_preparation_us"], 9000)
+            self.assertEqual(timed["over_budget_frames"], 1)
+            self.assertEqual(timed["final_pending"], 2)
+            self.assertEqual(flight_chart(samples, 2).count("<polyline"), 2)
+            with self.assertRaisesRegex(ValueError, "instrumentation"):
+                regressions(timed, timed | dict(timeline=False))
             output.write_text(output.read_text().replace("17500", "17499"))
             with self.assertRaises(ValueError):
                 trial(folder)
+            with self.assertRaises(ValueError):
+                read(folder)
 
     def test_postwait_counters(self):
         from metrics import postwait_metrics
@@ -180,7 +193,7 @@ class CoverageTest(unittest.TestCase):
         from contextlib import redirect_stderr
         from io import StringIO
         for args in [["walk", "--coverage"], ["high", "--renderer", "ahead", "--coverage"],
-                     ["walk", "--renderer", "aged"], ["build", "--renderer", "aged-ring"],
+                     ["walk", "--renderer", "carry"], ["walk", "--renderer", "aged"], ["build", "--renderer", "aged-ring"],
                      ["walk", "--renderer", "postwait"], ["high", "--renderer", "postwait30"],
                       ["high", "--renderer", "postwait", "--budget-ms", "6"],
                      ["turn", "--renderer", "staged", "--budget-ms", "4"]]:

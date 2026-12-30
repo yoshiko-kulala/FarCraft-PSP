@@ -19,7 +19,7 @@ fi
 export FC_CLIP=${FC_CLIP:-standard}
 [[ $FC_CLIP == standard || ( $FC_CLIP =~ ^(ge|overlap)$ && $target == ppsspp && $language == rust ) ]] || exit 2
 export FC_RENDER=${FC_RENDER:-stable} FC_BUDGET=${FC_BUDGET:-14}
-[[ $FC_RENDER =~ ^(stable|carts|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|crop|window|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|tileedges|gridfar|splice|fringe|footprint|splice-mask|splice-rows|aged|aged-ring|postwait|postwait30|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
+[[ $FC_RENDER =~ ^(stable|carts|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|crop|window|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|tileedges|gridfar|splice|fringe|footprint|splice-mask|splice-rows|aged|aged-ring|postwait|postwait30|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|carry|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
 export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}
 [[ $FC_VIEW =~ ^(full|archive|workshop|relamp|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
 [[ $FC_RADIUS =~ ^(4|6|8)$ && $FC_FAR =~ ^(512|1024)$ ]] || exit 2
@@ -37,10 +37,10 @@ fi
 FC_TIMELINE=${FC_TIMELINE:-0}
 if [[ $FC_TIMELINE != 0 ]]; then
     [[ $FC_TIMELINE == 1 && $target == ppsspp && $language == rust && ${FC_SCENE:-} == glide &&
-       $FC_VIEW == full && $FC_RENDER =~ ^(stable|masks|slices|adaptive)$ &&
+       $FC_VIEW == full && $FC_RENDER =~ ^(stable|masks|slices|adaptive|carry)$ &&
        ${FC_MODE:-} =~ ^(summit|high|forest|dive|turn|coast|frontier)$ ]] || exit 2
 fi
-if [[ $FC_RENDER == aged || $FC_RENDER == aged-ring ]]; then
+if [[ $FC_RENDER == aged || $FC_RENDER == aged-ring || $FC_RENDER == carry ]]; then
     [[ $target == ppsspp && $language == rust && ${FC_SCENE:-} =~ ^(glide|movie)$ && $FC_VIEW == full &&
        ${FC_MODE:-} =~ ^(summit|high|forest|dive|turn|coast|frontier)$ ]] || exit 2
 fi
@@ -201,6 +201,8 @@ else
         fi
         if [[ $FC_RENDER == postwait || $FC_RENDER == postwait30 ]]; then
             features+=(--features postwait)
+        elif [[ $FC_RENDER == carry ]]; then
+            features+=(--features carry)
         elif [[ $FC_RENDER == aged || $FC_RENDER == aged-ring ]]; then
             features+=(--features "farcraft/$FC_RENDER")
         elif [[ $FC_RENDER =~ ^(splice|fringe|footprint|splice-mask|splice-rows)$ ]]; then

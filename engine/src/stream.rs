@@ -5,6 +5,47 @@ use crate::{
     terrain::{Terrain, Tile},
 };
 use alloc::{rc::Rc, vec::Vec};
+
+/// Preparation time in microseconds. Issue one allowance at the start of
+/// each frame, keeping at most one unused allowance from earlier frames.
+/// A direction can finish late, so charge the actual duration even if it
+/// exceeds the available time. No work is admitted while in debt.
+#[derive(Default)]
+pub struct MeshBudget {
+    balance: i32,
+}
+
+impl MeshBudget {
+    pub fn begin(&mut self, allowance: u32) -> u32 {
+        let grant = allowance.min(14_000) as i32;
+        self.balance = (self.balance + grant).min(2 * grant);
+        self.balance.max(0) as u32
+    }
+
+    pub fn charge(&mut self, elapsed: u32) {
+        self.balance = self
+            .balance
+            .saturating_sub(elapsed.min(i32::MAX as u32) as i32);
+    }
+}
+
+#[test]
+fn mesh_budget_limits_bursts_and_repays_late_steps() {
+    let mut b = MeshBudget::default();
+    for n in [6000, 12000, 12000] {
+        assert_eq!(b.begin(6000), n);
+    }
+    b.charge(12_300);
+    assert_eq!(b.begin(6000), 5700);
+    b.charge(4000);
+    assert_eq!(b.begin(6000), 7700);
+    b.charge(9900);
+    assert_eq!(b.begin(2000), 0);
+    assert_eq!(b.begin(2000), 1800);
+    b.charge(1000);
+    assert_eq!(b.begin(2000), 2800);
+}
+
 pub type Key = [i32; 2];
 pub const DETAIL_LIMIT: usize = 8 << 20;
 // A 512 m shared horizon frees 505,400 vertex bytes. Keep headroom
