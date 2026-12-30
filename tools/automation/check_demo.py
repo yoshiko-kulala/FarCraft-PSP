@@ -71,7 +71,7 @@ def check_turnout_frames(folder, prefix, passenger):
         check_junction_pixels(frame, i % 2, blocked=passenger)
 
 
-def check_rack_frame(frame, bag, chest):
+def check_rack_frame(frame, bag, chest, *, stale=False, warning=False):
     """The two bars show current quantities. The arrow requires room for another take."""
     if len(frame) != 480 * 272 * 3:
         raise ValueError("short rack frame")
@@ -82,10 +82,11 @@ def check_rack_frame(frame, bag, chest):
         expected = color * width + bytes.fromhex("162130") * (172 - width)
         if frame[row:row+len(expected)] != expected:
             raise ValueError(f"wrong rack stock at {x} for {count}")
-    if frame.startswith(mint, (480*93+237)*3) != (bag < 999):
+    if frame.startswith(mint, (480*93+237)*3) != (bag < 999 and not stale):
         raise ValueError("unexpected rack transfer arrow")
-    if not frame.startswith(mint, (480*180+33)*3):
-        raise ValueError("rack transfer refused")
+    status = bytes.fromhex("f47975") if warning else mint
+    if not frame.startswith(status, (480*180+33)*3):
+        raise ValueError("wrong rack receipt or warning")
 
 
 def verify_rack(dest):

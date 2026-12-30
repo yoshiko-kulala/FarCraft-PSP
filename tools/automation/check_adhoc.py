@@ -515,6 +515,52 @@ def verify_miners(dest, classic):
         print(role, "72 mining samples", mining_sequence(raw, role, classic))
 
 
+def verify_team_rack(dest):
+    from check_demo import check_rack_frame
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg is required to check the shared chest")
+    counts = set()
+    for at, bag, chest, stale, warn in [
+            (17.8, 949, 999, False, False),
+            (19.6, 950, 999, True, True),
+            (20.46, 950, 999, False, False),
+            (20.85, 961, 989, True, False),
+            (21.7, 961, 992, True, False),
+            (22.08, 961, 994, False, False),
+            (22.6, 961, 997, True, True)]:
+        frame = subprocess.check_output([ffmpeg, "-v", "error", "-i", dest / f"host-{at}.png",
+                                         "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                         "-f", "rawvideo", "-"])
+        check_rack_frame(frame, bag, chest, stale=stale, warning=warn)
+        if bag == 961 and stale and not warn:
+            # The two counts can have the same rounded bar. Compare the
+            # three digits as well, without including the /999 suffix.
+            counts.add(b"".join(frame[(480*y+343)*3:(480*y+367)*3] for y in range(68, 76)))
+    if len(counts) != 2:
+        raise ValueError("the refilling chest count stayed frozen")
+
+
+def check_team_rack(log, *, leave=False, host=True):
+    rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
+            if line.startswith("FC TEAM ")]
+    if not rows or "FC ROOM LOST" in log or any(
+            len(row) != 6 or row[1] not in (1, 2) or row[3] or row[4] not in (11, 12) or row[5]
+            for row in rows):
+        raise RuntimeError(f"unexpected party or vitals at rack: {rows}")
+    changes = []
+    for tick, players, count, *_ in rows:
+        if players == 2 and (not changes or changes[-1][1] != count):
+            changes.append((tick, count))
+    expected = [949, 950] if leave and not host else [949, 950, 961]
+    if ([count for _, count in changes] != expected or rows[-1][2] != expected[-1]
+            or any(b[0] <= a[0] for a, b in zip(changes, changes[1:]))):
+        raise RuntimeError(f"expected one mined and eleven withdrawn: {rows}")
+    if leave and host and (rows[-1][1] != 1 or rows[-1][0] <= changes[-1][0]):
+        raise RuntimeError("host did not reclaim the guest slot after the transfer")
+    return [tick for tick, _ in changes[1:]]
+
+
 def check_team_mining(log):
     rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
             if line.startswith("FC TEAM ")]
@@ -608,6 +654,7 @@ def main():
                         help="run the adaptive PPSSPP preview on one ordinary seat")
     parser.add_argument("--classic-room", choices=("host","guest"),
                         help="use a previous ordinary PBP for one seat and check fallback")
+    layouts.add_argument("--team-rack", action="store_true", help="mine while the host uses a live chest")
     layouts.add_argument("--team-mining", action="store_true", help="two miners share one empty slot")
     layouts.add_argument("--team-rescue", action="store_true", help="drown and respawn the host by camp")
     layouts.add_argument("--team", action="store_true", help="craft and consume one shared ration")
@@ -629,6 +676,8 @@ def main():
                         help="travel far enough to leave a stationary guest behind")
     parser.add_argument("--cart-rejoin", action="store_true",
                         help="close and reopen the host room during a two-player ride")
+    parser.add_argument("--rack-leave", action="store_true",
+                        help="leave --team-rack after mining, before the host confirms")
     parser.add_argument("--cart-frames", action="store_true",
                         help="also capture the guest view at 10 Hz for six seconds")
     parser.add_argument("--players", type=int, choices=(2, 3, 4), default=2)
@@ -646,9 +695,11 @@ def main():
     parser.add_argument("--exact", action="store_true", help="compare all edited cells and simulation bytes")
     options = parser.parse_args()
     options.stock |= options.stock_drain
-    if options.team_mining and options.players != 2:
-        parser.error("--team-mining requires two players")
-    options.team |= options.team_rescue or options.team_mining
+    if options.rack_leave and not options.team_rack:
+        parser.error("--rack-leave requires --team-rack")
+    if (options.team_mining or options.team_rack) and options.players != 2:
+        parser.error("--team-mining and --team-rack require two players")
+    options.team |= options.team_rescue or options.team_mining or options.team_rack
     if options.team and options.exact:
         parser.error("--team uses the ordinary PBP and a manual save")
     if options.rows and not options.reuse:
@@ -685,7 +736,7 @@ def main():
             parser.error("--shoulder requires two ordinary players")
         fixture = "shoulder"
     if options.team:
-        fixture = "team"
+        fixture = "foundry" if options.team_rack else "team"
     if options.cart_frames and not options.cart_motion:
         parser.error("--cart-frames requires --cart-motion")
     if options.cart_motion and not options.ride:
@@ -782,6 +833,8 @@ def main():
                                 else ["--same"] if options.same else ["--turn"] if options.turn else [])
                         if options.shoulder == "clear":
                             args.append("--clear")
+                        if options.team_rack:
+                            args.append("--team-rack")
                         if options.team_rescue:
                             args.append("--rescue")
                         if options.team_mining:
@@ -833,25 +886,34 @@ def main():
                 if options.team:
                     # Enter shared survival through the ordinary menu.
                     if role == "host":
-                        if options.team_mining:
+                        if options.team_rack:
+                            keys += (",17:1:0.12,17.45:512:0.12,19.32:16384:0.12,19.8:64:0.12,"
+                                     "20.2:512:0.12,20.6:16384:0.31,21.95:64:0.12,23:8192:0.12")
+                        elif options.team_mining:
                             keys += ",18.45:256:3.75"
                         keys += (",24:8:0.1,24.5:64:0.1,24.8:64:0.1,25.1:64:0.1,"
                                  "25.5:16384:0.1,26.5:8:0.1,27:8:0.1")
                     else:
                         keys = ("7.5:8:0.1,7.8:64:0.1,8.1:4096:0.1,8.4:16:0.1,9.2:4096:0.1,"
                                 "14:16384:0.15")
-                        if options.team_mining:
+                        if options.team_rack:
+                            keys += ",17:64:0.12,17.45:128:0.12,18:256:1.2"
+                        elif options.team_mining:
                             keys += ",17:64:0.12,17.45:128:0.12,18:256:1.65,20.15:512:0.12"
                         elif not options.team_rescue:
                             keys += (",17:64:0.12,17.5:1:0.12,18:256:0.12,18.4:512:0.12,"
                                      "18.8:512:0.12,19.2:512:0.12,19.6:64:0.12,20:8:0.12,"
                                      "21:16384:0.12,22:512:0.12")
-                        keys += ",24:8:0.1"
+                        keys += ",19.8:8:0.1" if options.rack_leave else ",24:8:0.1"
                     keys += ",28:16:0.1,28.4:16384:0.1"
                     moments = [9, 13, 16, 19.9, 20.5, 23, 26]
-                    if options.team_mining:
+                    if options.team_rack:
+                        moments = [16.85, 17.8, 19.18, 19.6, 20.46, 20.85, 21.7, 22.08, 22.6, 23.5, 26]
+                    elif options.team_mining:
                         moments = [17.85, 18.67, 19.5, 20.55, 21.5, 23, 26]
                     screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
+                if options.team_rack and role == "host":
+                    screens += "".join(f",{16.81+n/15:.3f}:{dest}/bin-{n:03}.png" for n in range(105))
                 if options.team_mining:
                     screens += "".join(f",{17.81+n/15:.3f}:{dest}/{role}-dig-{n:02}.png" for n in range(72))
                 if options.cart_frames and role == "guest":
@@ -980,7 +1042,10 @@ def main():
                 check_shoulder(log, options.shoulder == "clear")
                 continue
             if options.team:
-                if options.team_mining:
+                if options.team_rack:
+                    events = check_team_rack(log, leave=options.rack_leave, host=role == "host")
+                    print(role, "shared rack ticks", events)
+                elif options.team_mining:
                     print(role, "shared mining ticks", check_team_mining(log))
                 elif options.team_rescue:
                     check_rescue(log, len(roles), role == "host")
@@ -989,8 +1054,13 @@ def main():
                 directory = Path(tmp) / role / "PSP" / save_folder(role == options.auto_peer)
                 if role == "host":
                     args = ["--rescue"] if options.team_rescue else ["--mining"] if options.team_mining else []
-                    subprocess.run([ROOT / "engine/target/release/examples/team", *args,
-                                    directory / "C.FCS", directory / "D.FCS"], check=True)
+                    if options.team_rack:
+                        args = ["--team-rack"]
+                    extra = list(map(str, events)) if options.team_rack else []
+                    if options.rack_leave:
+                        extra.append("--lost")
+                    subprocess.run([ROOT / "engine/target/release/examples" / fixture, *args,
+                                    directory / "C.FCS", directory / "D.FCS", *extra], check=True)
                 elif list(directory.glob("*.FCS")):
                     raise RuntimeError("guest saved a visiting world")
                 continue
@@ -1041,6 +1111,9 @@ def main():
         if options.team_mining:
             verify_miners(dest, options.classic_room is not None)
             print("Guest replaced basalt, host took the final slot, no guest saves")
+        elif options.team_rack:
+            verify_team_rack(dest)
+            print("Guest mined once, host withdrew eleven once, no guest saves")
         elif options.team_rescue:
             print("One host rescue, shared recovery of 18 items pending, no guest saves")
         elif options.team:

@@ -369,6 +369,33 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_rack_frame(frame, 999, 980)
 
+        draw(237, 93, bytes(3))
+        draw(44, 116, mint * 166 + bytes.fromhex("162130") * 6)
+        check_rack_frame(frame, 961, 980, stale=True)
+        with self.assertRaises(ValueError):
+            check_rack_frame(frame, 961, 980, stale=True, warning=True)
+        draw(33, 180, bytes.fromhex("f47975"))
+        check_rack_frame(frame, 961, 980, stale=True, warning=True)
+        with self.assertRaises(ValueError):
+            check_rack_frame(frame, 961, 980, stale=True)
+
+    def test_guest_mines_while_the_host_confirms_a_fresh_stack(self):
+        from check_adhoc import check_team_rack
+        log = ("FC TEAM 17542 2 949 0 12 0\nFC TEAM 17826 2 950 0 12 0\n"
+               "FC TEAM 17936 2 961 0 12 0\nFC TEAM 18000 2 961 0 11 0\n")
+        self.assertEqual(check_team_rack(log), [17826, 17936])
+        guest = log.split("FC TEAM 17936")[0]
+        left = log + "FC TEAM 18067 1 961 0 11 0\n"
+        self.assertEqual(check_team_rack(guest, leave=True, host=False), [17826])
+        self.assertEqual(check_team_rack(left, leave=True), [17826, 17936])
+        for bad, host in [(guest, True), (log, True), (log, False)]:
+            with self.assertRaises(RuntimeError):
+                check_team_rack(bad, leave=True, host=host)
+        for bad in (log.replace("950", "949"), log.replace("961", "972"), log.replace("17826", "17936"),
+                    log.replace("950 0", "950 1"), log.replace(" 2 ", " 1 "), log + "FC ROOM LOST\n", ""):
+            with self.assertRaises(RuntimeError):
+                check_team_rack(bad)
+
     def test_two_miners_must_trade_the_last_space_in_order(self):
         from check_adhoc import check_team_mining
         log = ("FC TEAM 101 1 998 0 12 0\nFC TEAM 211 2 998 0 12 0\n"

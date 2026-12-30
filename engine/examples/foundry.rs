@@ -409,6 +409,10 @@ fn main() {
             );
             return;
         }
+        if path == "--team-rack" {
+            rack::shared_replay(&args[2..]);
+            return;
+        }
         if path == "--rack" {
             rack::replay(&args[2..]);
             return;

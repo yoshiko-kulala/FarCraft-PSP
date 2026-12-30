@@ -219,3 +219,184 @@ pub(super) fn replay(args: &[String]) {
         std::fs::write(&args[0], start).unwrap();
     }
 }
+
+const GUEST_ROCK: [i32; 3] = [23, 82, 12];
+
+fn shared() -> Game {
+    let mut g = rack();
+    assert!(g.modify([23, 80, 15], 3));
+    assert!(g.modify(GUEST_ROCK, BASALT));
+    transfer(&mut g, 0);
+    g.tick(Input::default());
+    for _ in 0..40 {
+        g.tick(input(TRIANGLE));
+    }
+    advance(&mut g, 43);
+    assert_eq!(g.hit.unwrap().cell, [21, 82, 12]);
+    assert_eq!(g.bag.count(BASALT), 949);
+    assert!((51..=60).contains(&bins(&g)[0]));
+    g
+}
+
+// The camera and host-only menus don't change the simulation. Align the
+// actual inventory events with the sampled host log, then reproduce them
+// through the controller paths, without applying a snapshot to the world.
+fn room(g: &mut Game, guest_at: u32, host_at: u32, end: u32, disconnect: bool) {
+    use farcraft::{
+        crew::{Client, Host},
+        depot::Transfer,
+        input::DOWN,
+    };
+    let start = g.ticks;
+    assert!((310..=410).contains(&guest_at));
+    assert!((guest_at + 70..=guest_at + 156).contains(&host_at));
+    assert!((host_at + 125..=host_at + 268).contains(&end));
+    let mut host = Host::team();
+    let mut c = Client::team().with_mining();
+    let mut view = Game::new(g.terrain);
+    let dig = guest_at - 44;
+    let mut joined = false;
+    for t in 1..=end {
+        if t >= 90 && t < host_at + 110 && (!disconnect || t <= guest_at) {
+            let key = if t == dig - 45 {
+                DOWN
+            } else if (dig..=guest_at).contains(&t) {
+                L
+            } else {
+                0
+            };
+            if t % 8 == 0 || [dig - 45, dig - 44, dig, guest_at + 1].contains(&t) {
+                let mut received = false;
+                for _ in 0..64 {
+                    let p = host.reply(g, 0, &c.request(input(key))).unwrap();
+                    if c.accept(&mut view, &p).unwrap() {
+                        received = true;
+                        joined = true;
+                        break;
+                    }
+                }
+                assert!(received && view.ticks == g.ticks);
+                assert_eq!(view.bag.counts, g.bag.counts);
+                if t == dig {
+                    assert_eq!(view.hit.unwrap().cell, GUEST_ROCK);
+                }
+            }
+        } else if t == host_at + 110 && !disconnect {
+            host.leave(0);
+        }
+        let button = if t == dig - 60 {
+            SELECT
+        } else if t == dig - 30 || t == host_at - 18 {
+            R
+        } else if t == guest_at + 24 || t == host_at {
+            CROSS
+        } else if t == host_at - 42 || t == host_at + 81 {
+            DOWN
+        } else if t == host_at + 90 {
+            CIRCLE
+        } else {
+            0
+        };
+        host.tick(g, input(button));
+        assert_eq!(g.ticks, start + t);
+        if t == guest_at - 1 {
+            let menu = g.chest().unwrap();
+            assert_eq!(menu.amount, 11);
+            assert_eq!(menu.limit(g), Ok(50));
+            assert_eq!(g.block(GUEST_ROCK), BASALT);
+        }
+        if t == guest_at || t == guest_at + 24 {
+            assert_eq!(g.block(GUEST_ROCK), 0);
+            assert_eq!(bins(g)[1], MAX_STACK);
+            assert_eq!(g.chest().unwrap().limit(g), Err(Transfer::StockChanged));
+        }
+        if t == host_at - 1 {
+            let menu = g.chest().unwrap();
+            assert_eq!(menu.amount, 11);
+            assert_eq!(menu.limit(g), Ok(49));
+        }
+        if t == host_at + 60 {
+            let menu = g.chest().unwrap();
+            assert_eq!(menu.moved(), Some((BASALT, 11)));
+            assert_eq!(menu.limit(g), Err(Transfer::StockChanged));
+            let current = bins(g)[1];
+            assert!(current > menu.count && current < MAX_STACK);
+            assert_eq!(
+                menu.preview(g),
+                (BASALT, current, Err(Transfer::StockChanged))
+            );
+            println!("mid transfer receipt {:?}, live {current}", menu.moved());
+        }
+        if t == host_at + 81 {
+            let menu = g.chest().unwrap();
+            assert_eq!(menu.moved(), None);
+            assert_eq!(menu.amount, 1);
+            assert!((990..=MAX_STACK).contains(&menu.count));
+        }
+        let count = if t < guest_at {
+            949
+        } else if t < host_at {
+            950
+        } else {
+            961
+        };
+        assert_eq!(g.bag.count(BASALT), count, "tick {t}");
+        assert!(!g.sim.blocked && g.sim.deferred == 0);
+    }
+    assert!(joined && !host.active(0) && !g.panel);
+    assert_eq!(g.total(7), 240);
+    assert_eq!(bins(g)[1..], [MAX_STACK; 2]);
+}
+
+#[test]
+fn guest_takes_one_while_the_host_changes_the_quantity() {
+    let mut g = shared();
+    let data = save::encode(&g, 1);
+    let mut run = |lost| {
+        save::decode(&data).unwrap().restore(&mut g);
+        g.paused = false;
+        room(&mut g, 383, 495, 697, lost);
+        let after = save::encode(&g, 2);
+        save::decode(&after).unwrap().restore(&mut g);
+        assert!(after == save::encode(&g, 2));
+        after
+    };
+    assert!(run(false) == run(true));
+}
+
+pub(super) fn shared_replay(args: &[String]) {
+    use std::io::Write;
+    let mut g = shared();
+    let start = save::encode(&g, 1);
+    if let Some(path) = args.get(1) {
+        let data = std::fs::read(path).unwrap();
+        assert!(std::fs::read(&args[0]).unwrap() == start);
+        let snap = save::decode(&data).unwrap();
+        let end = snap.ticks - g.ticks;
+        let guest = args[2].parse::<u32>().unwrap() - g.ticks;
+        let host = args[3].parse::<u32>().unwrap() - g.ticks;
+        println!("rack guest mine {guest}, host transfer {host}, save {end}");
+        save::decode(&start).unwrap().restore(&mut g);
+        g.paused = false;
+        room(
+            &mut g,
+            guest,
+            host,
+            end,
+            args.get(4).is_some_and(|s| s == "--lost"),
+        );
+        assert!(data == save::encode(&g, 2));
+        println!(
+            "rack team exact {} bytes, bag {}, bins {:?}, plumes {:?}",
+            data.len(),
+            g.bag.count(BASALT),
+            bins(&g),
+            chests(&g)
+        );
+    } else {
+        std::fs::File::create_new(&args[0])
+            .unwrap()
+            .write_all(&start)
+            .unwrap();
+    }
+}
