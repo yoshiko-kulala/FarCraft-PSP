@@ -84,11 +84,11 @@ class CoverageTest(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from frame_diff import check_coverage, SIZE
 
-        def recording(folder, budget, x=-6, mask="1000", rate=30):
+        def recording(folder, budget, x=-6, mask="1000", rate=30, pending=1):
             info = dict(terrain="balanced", detail_radius=6, slots=169, far_m=512, patches=361,
                         peak_fallback=1, final_fallback=1, frames=1, route="high", seed=7,
                         clip="standard", capture_hz=rate, budget_ms=budget)
-            log = (f"FC COVER 0 {60//rate} {x} -4 1 1 {budget} {mask}" + " 0"*12 + "\n"
+            log = (f"FC COVER 0 {60//rate} {x} -4 {pending} 1 {budget} {mask}" + " 0"*12 + "\n"
                    "FC MOVIE 6 169 512 361 1 1\n")
             (folder / "terrain.json").write_text(json.dumps(info))
             (folder / "frames.rgba").write_bytes(bytes(SIZE))
@@ -100,11 +100,18 @@ class CoverageTest(unittest.TestCase):
             recording(a, 14)
             recording(b, 4)
             self.assertEqual(check_coverage(a, b), [True])
+            self.assertEqual(check_coverage(a, b, require_same=True), [True])
+            recording(b, 4, pending=2)
+            self.assertEqual(check_coverage(a, b), [True])
+            with self.assertRaisesRegex(ValueError, "queue length at frame 0"):
+                check_coverage(a, b, require_same=True)
             recording(b, 4, rate=60)
             with self.assertRaisesRegex(ValueError, "capture rate"):
                 check_coverage(a, b)
             recording(b, 4, mask="800")
             self.assertEqual(check_coverage(a, b), [False])
+            with self.assertRaisesRegex(ValueError, "detail grid at frame 0"):
+                check_coverage(a, b, require_same=True)
             (b / "coverage.json").write_text("{}")
             with self.assertRaisesRegex(ValueError, "coverage summary"):
                 check_coverage(a, b)

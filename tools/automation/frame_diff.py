@@ -26,11 +26,12 @@ def check_terrain(a, b):
         reference = conditions
 
 
-def check_coverage(a, b):
+def check_coverage(a, b, *, require_same=False):
     """Allow a different budget but verify every reported chunk and center."""
     from record import coverage_metrics
     check_terrain(a, b)
     grids = []
+    queues = []
     reference = None
     for folder in (a, b):
         info = json.loads((folder / "terrain.json").read_text())
@@ -43,11 +44,20 @@ def check_coverage(a, b):
         if reference is not None and reference != centers:
             raise ValueError("different detail center trajectory")
         reference = centers
+        queues.append([s["pending"] for s in actual["samples"]])
         # Each mask starts at center-radius. Identical centers and radii
         # make the bits comparable even when ring slots have wrapped.
         grids.append([tuple(int(v, 16) for v in line.split()[9:])
                       for line in raw_log.splitlines() if line.startswith("FC COVER ")])
-    return [x == y for x, y in zip(*grids, strict=True)]
+    matched = []
+    for frame, (left, right) in enumerate(zip(*grids, strict=True)):
+        matched.append(left == right)
+        if require_same:
+            if left != right:
+                raise ValueError(f"different detail grid at frame {frame}")
+            if queues[0][frame] != queues[1][frame]:
+                raise ValueError(f"different terrain queue length at frame {frame}")
+    return matched
 
 
 def wait_summary(coverage):
@@ -166,9 +176,11 @@ if __name__ == "__main__":
                         help="verify the terrain logs and match route, seed, clipping and duration")
     parser.add_argument("--check-coverage", action="store_true",
                         help="also verify both coverage traces and match the detail center trajectory")
+    parser.add_argument("--require-same-coverage", action="store_true",
+                        help="require identical detail grids and terrain queue lengths on every frame")
     args = parser.parse_args()
-    if args.check_coverage:
-        same_grid = check_coverage(args.before, args.after)
+    if args.check_coverage or args.require_same_coverage:
+        same_grid = check_coverage(args.before, args.after, require_same=args.require_same_coverage)
         for name, path in (("before", args.before), ("after", args.after)):
             summary = wait_summary(json.loads((path / "coverage.json").read_text()))
             print(name, " ".join(f"{key}={value}" for key, value in summary.items()))
@@ -179,7 +191,7 @@ if __name__ == "__main__":
     print(f"frames={len(values)} changed_mean={mean(counts):.2f} changed_max={max(counts)} "
           f"mae={mean(errors):.4f} peak={max(peaks)} "
           f"changed_frames={sum(c != 0 for c in counts)} changed_total={sum(counts)}")
-    if args.check_coverage:
+    if args.check_coverage or args.require_same_coverage:
         changed = sum(same and count != 0 for same, count in zip(same_grid, counts, strict=True))
         print(f"same_detail_grid={sum(same_grid)} changed_on_same_grid={changed}")
     if args.motion:
