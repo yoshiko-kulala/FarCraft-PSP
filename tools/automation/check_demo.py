@@ -341,7 +341,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "refill")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "refill", "bucket")
     packs = parser.add_mutually_exclusive_group()
     packs.add_argument("--natural-pack", action="store_true",
                        help="verify and export the night and day platforms and underground outlet")
@@ -471,6 +471,43 @@ def main():
                 raise ValueError("unexpected timing instrumentation")
             print(name, "ok", flush=True)
 
+        if "bucket" in groups:
+            probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                     str(ROOT / "engine/Cargo.toml"), "--example", "bucket", "--"]
+            for liquid in ("water", "lava"):
+                root = Path(tmp) / liquid / "PSP"
+                base = root / save_folder
+                base.mkdir(parents=True)
+                first, second = base / "C.FCS", base / "D.FCS"
+                original = Path(tmp) / f"{liquid}.fcs"
+                subprocess.run([*probe, liquid, original], cwd=ROOT, check=True)
+                first.write_bytes(original.read_bytes())
+                for step, source, target in (("fill", first, second), ("pour", second, first)):
+                    before = source.read_bytes()
+                    name = f"{liquid}-{step}"
+                    actions = [(9.25, R, .6)]
+                    shots = [(8.8, name+"-before"), (12.6, name+"-end"), (14.6, name+"-save")]
+                    if step == "fill":
+                        # MEADOW > UP wraps to the empty bucket. Spend 3 ALLOY,
+                        # assign it and hold R for more than three repeat periods.
+                        actions = [(8.95, 1), (9.35, UP), (9.75, START), (10.15, CROSS), (10.85, R, .6)]
+                        shots += [(9.6, name+"-recipe"), (9.98, name+"-crafted"), (10.62, name+"-aim")]
+                    shots += [(8.71+i/20, f"{name}-{i:03}") for i in range(80)]
+                    run(name, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                               (4.3, 32), (4.6, CROSS), (4.9, CROSS), (8.4, START), *actions,
+                               (13, START), (13.3, DOWN), (13.6, DOWN), (13.9, DOWN), (14.2, CROSS),
+                               (14.8, START), (15.1, START), (15.4, UP), (15.7, CROSS)],
+                        sorted(shots), 17)
+                    if source.read_bytes() != before or set(base.glob("*.FCS")) != {first, second}:
+                        raise ValueError("bucket test changed the wrong generation")
+                    subprocess.run([*probe, liquid, original, second, *([target] if step == "pour" else [])],
+                                   cwd=ROOT, check=True)
+                wet, dry, loaded, restored = [
+                    (dest / f"{liquid}-{state}.png").read_bytes()
+                    for state in ("fill-aim", "fill-end", "pour-before", "pour-end")]
+                if wet == dry or loaded != dry or restored != wet:
+                    raise ValueError(f"{liquid} channel or bucket did not round trip")
+            root = Path(tmp) / "PSP"
         if "refill" in groups:
             root = Path(tmp) / "refill/PSP"
             base = root / save_folder
@@ -859,7 +896,7 @@ def main():
                            cwd=ROOT, check=True)
             source = fixture.read_bytes()
             future = bytearray(source)
-            struct.pack_into("<I", future, 4, 3)
+            struct.pack_into("<I", future, 4, 4)
             struct.pack_into("<I", future, len(future)-4, zlib.crc32(future[:-4]))
             repaired = bytearray(source)
             struct.pack_into("<I", repaired, 8, 2)
