@@ -263,6 +263,8 @@ fn run(restore: bool, boundary: bool) -> Vec<u8> {
 #[path = "trace/room_hour.rs"]
 mod room_hour;
 mod trace;
+#[path = "trace/unload.rs"]
+mod unload;
 // Generate the exact same island as the normal PPSSPP test. The benchmark
 // PRX embeds only this first generation, never the expected results.
 fn tower_view(g: &mut Game) {
@@ -390,6 +392,10 @@ fn main() {
                 path == "--paced-hour",
                 path == "--bounds-hour",
             );
+            return;
+        }
+        if path == "--unload" {
+            unload::replay(&args[2..]);
             return;
         }
         if path == "--inspect-den" {

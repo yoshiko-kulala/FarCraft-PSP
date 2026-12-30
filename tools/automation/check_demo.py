@@ -272,7 +272,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload")
     parser.add_argument("--tower-pack", action="store_true",
                         help="verify three trap tower islands and export fresh PPSSPP saves under build/")
     parser.add_argument("--group", choices=("all", *choices), action="append",
@@ -470,10 +470,29 @@ def main():
             if (dest / "ride-recovered.png").read_bytes() != (dest / "ride-resumed.png").read_bytes():
                 raise ValueError("recovered seat differs from clean reload")
             root = Path(tmp) / "PSP"
-        if args.tower_pack or "den" in groups:
+        if args.tower_pack or groups & {"den", "unload"}:
             subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
                             str(ROOT / "engine/Cargo.toml"), "--example", "foundry"], cwd=ROOT, check=True)
             probe = ROOT / "engine/target/release/examples/foundry"
+        if "unload" in groups:
+            for index in range(3):
+                label = f"unload-{index}"
+                root = Path(tmp) / label / "PSP"
+                base = root / save_folder
+                base.mkdir(parents=True)
+                a, b = base / "A.FCS", base / "B.FCS"
+                command = [probe, "--unload", str(index), a]
+                subprocess.run(command, check=True)
+                run(label, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                    (4.3, CROSS), (4.6, CROSS), (9.4, START),
+                    (10.45, UP, .3), (14.45, UP),
+                    (21.4, START), (21.7, DOWN), (22, DOWN), (22.3, DOWN),
+                    (22.6, CROSS), (23.4, START), (23.7, START), (24, UP), (24.3, CROSS)],
+                    [(t, f"{label}-{stage}") for t, stage in
+                     [(10, "full"), (10.9, "restart"), (14.8, "retry"), (21.2, "end"), (23.1, "save")]], 27)
+                subprocess.run([*command, b], check=True)
+            root = Path(tmp) / "PSP"
+        if args.tower_pack or "den" in groups:
             cases = []
             inputs = {}
             for case in (("cutters", "live", "stop") if args.tower_pack else ("live", "stop", "lamp", "wall")):
