@@ -66,4 +66,4 @@
 
 ## 造石機の更新直後
 
-[中央の箱を空ける試験](../benchmarks/experiments.md#造石機のブロックと画面の時刻)の安定描画では、同じ時刻の PC の判定より岩の表示が 1 枚遅れた。sky-limit でも発生する。sky-copy、sky-merge、sky-window、sky-cycle はこの固定視点で解消。通常 PBP の照明設定と異なるため、全場面への切替は保留。
+[中央の箱を空ける試験](../benchmarks/experiments.md#造石機のブロックと画面の時刻)の安定描画では、同じ時刻の PC の判定より岩の表示が 1 枚遅れた。sky-limit でも発生する。sky-copy、sky-merge、sky-window、sky-cycle はこの固定視点で解消。be426c8 の[通常 PBP](../benchmarks/experiments.md#造石機の表示と照準を合わせる) では下段のコピーを有効にし、1 台が動くときの採掘で解消。複数区画の同時更新と分割メッシュでは依然として次のフレームに遅れる可能性がある。
