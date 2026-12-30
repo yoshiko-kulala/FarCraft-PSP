@@ -980,7 +980,7 @@ impl Scene {
                 && self.stream.as_ref().is_some_and(|s| s.shared_bytes() != 0));
         let window = matches!(
             crate::RENDER,
-            "window" | "sky-window" | "sky-cycle" | "sky-fair"
+            "window" | "sky-window" | "sky-cycle" | "sky-fair" | "sky-bank"
         );
         let by_section = window || matches!(crate::RENDER, "slabs" | "sky-slabs" | "occlusion");
         for (index, (x, z, mesh, slot_id)) in self.meshes().enumerate() {

@@ -762,12 +762,19 @@ class AutomationTest(unittest.TestCase):
             log = raw.replace("169 0 0", "208 0 0").replace("PV abc US", f"PV abc RECALL {n}\nPV abc US")
             return parse(log, "abc", "build", "head", 4, "walk", view="tower", renderer="sky-cycle")
 
-        def cutters(values, published=59):
+        def cutters(values, published=59, reuse=None):
             log = raw.replace("169 0 0", f"{169+published} 0 0").replace("PV abc US", f"PV abc CUTTERS {values}\nPV abc US")
-            return parse(log, "abc", "build", "head", 4, "walk", view="tower-lines", renderer="sky-fair")
+            if reuse is not None:
+                log = log.replace("PV abc US", f"PV abc RECALL {reuse}\nPV abc US")
+            renderer = "sky-fair" if reuse is None else "sky-bank"
+            return parse(log, "abc", "build", "head", 4, "walk", view="tower-lines", renderer=renderer)
 
         counts = "13 6 12 14 6 12 13 7 13"
         self.assertEqual(cutters(counts)["cutter_2_switches"], 13)
+        self.assertEqual(cutters(counts, reuse=18)["mesh_recalled"], 18)
+        for invalid in (0, -1, 60):
+            with self.assertRaises(ValueError):
+                cutters(counts, reuse=invalid)
         self.assertEqual(cutters("20 0 0 20 19 38 0 0 0")["cutter_2_stone"], 0)
         for bad in ("0", counts + " 1", counts.replace("7 13", "7 15"), counts.replace("6 12", "6 0"),
                     "20 0 1 20 19 38 0 0 0", "20 0 0 20 19 38 -1 1 0"):

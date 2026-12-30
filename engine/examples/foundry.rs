@@ -527,6 +527,19 @@ fn several_cutters_make_progress_while_both_shafts_collect() {
                  states={counts:?} switches={switches:?} longest={longest:?}"
             );
             assert_eq!(chests(&g), [7, 7]);
+            #[cfg(feature = "mesh-recall")]
+            println!("recalled={} peak_B={}", s.stats.recalled, s.stats.peak);
+            #[cfg(all(feature = "mesh-bank", feature = "fair-edits"))]
+            {
+                assert!(s.stats.peak <= DETAIL_LIMIT);
+                if frames == 61 {
+                    assert!(s.stats.recalled >= 18);
+                } else {
+                    // After two distinct states per producer, every change
+                    // at these cadences can use its matching retired geometry.
+                    assert_eq!(s.stats.recalled, published - 2 * n as u32);
+                }
+            }
             assert_eq!(g.total(12), 185 * n);
             assert!(changes[..n]
                 .iter()

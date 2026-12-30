@@ -245,6 +245,16 @@ impl History {
     }
 }
 
+// Only private, fence-retired buffers can enter this list. The survey must
+// travel with the mesh because publication samples it for the four rims.
+#[cfg(feature = "mesh-bank")]
+#[derive(Default)]
+struct Retired {
+    history: History,
+    mesh: Mesh,
+    tile: Tile,
+}
+
 struct Job {
     part: usize,
     start: usize,
@@ -275,6 +285,8 @@ pub struct Stream {
     work: Work,
     #[cfg(feature = "mesh-recall")]
     history: History,
+    #[cfg(feature = "mesh-bank")]
+    retired: Vec<Retired>,
     preview: bool,
     job: Option<Job>,
     limit: usize,
@@ -306,6 +318,8 @@ impl Stream {
             work: Work::default(),
             #[cfg(feature = "mesh-recall")]
             history: History::default(),
+            #[cfg(feature = "mesh-bank")]
+            retired: Vec::new(),
             preview: false,
             job: None,
             limit,
@@ -377,11 +391,16 @@ impl Stream {
         0
     }
     pub fn bytes(&self) -> usize {
+        #[cfg(feature = "mesh-bank")]
+        let parked: usize = self.retired.iter().map(|r| r.mesh.bytes()).sum();
+        #[cfg(not(feature = "mesh-bank"))]
+        let parked = 0;
         self.slots
             .iter()
             .map(|s| s.mesh.bytes() + s.upper().map_or(0, Layer::private_bytes))
             .sum::<usize>()
             + self.work.mesh.bytes()
+            + parked
             + self.shared_bytes()
     }
     fn collect_templates(&mut self) {
@@ -500,6 +519,8 @@ impl Stream {
         if moved {
             #[cfg(feature = "mesh-recall")]
             self.history.clear();
+            #[cfg(feature = "mesh-bank")]
+            self.retired.clear();
             self.focus_epoch = self.focus_epoch.wrapping_add(1);
         }
         self.center = center;
@@ -685,6 +706,8 @@ impl Stream {
         self.work.mesh = Mesh::default();
         #[cfg(feature = "mesh-recall")]
         self.history.clear();
+        #[cfg(feature = "mesh-bank")]
+        self.retired.clear();
         self.stats = Stats::default();
         self.share_dense = false;
         self.direction = [99, 99];
@@ -748,7 +771,7 @@ impl Stream {
     }
 
     #[cfg(feature = "mesh-recall")]
-    fn can_recall(&self, k: Key) -> bool {
+    fn recall_eligible(&self, k: Key) -> bool {
         let slot = &self.slots[self.index(k)];
         self.path == Path::Standard
             && (self.allocation == Allocation::Grow || self.allocation.shares())
@@ -758,11 +781,50 @@ impl Stream {
             && slot.key == Some(k)
             && slot.dirty_sections != 0
             && slot.upper.is_none()
+    }
+
+    #[cfg(feature = "mesh-recall")]
+    fn can_recall(&self, k: Key) -> bool {
+        self.recall_eligible(k)
             && self
                 .history
                 .resident
                 .source
                 .is_none_or(|(world, key, _)| (world, key) == (self.terrain, k))
+    }
+
+    // Keep the active work buffer plus two other chunks. On a fourth
+    // key reuse ordinary scratch space rather than grow the pool.
+    #[cfg(feature = "mesh-bank")]
+    fn select_retired(&mut self, k: Key) {
+        if self.allocation != Allocation::Grow || !self.recall_eligible(k) {
+            self.retired.clear();
+            return;
+        }
+        let matches = |h: &History| {
+            h.resident
+                .source
+                .is_some_and(|(t, key, _)| (t, key) == (self.terrain, k))
+        };
+        if matches(&self.history) {
+            return;
+        }
+        let index = if let Some(pos) = self.retired.iter().position(|r| matches(&r.history)) {
+            pos
+        } else {
+            if self.history.resident.source.is_none() || self.retired.len() >= 2 {
+                return;
+            }
+            if self.retired.try_reserve_exact(1).is_err() {
+                return;
+            }
+            self.retired.push(Retired::default());
+            self.retired.len() - 1
+        };
+        let old = &mut self.retired[index];
+        core::mem::swap(&mut old.history, &mut self.history);
+        core::mem::swap(&mut old.mesh, &mut self.work.mesh);
+        core::mem::swap(&mut old.tile, &mut self.work.tile);
     }
 
     /// Writes only the work buffer. Resident slots may still be in use by the GE.
@@ -776,6 +838,8 @@ impl Stream {
             };
             #[cfg(feature = "mesh-recall")]
             {
+                #[cfg(feature = "mesh-bank")]
+                self.select_retired(k);
                 if !self.can_recall(k) {
                     self.history.clear();
                 } else if let Some(top) = self.history.begin(self.terrain, k, edits) {
@@ -977,6 +1041,10 @@ impl Stream {
             && self.slots[i].private_bytes()
                 > self.work.mesh.bytes() + upper.as_ref().map_or(0, Layer::exclusive_bytes);
         let extra = upper.as_ref().map_or(0, Layer::private_bytes);
+        #[cfg(feature = "mesh-bank")]
+        if !self.retired.is_empty() && self.bytes() + extra > self.limit {
+            self.retired.clear();
+        }
         if self.bytes() + extra > self.limit {
             // Reclaim oversized capacities before rejecting the candidate.
             for s in &mut self.slots {
@@ -1398,6 +1466,80 @@ fn returning_to_a_machine_state_requires_the_exact_retired_inputs() {
     assert_eq!(s.stats.recalled, 1);
     s.focus([3, 0], [0., -1.], [0.; 2]);
     assert!(s.history.spare.source.is_none() && s.history.resident.source.is_none());
+}
+
+#[cfg(feature = "mesh-bank")]
+#[test]
+fn park_only_retired_meshes_and_release_them_before_rejecting_edits() {
+    let terrain = Terrain::islands(7);
+    let mut s = Stream::new(terrain, 1, DETAIL_LIMIT);
+    let center = [-1, -1];
+    let focus = |s: &mut Stream| s.focus(center, [1., 0.], [0.; 2]);
+    let empty = Edits::default();
+    let mut raised = Edits::default();
+    let keys = [[-2, -2], [-1, -1], [0, 0], [-1, 0]];
+    for [x, z] in keys {
+        assert!(raised.set(terrain, [16 * x, 85, 16 * z], 12));
+    }
+    focus(&mut s);
+    s.preload_batch(&empty, usize::MAX, |_, _| {});
+    let settle = |s: &mut Stream, e: &Edits| {
+        for k in keys[..3].iter().copied() {
+            s.dirty(k);
+        }
+        focus(s);
+        s.preload_batch(e, usize::MAX, |_, _| {});
+        assert_eq!(s.retired.len(), 2);
+    };
+    settle(&mut s, &raised);
+    let expected: Vec<_> = keys[..3]
+        .iter()
+        .map(|&k| {
+            let slot = &s.slots[s.index(k)];
+            (slot.mesh.vertices.clone(), slot.rim)
+        })
+        .collect();
+    settle(&mut s, &empty);
+    settle(&mut s, &raised);
+    assert_eq!(s.stats.recalled, 3);
+    for (&k, (mesh, rim)) in keys.iter().zip(expected) {
+        let slot = &s.slots[s.index(k)];
+        assert!(slot.mesh.vertices == mesh);
+        assert_eq!(slot.rim, rim);
+    }
+    // Pull a parked candidate out during GE work and then cancel it.
+    let key = s.retired[0].history.resident.source.unwrap().1;
+    let i = s.index(key);
+    let resident = s.slots[i].mesh.vertices.as_ptr();
+    s.dirty(key);
+    focus(&mut s);
+    s.prepare(&empty, None);
+    assert!(s.ready() && s.history.hit);
+    assert_eq!(s.slots[i].mesh.vertices.as_ptr(), resident);
+    s.dirty(key);
+    assert!(!s.ready() && s.publish(&empty).is_none());
+    focus(&mut s);
+    s.prepare(&empty, None);
+    assert!(!s.ready());
+    while !s.ready() {
+        s.prepare(&empty, None);
+    }
+    let cached = s.retired.iter().map(|v| v.mesh.bytes()).sum::<usize>();
+    assert!(cached > 0);
+    s.limit = s.bytes() - cached;
+    assert_eq!(s.publish(&empty), Some(i));
+    assert!(s.retired.is_empty() && s.bytes() <= s.limit);
+    assert_eq!(s.stats.rejected, 0);
+    s.limit = DETAIL_LIMIT;
+    for key in keys {
+        s.dirty(key);
+        focus(&mut s);
+        s.preload_batch(&empty, usize::MAX, |_, _| {});
+        assert!(s.retired.len() <= 2);
+    }
+    assert_eq!(s.retired.len(), 2);
+    s.focus([-2, -1], [1., 0.], [0.; 2]);
+    assert!(s.retired.is_empty());
 }
 
 #[cfg(feature = "mesh-recall")]

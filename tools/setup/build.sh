@@ -21,7 +21,7 @@ export FC_CLIP=${FC_CLIP:-standard}
 export FC_RENDER=${FC_RENDER:-stable} FC_BUDGET=${FC_BUDGET:-14}
 seam_traces='splice|fringe|splice-fringe|splice-pack|splice-align|splice-wide|splice-scroll|splice-retire|splice-lattice|splice-shade|splice-queue|splice-prepare|splice-columns|splice-lead|splice-strips|splice-lead-strips|splice-cross|splice-fused|splice-crest|splice-arrival|splice-next|splice-arrival-crest|splice-next-crest|splice-perimeter|splice-neighbors|splice-corners|splice-slopes|splice-slide|splice-prefix|splice-early|splice-xz|splice-quads'
 seam_modes="${seam_traces}|footprint|splice-mask|splice-rows"
-tower_modes='sky-limit|sky-copy|sky-merge|sky-slabs|sky-window|sky-cycle|sky-fair'
+tower_modes='sky-limit|sky-copy|sky-merge|sky-slabs|sky-window|sky-cycle|sky-fair|sky-bank'
 [[ $FC_RENDER =~ ^(stable|${tower_modes}|carts|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|crop|window|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|tileedges|gridfar|${seam_modes}|aged|aged-ring|postwait|postwait30|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|carry|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
 export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}
 [[ $FC_VIEW =~ ^(full|tower|tower-pass|tower-lines|archive|workshop|relamp|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
@@ -73,7 +73,8 @@ export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
 tower_view='^(tower|tower-pass|tower-lines)$'
 if [[ $FC_RENDER =~ ^(${tower_modes})$ && ! $FC_VIEW =~ $tower_view ]]; then exit 2; fi
 if [[ $FC_MODE =~ $tower_view && $FC_VIEW != "$FC_MODE" ]]; then exit 2; fi
-if [[ $FC_VIEW == tower-lines && ! $FC_RENDER =~ ^(sky-window|sky-fair)$ ]]; then exit 2; fi
+if [[ $FC_VIEW == tower-lines && ! $FC_RENDER =~ ^(sky-window|sky-fair|sky-bank)$ ]]; then exit 2; fi
+if [[ $FC_RENDER == sky-bank && $FC_VIEW != tower-lines ]]; then exit 2; fi
 if [[ $FC_VIEW =~ $tower_view ]]; then
     [[ $language == rust && ( ( $FC_SCENE == walk && $FC_MODE == baseline ) ||
        ( $target == ppsspp && $FC_SCENE == movie && $FC_MODE == "$FC_VIEW" ) ) &&
@@ -263,6 +264,7 @@ else
             case "$FC_RENDER" in
                 sky-limit) features+=(--features farcraft/lamp-floor) ;;
                 sky-copy) features+=(--features farcraft/lamp-prefix) ;;
+                sky-bank) features+=(--features tower-recall,farcraft/mesh-bank,farcraft/fair-edits,farcraft/lamp-roofs) ;;
                 sky-fair) features+=(--features farcraft/fair-edits,farcraft/lamp-prefix,farcraft/lamp-roofs) ;;
                 sky-cycle) features+=(--features tower-recall,farcraft/lamp-roofs) ;;
                 sky-merge|sky-slabs|sky-window) features+=(--features farcraft/lamp-prefix,farcraft/lamp-roofs) ;;

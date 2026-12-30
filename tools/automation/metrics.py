@@ -228,7 +228,7 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
             if rows[1][:1] != ["CUTTERS"]:
                 raise ValueError("missing cutter updates")
             result.update(cutter_metrics(rows.pop(1)[1:], result["frames"], result["generated"] - 169))
-        if renderer == "sky-cycle":
+        if renderer in ("sky-cycle", "sky-bank"):
             if rows[1][:1] != ["RECALL"] or len(rows[1]) != 2:
                 raise ValueError("missing mesh reuse count")
             count = int(rows.pop(1)[1])
