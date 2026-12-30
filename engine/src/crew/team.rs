@@ -647,6 +647,79 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "water-pail")]
+    #[test]
+    fn only_one_builder_can_stop_or_scoop_a_placed_source() {
+        use crate::{
+            fluid::WATER,
+            inventory::{BUCKET, WATER_BUCKET},
+        };
+        const EARTH: u8 = 2;
+        let cell = [0, 81, 0];
+        let counts = |v: &Game| [EARTH, BUCKET, WATER_BUCKET, WATER].map(|id| v.bag.count(id));
+        for (local, remote) in [
+            (EARTH, EARTH),
+            (EARTH, BUCKET),
+            (BUCKET, EARTH),
+            (BUCKET, BUCKET),
+        ] {
+            let mut g = island();
+            assert!(g.modify(cell, WATER));
+            // Give both builders enough stock to expose a second placement
+            // as well as an accidental second bucket exchange.
+            assert!(g.bag.add(EARTH, 3));
+            assert!(g.bag.add(BUCKET, 2));
+            let mut h = Host::team();
+            let mut c = Client::team().with_mining();
+            let mut v = island();
+            g.player = Player::on_ground([0, 0], [0.5, 81., 1.5]);
+            g.player.pitch = -1.14;
+            g.building = true;
+            g.bag.bar[g.material] = local;
+            sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+            let guest = h.seats[0].visitor.as_mut().unwrap();
+            guest.player = Player::on_ground([0, -1], [0.5, 81., 15.5]);
+            guest.player.pitch = -1.14;
+            guest.player.yaw = core::f32::consts::PI;
+            guest.building = true;
+            guest.bag.bar[guest.material] = remote;
+            h.tick(&mut g, Input::default());
+            sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+            assert_eq!(g.hit.unwrap().cell, cell);
+            assert_eq!(v.hit.unwrap().cell, cell);
+            assert_eq!(v.bag.bar[v.material], remote);
+            let (block, expected) = if local == EARTH {
+                (EARTH, [2, 2, 0, 0])
+            } else {
+                (0, [3, 1, 1, 0])
+            };
+            // The host acts first. Keep delivering R well past the normal
+            // repeat interval, including after the changed aim is confirmed.
+            for _ in 0..26 {
+                sync(&mut h, &mut g, &mut c, &mut v, 0, R);
+                h.tick(
+                    &mut g,
+                    Input {
+                        keys: R,
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(g.block(cell), block);
+                assert_eq!(g.block(above(cell)), 0);
+                assert_eq!(counts(&g), expected);
+            }
+            sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+            assert_eq!(v.block(cell), block);
+            assert_eq!(counts(&v), expected);
+            h.leave(0);
+            let bytes = save::encode(&g, 2);
+            save::decode(&bytes).unwrap().restore(&mut g);
+            assert_eq!(g.block(cell), block);
+            assert_eq!(counts(&g), expected);
+            assert!(save::encode(&g, 2) == bytes);
+        }
+    }
+
     #[test]
     fn guest_straddling_chunk_edge_blocks_rock_until_leaving() {
         let mut g = island();
