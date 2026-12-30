@@ -1550,3 +1550,27 @@ python3 tools/automation/check_restore.py --cycle early
 ```
 
 同じ PPSSPP プロセスで 3 枠を 6 周、計 18 回読み込んだ。分散した島は空き 47,486,464 B、最大連続 47,078,144 B。175 個の島は 47,940,864 B と 47,586,048 B、192 個の島は 47,847,936 B と 47,504,128 B。6 周とも同じ値と同じ画像になり、保存元の 3 ファイルに変更なし。
+
+## 密集した区画の頂点を 4 バイトずつ照合
+
+4d68616、PPSSPP、シード 7、詳細 13×13、遠景 512 m。前節の 5/16 を固定し、頂点の整列と照合方法を順に変更した。比較に使う保存ファイルは同じ。時刻の単位は ms。読込処理と、読込要求から最初の画面交換までの総時間を分ける。
+
+| 判定 | 分散した島の読込 | 初回交換まで | 1 個だけ違う島の読込 | 初回交換まで |
+|---|---:|---:|---:|---:|
+| early | 4,725.813 | 4,838.165 | 4,513.257 | 4,637.965 |
+| early-align | 4,715.091 | 4,838.165 | 4,502.535 | 4,621.281 |
+| early-words | 4,588.094 | 4,704.698 | 4,463.545 | 4,587.915 |
+
+[機械語の確認](../research/psp-rendering.md#頂点の照合を-32-ビット単位で行う)で 4 バイト整列だけでは面の比較に使う小さい読み込みが残っていた。頂点の照合も変更すると、整列だけの場合に比べて読込時間は 126.997 ms、38.990 ms 短縮。分散した島では予測を早めたときの初回表示の遅れを取り戻した。各条件 1 試行。動作中の fps と GPU の実処理時間はここでは測っていない。
+
+全 6 試行で 169 区画、295,251 面、補完 0、頂点最大は順に 8,662,496 B と 7,919,744 B。各島の読込・保存・再開の画像 3 枚ずつが全方式で一致。元ファイルを保持し、各 378,638 B の保存が PC と一致した。実機は未検証。
+
+```sh
+source tools/setup/env.sh
+for mode in early early-align early-words; do
+  FC_SCENE=play FC_MODE=baseline FC_SEED=7 FC_RESTORE_TRIAL=$mode tools/setup/build.sh rust ppsspp 1
+done
+python3 tools/automation/check_restore.py --early --compare-words --scatter
+python3 tools/automation/check_restore.py --early --compare-words
+cargo test --locked --release --manifest-path engine/Cargo.toml --features span-words --example mesh_pressure
+```
