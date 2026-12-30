@@ -25,6 +25,30 @@ def sfo(keys):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_junction_map_checks_the_direction_and_passenger_clearance(self):
+        from check_demo import check_junction_pixels
+        frame = bytearray(480*272*3)
+
+        def dot(x, y, rgb):
+            pos = (y*480 + x)*3
+            frame[pos:pos+3] = bytes.fromhex(rgb)
+
+        dot(325, 61, "ffdc80")
+        dot(311, 61, "647996")
+        dot(325, 75, "182332")
+        for chosen, blocked in [(0, False), (1, True)]:
+            dot(325, 47, "647996" if chosen else "65eba2")
+            dot(339, 61, "ff7168" if chosen else "647996")
+            check_junction_pixels(frame, chosen, blocked=blocked)
+            for direction, wait in [(1-chosen, blocked), (chosen, not blocked)]:
+                with self.assertRaisesRegex(ValueError, "junction marker"):
+                    check_junction_pixels(frame, direction, blocked=wait)
+        dot(325, 61, "000000")
+        with self.assertRaisesRegex(ValueError, "junction marker"):
+            check_junction_pixels(frame, 1, blocked=True)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            check_junction_pixels(frame[:-1], 1, blocked=True)
+
     def test_equipped_pick_does_not_show_an_empty_slot_warning(self):
         from check_demo import check_gear_stock
         frame = bytearray(480*272*3)

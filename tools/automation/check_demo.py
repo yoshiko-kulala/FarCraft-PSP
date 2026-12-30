@@ -15,6 +15,31 @@ from run_benchmark import LOCAL, ROOT, verify
 START, UP, DOWN, CROSS, L, R = 8, 16, 64, 16384, 256, 512
 
 
+def check_junction_pixels(frame, chosen, *, blocked=False):
+    """Inspect the seat marker and every connected exit on the north-up HUD."""
+    if len(frame) != 480 * 272 * 3:
+        raise ValueError("incomplete junction frame")
+    points = [(325, 47), (339, 61), (325, 75), (311, 61)]
+    selected = "ff7168" if blocked else "65eba2"
+    target = ["647996", "647996", "182332", "647996"]
+    target[chosen] = selected
+    for (x, y), expected in zip([(325, 61), *points], ["ffdc80", *target]):
+        if not frame.startswith(bytes.fromhex(expected), (480*y + x)*3):
+            raise ValueError(f"wrong junction marker at {x},{y}")
+
+
+def check_turnout_frames(folder, prefix, passenger):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("FFmpeg missing, skipping junction pixel checks", flush=True)
+        return
+    for i, stage in enumerate(("north", "east", "north-again", "east-again")):
+        frame = subprocess.check_output([ffmpeg, "-v", "error", "-i", folder / f"{prefix}-{stage}.png",
+                                         "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                         "-f", "rawvideo", "-"])
+        check_junction_pixels(frame, i % 2, blocked=passenger)
+
+
 def check_placement_pixels(frame, stage):
     """Check the mint wire in the central field of the side-aim fixture."""
     if len(frame) != 480 * 272 * 3:
@@ -186,7 +211,7 @@ def ascent_route(script, buttons, screens, prefix):
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     islands = ("7", "73", "971", "3419", "8111", "54321")
@@ -723,6 +748,7 @@ def main():
             ("lava_basin", ("basin-load", "basin-escape", "basin-bank", "basin-save")),
             ("rescue", ("rescue-load", "descent", "respawn", "rescue-save")),
             ("turnout", ("fork-load", "fork-north", "fork-back", "fork-saved")),
+            ("passenger", ("seat-load", "seat-north", "seat-back", "seat-saved")),
             ("wagon", ("wagon-load", "wagon-full", "wagon-replaced", "wagon-saved")),
             ("yard", ("yard-load", "yard-falling", "yard-settled", "yard-saved")),
             ("fauna", ("herd-load", "herd-start", "herd-running", "herd-saved")),
@@ -733,10 +759,11 @@ def main():
             path = root / save_folder
             path.mkdir(exist_ok=True)
             steps = fixture == "lava_stairs"
-            example = "lava_channel" if steps else fixture
+            passenger = fixture == "passenger"
+            example = "lava_channel" if steps else "turnout" if passenger else fixture
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
                      str(ROOT / "engine/Cargo.toml"), "--example", example, "--",
-                     *(["--stairs"] if steps else []), str(path / "C.FCS")]
+                     *(["--stairs"] if steps else ["--passenger"] if passenger else []), str(path / "C.FCS")]
             subprocess.run(probe, cwd=ROOT, check=True)
             flooded = fixture == "flooded_camp"
             end = 17.4 if flooded else 13.0
@@ -748,8 +775,9 @@ def main():
             if flooded:
                 shots.append((13.3, "camp-covered"))
             actions = []
-            if fixture == "turnout":
-                shots += [(10, "fork-east"), (11, "fork-north-again"), (12, "fork-east-again")]
+            if example == "turnout":
+                prefix = "seat" if passenger else "fork"
+                shots += [(10, f"{prefix}-east"), (11, f"{prefix}-north-again"), (12, f"{prefix}-east-again")]
             if fixture == "wagon":
                 # A loaded cart cannot be picked up. Unload it first, hold
                 # L beyond the mining threshold, then replace it with R.
@@ -760,9 +788,10 @@ def main():
                           *actions, (end, START), (end + .3, DOWN), (end + .6, DOWN), (end + .9, DOWN),
                           (end + 1.2, CROSS), (end + 1.8, START), (end + 2.1, START),
                           (end + 2.4, UP), (end + 2.7, CROSS)], sorted(shots), int(end)+4)
-            if fixture == "turnout":
+            if example == "turnout":
+                check_turnout_frames(dest, prefix, passenger)
                 north, east, north_again, east_again = [
-                    (dest / f"fork-{tag}.png").read_bytes()
+                    (dest / f"{prefix}-{tag}.png").read_bytes()
                     for tag in ("north", "east", "north-again", "east-again")]
                 if north == east or north != north_again or east != east_again:
                     raise ValueError("turnout guide did not repeat with the signal")
