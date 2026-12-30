@@ -1733,3 +1733,10 @@ f6b9797。島 7 の `tower-unload`、中央の造石機。従来の終了時の�
 python3 tools/automation/record.py tower-unload --renderer sky-window --duration 4 --keep-source
 python3 tools/automation/run_benchmark.py --target ppsspp --scenario walk --view tower-unload --renderer sky-window --duration 4 --capture
 ```
+
+## 造石機の縁で L を押し続ける
+
+通常版の入力を使う [quarry](../development/simulation.md#造石機を掘っている間の照準) を追加。中央の 1 台だけが動く二層塔の準備済みセーブを使用する。新規の島で設備を一から作る試験と区別する。
+
+- 685ef49a と同じロジックの PC 試験は 17,454 tick で失敗。高さ 82 に石があるのに 81 の流水を指していた。PPSSPP の 30 Hz 抽出では玄武岩に 12 px の採掘ゲージが出た。石の消失後に 6 tick の進捗を空気の所要時間 24 tick で割ったため。本来は 45 tick 必要で、切替直前でも 5 px。
+- 入力と照準の修正だけを施した 8bf6143f では PPSSPP の 275 tick 後の 11,850 B が PC と一致。別途 PC で対象の変更 45 回を確認。画面では 120 枚中 40 枚で、枠と水の表示は更新済みでも地形が古かった。映像側を次の比較対象にする。

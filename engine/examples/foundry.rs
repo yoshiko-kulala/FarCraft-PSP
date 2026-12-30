@@ -407,6 +407,10 @@ fn main() {
             unload::panel(&args[2..]);
             return;
         }
+        if path == "--quarry" {
+            unload::quarry_save(&args[2..]);
+            return;
+        }
         if path == "--unload" {
             unload::replay(&args[2..]);
             return;

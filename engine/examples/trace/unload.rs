@@ -290,3 +290,89 @@ fn short_recovery_keeps_both_floors_running_at_slow_swap_rates() {
         }
     }
 }
+
+// A prepared survival position on the rim of the middle generator.
+// Look through an intermittent basalt block to the water underneath it.
+fn quarry() -> Game {
+    let mut g = full(1);
+    g.tick(Input {
+        keys: UP,
+        ..Input::default()
+    });
+    assert_eq!(g.bag.count(12), MAX_STACK);
+    g.bag.creative = false;
+    g.player.switch(Mode::Walk);
+    g.player.pos = [4.5, 83., 9.5];
+    g.player.yaw = std::f32::consts::PI;
+    g.player.pitch = -1.1;
+    advance(&mut g, 89);
+    assert!(g.player.grounded);
+    assert!(stock(&g)[1] > 0);
+    g
+}
+
+fn mine(g: &mut Game, ticks: u32) {
+    let before = (g.edit_count, g.life.wear, stock(g)[1]);
+    let mut transitions = 0;
+    for t in 0..ticks {
+        let rock = [20, 82, 10];
+        let previous = g.block(rock);
+        g.tick(Input {
+            keys: if (42..240).contains(&t) {
+                farcraft::input::L
+            } else {
+                0
+            },
+            ..Input::default()
+        });
+        let target = match g.block(rock) {
+            0 => [20, 81, 10],
+            12 => rock,
+            other => panic!("unexpected generator output {other}"),
+        };
+        assert_eq!(g.hit.map(|h| h.cell), Some(target), "tick {}", g.ticks);
+        if previous != g.block(rock) {
+            transitions += 1;
+            assert!(g.mining.is_none());
+        } else if (42..240).contains(&t) {
+            assert!(g.mining.is_some());
+        }
+    }
+    assert!(transitions >= 40);
+    assert_eq!((g.edit_count, g.life.wear), (before.0, before.1));
+    assert!(stock(g)[1] > before.2);
+    assert!(!g.sim.blocked && g.sim.deferred == 0);
+    println!(
+        "quarry {ticks} ticks, {transitions} switches, bins {:?}",
+        stock(g)
+    );
+}
+
+pub(super) fn quarry_save(args: &[String]) {
+    let mut g = quarry();
+    let bytes = save::encode(&g, 1);
+    if let Some(out) = args.get(1) {
+        assert_eq!(std::fs::read(&args[0]).unwrap(), bytes);
+        let saved = std::fs::read(out).unwrap();
+        let state = save::decode(&saved).unwrap();
+        let dt = state.ticks - g.ticks;
+        assert!((260..=290).contains(&dt));
+        save::decode(&bytes).unwrap().restore(&mut g);
+        g.paused = false;
+        mine(&mut g, dt);
+        assert!(save::encode(&g, 2) == saved);
+        println!("quarry exact, {} bytes", saved.len());
+    } else {
+        save::decode(&bytes).unwrap();
+        std::fs::write(&args[0], bytes).unwrap();
+    }
+}
+
+#[test]
+fn aim_and_progress_follow_the_working_generator() {
+    let mut g = quarry();
+    let bytes = save::encode(&g, 1);
+    save::decode(&bytes).unwrap().restore(&mut g);
+    g.paused = false;
+    mine(&mut g, 276);
+}

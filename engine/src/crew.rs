@@ -374,6 +374,7 @@ impl Host {
         }
         let check_life = self.team && previous != g.ticks && g.ticks % 6 == 0;
         self.host_view = BuildView::at(g, g.hit);
+        let mut guest_edited = false;
         for i in 0..SEATS {
             if !self.active(i) {
                 continue;
@@ -403,7 +404,9 @@ impl Host {
                 if !self.team || !v.panel {
                     input.keys &= !START;
                 }
+                let edits = v.edit_count;
                 v.tick_with_view(input, view);
+                guest_edited |= v.edit_count != edits;
                 if !crate::dynamics::awake(v.player.base, g.player.base) {
                     v.player = old;
                 }
@@ -416,6 +419,11 @@ impl Host {
                     s.sent_view = BuildView::Remote(None);
                 }
             }
+        }
+        if guest_edited && g.building {
+            // Refresh the outline without granting the previous press
+            // permission to act through a block a guest just removed.
+            g.refresh_aim();
         }
         g.peers(self.poses());
     }
@@ -1138,6 +1146,43 @@ mod tests {
         assert_eq!(g.sim.node(chest).unwrap().count, 0);
         assert_eq!(g.sim.node(chest).unwrap().signal, 0);
         assert_eq!(g.total(6), 24);
+    }
+
+    #[test]
+    fn a_guest_opening_a_wall_updates_the_host_outline_without_retargeting_input() {
+        let mut g = Game::new(Terrain::classic(7));
+        g.player.switch(crate::simulation::Mode::Fly);
+        g.player.pos = [6.5, 80., 9.5];
+        g.player.yaw = 0.;
+        g.player.pitch = 0.;
+        let front = [8, 83, 4];
+        let rear = [8, 83, 3];
+        assert!(g.modify(front, 3) && g.modify(rear, 2));
+        let mut host = Host::default();
+        let mut link = Client::default();
+        let mut client = Game::new(g.terrain);
+        let pad = |keys| Input {
+            keys,
+            ..Default::default()
+        };
+        for key in [DOWN, 0, 0] {
+            let reply = host.reply(&mut g, 0, &link.request(pad(key))).unwrap();
+            assert!(link.accept(&mut client, &reply).unwrap());
+            host.tick(&mut g, pad(0));
+        }
+        assert_eq!(client.hit.unwrap().cell, front);
+        g.player.pos = [8.5, 82., 7.5];
+        g.building = true;
+        host.tick(&mut g, pad(0));
+        assert_eq!(g.hit.unwrap().cell, front);
+        let reply = host.reply(&mut g, 0, &link.request(pad(L))).unwrap();
+        assert!(link.accept(&mut client, &reply).unwrap());
+        host.tick(&mut g, pad(0));
+        assert_eq!(g.block(front), 0);
+        assert_eq!(g.hit.unwrap().cell, rear);
+        host.tick(&mut g, pad(L));
+        assert_eq!(g.block(rear), 2);
+        assert_eq!(host.building_counts(&g), [0, 1, 0, 0]);
     }
 
     #[test]

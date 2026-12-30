@@ -105,6 +105,13 @@ impl BuildView {
         matches!(self, Self::Remote(Some((_, _, TargetState::Stock(_, 1..)))))
     }
 }
+/// Transient progress belongs to one block, never to its replacement.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mining {
+    pub cell: edit::Cell,
+    pub material: u8,
+    pub ticks: u8,
+}
 const MENU: usize = 7;
 pub struct Game {
     pub(crate) ride_motion: Option<crate::rail::Motion>,
@@ -114,7 +121,8 @@ pub struct Game {
     pub visitor: bool,
     pub sprint: crate::flight::Sprint,
     pub life: crate::life::Life,
-    pub mining: Option<(edit::Cell, u8)>,
+    pub mining: Option<Mining>,
+    aim_dirty: bool,
     pub sim: crate::dynamics::Sim,
     pub world: usize,
     pub save_target: usize,
@@ -174,6 +182,7 @@ impl Game {
             life: Default::default(),
             sprint: Default::default(),
             mining: None,
+            aim_dirty: false,
             world: 0,
             save_target: 0,
             target: 0,
@@ -293,6 +302,10 @@ impl Game {
         below & !((1 << clean) - 1)
     }
     pub fn changed(&mut self, cell: edit::Cell, old: Option<u8>) {
+        self.aim_dirty = true;
+        if self.mining.is_some_and(|m| m.cell == cell) {
+            self.mining = None;
+        }
         let [x, y, z] = cell;
         let mut mask = edit::sections(y);
         if self.terrain.islands && cfg!(feature = "lamp-reach") {
@@ -374,6 +387,17 @@ impl Game {
         }
         edit::ray(&self.local_blocks(), self.player)
     }
+    // A nearer block can appear in front of the current target. Recast
+    // once after a batch of changes, including when the old ray missed.
+    pub(crate) fn refresh_aim(&mut self) {
+        self.aim_dirty = false;
+        self.hit = self.crosshair();
+        if let Some(m) = self.mining {
+            if self.hit.map(|h| h.cell) != Some(m.cell) || self.block(m.cell) != m.material {
+                self.mining = None;
+            }
+        }
+    }
     fn local_blocks(&self) -> Local<'_> {
         Local {
             terrain: self.terrain,
@@ -406,6 +430,9 @@ impl Game {
         self.old = pad.keys;
         // A press that closes the pack or pause menu belongs to that UI
         // until released. Keep unrelated controls responsive meanwhile.
+        if self.panel || self.paused || pressed & (START | SELECT) != 0 {
+            self.mining = None;
+        }
         if self.panel || self.paused {
             self.consumed_buttons = pad.keys;
         } else {
@@ -705,6 +732,7 @@ impl Game {
                     |p| self.sim.water_push(p, &blocks),
                 );
                 self.hit = edit::ray(&blocks, self.player);
+                self.aim_dirty = false;
                 if pressed & UP != 0 && view.can_use(self) {
                     if let Some(h) = self.hit {
                         self.interact(h.cell);
@@ -730,16 +758,17 @@ impl Game {
                     false
                 } else if keys == L && !self.bag.creative {
                     if let Some(hit) = self.hit {
-                        let needed = self.mining_time(self.block(hit.cell));
+                        let material = self.block(hit.cell);
+                        let needed = self.mining_time(material);
                         let n = self
                             .mining
-                            .filter(|&(p, _)| p == hit.cell)
-                            .map_or(1, |(_, n)| n + 1);
-                        self.mining = if n >= needed {
-                            None
-                        } else {
-                            Some((hit.cell, n))
-                        };
+                            .filter(|m| m.cell == hit.cell && m.material == material)
+                            .map_or(1, |m| m.ticks + 1);
+                        self.mining = (n < needed).then_some(Mining {
+                            cell: hit.cell,
+                            material,
+                            ticks: n,
+                        });
                         n >= needed
                     } else {
                         self.mining = None;
@@ -769,20 +798,13 @@ impl Game {
                         let m = if keys == L { 0 } else { selected };
                         if self.build_action(hit, m) {
                             self.edit_count += 1;
-                            self.hit = edit::ray(
-                                &Local {
-                                    terrain: self.terrain,
-                                    tile: &self.tile,
-                                    origin: self.origin,
-                                    edits: &self.edits,
-                                },
-                                self.player,
-                            );
+                            self.refresh_aim();
                         }
                     }
                 }
             } else {
                 self.hit = None;
+                self.mining = None;
                 if self.player.mode == Mode::Glide && !self.bag.creative {
                     pad.keys &= !R;
                     if pressed & R != 0
@@ -819,6 +841,9 @@ impl Game {
         if self.ticks % 6 == 0 {
             self.dynamics();
             self.vitals();
+        }
+        if self.building && self.aim_dirty {
+            self.refresh_aim();
         }
     }
 }
@@ -1088,6 +1113,67 @@ fn build_jump_cancels_mining_and_does_not_equip_or_repeat() {
     g.tick(input(0));
     g.tick(input(R));
     assert_eq!(g.life.wear, 64);
+}
+
+#[test]
+fn mining_restarts_on_replacement_but_ignores_unrelated_edits() {
+    let mut g = Game::new(Terrain::classic(7));
+    g.bag.creative = false;
+    g.player.switch(Mode::Fly);
+    g.player.pos = [6.5, 80., 9.5];
+    g.player.yaw = 0.;
+    g.player.pitch = 0.;
+    let wall = [6, 81, 5];
+    assert!(g.modify(wall, 3));
+    g.building = true;
+    let mine = Input {
+        keys: L,
+        ..Default::default()
+    };
+    for _ in 0..14 {
+        g.tick(mine);
+    }
+    assert!(g.modify([7, 81, 5], 1));
+    g.tick(mine);
+    assert_eq!(g.mining.unwrap().ticks, 15);
+    // Recreating even the same material is a new job.
+    assert!(g.modify(wall, 0));
+    assert!(g.modify(wall, 3));
+    g.tick(mine);
+    assert_eq!(g.mining.unwrap().ticks, 1);
+    for _ in 0..14 {
+        g.tick(mine);
+    }
+    assert!(g.modify(wall, 2));
+    for i in 1..12 {
+        g.tick(mine);
+        assert_eq!(g.mining.unwrap().ticks, i);
+        assert_eq!(g.block(wall), 2);
+    }
+    g.tick(mine);
+    assert_eq!(g.block(wall), 0);
+    assert_eq!(g.edit_count, 1);
+    assert_eq!(g.bag.count(2), 1);
+}
+
+#[test]
+fn leaving_build_or_opening_a_menu_clears_the_progress_bar() {
+    for key in [DOWN, START, SELECT] {
+        let mut g = Game::new(Terrain::islands(8111));
+        g.bag.creative = false;
+        g.player.pitch = -1.5;
+        g.building = true;
+        g.tick(Input {
+            keys: L,
+            ..Default::default()
+        });
+        assert!(g.mining.is_some());
+        g.tick(Input {
+            keys: key | L,
+            ..Default::default()
+        });
+        assert!(g.mining.is_none());
+    }
 }
 
 #[test]
