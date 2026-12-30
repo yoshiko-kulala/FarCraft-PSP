@@ -74,6 +74,8 @@ In build mode, the yellow frame marks your target. In survival, the top left sho
 
 While you hold L to mine in survival, the green placement preview disappears. BASALT FULL means you already carry 999 basalt. Make room for the named item to start mining. FLOW NO DROP means clearing a flowing cell gives you no item. Use an empty bucket on a source to collect liquid.
 
+In shared survival, everyone draws from the same pack. When another player takes the last slot for a material, mining that material stops. It starts over once there is space. With compatible builds, guests see the mining bar and full-stack warning confirmed by the host. With an older peer, the guest may still see the green placement outline while digging.
+
 In survival, refine basalt or shale in a kiln. Open the backpack, select BUCKET on page 4, press START to spend 3 ALLOY, then × to assign it. Aim at a water or lava source and tap R. The selected slot changes to WATER PAIL or LAVA PAIL. Release R, aim at a solid surface with space next to it and tap R to pour. Flowing liquid cannot fill a bucket. The filled pails are on page 5.
 
 **Save compatibility** — [v3 saves](docs/development/save-format.md#バケツを含む-v3) require a bucket-aware build, even if the bucket is stored in a chest. This build reads v1 and v2. Use matching builds for multiplayer.

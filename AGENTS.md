@@ -70,3 +70,5 @@
 - 流れと搬送の変更は [曲がる水路](docs/development/simulation.md#曲がり角と落ち口の搬送)を含めて検証する。`cargo test --locked --manifest-path engine/Cargo.toml --example current --example shallows`、通常 PPSSPP 版の `check_demo.py --group bend --group elbow` で泳ぎと照準の方向を確認する。滝の比較とフレーム記録は [PPSSPP 専用](docs/benchmarks/60fps.md#落ち口と下段のフレーム時間)。実機の保護条件を緩めない。
 
 - 生物の移動、落下、回収を変更したら [満杯の出口](docs/benchmarks/experiments.md#満杯の回収口と曲がり角の渋滞)で上段と下段の両方を確認する。自然出現の 4 水路は [PC で 1 時間](docs/benchmarks/foundry.md#自然出現で回収を30分止める)。実機には従来の短時間試験の制約を適用する。
+
+- 共有バッグ・通信・採掘表示を変更したら [二人の採掘](docs/development/multiplayer.md#二人で最後の一個を掘る) で在庫と退出後の保存を検査する。PPSSPP の通信は隔離した仮想ループバックで行う。新版同士のゲージと旧版混在時の表示を区別する。
