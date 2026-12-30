@@ -1574,3 +1574,35 @@ python3 tools/automation/check_restore.py --early --compare-words --scatter
 python3 tools/automation/check_restore.py --early --compare-words
 cargo test --locked --release --manifest-path engine/Cargo.toml --features span-words --example mesh_pressure
 ```
+
+## 共有する面のまとまりを最大 5 本に増やす
+
+c949c03、PC と PPSSPP。シード 7、詳細 13×13、遠景 512 m。前節と同じ 5/16 と 4 バイト照合を使い、素材の違いを各区画に分散させた。各 224 個の配置に同じ素材を各 32 個追加した島も検査した。連続して一致する面を長い順に選び、頂点の順序と面の境界を保ったまま共有する。残りはそれぞれの区画で保持する。各方式の上限は詳細の頂点が 8 MiB、必要なら遠景の格子の確保量を減らし、詳細の予備に 448 KiB を使う。照合用だけは共有なし、32 MiB、同じ視錐台。
+
+PC での探索では 256 個のときに 2、3、4、5 本で詳細 158、163、167、169 区画。以降の 6、8、10、12 本も 169。2 本のまま予測開始を 1/16 刻みで 1/16〜8/16 に変えても最大 166 区画。5 本では 6/16 まで全域を覆えたが、6/16 の頂点最大は 8,840,512 B で予備を含めても残りは 6,848 B。以下では開始時期を固定し、本数の影響を比較した。
+
+| 各区画 | 共有 | 詳細 | 補完 | 頂点最大 B | 初回交換 ms | 最大 Draw | 最大リスト B | 最大面数 |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 224 | 2 本 | 169 | 0 | 8,662,496 | 4,604.598 | 543 | 22,876 | 51,695 |
+| 224 | 5 本 | 169 | 0 | 7,934,432 | 4,504.498 | 656 | 25,732 | 51,695 |
+| 224 | 照合用 | 169 | 0 | 9,448,032 | 4,421.081 | 515 | 22,036 | 51,695 |
+| 256 | 2 本 | 158 | 11 | 8,812,896 | 4,788.115 | 521 | 22,064 | 52,820 |
+| 256 | 5 本 | 169 | 0 | 8,750,848 | 4,688.015 | 647 | 25,516 | 57,161 |
+| 256 | 照合用 | 169 | 0 | 10,486,368 | 4,587.915 | 515 | 22,036 | 57,161 |
+
+PPSSPP で 3 秒間旋回、各 1 回。初回交換は読込要求からの経過時間。プレイ中の計測は各 4.304217 秒、129 回交換。2 本では 256 個のときに容量警告が出る。5 本では補完が解消して照合用と同じ 327,699 面となり、読込・保存・静止の 42 枚と旋回の動画の元画像 40 枚が照合用と一致した。保存 432,718 B が PC と一致した。
+
+224 個では 5 本にすると頂点用に確保した最大容量が 728,064 B 減り、遠景の予備を使わずに済む。2 本と 5 本の旋回 40 枚は一致。照合用と一致するのは先頭の 31 枚で、終点は入力 1 tick の差。2 つの終点で角度を固定すると各 3 枚ずつ一致した。保存は 378,638 B。動画は 10 枚/秒で撮影した 4 秒間。比較には圧縮前の PNG を使用。
+
+5 本では 1 つの送信範囲が最大 11 分割になる。通常版の上限は 5 分割。表示できた面数が同じでも描画命令が増え、実機での性能は未確認。通常版と密集建築の操作版は 2 本を維持した。
+
+```sh
+source tools/setup/env.sh
+for mode in early-words early-five frustum; do
+  FC_SCENE=play FC_MODE=baseline FC_SEED=7 FC_RESTORE_TRIAL=$mode tools/setup/build.sh rust ppsspp 1
+done
+python3 tools/automation/check_restore.py --early --scatter --compare-runs 256 --still
+python3 tools/automation/check_restore.py --early --scatter --compare-runs 256 --turn
+python3 tools/automation/check_restore.py --early --scatter --compare-runs 224 --turn
+cargo test --locked --release --manifest-path engine/Cargo.toml --example mesh_pressure --features span-five
+```
