@@ -115,7 +115,8 @@ pub struct Horizon {
     group: usize,
     rolling: bool,
     lattice: bool,
-    border: Option<Terrain>,
+    border: bool,
+    terrain: Option<Terrain>,
     pub shared_samples: u32,
     incremental: bool,
     segments: Vec<Segment>,
@@ -272,7 +273,8 @@ impl Horizon {
             group: 0,
             rolling: false,
             lattice: false,
-            border: None,
+            border: false,
+            terrain: None,
             shared_samples: 0,
             incremental: false,
             segments: Vec::new(),
@@ -451,7 +453,7 @@ impl Horizon {
             self.reused += 1;
             [low, high] = cache.heights;
             nodes.copy_from_slice(&cache.nodes);
-        } else if self.border == Some(t) {
+        } else if self.border && self.terrain == Some(t) {
             let (bounds, shared) = if step == 8 {
                 self.border_grid::<2>(t, k, &mut nodes)
             } else {
@@ -586,7 +588,8 @@ impl Horizon {
     }
     pub fn border(distance: i32, terrain: Terrain) -> Self {
         Self {
-            border: Some(terrain),
+            border: true,
+            terrain: Some(terrain),
             ..Self::rolling(distance)
         }
     }
@@ -752,13 +755,40 @@ impl Horizon {
             [0.; 3]
         }
     }
+    /// Reuse only complete, natural 512 m geometry. Call after the old
+    /// frame retires. A successful restore still needs a sync before draw:
+    /// equal center and generation counts do not imply equal voxel rims.
+    pub fn retain_standard(&mut self, stream: &Stream) -> bool {
+        if self.distance != 512
+            || self.incremental
+            || self.group != 0
+            || !self.water.is_empty()
+            || self.deferred != 0
+            || self.last.is_none()
+            || self.terrain != Some(stream.terrain)
+            || self.anchor != stream.center.map(|c| c.div_euclid(4))
+        {
+            return false;
+        }
+        let [x, z] = self.anchor;
+        for b in z - self.radius..=z + self.radius {
+            for a in x - self.radius..=x + self.radius {
+                let k = [a, b];
+                if self.patches[self.patch_index(k)].key != Some(k) {
+                    return false;
+                }
+            }
+        }
+        self.last = None;
+        true
+    }
     pub fn sync(&mut self, stream: &Stream, mut upload: impl FnMut(&[FarVertex])) {
-        if self.border.is_some_and(|t| t != stream.terrain) {
-            self.border = Some(stream.terrain);
+        if self.terrain.is_some_and(|t| t != stream.terrain) {
             self.patches.fill(Patch::default());
             self.anchor = [i32::MAX; 2];
             self.last = None;
         }
+        self.terrain = Some(stream.terrain);
         let tag = (stream.center, stream.stats.generated);
         let changed = self.last != Some(tag);
         if !changed && self.deferred == 0 {
@@ -1126,6 +1156,76 @@ fn vertical_cut_matches_each_section_including_grazing_planes() {
         }
     }
 }
+#[test]
+fn retained_horizon_rebuilds_masks_and_rims_even_when_counters_match() {
+    let t = Terrain::islands(7);
+    let mut warm = Horizon::new(512);
+    let mut previous = Vec::new();
+    for (idx, center) in [[-4, -4], [-4, -4], [-1, -3], [-1, -3]]
+        .into_iter()
+        .enumerate()
+    {
+        let mut s = Stream::new(t, 6, 8 << 20);
+        s.focus(center, [0., -1.], [0.; 2]);
+        let mut edits = crate::edit::Edits::default();
+        if idx % 2 == 1 {
+            // Change the outermost column while retaining all natural heights.
+            assert!(edits.set(t, [(center[0] - 6) * 16, 90, center[1] * 16], 3));
+        }
+        assert_eq!(s.preload_batch(&edits, usize::MAX, |_, _| {}), 0);
+        assert_eq!(s.stats.generated, 169);
+        assert_eq!(warm.retain_standard(&s), idx > 0);
+        let mut uploads = Vec::new();
+        warm.sync(&s, |v| uploads.push(v.len()));
+        let mut cold = Horizon::new(512);
+        cold.sync(&s, |_| {});
+        assert_eq!(warm.geometry, cold.geometry);
+        assert_eq!(warm.skirts, cold.skirts);
+        assert_eq!(warm.fallback, 0);
+        let edges = |h: &Horizon| {
+            h.edges
+                .iter()
+                .map(|e| (e.x, e.z, e.end))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(edges(&warm), edges(&cold));
+        for (a, b) in warm.patches.iter().zip(&cold.patches) {
+            assert_eq!((a.key, a.mask, a.heights), (b.key, b.mask, b.heights));
+        }
+        if idx > 0 {
+            assert_eq!(uploads, [cold.skirts.len()]);
+            assert_ne!(previous, warm.skirts);
+        }
+        previous.clone_from(&warm.skirts);
+    }
+}
+#[test]
+fn retained_horizon_rejects_other_islands_missing_keys_and_pending_guard() {
+    let t = Terrain::islands(7);
+    let mut s = Stream::new(t, 6, 8 << 20);
+    let mut h = Horizon::new(512);
+    h.sync(&s, |_| {});
+    for other in [Terrain::classic(7), Terrain::islands(77)] {
+        assert!(!h.retain_standard(&Stream::new(other, 6, 8 << 20)));
+    }
+    s.focus([-1, 0], [0., -1.], [0.; 2]);
+    assert!(!h.retain_standard(&s));
+    h.sync(&s, |_| {});
+    assert!(h.deferred > 0);
+    assert!(!h.retain_standard(&s));
+    while h.deferred > 0 {
+        h.sync(&s, |_| {});
+    }
+    assert!(h.retain_standard(&s));
+    h.sync(&s, |_| {});
+    h.patches[0].key = None;
+    assert!(!h.retain_standard(&s));
+    for mut alt in [Horizon::rolling(512), Horizon::new(1024)] {
+        alt.sync(&s, |_| {});
+        assert!(!alt.retain_standard(&s));
+    }
+}
+
 #[test]
 fn every_footprint_covered_once() {
     let mut s = Stream::new(Terrain::classic(7), 6, 8 << 20);

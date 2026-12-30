@@ -187,13 +187,20 @@ impl Scene {
         r: i32,
         old: &Edits,
         new: &Edits,
+        retain_far: bool,
     ) -> Option<usize> {
         let stream = self.stream.as_mut()?;
         if crate::replay::COPIED || stream.radius != r {
             return None;
         }
         let kept = stream.retain_natural(t, center, old, new)?;
+        let far = if retain_far {
+            self.horizon.take()
+        } else {
+            None
+        };
         self.reset_overlays();
+        self.horizon = far;
         Some(kept)
     }
     // The previous frame has retired. No old slot is used after this point.
@@ -235,6 +242,21 @@ impl Scene {
                     detail_upload(&mut self.copies, stream, i);
                 }
             })
+    }
+    // Call after load_chunks (or the full retry). A retained horizon
+    // is private until its detail mask and boundaries have been replaced.
+    pub unsafe fn restore_view(&mut self) -> usize {
+        let stream = self.stream.as_ref().unwrap();
+        if let Some(h) = &mut self.horizon {
+            if h.retain_standard(stream) {
+                self.cull = true;
+                sync(h, stream, &mut self.copies);
+                return h.patches.len();
+            }
+        }
+        self.horizon = None;
+        self.extend(512, true);
+        0
     }
     pub unsafe fn extend(&mut self, distance: i32, cull: bool) {
         self.cull = cull;

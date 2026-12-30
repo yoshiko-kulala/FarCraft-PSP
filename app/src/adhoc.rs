@@ -300,6 +300,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                                         ROOM_RADIUS,
                                         &g.edits,
                                         &view.edits,
+                                        false, // Poll the link while rebuilding the horizon.
                                     )
                                 } else {
                                     None

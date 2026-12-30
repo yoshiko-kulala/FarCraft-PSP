@@ -936,7 +936,14 @@ pub unsafe fn run() {
                             && game.terrain == s.terrain
                             && game.pending.is_empty()
                         {
-                            scene.retain_island(s.terrain, s.player.base, 6, &game.edits, &s.edits)
+                            scene.retain_island(
+                                s.terrain,
+                                s.player.base,
+                                6,
+                                &game.edits,
+                                &s.edits,
+                                restore_trial != "reuse",
+                            )
                         } else {
                             None
                         };
@@ -954,7 +961,7 @@ pub unsafe fn run() {
                         if kept.is_none() {
                             scene.preload_with(game.terrain, game.player.base, 6, &game.edits);
                         }
-                        scene.extend(512, true);
+                        let far = scene.restore_view();
                         if measuring {
                             let stream = scene.stream.as_ref().unwrap();
                             restore_stats = Some((
@@ -963,6 +970,7 @@ pub unsafe fn run() {
                                 kept.unwrap_or(0),
                                 stream.stats.generated,
                                 stream.stats.rejected,
+                                far,
                             ));
                         }
                         match choice {
@@ -984,7 +992,7 @@ pub unsafe fn run() {
         building_labels(&scene, &mut line);
         sceDisplayWaitVblankStart();
         sceGuSwapBuffers();
-        if let Some((requested, load, kept, built, rejected)) = restore_stats {
+        if let Some((requested, load, kept, built, rejected, far)) = restore_stats {
             let total = clock().wrapping_sub(requested);
             line.clear();
             writeln!(
@@ -992,6 +1000,9 @@ pub unsafe fn run() {
                 "FC RESTORE {restore_trial} {kept} {built} {rejected} {load} {total}"
             )
             .unwrap();
+            if restore_trial == "far" {
+                writeln!(line, "FC HORIZON {far}").unwrap();
+            }
             crate::emit(&line);
         }
     }

@@ -24,8 +24,12 @@ def metrics(log, mode, case):
     # joint uses the classic generator, the starting island uses islands.
     if (kept == 0) != (mode == "full" or case == "joint"):
         raise ValueError("unexpected reuse or fallback")
-    if mode == "reuse" and case == "kit" and kept != 160:
+    if mode in ("reuse", "far") and case == "kit" and kept != 160:
         raise ValueError("one edited chunk must dirty its eight neighbors")
+    far = [row for row in log.splitlines() if row.startswith("FC HORIZON ")]
+    expected = 0 if case == "joint" else 361
+    if far != ([f"FC HORIZON {expected}"] if mode == "far" else []):
+        raise ValueError("missing far patches or stale horizon reused")
     return kept, built, loading, total
 
 
@@ -67,7 +71,11 @@ def run(case, mode, dest, source):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--case", choices=CASES, action="append")
-    cases = parser.parse_args().case or CASES
+    parser.add_argument("--far", action="store_true",
+                        help="also compare reuse of the 512 m natural horizon")
+    args = parser.parse_args()
+    cases = args.case or CASES
+    modes = VARIANTS + ("far",) if args.far else VARIANTS
     os.umask(0o077)
     dest = ROOT / "results/screenshots" / f"restore-{secrets.token_hex(4)}"
     dest.mkdir(parents=True)
@@ -80,10 +88,11 @@ def main():
             fixture = Path(tmp) / "initial.fcs"
             subprocess.run([ROOT / "engine/target/release/examples" / case, fixture], check=True, cwd=ROOT)
             source = fixture.read_bytes()
-        full, reused = [run(case, mode, dest, source) for mode in VARIANTS]
-        if full != reused:
-            raise ValueError(f"{case} screenshots differ")
-        print(case, "all three PNG files identical", flush=True)
+        full = run(case, "full", dest, source)
+        for mode in modes[1:]:
+            if full != run(case, mode, dest, source):
+                raise ValueError(f"{case} {mode} screenshots differ")
+        print(case, "all three PNG files identical across", *modes, flush=True)
 
 
 if __name__ == "__main__":

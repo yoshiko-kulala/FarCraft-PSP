@@ -188,6 +188,19 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             metrics(kept, "reuse", "joint")
 
+    def test_far_reuse_requires_a_complete_matching_island(self):
+        from check_restore import metrics
+        warm = "FC RESTORE far 160 9 0 31000 67000\nFC HORIZON 361\nFC EXIT\n"
+        cold = "FC RESTORE far 0 169 0 1730000 1781000\nFC HORIZON 0\nFC EXIT\n"
+        self.assertEqual(metrics(warm, "far", "kit")[0], 160)
+        self.assertEqual(metrics(cold, "far", "joint")[0], 0)
+        for bad in (warm.replace("361", "360"), warm.replace("361", "0"),
+                    warm.replace("FC HORIZON 361", ""), warm + "FC HORIZON 361\n"):
+            with self.assertRaises(ValueError):
+                metrics(bad, "far", "kit")
+        with self.assertRaises(ValueError):
+            metrics(cold.replace("HORIZON 0", "HORIZON 361"), "far", "joint")
+
     def test_island_reuse_must_exercise_both_paths(self):
         from check_adhoc import retained_chunks
         good = "FC RETAIN 140\n"
