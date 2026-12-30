@@ -56,6 +56,8 @@ class PreviewBuild(unittest.TestCase):
                 ("psp", {"FC_RENDER": "stable", "FC_TIMELINE": "1"}),
                 ("ppsspp", {"FC_RENDER": "stable", "FC_TIMELINE": "1", "FC_ROOM_TRACE": "1"}),
                 ("psp", {"FC_RENDER": "stable", "FC_RESTORE_TRIAL": "early"}),
+                ("psp", {"FC_RENDER": "stable", "FC_RESTORE_TRIAL": "early-align"}),
+                ("psp", {"FC_RENDER": "stable", "FC_RESTORE_TRIAL": "early-words"}),
                 ("ppsspp", {"FC_RESTORE_TRIAL": "early"}),
                 ("ppsspp", {"FC_RESTORE_TRIAL": "full"}), ("ppsspp", {"FC_POOL": "off"}),
             ):

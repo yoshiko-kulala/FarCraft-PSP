@@ -11,6 +11,7 @@ pub use layer::Layer;
 pub const BATCH: usize = 4096;
 pub const LIMIT_QUADS: usize = 24576;
 #[repr(C)]
+#[cfg_attr(feature = "span-align", repr(align(4)))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Vertex {
     pub uv: [u8; 2],

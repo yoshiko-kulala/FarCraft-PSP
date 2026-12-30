@@ -19,6 +19,43 @@ struct Pieces {
     local: Vec<Vertex>,
 }
 
+// Return None for any change of geometry. A private face can have a
+// different material, but its positions must still match the culling mesh.
+#[cfg(all(feature = "spans", not(feature = "span-words")))]
+#[inline]
+fn same_face(a: &[Vertex], b: &[Vertex]) -> Option<bool> {
+    if a == b {
+        Some(true)
+    } else if a.iter().zip(b).any(|(v, w)| v.xyz != w.xyz) {
+        None
+    } else {
+        Some(false)
+    }
+}
+
+#[cfg(feature = "span-words")]
+#[inline]
+fn same_face(a: &[Vertex], b: &[Vertex]) -> Option<bool> {
+    const XYZ: u32 = u32::from_ne_bytes([255, 255, 255, 0]);
+    let position = |v: &Vertex| {
+        let [x, y, z] = v.xyz;
+        u32::from_ne_bytes([x as u8, y as u8, z as u8, v.pad])
+    };
+    let surface = |v: &Vertex| {
+        let [u, vv] = v.uv;
+        let [lo, hi] = v.color.to_ne_bytes();
+        u32::from_ne_bytes([u, vv, lo, hi])
+    };
+    let mut geometry = 0;
+    let mut material = 0;
+    for (v, w) in a.iter().zip(b) {
+        geometry |= position(v) ^ position(w);
+        material |= surface(v) ^ surface(w);
+    }
+    // The fourth byte carries the block id and participates in equality.
+    (geometry & XYZ == 0).then_some(geometry | material == 0)
+}
+
 #[cfg(feature = "spans")]
 impl Pieces {
     // Bound each input draw range to at most five slices. Any difference
@@ -50,10 +87,7 @@ impl Pieces {
             .zip(reference.chunks_exact(4))
             .enumerate()
         {
-            if a != b {
-                if a.iter().zip(b).any(|(v, w)| v.xyz != w.xyz) {
-                    return None;
-                }
+            if !same_face(a, b)? {
                 record(begin..4 * i);
                 begin = 4 * (i + 1);
             }
@@ -215,6 +249,39 @@ mod tests {
         mesh.vertices =
             alloc::vec![Vertex { uv: [1, 2], color: 3, xyz: [4, 5, 6], pad: 10 }; n * 4];
         mesh
+    }
+
+    #[test]
+    fn every_byte_of_a_face_participates_in_the_span_decision() {
+        assert_eq!(size_of::<Vertex>(), 8);
+        let mut face = flat(1).vertices;
+        face[0].xyz = [-128, 127, -1];
+        for index in 0..4 {
+            for bit in 0..64 {
+                let mut other = face.clone();
+                let v = &mut other[index];
+                let mask = 1u8 << (bit % 8);
+                match bit / 8 {
+                    i @ 0..=1 => v.uv[i] ^= mask,
+                    2..=3 => v.color ^= 1 << (bit - 16),
+                    i @ 4..=6 => v.xyz[i - 4] ^= mask as i8,
+                    _ => v.pad ^= mask,
+                }
+                assert_eq!(
+                    same_face(&face, &other),
+                    if (32..56).contains(&bit) {
+                        None
+                    } else {
+                        Some(false)
+                    }
+                );
+                // A different UV cannot conceal a later change in position.
+                other[0].uv[0] ^= 127;
+                other[3].xyz[2] ^= 127;
+                assert_eq!(same_face(&face, &other), None);
+            }
+        }
+        assert_eq!(same_face(&face, &face), Some(true));
     }
 
     #[test]

@@ -1031,7 +1031,7 @@ pub unsafe fn run() {
     let linked = env!("PV_LINK") == "1";
     let restore_name = option_env!("FC_RESTORE_TRIAL").unwrap_or("off");
     // Both sharing thresholds use the same load and timing protocol.
-    let restore_trial = if restore_name == "early" {
+    let restore_trial = if crate::scene::early_sharing() {
         "spans"
     } else {
         restore_name

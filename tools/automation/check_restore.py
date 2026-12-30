@@ -41,7 +41,7 @@ def pressure_metrics(log, mode, reference, require_exit=True):
         raise ValueError("incomplete pressure measurement")
     kept, built, rejected, loading, total = map(int, rows[0][1:])
     peak, packed, planned, quads, fallback = map(int, detail[0])
-    if mode == "early":
+    if mode in ("early", "early-align", "early-words"):
         mode = "spans"  # Require the same physical memory checks after matching the build.
     limit = (32 if mode in ("reference", "frustum") else 8) << 20
     reserve = [line for line in log.splitlines() if line.startswith("FC RESERVE ")]
@@ -232,7 +232,7 @@ def replay_midpoints(dest, previous, source, full, parts):
         print(mode, "midpoint reproduced on both renderers at tick", ticks, flush=True)
 
 
-def run_early(dest, still, turn, scatter):
+def run_early(dest, still, turn, scatter, compare_words):
     case = "scatter224" if scatter else "varied224"
     play = "film" if turn else "still" if still else None
     with TemporaryDirectory(dir=LOCAL) as tmp:
@@ -246,6 +246,13 @@ def run_early(dest, still, turn, scatter):
             or early[:2] != [169, 0] or early[:2] != full[:2] or early[5] != full[5]
             or early[2] >= old[2] or min(early[6:]) <= 0 or early[6] <= old[6]):
         raise ValueError("early sharing did not reduce peak bytes and cover the entire island")
+    if compare_words:
+        standard = run(case, "early", dest, source, early)
+        for mode in ("early-align", "early-words"):
+            if run(case, mode, dest, source, early) != standard:
+                raise ValueError(f"{mode} changed the loaded island")
+        print(case, "all three captures match for unaligned, aligned and word comparisons", flush=True)
+        return
     before = run(case, "spans", dest, source, old, play)
     after = run(case, "early", dest, source, early, play)
     reference = run(case, "frustum", dest, source, full, play)
@@ -437,6 +444,8 @@ def main():
                         help="compare planned meshes against borrowing space from a smaller far grid")
     parser.add_argument("--cycle", choices=("demo", "demo-spans", "reserve", "shared", "windowed", "spans", "early"),
                         help="repeat loads of three isolated dense islands in one process, without saving")
+    parser.add_argument("--compare-words", action="store_true",
+                        help="with --early, test vertex alignment and word comparisons separately")
     parser.add_argument("--early", action="store_true",
                         help="compare two sharing thresholds and full geometry with identical culling")
     parser.add_argument("--spans", action="store_true",
@@ -465,6 +474,8 @@ def main():
         parser.error("--midpoint requires --spans alone and a previous equal-cull rotation directory")
     if args.equal_cull and (not args.spans or args.scatter):
         parser.error("--equal-cull requires --spans without --scatter")
+    if args.compare_words and (not args.early or args.still or args.turn):
+        parser.error("--compare-words requires --early, optionally with --scatter")
     if args.early and any((args.spans, args.pressure, args.windowed, args.shared, args.far,
                            args.cycle, args.case, args.reserve, args.vary)):
         parser.error("use --early alone or with --scatter, --turn or --still")
@@ -508,7 +519,7 @@ def main():
         subprocess.run(["cargo", "build", "--locked", "--quiet", "--release", "--manifest-path",
                         "engine/Cargo.toml", "--example", "mesh_pressure", *features], check=True, cwd=ROOT)
         if args.early:
-            run_early(dest, args.still, args.turn, args.scatter)
+            run_early(dest, args.still, args.turn, args.scatter, args.compare_words)
             return
         if args.spans:
             run_spans(dest, args.still, args.turn, args.scatter, args.equal_cull, args.midpoint)

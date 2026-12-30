@@ -308,7 +308,7 @@ impl Scene {
             Some("planned" | "repeat" | "reference" | "frustum") => Allocation::Plan,
             #[cfg(feature = "spans")]
             Some("spans") if sharing_enabled() => {
-                if option_env!("FC_RESTORE_TRIAL") == Some("early") {
+                if early_sharing() {
                     Allocation::EarlySpans
                 } else {
                     Allocation::Spans
@@ -1329,12 +1329,19 @@ impl Scene {
     }
 }
 
+pub(crate) fn early_sharing() -> bool {
+    matches!(
+        option_env!("FC_RESTORE_TRIAL"),
+        Some("early" | "early-align" | "early-words")
+    )
+}
+
 fn effective_allocation() -> Option<&'static str> {
     match option_env!("FC_RESTORE_TRIAL") {
         Some("off") if crate::SCENE == "play" && env!("PV_LINK") == "0" => {
             option_env!("FC_MESH_ALLOC")
         }
-        Some("early") => Some("spans"),
+        _ if early_sharing() => Some("spans"),
         trial => trial,
     }
 }
