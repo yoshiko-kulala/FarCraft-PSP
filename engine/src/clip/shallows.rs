@@ -25,6 +25,8 @@ struct Column {
     blocks: [u8; DROP + DEPTH + 2],
     start: usize,
     depth: usize,
+    #[cfg(feature = "ripples")]
+    flow: [i8; 2],
 }
 impl Column {
     fn sample(mut get: impl FnMut(i32) -> u8) -> Self {
@@ -78,6 +80,8 @@ pub struct Shallows {
     eye: [f32; 3],
     radius: i32,
     splits: usize,
+    #[cfg(feature = "ripples")]
+    phase: u8,
     cached: Vec<Cached>,
     pub direct: bool,
     pub dirty: bool,
@@ -89,6 +93,50 @@ pub struct Shallows {
 impl Shallows {
     // Call after the previous GE fence and before draining edited sections.
     pub fn begin(&mut self, g: &Game, base: [i32; 2], eye: [f32; 3], radius: i32) {
+        self.sample(g, base, eye, radius);
+        #[cfg(feature = "ripples")]
+        self.refresh_currents(g, base);
+    }
+
+    #[cfg(feature = "ripples")]
+    fn refresh_currents(&mut self, g: &Game, base: [i32; 2]) {
+        if self.radius == 0 {
+            return;
+        }
+        // One half texel every three simulation ticks. The horizontal
+        // repeat is 32 texels, independent of camera and chunk rebasing.
+        let phase = ((g.ticks / 3) % 64) as u8;
+        let [x, y, z] = self.center;
+        let edge = self.radius + 1;
+        let mut changed = false;
+        for (index, c) in self.columns.iter_mut().enumerate() {
+            if c.depth == 0 || c.blocks[c.start] != STREAM {
+                continue;
+            }
+            // A pressure update can reverse the flow without changing
+            // the mesh or invalidating the sampled blocks.
+            let i = index as i32;
+            let p = [
+                base[0] * 16 + x + i % self.side - edge,
+                y - c.start as i32,
+                base[1] * 16 + z + i / self.side - edge,
+            ];
+            let flow = match g.current(p) {
+                Some(q) if q[1] == p[1] => [(q[0] - p[0]) as i8, (q[2] - p[2]) as i8],
+                _ => [0, 0],
+            };
+            changed |= flow != c.flow || (flow != [0, 0] && phase != self.phase);
+            c.flow = flow;
+        }
+        self.phase = phase;
+        if changed && !self.cached.is_empty() {
+            self.cached.clear();
+            self.beds.clear();
+            self.surfaces.clear();
+        }
+    }
+
+    fn sample(&mut self, g: &Game, base: [i32; 2], eye: [f32; 3], radius: i32) {
         let stationary = self.eye == eye;
         self.splits = 0;
         self.eye = eye;
@@ -309,11 +357,25 @@ impl Shallows {
                     } else {
                         255
                     };
-                    points[i] = projection.point(
-                        [a, y, b],
-                        [ua + s * (ub - ua), va + t * (vb - va)],
-                        base | (alpha << 24),
-                    );
+                    let uv = [ua + s * (ub - ua), va + t * (vb - va)];
+                    #[cfg(feature = "ripples")]
+                    let uv = match cell {
+                        Some(k) if self.columns[k].flow != [0, 0] => {
+                            // Rotate the existing water pattern into the
+                            // downstream axis. Only U repeats, so V stays
+                            // strictly inside the same 16-row atlas band.
+                            let [dx, dz] = self.columns[k].flow;
+                            let along = a * i32::from(dx) + b * i32::from(dz);
+                            let side = if dx != 0 { b - w } else { a - u };
+                            let row = voxel::surface(STREAM, 3).0 as f32;
+                            [
+                                (along as f32 * 8. - self.phase as f32 * 0.5) / 128.,
+                                (row + 0.5 + side as f32 * 15.) / 128.,
+                            ]
+                        }
+                        _ => uv,
+                    };
+                    points[i] = projection.point([a, y, b], uv, base | (alpha << 24));
                 }
                 if !projection.append(points, &mut self.surfaces)
                     || cell.is_some_and(|k| !self.interior(k, [u, y, w], &projection))
@@ -492,6 +554,78 @@ mod tests {
             original.extend_from_slice(v)
         });
         original
+    }
+
+    #[cfg(feature = "ripples")]
+    #[test]
+    fn stream_uv_follows_the_live_outlet_without_touching_geometry() {
+        let mut g = Game::new(Terrain::islands(7));
+        let p = [-1, 81, -1];
+        assert!(g.replace([-1, 80, -1], 3, 0));
+        assert!(g.replace(p, STREAM, 1));
+        g.sim.change(p, |n| n.level = 4);
+        let mut s = Shallows::default();
+        let v = top(15, 15, 1, 1, 3, STREAM);
+        let eye = [0.5, 83.59, 0.5];
+        let draw = |s: &mut Shallows, g: &Game| {
+            s.begin(g, [0, 0], eye, 4);
+            assert!(s.direct);
+            assert!(submit(s, &v, -16, -16, 0.).is_empty());
+            s.finish();
+            assert_eq!(s.surfaces.len(), 6);
+            s.surfaces.clone()
+        };
+        let first = draw(&mut s, &g);
+        let bed = s
+            .beds
+            .iter()
+            .map(|p| (p.xyz, p.uv, p.color))
+            .collect::<Vec<_>>();
+        g.pending.clear();
+        g.ticks = 2;
+        draw(&mut s, &g);
+        assert!(!s.dirty);
+        g.ticks = 3;
+        let next = draw(&mut s, &g);
+        assert!(s.dirty);
+        assert_eq!(
+            s.beds
+                .iter()
+                .map(|p| (p.xyz, p.uv, p.color))
+                .collect::<Vec<_>>(),
+            bed
+        );
+        for (a, b) in first.iter().zip(&next) {
+            assert_eq!((a.xyz, a.color, a.uv[1]), (b.xyz, b.color, b.uv[1]));
+            assert_eq!(a.uv[0] - b.uv[0], 0.5 / 128.);
+            assert!((64.0..80.).contains(&(a.uv[1] * 128.)));
+        }
+        g.ticks = 192;
+        for face in [1, 3, 2, 0] {
+            g.sim.change(p, |n| n.face = face);
+            assert!(g.pending.is_empty());
+            let verts = draw(&mut s, &g);
+            let [dx, _, dz] = crate::inventory::DIRECTIONS[face as usize];
+            for a in verts {
+                assert_eq!(a.uv[0], (a.xyz[0] * dx as f32 + a.xyz[2] * dz as f32) / 16.);
+            }
+        }
+        // Blocked outlets and falling columns have no lateral current.
+        assert!(g.replace([-1, 81, -2], 3, 0));
+        draw(&mut s, &g);
+        g.pending.clear();
+        g.ticks += 3;
+        draw(&mut s, &g);
+        assert!(!s.dirty);
+        assert!(g.replace([-1, 80, -1], 0, 0));
+        assert!(g.replace([-1, 79, -1], 3, 0));
+        assert!(g.replace([-1, 80, -1], STREAM, 0));
+        assert_eq!(g.current(p), Some([-1, 80, -1]));
+        draw(&mut s, &g);
+        g.pending.clear();
+        g.ticks += 3;
+        draw(&mut s, &g);
+        assert!(!s.dirty);
     }
 
     #[test]

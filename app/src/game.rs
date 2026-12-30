@@ -1627,6 +1627,8 @@ pub unsafe fn run() {
     sceGuTerm();
     #[cfg(feature = "play-timing")]
     timing.report(&mut line);
+    #[cfg(feature = "ripples")]
+    crate::emit("FC RIPPLES\n");
     #[cfg(feature = "wade")]
     crate::emit("FC WADE\n");
     #[cfg(feature = "shallows")]

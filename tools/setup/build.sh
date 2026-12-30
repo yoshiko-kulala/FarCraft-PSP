@@ -157,6 +157,11 @@ fi
 export FC_EQUIPMENT=${FC_EQUIPMENT:-patterned}
 [[ $FC_EQUIPMENT =~ ^(classic|patterned)$ ]] || exit 2
 export FC_SHALLOWS=${FC_SHALLOWS:-0}
+export FC_RIPPLES=${FC_RIPPLES:-0}
+if [[ $FC_RIPPLES != 0 ]]; then
+    [[ $FC_RIPPLES == 1 && $FC_SHALLOWS == 4 && $target == ppsspp &&
+       $FC_SCENE == play && $FC_TIMELINE == 1 && ${FC_WADE:-0} == 0 ]] || exit 2
+fi
 export FC_WADE=${FC_WADE:-0}
 [[ $FC_WADE =~ ^[01]$ ]] || exit 2
 if [[ $FC_SHALLOWS != 0 || $FC_WADE == 1 ]]; then
@@ -321,6 +326,10 @@ else
             if [[ $FC_SHALLOWS != 0 ]]; then
                 features+=(--features shallows)
                 out=$ROOT/build/timing-ppsspp-shallows-$FC_SHALLOWS
+                if [[ $FC_RIPPLES == 1 ]]; then
+                    features+=(--features ripples)
+                    out=$out-ripples
+                fi
                 mkdir -p "$out"
             fi
             if [[ $FC_WADE == 1 ]]; then
