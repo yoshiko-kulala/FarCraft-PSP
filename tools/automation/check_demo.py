@@ -16,6 +16,26 @@ from play_timing import EDIT_PREVIEWS, check_preview, recall_counts
 START, UP, DOWN, CROSS, L, R = 8, 16, 64, 16384, 256, 512
 
 
+def check_wagon_strip(raw, blocked):
+    """Check the 35 character cells and the margins in the cargo banner."""
+    if len(raw) != 294 * 18 * 3:
+        raise ValueError("incomplete freight banner")
+    expected = "WATER PAIL X64  BAG " + ("936  FREE UP 1" if blocked else "935  UP UNLOAD")
+    ink = [0] * 35
+    dark = bytes.fromhex("182332")
+    for y in range(18):
+        for x in range(4, 294):
+            i = (294*y + x)*3
+            px = raw[i:i+3]
+            if px == dark:
+                continue
+            if px != b"\xff"*3 or not (11 <= x < 291 and 5 <= y < 13):
+                raise ValueError("freight label extends outside the banner")
+            ink[(x-11)//8] += 1
+    if any(n < 6 if ch != " " else n != 0 for ch, n in zip(expected.ljust(35), ink)):
+        raise ValueError("missing cargo, inventory or unloading hint")
+
+
 def check_junction_pixels(frame, chosen, *, blocked=False):
     """Inspect the seat marker and every connected exit on the north-up HUD."""
     if len(frame) != 480 * 272 * 3:
@@ -1433,6 +1453,12 @@ def main():
                 full, protected, empty, track, replaced = [
                     (dest / f"{fixture}-{tag}.png").read_bytes()
                     for tag in ("full", "protected", "empty", "track", "replaced")]
+                if fixture in ("wagon_pail", "wagon_full") and shutil.which("ffmpeg"):
+                    strip = subprocess.check_output(
+                        ["ffmpeg", "-v", "error", "-i", dest / f"{fixture}-full.png",
+                         "-vf", "crop=294:18:174:12", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+                        timeout=30)
+                    check_wagon_strip(strip, fixture == "wagon_full")
                 if fixture == "wagon_full":
                     if not full == protected == empty == track == replaced:
                         raise ValueError("short pack accepted cargo or a loaded wagon was collected")

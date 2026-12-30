@@ -25,6 +25,20 @@ def sfo(keys):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_loaded_wagon_needs_the_correct_action_and_margin(self):
+        from check_demo import check_wagon_strip
+        dark = bytes.fromhex("182332")
+        for full, action in [(True, "936  FREE UP 1"), (False, "935  UP UNLOAD")]:
+            title = ("WATER PAIL X64  BAG " + action).ljust(35)
+            label = b"".join(dark*8 if c == " " else b"\xff"*24 for c in title)
+            strip = dark*(294*5 + 11) + label + dark*(294*12 + 3)
+            check_wagon_strip(strip, full)
+            with self.assertRaises(ValueError):
+                check_wagon_strip(strip, not full)
+            for bad in (strip[:-1], dark*294*18, strip[:-3] + b"\xff"*3):
+                with self.assertRaises(ValueError):
+                    check_wagon_strip(bad, full)
+
     def test_crop_icons_require_distinct_shapes_and_matching_hotbar(self):
         from check_harvest import check_meal_icons
         def tile(color, size):

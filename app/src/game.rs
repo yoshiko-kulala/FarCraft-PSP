@@ -1189,39 +1189,39 @@ pub(crate) unsafe fn overlay(
             use farcraft::inventory::MAX_STACK;
             use farcraft::rail::{CARGO, CART, HAUL};
             let id = if wagon.kind == HAUL { CARGO } else { CART };
-            let action = if game.visitor {
-                "HOST ONLY"
-            } else if wagon.flags & 1 != 0 {
-                "OCCUPIED"
-            } else if wagon.count != 0 {
-                if game.bag.count(wagon.item) > MAX_STACK - wagon.count {
-                    "BAG FULL"
-                } else {
-                    "UP UNLOAD"
-                }
-            } else if !game.bag.creative && game.bag.count(id) == MAX_STACK {
-                if id == CART {
-                    "UP RIDE   BAG FULL"
-                } else {
-                    "BAG FULL"
-                }
-            } else if id == CART {
-                "UP RIDE   L PICK UP"
-            } else {
-                "L PICK UP"
-            };
             line.clear();
             if wagon.count > 0 {
-                write!(
-                    line,
-                    "{}  {} X{}  {}\0",
-                    name(id),
-                    name(wagon.item),
-                    wagon.count,
-                    action
-                )
-                .unwrap();
+                // At most 35 cells between the build banner and the right
+                // edge. Show room for this item, independent of the hotbar.
+                write!(line, "{} X{}  ", name(wagon.item), wagon.count).unwrap();
+                if game.visitor {
+                    line.push_str("HOST ONLY\0");
+                } else {
+                    let held = game.bag.count(wagon.item);
+                    let shortage = wagon.count.saturating_sub(MAX_STACK - held);
+                    write!(line, "BAG {held}  ").unwrap();
+                    if shortage > 0 {
+                        write!(line, "FREE UP {shortage}\0").unwrap();
+                    } else {
+                        line.push_str("UP UNLOAD\0");
+                    }
+                }
             } else {
+                let action = if game.visitor {
+                    "HOST ONLY"
+                } else if wagon.flags & 1 != 0 {
+                    "OCCUPIED"
+                } else if !game.bag.creative && game.bag.count(id) == MAX_STACK {
+                    if id == CART {
+                        "UP RIDE   BAG FULL"
+                    } else {
+                        "BAG FULL"
+                    }
+                } else if id == CART {
+                    "UP RIDE   L PICK UP"
+                } else {
+                    "L PICK UP"
+                };
                 write!(line, "{}  {}\0", name(id), action).unwrap();
             }
             label(185, 17, line);
