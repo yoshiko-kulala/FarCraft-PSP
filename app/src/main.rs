@@ -269,6 +269,8 @@ unsafe fn benchmark() {
         let prev = start.wrapping_add(elapsed);
         #[cfg(feature = "timeline")]
         let before = (sim_us, landscape.as_ref().unwrap().profile, totals);
+        #[cfg(all(feature = "timeline", feature = "splice-prepare"))]
+        let guard_before = landscape.as_ref().unwrap().guard_us;
         if SCENE == "arch" {
             let mut pad = SceCtrlData::default();
             if sceCtrlPeekBufferPositive(&mut pad, 1) > 0 {
@@ -488,6 +490,8 @@ unsafe fn benchmark() {
                 current.2 - previous.2,
                 current.3 - previous.3,
                 scene.horizon.as_ref().unwrap().deferred as u32,
+                #[cfg(feature = "splice-prepare")]
+                scene.guard_us.wrapping_sub(guard_before),
             ]);
             previous = current;
         }
@@ -564,7 +568,7 @@ unsafe fn benchmark() {
         .unwrap();
         emit(&line);
     }
-    if RENDER == "guard" {
+    if matches!(RENDER, "guard" | "splice-prepare") {
         let land = landscape.as_ref().unwrap();
         let h = land.horizon.as_ref().unwrap();
         line.clear();

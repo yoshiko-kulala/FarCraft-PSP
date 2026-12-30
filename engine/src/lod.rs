@@ -699,7 +699,11 @@ impl Horizon {
         prep.valid = true;
         prep.key = key;
         prep.terrain = terrain;
-        prep.heights = grid(terrain, key, self.step, &mut prep.nodes);
+        prep.heights = if self.lattice {
+            self.lattice_grid(terrain, key, &mut prep.nodes)
+        } else {
+            grid(terrain, key, self.step, &mut prep.nodes)
+        };
         self.prepared = Some(prep);
         self.predictions += 1;
     }
@@ -766,47 +770,56 @@ impl Horizon {
         self.skip_submerged = skip_submerged;
     }
 
+    // A private prediction and a synchronous miss must use the same
+    // sampling rules and pay for the same number of noise evaluations.
+    #[inline]
+    fn lattice_grid(&self, t: Terrain, k: Key, nodes: &mut Samples) -> [i16; 2] {
+        let step = self.step;
+        let (mut low, mut high) = (i16::MAX, 0);
+        let visit = |i: usize, a, b: Option<crate::terrain::Column>| {
+            let node = lit(a, || b.unwrap().surface());
+            low = low.min(node.0);
+            high = high.max(node.0);
+            nodes[i] = node;
+        };
+        #[cfg(any(test, feature = "splice-lattice"))]
+        let skip = self.skip_submerged;
+        #[cfg(not(any(test, feature = "splice-lattice")))]
+        let skip = false;
+        if skip {
+            t.patch_samples::<true>(k, step, visit);
+        } else {
+            t.patch_samples::<false>(k, step, visit);
+        }
+        [low, high]
+    }
+
     fn rebuild(&mut self, t: Terrain, k: Key, i: usize) {
         let mut nodes = [(0i16, 0u16); 81];
         let step = self.step;
         let n = 16 / step;
-        let (mut low, mut high) = (i16::MAX, 0);
-        if let Some(cache) = self
+        let [low, high] = if let Some(cache) = self
             .prepared
             .as_mut()
             .filter(|p| p.valid && p.key == k && p.terrain == t)
         {
             cache.valid = false;
             self.reused += 1;
-            [low, high] = cache.heights;
             nodes.copy_from_slice(&cache.nodes);
+            cache.heights
         } else if self.border && self.terrain == Some(t) {
             let (bounds, shared) = if step == 8 {
                 self.border_grid::<2>(t, k, &mut nodes)
             } else {
                 self.border_grid::<1>(t, k, &mut nodes)
             };
-            [low, high] = bounds;
             self.shared_samples = self.shared_samples.wrapping_add(shared);
+            bounds
         } else if self.lattice {
-            let visit = |i: usize, a, b: Option<crate::terrain::Column>| {
-                let node = lit(a, || b.unwrap().surface());
-                low = low.min(node.0);
-                high = high.max(node.0);
-                nodes[i] = node;
-            };
-            #[cfg(any(test, feature = "splice-lattice"))]
-            let skip = self.skip_submerged;
-            #[cfg(not(any(test, feature = "splice-lattice")))]
-            let skip = false;
-            if skip {
-                t.patch_samples::<true>(k, step, visit);
-            } else {
-                t.patch_samples::<false>(k, step, visit);
-            }
+            self.lattice_grid(t, k, &mut nodes)
         } else {
-            [low, high] = grid(t, k, step, &mut nodes);
-        }
+            grid(t, k, step, &mut nodes)
+        };
         let offset = if self.group == 0 {
             [0; 2]
         } else {
@@ -2936,6 +2949,75 @@ fn flat_water_fan_retains_boundary_and_area() {
             }
         }
         assert!(land && wet);
+    }
+}
+
+#[test]
+fn ordered_sample_preparation_keeps_private_data_out_of_uploads() {
+    for distance in [256, 512, 1024] {
+        let mut s = Stream::new(Terrain::islands(7), 6, 8 << 20);
+        let mut immediate = Horizon::new(distance);
+        let mut queued = Horizon::new(distance);
+        for h in [&mut immediate, &mut queued] {
+            h.enable_splice();
+            h.enable_packing();
+            h.enable_scroll_reuse(true);
+            h.enable_patch_sampling(true);
+        }
+        queued.enable_fringe();
+        let base = queued.bytes();
+        let mut skipped = false;
+        for center in [
+            [0, 0],
+            [-1, -1],
+            [0, 0],
+            [-1, 0],
+            [4, 3],
+            [4, 4],
+            [-1300, 1099],
+        ] {
+            s.focus(center, [0., -1.], [0.; 2]);
+            for i in 0..6 {
+                if i % 3 != 0 {
+                    s.step();
+                }
+                let mut expected = Vec::new();
+                let mut actual = Vec::new();
+                immediate.sync(&s, |v| expected.push(v.to_vec()));
+                let used = queued.reused;
+                queued.sync(&s, |v| actual.push(v.to_vec()));
+                if skipped {
+                    assert_eq!(queued.reused, used);
+                }
+                assert_eq!(actual, expected);
+                assert_eq!(queued.deferred, immediate.deferred);
+                assert_eq!(queued.fallback, immediate.fallback);
+                assert_eq!(queued.guard.len(), immediate.deferred);
+                skipped = i == 2;
+                if queued.deferred > 0 && !skipped {
+                    // A different island must not count as a hit.
+                    let t = if i == 3 {
+                        Terrain::islands(8)
+                    } else {
+                        s.terrain
+                    };
+                    queued.prepare_guard(t);
+                    let n = queued.predictions;
+                    queued.prepare_guard(t);
+                    assert_eq!(queued.predictions, n);
+                    assert_eq!(queued.bytes(), base + size_of::<Guard>());
+                    skipped = t != s.terrain;
+                }
+                assert_eq!(queued.geometry, immediate.geometry);
+                assert_eq!(queued.skirts, immediate.skirts);
+                assert!(queued.patches.iter().zip(&immediate.patches).all(|(a, b)| (
+                    a.key, a.mask, a.heights
+                ) == (
+                    b.key, b.mask, b.heights
+                )));
+            }
+        }
+        assert!(queued.reused > 0 && queued.predictions > queued.reused);
     }
 }
 

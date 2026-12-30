@@ -773,6 +773,8 @@ class AutomationTest(unittest.TestCase):
         self.assertCountEqual(modes, runner.SEAM_MODES)
         self.assertIn("splice-lattice", runner.SEAM_TRACES)
         self.assertIn("splice-shade", runner.SEAM_TRACES)
+        self.assertIn("splice-queue", runner.SEAM_TRACES)
+        self.assertIn("splice-prepare", runner.SEAM_TRACES)
 
     def test_replays_are_rejected_before_device_access(self):
         from contextlib import redirect_stderr

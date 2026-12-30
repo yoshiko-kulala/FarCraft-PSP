@@ -167,6 +167,25 @@ class CoverageTest(unittest.TestCase):
                 parse(with_events.replace(old, new), *args, timeline=[])
         from compare import horizon_table, regressions
         self.assertEqual(horizon_table(trace), "")
+        # A cheap publication can still overrun 0.5 ms when the same
+        # frame privately samples the next guard patch after submission.
+        guarded = with_events.replace("501 1 1 1 1 18", "410 1 1 1 1 18 100").replace(
+            "PV id PLAYER", "PV id GUARD 100 1 0\nPV id PLAYER")
+        guard_rows = []
+        result = parse(guarded, *args, renderer="splice-prepare", timeline=guard_rows)
+        self.assertEqual((result["total_lod_us"], result["total_horizon_us"],
+                          result["peak_total_horizon_us"]), (800, 510, 510))
+        self.assertEqual((result["over_500us_frames"], result["total_over_500us_frames"]), (0, 1))
+        self.assertEqual(guard_rows[0]["total_horizon_us"], 510)
+        self.assertIn("遠景再生成 ＋ 先読み", horizon_table(guard_rows))
+        self.assertIn("<td>510.0</td><td>510</td><td>1</td>", horizon_table(guard_rows))
+        for bad in [guarded.replace("GUARD 100", "GUARD 99"),
+                    guarded.replace("18 100", "18"),
+                    guarded.replace("18 100", "0 100"),
+                    guarded.replace("GUARD 100 1", "GUARD 601 1").replace("18 100", "18 601"),
+                    guarded.replace("PV id PRELOAD 168 360 0\n", "")]:
+            with self.assertRaises(ValueError):
+                parse(bad, *args, renderer="splice-prepare", timeline=[])
         self.assertIn("中心移動 ＋ 詳細反映 ＋ 遠景再生成", horizon_table(frames))
         self.assertIn("<td>501.0</td><td>501</td><td>1</td>", horizon_table(frames))
         with self.assertRaisesRegex(ValueError, "instrumentation"):

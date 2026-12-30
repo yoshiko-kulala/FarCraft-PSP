@@ -55,6 +55,11 @@ def frame_timeline(rows, samples, summary, *, preload=None):
         raise ValueError("missing flight timeline")
     # Older captures lack the extra clock read and the PRELOAD record.
     fields = FRAME_FIELDS if preload is None else FRAME_FIELDS + LOD_FIELDS
+    guard = "guard_us" in summary
+    if guard:
+        if preload is None:
+            raise ValueError("missing preload for guard timing")
+        fields += ("guard_us",)
     trace = []
     for i, (row, duration) in enumerate(zip(rows, samples, strict=True)):
         entry = dict(zip(fields, map(int, row), strict=True))
@@ -66,6 +71,11 @@ def frame_timeline(rows, samples, summary, *, preload=None):
                 raise ValueError("invalid horizon frame")
             entry["marks_us"] = entry["lod_us"] - entry["horizon_us"]
         phases = sum(entry[k] for k in ("sim_us", "survey_us", "meshing_us", "lod_us", "submit_us"))
+        if guard:
+            if entry["guard_us"] and not entry["deferred"]:
+                raise ValueError("guard work without pending patches")
+            phases += entry["guard_us"]
+            entry["total_horizon_us"] = entry["horizon_us"] + entry["guard_us"]
         cpu = entry["before_wait_us"] + entry["after_wait_us"]
         work = cpu + entry["ge_wait_us"]
         tail = duration - work - entry["vblank_us"]
@@ -80,6 +90,8 @@ def frame_timeline(rows, samples, summary, *, preload=None):
         name = "sum_" + field if field in ("faces", "vertices", "calls", "fallback", "pending") else field
         if sum(entry[field] for entry in trace) != summary.get(name):
             raise ValueError(f"timeline disagrees with {name}")
+    if guard and sum(e["guard_us"] for e in trace) != summary["guard_us"]:
+        raise ValueError("timeline disagrees with guard cost")
     if max(e["pending"] for e in trace) != summary.get("peak_pending"):
         raise ValueError("timeline disagrees with peak queue")
     if max(e["fallback"] for e in trace) != summary.get("peak_fallback"):
@@ -98,6 +110,7 @@ def frame_timeline(rows, samples, summary, *, preload=None):
 
 def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7, view="full",
           radius=6, far=512, renderer="stable", *, timeline=None):
+    guard = renderer in ("guard", "splice-prepare")
     replay = renderer in ("paced", "staged", "ahead")
     prefix = f"PV {run} "
     rows = [s[len(prefix):].split() for s in text.splitlines() if s.startswith(prefix)]
@@ -134,7 +147,7 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 or lod["distance_m"] != {"far": 512, "wide": 512, "km": 1024}.get(mode, 256 if scenario=="horizon" else far)):
             raise ValueError("wrong LOD profile")
         result.update(lod)
-    if renderer == "guard":
+    if guard:
         if rows[1][:1] != ["GUARD"]:
             raise ValueError("missing guard sample counters")
         extra, prepared, hits = map(int, rows.pop(1)[1:])
@@ -192,12 +205,12 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                          map(int, rows.pop(1)[1:]), strict=True))
         if min(parts.values()) < 0 or sum(parts.values()) > result["cpu_us"]:
             raise ValueError("inconsistent profile")
-        if renderer == "guard":
+        if guard:
             if sum(parts.values()) + extra > result["cpu_us"]:
                 raise ValueError("overlapping guard timings")
             result["total_lod_us"] = parts["lod_us"] + extra
         result.update(parts)
-    elif renderer == "guard":
+    elif guard:
         raise ValueError("missing guard timing breakdown")
     if replay:
         if rows[1][:2] != ["REPLAY", renderer] or scenario not in ("walk", "glide", "build"):
@@ -264,6 +277,10 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
             horizon = [r["horizon_us"] for r in records]
             result.update(horizon_us=sum(horizon), marks_us=result["lod_us"] - sum(horizon),
                           peak_horizon_us=max(horizon), over_500us_frames=sum(t > 500 for t in horizon))
+        if guard:
+            combined = [r["total_horizon_us"] for r in records]
+            result.update(total_horizon_us=sum(combined), peak_total_horizon_us=max(combined),
+                          total_over_500us_frames=sum(t > 500 for t in combined))
         peak = max(records, key=lambda r: r["work_us"])
         result.update(peak_work_frame=peak["index"], peak_work_us=peak["work_us"])
         timeline.extend(records)

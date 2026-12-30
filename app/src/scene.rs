@@ -380,7 +380,11 @@ impl Scene {
             h.enable_footprint();
         }
         #[cfg(feature = "fringe")]
-        if matches!(crate::RENDER, "fringe" | "splice-fringe") && cull {
+        if matches!(
+            crate::RENDER,
+            "fringe" | "splice-fringe" | "splice-queue" | "splice-prepare"
+        ) && cull
+        {
             h.enable_fringe();
         }
         #[cfg(feature = "splice")]
@@ -396,13 +400,21 @@ impl Scene {
             #[cfg(feature = "splice-scroll")]
             if matches!(
                 crate::RENDER,
-                "splice-scroll" | "splice-retire" | "splice-lattice" | "splice-shade"
+                "splice-scroll"
+                    | "splice-retire"
+                    | "splice-lattice"
+                    | "splice-shade"
+                    | "splice-queue"
+                    | "splice-prepare"
             ) {
                 h.enable_scroll_reuse(crate::RENDER != "splice-scroll");
             }
             #[cfg(feature = "splice-lattice")]
-            if matches!(crate::RENDER, "splice-lattice" | "splice-shade") {
-                h.enable_patch_sampling(crate::RENDER == "splice-shade");
+            if matches!(
+                crate::RENDER,
+                "splice-lattice" | "splice-shade" | "splice-queue" | "splice-prepare"
+            ) {
+                h.enable_patch_sampling(crate::RENDER != "splice-lattice");
             }
             #[cfg(feature = "splice-rows")]
             if crate::RENDER == "splice-rows" {
@@ -553,14 +565,22 @@ impl Scene {
                 return;
             }
         }
-        let guard = crate::RENDER == "guard";
+        let guard = matches!(crate::RENDER, "guard" | "splice-prepare");
         let begin = if guard { crate::clock() } else { 0 };
         self.prepare_step(&g.edits, Some((g.origin, &g.tile)));
         if guard && self.edit_started.is_none() {
             if let Some(h) = self.horizon.as_mut().filter(|h| h.deferred > 0) {
                 let t = crate::clock();
                 let budget = env!("FC_BUDGET").parse::<u32>().unwrap() * 1000;
-                if t.wrapping_sub(begin) + 3000 <= budget {
+                // Prioritize detail. The queued lattice experiment may spend
+                // spare time only when both budgets have a millisecond left.
+                let room = budget.saturating_sub(t.wrapping_sub(begin));
+                let allowed = if crate::RENDER == "splice-prepare" {
+                    room >= 1_000 && t.wrapping_sub(self.frame_start) <= 14_500
+                } else {
+                    room >= 3_000
+                };
+                if allowed {
                     h.prepare_guard(g.terrain);
                     self.guard_us += crate::clock().wrapping_sub(t);
                     self.worst_step = self

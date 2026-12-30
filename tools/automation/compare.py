@@ -15,7 +15,10 @@ def read(folder, *, frame_rows=None):
         from render_baseline import trial
         frames = []
         r = trial(folder, frame_rows=frames)
-        prepared = [row["survey_us"] + row["meshing_us"] for row in frames]
+        prepared = [row["survey_us"] + row["meshing_us"] + row.get("guard_us", 0) for row in frames]
+        if "horizon_us" in r and "guard_us" not in r:
+            r.update(total_horizon_us=r["horizon_us"], peak_total_horizon_us=r["peak_horizon_us"],
+                     total_over_500us_frames=r["over_500us_frames"])
         r.update(peak_preparation_us=max(prepared),
                  over_budget_frames=sum(t > r["budget_ms"] * 1000 for t in prepared),
                  final_pending=frames[-1]["pending"])
@@ -195,12 +198,15 @@ def horizon_table(rows):
     buckets = {}
     for r in rows:
         key = (bool(r["moved"]), bool(r["published"]), bool(r["rebuilt"]))
-        buckets.setdefault(key, []).append(r["horizon_us"])
-    lines = ['<table><caption>遠景同期と転送　µs</caption>'
+        if "guard_us" in r:
+            key += (r["guard_us"] > 0,)
+        buckets.setdefault(key, []).append(r.get("total_horizon_us", r["horizon_us"]))
+    cost = "遠景同期と転送、先読みの合計" if "guard_us" in rows[0] else "遠景同期と転送"
+    lines = [f'<table><caption>{cost}　µs</caption>'
              '<tr><th>同じフレームで発生した更新</th><th>枚数</th><th>平均</th>'
              '<th>最大</th><th>500 µs 超</th></tr>']
     for flags, times in sorted(buckets.items()):
-        label = " ＋ ".join(k for k, active in zip(("中心移動", "詳細反映", "遠景再生成"), flags)
+        label = " ＋ ".join(k for k, active in zip(("中心移動", "詳細反映", "遠景再生成", "先読み"), flags)
                            if active) or "更新なし"
         lines.append(f"<tr><td>{label}</td><td>{len(times)}</td><td>{sum(times)/len(times):.1f}</td>"
                      f"<td>{max(times)}</td><td>{sum(t > 500 for t in times)}</td></tr>")
@@ -274,7 +280,7 @@ def main():
             report.append(flight_chart(samples, max(1, a["peak_pending"], b["peak_pending"])))
             report.append(horizon_table(samples))
     if before_frames:
-        report.append("<p>各条件の上段は画面交換間隔、紫は VBlank 待ちに入るまでの時間、緑は生成待ちの区画数。GE 完了待ちは CPU が同期待ちした時間。GPU の実行時間は未測定。予算超過は測量とメッシュ生成の合計と設定値で比較し、繰り越しで使える分も超過に含める。</p>")
+        report.append("<p>各条件の上段は画面交換間隔、紫は VBlank 待ちに入るまでの時間、緑は生成待ちの区画数。GE 完了待ちは CPU が同期待ちした時間。GPU の実行時間は未測定。予算超過は測量とメッシュ生成、遠景先読みの合計と設定値で比較し、繰り越しで使える分も超過に含める。</p>")
         change = b["sum_fallback"] / b["frames"] - a["sum_fallback"] / a["frames"]
         peak = b["peak_work_us"] - a["peak_work_us"]
         report.append(f'<p>変更前からの差　1 枚あたりの平均補完 {change:+.2f} 区画　最長処理 {peak:+d} µs</p>')
@@ -287,6 +293,7 @@ def main():
                 "missed_vblanks", "peak_pending", "pending_frames", "sum_fallback", "final_pending",
                 "center_misses", "rejected", "sim_us", "survey_us", "meshing_us", "lod_us", "submit_us",
                 "horizon_us", "marks_us", "peak_horizon_us", "over_500us_frames",
+                "total_horizon_us", "peak_total_horizon_us", "total_over_500us_frames",
                 "lod_us_per_frame", "guard_us_per_frame", "total_lod_us_per_frame",
                 "guard_prepared", "guard_used", "display_list_bytes", "matrix_sets_per_frame",
                 "partial_matrix_sets", "saved_matrix_bytes", "terrain_format_sets",
