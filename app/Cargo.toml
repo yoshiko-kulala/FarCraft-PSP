@@ -18,6 +18,7 @@ splice-mask = ["splice", "footprint"]
 splice-pack = ["splice", "farcraft/splice-pack"]
 splice-align = ["splice-pack", "farcraft/splice-align"]
 splice-wide = ["splice-align", "farcraft/splice-wide"]
+splice-scroll = ["splice-wide", "farcraft/splice-scroll"]
 splice-rows = ["splice", "farcraft/splice-rows"]
 spans = ["farcraft/spans"]
 

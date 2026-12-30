@@ -367,6 +367,8 @@ pub struct Horizon {
     row_seams: bool,
     #[cfg(any(test, feature = "splice-pack"))]
     pack_seams: bool,
+    #[cfg(any(test, feature = "splice-scroll"))]
+    spare_edges: Option<Vec<Edge>>,
     pub count: usize,
     pub changes: u32,
     pub fallback: usize,
@@ -580,6 +582,8 @@ impl Horizon {
             row_seams: false,
             #[cfg(any(test, feature = "splice-pack"))]
             pack_seams: false,
+            #[cfg(any(test, feature = "splice-scroll"))]
+            spare_edges: None,
             changes: 0,
             fallback: 0,
             updates: 0,
@@ -618,6 +622,9 @@ impl Horizon {
         let scratch = 0;
         #[cfg(any(test, feature = "splice"))]
         let scratch = self.replacement.as_ref().map_or(0, Vec::capacity) * size_of::<FarVertex>();
+        #[cfg(any(test, feature = "splice-scroll"))]
+        let scratch =
+            scratch + self.spare_edges.as_ref().map_or(0, Vec::capacity) * size_of::<Edge>();
         usize::from(self.prepared.is_some()) * size_of::<Guard>()
             + (self.geometry.capacity() + self.skirts.capacity()) * size_of::<FarVertex>()
             + self.patches.capacity() * size_of::<Patch>()
@@ -1084,6 +1091,80 @@ impl Horizon {
             }
         }
     }
+    /// Trade the previous packed seam allocation for a second output buffer.
+    /// Call before the first sync, after enabling packed single publications.
+    #[cfg(any(test, feature = "splice-scroll"))]
+    pub fn enable_scroll_reuse(&mut self) {
+        assert!(self.last.is_none() && self.pack_seams);
+        let work = self.replacement.as_mut().unwrap();
+        work.reserve_exact(self.skirts.capacity());
+        self.spare_edges = Some(Vec::with_capacity(self.edges.capacity()));
+    }
+
+    #[cfg(any(test, feature = "splice-scroll"))]
+    fn reuse_scroll(&mut self, s: &Stream, prev: Key) {
+        let mut out = self.replacement.take().unwrap();
+        let mut edges = self.spare_edges.take().unwrap();
+        out.clear();
+        edges.clear();
+        let [dx, dz] = [0, 1].map(|a| ((prev[a] - s.center[a]) * 256) as i16);
+
+        // With no publications, focus can only remove owners. Each surviving
+        // key keeps its ring slot and voxel rim. An opening is new exactly
+        // when the old patch mask still contains its missing neighbour.
+        let mut old = self
+            .edges
+            .iter()
+            .scan(0, |start, e| {
+                let slot = s.index([prev[0] + i32::from(e.x) / 16, prev[1] + i32::from(e.z) / 16]);
+                let range = *start..e.end;
+                *start = e.end;
+                Some((slot, range))
+            })
+            .peekable();
+        for (i, slot) in s.slots.iter().enumerate() {
+            let Some([x, z]) = slot.key else { continue };
+            let open = Self::sides(s, [x, z]);
+            if open == 0 {
+                continue;
+            }
+            while old.next_if(|(j, _)| *j < i).is_some() {}
+            let original = old.next_if(|(j, _)| *j == i);
+            let changed = [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
+                .into_iter()
+                .enumerate()
+                .any(|(side, [a, b])| {
+                    if open & (1 << side) == 0 {
+                        return false;
+                    }
+                    let k = [a.div_euclid(4), b.div_euclid(4)];
+                    let patch = &self.patches[self.patch_index(k)];
+                    debug_assert_eq!(patch.key, Some(k));
+                    patch.mask & (1 << (a.rem_euclid(4) + 4 * b.rem_euclid(4))) != 0
+                });
+            let start = out.len();
+            if changed {
+                self.stitch(s, s.center, i, open, &mut out);
+            } else if let Some((_, range)) = original {
+                // Preserve GE coordinates and ordering exactly. A flat edge
+                // without any height difference has no previous range.
+                out.extend(self.skirts[range].iter().map(|v| FarVertex {
+                    color: v.color,
+                    xyz: [v.xyz[0] + dx, v.xyz[1], v.xyz[2] + dz],
+                }));
+            }
+            if out.len() != start {
+                edges.push(Edge {
+                    x: ((x - s.center[0]) * 16) as i16,
+                    z: ((z - s.center[1]) * 16) as i16,
+                    end: out.len(),
+                });
+            }
+        }
+        self.replacement = Some(core::mem::replace(&mut self.skirts, out));
+        self.spare_edges = Some(core::mem::replace(&mut self.edges, edges));
+    }
+
     // Keep the reference renderer's single ordered buffer and model matrix.
     // Each edge is contiguous and indexed by the owner's ring slot. Only a new
     // owner can change neighboring openings. A replacement only changes itself.
@@ -1433,6 +1514,19 @@ impl Horizon {
         }
         if self.incremental && old.is_some_and(|(last, n)| last == center && n + 1 == tag.1) {
             self.publish_tile(stream, &mut upload);
+            return;
+        }
+        #[cfg(any(test, feature = "splice-scroll"))]
+        if let Some((prev, _)) = old.filter(|(prev, n)| {
+            self.spare_edges.is_some()
+                && tag.1 == *n
+                && (0..2).all(|a| prev[a].abs_diff(center[a]) <= 1)
+        }) {
+            // Read the prior coverage before updating it. Guard band writes
+            // above are disjoint from the ring and its immediate neighbours.
+            self.reuse_scroll(stream, prev);
+            self.update_masks(stream, old);
+            upload(&self.skirts);
             return;
         }
         self.update_masks(stream, old);
@@ -2174,6 +2268,14 @@ fn spliced_seams_with_row_neighbors_preserve_order_and_uploads() {
     verify_splices(Some(Horizon::enable_seam_rows));
 }
 
+#[test]
+fn packed_scroll_reuses_unchanged_edges_in_ring_order() {
+    verify_splices(Some(|h| {
+        h.enable_packing();
+        h.enable_scroll_reuse();
+    }));
+}
+
 #[cfg(test)]
 fn verify_splices(extra: Option<fn(&mut Horizon)>) {
     let edits = crate::edit::Edits::default();
@@ -2188,20 +2290,36 @@ fn verify_splices(extra: Option<fn(&mut Horizon)>) {
         assert_eq!(
             fast.bytes(),
             full.bytes()
-                + (if fast.pack_seams { 768 } else { 256 }) * size_of::<FarVertex>()
+                + (if fast.spare_edges.is_some() {
+                    8192 * size_of::<FarVertex>() + 80 * size_of::<Edge>()
+                } else {
+                    (if fast.pack_seams { 768 } else { 256 }) * size_of::<FarVertex>()
+                })
                 + fast.guard.capacity() * size_of::<Key>()
         );
         // Force reallocations. Apply only the actual cache writeback spans
         // to an independent buffer to detect stale or relocated vertices.
+        let scroll = fast.spare_edges.is_some();
         fast.skirts = Vec::new();
         let mut ge = Vec::new();
         let mut partial = 0;
         let mut check = |s: &Stream| {
             let mut writes = Vec::new();
             let capacity = fast.skirts.capacity();
+            let allocation = fast.skirts.as_ptr();
+            let reuse = scroll
+                && fast.last.is_some_and(|(last, n)| {
+                    last != s.center
+                        && n == s.stats.generated
+                        && (0..2).all(|i| last[i].abs_diff(s.center[i]) <= 1)
+                        && fast.terrain == Some(s.terrain)
+                });
             full.sync(s, |_| {});
             fast.sync(s, |v| writes.push((v.as_ptr() as usize, v.to_vec())));
-            if capacity != fast.skirts.capacity() {
+            if reuse && !fast.skirts.is_empty() {
+                assert_ne!(allocation, fast.skirts.as_ptr());
+            }
+            if capacity != fast.skirts.capacity() || allocation != fast.skirts.as_ptr() {
                 ge.clear();
             }
             ge.resize(fast.skirts.len(), FarVertex::default());
@@ -2235,6 +2353,19 @@ fn verify_splices(extra: Option<fn(&mut Horizon)>) {
                 .eq(full.patches.iter().map(patch)));
         };
         for center in [[0, 0], [-1, -1], [0, 0], [4, 3], [4, 4], [-1300, 1099]] {
+            if scroll && center == [-1, -1] {
+                // Retire both strips, wrap through zero with holes, then
+                // skip one sync. Evictions can occur on either side.
+                for key in [[-1, -1], [0, -1], [0, 0], [1, 0], [2, 1], [1, 2]] {
+                    s.focus(key, [0., -1.], [0.; 2]);
+                    check(&s);
+                    s.preload_batch(&edits, 3, |_, _| {});
+                    check(&s);
+                }
+                s.focus([-1, 2], [0., -1.], [0.; 2]);
+                s.focus([1, 1], [0., -1.], [0.; 2]);
+                check(&s);
+            }
             s.focus(center, [0., -1.], [0.; 2]);
             if extra.is_some() && center != [0, 0] {
                 // A move and a publication share a sync. A single-patch

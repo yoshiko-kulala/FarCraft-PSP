@@ -393,15 +393,20 @@ impl Scene {
                 | "splice-pack"
                 | "splice-align"
                 | "splice-wide"
+                | "splice-scroll"
         ) && cull
         {
             h.enable_splice();
             #[cfg(feature = "splice-pack")]
             if matches!(
                 crate::RENDER,
-                "splice-pack" | "splice-align" | "splice-wide"
+                "splice-pack" | "splice-align" | "splice-wide" | "splice-scroll"
             ) {
                 h.enable_packing();
+            }
+            #[cfg(feature = "splice-scroll")]
+            if crate::RENDER == "splice-scroll" {
+                h.enable_scroll_reuse();
             }
             #[cfg(feature = "splice-rows")]
             if crate::RENDER == "splice-rows" {
