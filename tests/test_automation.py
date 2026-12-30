@@ -1347,6 +1347,20 @@ class AutomationTest(unittest.TestCase):
         for view in ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck", "tower-farm", "current", "bend"):
             self.check_tower_args(view)
         self.check_tower_args("tower-deck", window=True)
+        self.check_tower_args("tower-farm", cycle=True)
+
+    def test_farm_reuse_matches_full_ppsspp_reference(self):
+        sample = dict(frames=236, ticks=3281, generated=209, mesh_recalled=35,
+                      center_misses=0, rejected=0, sum_pending=1, sum_fallback=0,
+                      farm_stages=27, grain_delivered=5, tower_crc32=1171080038,
+                      faces=17862, vertices=71448, draw_calls=457, display_list_bytes=39304,
+                      sum_faces=4215792, sum_vertices=16863168, sum_calls=107972)
+        runner.check_farm_cycle(sample)
+        for key in sample:
+            with self.assertRaises(ValueError):
+                runner.check_farm_cycle({**sample, key: sample[key]+1})
+            with self.assertRaises(ValueError):
+                runner.check_farm_cycle({k: v for k, v in sample.items() if k != key})
 
     def test_night_deck_geometry_must_match_before_launch(self):
         sample = dict(frames=240, ticks=779, generated=169, rejected=0, center_misses=0,
@@ -1360,7 +1374,7 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner.check_deck_window({k: v for k, v in sample.items() if k != key})
 
-    def check_tower_args(self, view, window=False):
+    def check_tower_args(self, view, window=False, cycle=False):
         from contextlib import redirect_stderr
         from io import StringIO
         argv = ["run_benchmark.py", "--target", "psp", "--scenario", "walk", "--view", view,
@@ -1371,13 +1385,15 @@ class AutomationTest(unittest.TestCase):
             argv += ["--renderer", "sky-shallows"]
         if window:
             argv += ["--renderer", "window"]
+        if cycle:
+            argv += ["--renderer", "sky-cycle"]
         changes = [["--repeat", "2"], ["--capture"], ["--seed", "8"], ["--duration", "10"],
                    ["--partition-mib", "24"], ["--terrain", "quality"], ["--scenario", "build"],
                    ["--terrain-pass", "detail"], ["--terrain-pass", "horizon"], ["--budget-ms", "4"]]
         changes += [["--timeline"], ["--timeline", "--budget-ms", "4"]]
         if view == "tower-farm":
             from metrics import FARM_RENDERERS
-            changes += [["--renderer", r] for r in FARM_RENDERERS if r != "stable"]
+            changes += [["--renderer", r] for r in FARM_RENDERERS if r not in ("stable", "sky-cycle")]
         if view == "bend":
             for renderer in ("masks", "slices", "adaptive", "adaptive-15"):
                 changes += [["--renderer", renderer], ["--renderer", renderer, "--timeline"]]

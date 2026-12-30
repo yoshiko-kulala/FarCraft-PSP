@@ -151,6 +151,9 @@ def device(row, folder, prx, history):
         memory_snapshot(before, row.get("expected_partition"))
         if row.get("renderer") == "window" and not row.get("deck_geometry_checked"):
             raise RuntimeError("night deck geometry not verified")
+        if (row.get("view") == "tower-farm" and row.get("renderer") != "stable"
+                and (row.get("renderer") != "sky-cycle" or not row.get("farm_geometry_checked"))):
+            raise RuntimeError("farm comparison not verified")
         if row.get("view") in SAVE_TRIALS and (
                 not row.get("tower_emulated") or (power["cpuMHz"], power["busMHz"]) != (222, 111)
                 or row["largest_before"] < 48 * 1024 * 1024):
@@ -220,6 +223,18 @@ def check_deck_window(sample):
         raise ValueError("night deck disagrees with the verified PPSSPP culling trial")
 
 
+def check_farm_cycle(sample):
+    # Exact four-second reference from the full PPSSPP farm benchmark.
+    # The device may end on another tick and uses its own PC reference.
+    expected = dict(frames=236, ticks=3281, generated=209, mesh_recalled=35,
+                    center_misses=0, rejected=0, sum_pending=1, sum_fallback=0,
+                    farm_stages=27, grain_delivered=5, tower_crc32=1171080038,
+                    faces=17862, vertices=71448, draw_calls=457, display_list_bytes=39304,
+                    sum_faces=4215792, sum_vertices=16863168, sum_calls=107972)
+    if any(sample.get(k) != v for k, v in expected.items()):
+        raise ValueError("farm disagrees with the verified PPSSPP mesh reuse trial")
+
+
 def check_trial_prx(row, folder, output, prx):
     """Exercise the precise HostFS payload in PPSSPP before touching the bridge."""
     fixture = ROOT / "build/tower" / (row["run_id"] + ".fcs")
@@ -252,6 +267,11 @@ def check_trial_prx(row, folder, output, prx):
             raise ValueError("unexpected window trial")
         check_deck_window(sample)
         row["deck_geometry_checked"] = True
+    if row["view"] == "tower-farm" and row["renderer"] != "stable":
+        if row["renderer"] != "sky-cycle" or row["terrain_pass"] != "both":
+            raise ValueError("unexpected farm trial")
+        check_farm_cycle(sample)
+        row["farm_geometry_checked"] = True
     if verify(output, "farcraft-psp.prx") != prx:
         raise ValueError("save trial PRX changed during emulation")
     row["tower_emulated"] = True
@@ -414,8 +434,8 @@ def main():
     diagnostic = bend_trace or deck_window or (
         args.target == "ppsspp" and args.view in ("current", "bend", "tower-farm") and args.renderer == "window")
     if args.view == "tower-farm" and (args.renderer not in FARM_RENDERERS
-            or args.target == "psp" and args.renderer != "stable"):
-        parser.error("use a supported PPSSPP farm comparison or stable on the PSP")
+            or args.target == "psp" and args.renderer not in ("stable", "sky-cycle")):
+        parser.error("use a supported PPSSPP farm comparison or stable / sky-cycle on the PSP")
     if args.view in ("tower-deck", "current", "bend") and args.renderer != "stable" and not diagnostic:
         parser.error("use stable, the supported window trial or a PPSSPP bend trace")
     if (args.view == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
