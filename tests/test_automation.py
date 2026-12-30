@@ -321,6 +321,37 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 check_shoulder(bad, clear)
 
+    def test_guest_mining_hides_preview_and_clears_on_full_stock(self):
+        from check_adhoc import check_miner_frame, mining_sequence
+        frame = bytearray(480 * 272 * 3)
+        mint = bytes.fromhex("67eaab")
+        yellow = bytes.fromhex("ffdc80")
+        start = 3 * (480 * 153 + 215)
+        frame[start:start+60] = yellow * 20
+        self.assertEqual(check_miner_frame(frame, "dig"), ("dig", 20))
+        dig = bytes(frame)
+        x = 3 * (480 * 67 + 100)
+        frame[x:x+600] = mint * 200
+        with self.assertRaises(ValueError):
+            check_miner_frame(frame, "dig")
+        frame[start:start+60] = bytes(60)
+        self.assertEqual(check_miner_frame(frame, "place"), ("place", 0))
+        place = bytes(frame)
+        frame[x:x+600] = bytes(600)
+        for y in range(205, 224):
+            x = 3 * (480 * y + 326)
+            frame[x:x+12] = yellow * 4
+        self.assertEqual(check_miner_frame(frame, "full"), ("full", 0))
+        full = bytes(frame)
+        self.assertEqual(mining_sequence(place + dig + full + place * 69, "guest", False),
+                         ["place", "dig", "full", "place"])
+        with self.assertRaises(ValueError):
+            mining_sequence(place + full + dig + place * 69, "guest", False)
+        frame[start:start+3] = yellow
+        for bad in [frame, frame[1:]]:
+            with self.assertRaises(ValueError):
+                check_miner_frame(bad, "full")
+
     def test_two_miners_must_trade_the_last_space_in_order(self):
         from check_adhoc import check_team_mining
         log = ("FC TEAM 101 1 998 0 12 0\nFC TEAM 211 2 998 0 12 0\n"

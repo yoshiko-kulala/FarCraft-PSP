@@ -450,6 +450,71 @@ def check_team(log, players, host):
     return int(food == 18)
 
 
+def check_miner_frame(frame, stage=None):
+    """Inspect the bar, placement preview and warning stripe in the ordinary HUD."""
+    if len(frame) != 480 * 272 * 3:
+        raise ValueError("incomplete mining frame")
+    yellow = bytes.fromhex("ffdc80")
+    mint = bytes.fromhex("67eaab")
+    x = (153 * 480 + 215) * 3
+    bar = frame[x:x+150].count(yellow)
+    stripe = sum(frame.startswith(yellow * 4, (480*y + 326)*3) for y in range(205, 224))
+    ghost = sum(frame[3*480*y:3*480*(y+1)].count(mint) for y in range(50, 190))
+    actual = "dig" if bar else "full" if stripe else "place" if ghost else "idle"
+    if stage is None:
+        stage = actual
+    if (not (0 < bar < 50 if stage == "dig" else bar == 0)
+            or stripe != (19 if stage == "full" else 0)
+            or not (ghost > 100 if stage == "place" else ghost == 0)):
+        raise ValueError(f"{stage}: progress {bar}, stripe {stripe}, placement {ghost}")
+    return actual, bar
+
+
+def mining_sequence(raw, role, classic):
+    size = 480 * 272 * 3
+    if len(raw) != size * 72:
+        raise ValueError("expected 72 mining samples")
+    phases = []
+    last = 0
+    for offset in range(0, len(raw), size):
+        stage, bar = check_miner_frame(raw[offset:offset+size])
+        if stage == "dig" and bar < last:
+            raise ValueError("mining progress ran backwards")
+        if stage != "idle" and (not phases or phases[-1] != stage):
+            phases.append(stage)
+        last = bar
+    expected = ["place"]
+    if role == "host" or not classic:
+        expected += ["dig", "full"] * (2 if role == "host" else 1) + ["place"]
+    if phases != expected:
+        raise ValueError(f"{role} mining HUD sequence {phases} != {expected}")
+    return phases
+
+
+def verify_miners(dest, classic):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg is required to check the mining HUD")
+    for role in ("host", "guest"):
+        stages = [(17.85, "place"), (18.67, "dig"), (19.5, "full")]
+        if role == "host":
+            stages += [(20.55, "dig"), (21.5, "full")]
+        elif classic:
+            stages = [(at, "place") for at, _ in stages]
+        for at, stage in stages:
+            png = dest / f"{role}-{at}.png"
+            frame = subprocess.check_output([ffmpeg, "-v", "error", "-i", png,
+                                             "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                             "-f", "rawvideo", "-"])
+            _, bar = check_miner_frame(frame, stage)
+            print(role, at, stage, bar, "pixels")
+        raw = subprocess.check_output([ffmpeg, "-v", "error", "-threads", "1",
+                                       "-i", dest / f"{role}-dig-%02d.png",
+                                       "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                       "-f", "rawvideo", "-"])
+        print(role, "72 mining samples", mining_sequence(raw, role, classic))
+
+
 def check_team_mining(log):
     rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
             if line.startswith("FC TEAM ")]
@@ -655,9 +720,10 @@ def main():
         if not preview_pbp.is_file():
             parser.error("build the adaptive PPSSPP preview first")
     if options.classic_room:
-        legacy_pbp = ROOT / "build/demo-ppsspp-classic/EBOOT.PBP"
+        folder = "demo-ppsspp-fct2" if options.team_mining else "demo-ppsspp-classic"
+        legacy_pbp = ROOT / "build" / folder / "EBOOT.PBP"
         if not legacy_pbp.is_file() or legacy_pbp.read_bytes() == pbp.read_bytes():
-            parser.error("provide a distinct previous PBP in build/demo-ppsspp-classic")
+            parser.error(f"provide a distinct previous PBP in build/{folder}")
     roles = ("host", "guest", "scout", "pilot")[:options.players]
     if (options.choose or options.rejoin or options.cancel) and options.players != 2:
         parser.error("--choose, --rejoin and --cancel have fixed player counts")
@@ -775,7 +841,7 @@ def main():
                         keys = ("7.5:8:0.1,7.8:64:0.1,8.1:4096:0.1,8.4:16:0.1,9.2:4096:0.1,"
                                 "14:16384:0.15")
                         if options.team_mining:
-                            keys += ",17:64:0.12,17.45:128:0.12,18:256:1.1,20.15:512:0.12"
+                            keys += ",17:64:0.12,17.45:128:0.12,18:256:1.65,20.15:512:0.12"
                         elif not options.team_rescue:
                             keys += (",17:64:0.12,17.5:1:0.12,18:256:0.12,18.4:512:0.12,"
                                      "18.8:512:0.12,19.2:512:0.12,19.6:64:0.12,20:8:0.12,"
@@ -786,6 +852,8 @@ def main():
                     if options.team_mining:
                         moments = [17.85, 18.67, 19.5, 20.55, 21.5, 23, 26]
                     screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
+                if options.team_mining:
+                    screens += "".join(f",{17.81+n/15:.3f}:{dest}/{role}-dig-{n:02}.png" for n in range(72))
                 if options.cart_frames and role == "guest":
                     # Offset from the four existing screenshots, including t=19.
                     screens += "".join(f",{17.05+n/10:.2f}:{dest}/ride-{n:02}.png" for n in range(60))
@@ -861,7 +929,11 @@ def main():
                 raise RuntimeError("missing players")
             if role not in ("host","harbor") and "FC ROOM JOINED" not in log:
                 raise RuntimeError(f"{role} never received a world")
-            if (options.require_bounds or options.classic_room) and role not in ("host", "harbor"):
+            if options.team_mining and role != "host":
+                check_bounds(log, True)
+                if log.count("FC ROOM MINING") != int(options.classic_room is None):
+                    raise RuntimeError("unexpected mining layout")
+            elif (options.require_bounds or options.classic_room) and role not in ("host", "harbor"):
                 check_bounds(log, options.classic_room not in ("host", role), options.rejoin)
             if options.transfer and role == "host":
                 mode = "classic" if options.legacy_peer == "host" else options.transfer
@@ -967,6 +1039,7 @@ def main():
         if options.shoulder:
             verify_shoulder_images(dest, options.shoulder == "clear", options.classic_room is not None)
         if options.team_mining:
+            verify_miners(dest, options.classic_room is not None)
             print("Guest replaced basalt, host took the final slot, no guest saves")
         elif options.team_rescue:
             print("One host rescue, shared recovery of 18 items pending, no guest saves")
