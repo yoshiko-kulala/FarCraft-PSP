@@ -1,10 +1,29 @@
 """Compare visible RGB samples from two matched record.py --keep-source runs."""
 import argparse
+import json
 from itertools import zip_longest
 from pathlib import Path
 from statistics import mean
 
 SIZE = 512 * 272 * 4
+
+
+def check_terrain(a, b):
+    """Allow different renderers, but require matching capture conditions."""
+    from record import terrain_metrics
+    reference = None
+    for folder in (a, b):
+        info = json.loads((folder / "terrain.json").read_text())
+        actual = terrain_metrics((folder / "run.log").read_text(errors="replace"), info["terrain"])
+        if any(info.get(k) != v for k, v in actual.items()):
+            raise ValueError("terrain summary differs from the recorded game")
+        if (info["capture_hz"] != 30 or info["frames"] <= 0
+                or (folder / "frames.rgba").stat().st_size != info["frames"] * SIZE):
+            raise ValueError("incorrect recording length or rate")
+        conditions = (info["route"], info["seed"], info["terrain"], info["clip"], info["frames"])
+        if reference is not None and reference != conditions:
+            raise ValueError("different route, seed, terrain, clipping or duration")
+        reference = conditions
 
 
 def compare(a, b):
@@ -89,7 +108,11 @@ if __name__ == "__main__":
                         help="fail when any visible RGB sample differs before compression")
     parser.add_argument("--transitions", action="store_true",
                         help="check the order of all distinct views of a stationary scene")
+    parser.add_argument("--check-terrain", action="store_true",
+                        help="verify the terrain logs and match route, seed, clipping and duration")
     args = parser.parse_args()
+    if args.check_terrain:
+        check_terrain(args.before, args.after)
     values = compare(args.before, args.after)
     counts, errors, peaks = zip(*values)
     print(f"frames={len(values)} changed_mean={mean(counts):.2f} changed_max={max(counts)} "

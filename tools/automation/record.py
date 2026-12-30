@@ -8,11 +8,24 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from run_benchmark import FLIGHTS, LIGHTING, LOCAL, ROOT, verify
+from run_benchmark import FLIGHTS, LIGHTING, LOCAL, ROOT, TERRAIN_PROFILES, verify
 
 
 DEPOTS = ("depot", "shuttle")
 YARDS = {"items96": 96, "items192": 192, "mixed192": 192}
+
+
+def terrain_metrics(log, profile):
+    """Check the sizes actually resident in the movie renderer."""
+    rows = [line.split()[2:] for line in log.splitlines() if line.startswith("FC MOVIE ")]
+    if len(rows) != 1 or len(rows[0]) != 6:
+        raise ValueError("missing or duplicate terrain record")
+    radius, slots, far, patches, peak, final = map(int, rows[0])
+    if ((radius, far) != TERRAIN_PROFILES[profile] or slots != (radius*2+1)**2
+            or patches != (2*(far//64+1)+1)**2 or not 0 <= final <= peak <= slots):
+        raise ValueError("movie terrain does not match the selected profile")
+    return dict(terrain=profile, detail_radius=radius, slots=slots, far_m=far, patches=patches,
+                peak_fallback=peak, final_fallback=final)
 
 
 def herd_metrics(log, count, frames, renderer, yard=False):
@@ -94,11 +107,16 @@ def main():
     parser.add_argument("route", choices=(*FLIGHTS, "archive", "workshop", "relamp", "walk", "build", "geology", "underground", "rail", "railstep", *DEPOTS, "herd12", "herd24", "herd48", *YARDS))
     parser.add_argument("--duration", type=int, choices=range(1, 16), default=6)
     parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable", *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "tileedges", "gridfar", "splice", "fringe", "footprint", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable", *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "tileedges", "gridfar", "splice", "fringe", "footprint", "splice-mask", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     args = parser.parse_args()
+    radius, far = TERRAIN_PROFILES[args.terrain]
+    if args.terrain != "balanced" and (args.route not in (*FLIGHTS, "walk", "build")
+                                       or args.renderer in ("paced", "staged", "ahead")):
+        parser.error("terrain profiles require a flight, walk or build without list replay")
     if args.route in ("workshop", "relamp") and args.renderer not in ("stable", *LIGHTING):
         parser.error("choose a lighting renderer for the workshop")
     if args.renderer in LIGHTING and args.route not in ("workshop", "relamp"):
@@ -129,13 +147,15 @@ def main():
         parser.error("add FFmpeg to PATH to record a video")
     os.umask(0o077)
     clip = "" if args.clip == "standard" else f"-{args.clip}"
-    dest = ROOT / "results/videos" / f"{args.route}-{args.renderer}{clip}-{secrets.token_hex(4)}"
+    terrain = "" if args.terrain == "balanced" else f"-{args.terrain}"
+    dest = ROOT / "results/videos" / f"{args.route}-{args.renderer}{clip}{terrain}-{secrets.token_hex(4)}"
     dest.mkdir(parents=True)
     print(dest, flush=True)
     folder = ROOT / "build/movie"
     with (dest / "build.log").open("wb") as log:
         subprocess.run([ROOT / "tools/setup/build.sh", "rust", "ppsspp", str(args.duration)],
-                       env=dict(os.environ, FC_MODE=args.route, FC_CLIP=args.clip, FC_RENDER=args.renderer, FC_SCENE="movie", FC_SEED=str(args.seed)),
+                       env=dict(os.environ, FC_MODE=args.route, FC_CLIP=args.clip, FC_RENDER=args.renderer,
+                                FC_RADIUS=str(radius), FC_FAR=str(far), FC_SCENE="movie", FC_SEED=str(args.seed)),
                        stdout=log, stderr=subprocess.STDOUT, check=True)
     verify(folder, "farcraft-psp.prx")
     with TemporaryDirectory(dir=LOCAL) as tmp, (dest / "run.log").open("wb") as log:
@@ -145,6 +165,10 @@ def main():
         raw = Path(tmp) / "FCFRAMES.RAW"
         if raw.stat().st_size != 512*272*4*30*args.duration:
             raise ValueError("incomplete recording")
+        metrics = terrain_metrics((dest / "run.log").read_text(errors="replace"), args.terrain)
+        metrics.update(route=args.route, renderer=args.renderer, seed=args.seed, frames=args.duration * 30,
+                       capture_hz=30, clip=args.clip)
+        (dest / "terrain.json").write_text(json.dumps(metrics, indent=2) + "\n")
         if args.keep_source:
             shutil.copyfile(raw, dest / "frames.rgba")
         subprocess.run([ffmpeg, "-v", "error", "-n", "-f", "rawvideo", "-pixel_format", "rgba",

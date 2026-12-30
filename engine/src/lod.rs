@@ -1764,12 +1764,25 @@ fn verify_ordered_updates(fringe: bool) {
 
 #[test]
 fn spliced_seams_match_every_ordered_vertex_and_upload() {
+    verify_splices(false);
+}
+
+#[test]
+fn spliced_seams_with_local_masks_match_after_scroll_and_multi_publish() {
+    verify_splices(true);
+}
+
+#[cfg(test)]
+fn verify_splices(local_masks: bool) {
     let edits = crate::edit::Edits::default();
     for (d, r) in [(256, 4), (512, 6), (1024, 8)] {
         let mut s = Stream::new(Terrain::islands(7), r, 8 << 20);
         let mut full = Horizon::new(d);
         let mut fast = Horizon::new(d);
         fast.enable_splice();
+        if local_masks {
+            fast.enable_footprint();
+        }
         assert_eq!(fast.bytes(), full.bytes() + 256 * size_of::<FarVertex>());
         // Force reallocations. Apply only the actual cache writeback spans
         // to an independent buffer to detect stale or relocated vertices.
@@ -1813,6 +1826,11 @@ fn spliced_seams_match_every_ordered_vertex_and_upload() {
         };
         for center in [[0, 0], [-1, -1], [0, 0], [4, 3], [4, 4], [-1300, 1099]] {
             s.focus(center, [0., -1.], [0.; 2]);
+            if local_masks && center != [0, 0] {
+                // A move and a publication share a sync. A single-patch
+                // update cannot account for all evicted owners here.
+                s.preload_batch(&edits, 1, |_, _| {});
+            }
             check(&s);
             let mut n = 0;
             while s.pending() > 0 {

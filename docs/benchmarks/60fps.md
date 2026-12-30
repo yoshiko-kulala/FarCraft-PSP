@@ -367,3 +367,27 @@ cargo run --locked --release --manifest-path engine/Cargo.toml --features footpr
 ```
 
 [外周の再走査](#外周の再走査)の PPSSPP の比較手順で `for renderer in stable footprint` として、条件ごとに静止画と描画回数を確認する。高空・沿岸・建築は動画も比較する。
+
+## 接続面とマスクの比較
+
+[方式](../research/psp-rendering.md#接続面が部分更新できないときのマスク)と[結果](optimization-history.md#接続面と中央のマスク)。比較元は `splice`。PPSSPP のみで、録画と性能を別に取る。下記は遠景 1024 m の沿岸。他の条件は `--terrain balanced` を使い、滑空の `--mode` と録画の経路は `high` または `coast`。建築は `--scenario build` で `--mode` を外し、録画の経路に `build` を指定する。
+
+```sh
+source tools/setup/env.sh
+cargo test --locked --manifest-path engine/Cargo.toml --lib spliced_seams
+cargo run --release --locked --manifest-path engine/Cargo.toml --features splice,footprint --example horizon -- --splice-mask
+for renderer in splice splice-mask
+do
+  python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode coast --terrain extreme --renderer "$renderer" --duration 3 --capture
+  python3 tools/automation/record.py coast --terrain extreme --renderer "$renderer" --duration 3 --keep-source
+done
+```
+
+`before` と `after` は各計測の result.json のあるディレクトリ。`left` と `right` は各録画先。録画は描画ごとに 2 tick 進め、毎秒 30 枚を取り出す。実効 FPS の判定には使わない。
+
+```sh
+python3 tools/automation/compare.py "$before" "$after" --check-same-draws --out results/reports/splice-mask.html
+python3 tools/automation/frame_diff.py "$left" "$right" --check-terrain --require-identical
+```
+
+録画の `--terrain` には計測と共通の performance / balanced / quality / extreme を指定できる。省略すると balanced。飛行、歩行、建築が対象。複数リストの試験は従来通り balanced に限定。録画終了時に確保した詳細の枠数と半径、遠景の距離とパッチ数、補完数の最大と最後を記録し、指定の構成を確認して terrain.json を作る。枠数は生成済み件数と異なる。`--check-terrain` はこの記録を実行ログと照合し、経路、シード、描画範囲、クリップ処理、長さの異なる組を拒否する。以前の録画はこのオプションなしで画素を比較できる。

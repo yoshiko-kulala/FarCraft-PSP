@@ -678,7 +678,7 @@ class AutomationTest(unittest.TestCase):
     def test_replays_are_rejected_before_device_access(self):
         from contextlib import redirect_stderr
         from io import StringIO
-        for mode in ("paced", "staged", "ahead", "ranges", "crop", "window", "splice", "fringe", "footprint"):
+        for mode in ("paced", "staged", "ahead", "ranges", "crop", "window", "splice", "fringe", "footprint", "splice-mask"):
             argv = ["run_benchmark.py", "--target", "psp", "--scenario", "glide",
                     "--mode", "high", "--renderer", mode]
             with patch.object(sys, "argv", argv), patch.object(runner, "run_one") as run:
@@ -960,6 +960,23 @@ class RegressionTest(unittest.TestCase):
         old = "FC HERD 2 48 22 1900 79000 105000 0\n"
         self.assertEqual(herd_metrics(old, 48, 1, "stable")["min_submitted"], 22)
 
+    def test_movie_requires_the_requested_terrain_to_be_resident(self):
+        from record import terrain_metrics
+        for profile, radius, slots, far, patches in [("performance", 4, 81, 512, 361),
+                ("balanced", 6, 169, 512, 361), ("quality", 8, 289, 512, 361),
+                ("extreme", 6, 169, 1024, 1225)]:
+            line = f"FC MOVIE {radius} {slots} {far} {patches} 13 1\n"
+            data = terrain_metrics(line, profile)
+            self.assertEqual((data["peak_fallback"], data["final_fallback"]), (13, 1))
+            other = "extreme" if profile == "balanced" else "balanced"
+            with self.assertRaises(ValueError):
+                terrain_metrics(line, other)
+            for bad in ("", line*2, line.replace(f" {slots} ", " 0 "),
+                        line.replace(f" {patches} ", " 99 "), line.replace("13 1", "0 1"),
+                        line.replace("13 1", "290 0"), line.replace("13 1", "1 -1")):
+                with self.assertRaises(ValueError):
+                    terrain_metrics(bad, profile)
+
     def test_depot_requires_the_whole_freight_delivery_and_every_frame(self):
         from record import depot_metrics
         raw = "".join(f"FC DEPOT {t} 32 {32 if t < 6 else 0} {32 if t >= 144 else 0} 90 3 700 4\n"
@@ -1057,6 +1074,31 @@ class RegressionTest(unittest.TestCase):
             movie.write_bytes(bytes(SIZE + 1))
             with self.assertRaises(ValueError):
                 static_steps(Path(tmp))
+
+    def test_movie_profile_check_reads_the_game_record_and_rejects_mixed_routes(self):
+        import json
+        from frame_diff import SIZE, check_terrain
+        from record import terrain_metrics
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = (Path(tmp) / name for name in ("left", "right"))
+            log = "FC MOVIE 6 169 512 361 13 1\n"
+            data = dict(terrain_metrics(log, "balanced"), route="high", seed=7, clip="standard",
+                        frames=1, capture_hz=30)
+            for path, renderer in [(a, "splice"), (b, "splice-mask")]:
+                path.mkdir()
+                (path / "frames.rgba").write_bytes(bytes(SIZE))
+                (path / "run.log").write_text(log)
+                (path / "terrain.json").write_text(json.dumps(data | dict(renderer=renderer)))
+            check_terrain(a, b)
+            for change in [dict(seed=9), dict(route="coast"), dict(clip="ge"), dict(frames=2),
+                           dict(capture_hz=60), dict(terrain="extreme"), dict(peak_fallback=0)]:
+                (b / "terrain.json").write_text(json.dumps(data | change))
+                with self.assertRaises(ValueError):
+                    check_terrain(a, b)
+            (b / "run.log").write_text("FC MOVIE 6 169 1024 1225 13 1\n")
+            (b / "terrain.json").write_text(json.dumps(data | dict(terrain="extreme", far_m=1024, patches=1225)))
+            with self.assertRaises(ValueError):
+                check_terrain(a, b)
 
     def test_movie_checks_intermediate_pixels_but_not_alpha_or_padding(self):
         from frame_diff import SIZE, compare

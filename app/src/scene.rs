@@ -351,7 +351,7 @@ impl Scene {
             Horizon::new(distance)
         };
         #[cfg(feature = "footprint")]
-        if crate::RENDER == "footprint" && cull {
+        if matches!(crate::RENDER, "footprint" | "splice-mask") && cull {
             h.enable_footprint();
         }
         #[cfg(feature = "fringe")]
@@ -359,7 +359,7 @@ impl Scene {
             h.enable_fringe();
         }
         #[cfg(feature = "splice")]
-        if crate::RENDER == "splice" && cull {
+        if matches!(crate::RENDER, "splice" | "splice-mask") && cull {
             h.enable_splice();
         }
         if matches!(crate::RENDER, "origin" | "batch") {

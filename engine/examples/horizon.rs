@@ -220,7 +220,88 @@ fn footprint_benchmark() {
     }
 }
 
+// Run the same resident stream through both seam renderers. Separate the
+// centre changes and grouped publications from the single-slot fast path.
+#[cfg(all(feature = "splice", feature = "footprint"))]
+fn splice_mask_benchmark() {
+    let edits = farcraft::edit::Edits::default();
+    for d in [512, 1024] {
+        let mut stream = Stream::new(Terrain::islands(7), 6, 8 << 20);
+        let mut versions = [Horizon::new(d), Horizon::new(d)];
+        versions[1].enable_footprint();
+        stream.focus([0, 0], [0., -1.], [0.; 2]);
+        stream.preload_batch(&edits, 169, |_, _| {});
+        for h in &mut versions {
+            h.enable_splice();
+            h.sync(&stream, |_| {});
+        }
+        let mut times: [[Vec<u128>; 2]; 3] = Default::default();
+        let mut written = [0usize; 3];
+        let mut order = 0;
+        for z in (1..=64).chain((0..64).rev()) {
+            stream.focus([z / 5 - 3, -z], [0., -1.], [0.; 2]);
+            let mut moved = true;
+            while stream.pending() != 0 {
+                let batch = if moved || order % 3 != 0 { 1 } else { 3 };
+                let before = stream.stats.generated;
+                stream.preload_batch(&edits, batch, |_, _| {});
+                let delta = stream.stats.generated - before;
+                assert!(delta > 0);
+                let stage = if moved {
+                    0
+                } else if delta > 1 {
+                    1
+                } else {
+                    2
+                };
+                let mut spans = [Vec::with_capacity(128), Vec::with_capacity(128)];
+                for turn in 0..2 {
+                    let k = (order + turn) % 2;
+                    let start = Instant::now();
+                    versions[k].sync(&stream, |v| {
+                        spans[k].push(core::mem::size_of_val(black_box(v)));
+                    });
+                    times[stage][k].push(start.elapsed().as_nanos());
+                }
+                assert_eq!(spans[0], spans[1]);
+                written[stage] += spans[0].iter().sum::<usize>();
+                let [a, b] = &versions;
+                assert!(a.skirts == b.skirts);
+                assert_eq!(
+                    (a.fallback, a.changes, a.deferred),
+                    (b.fallback, b.changes, b.deferred)
+                );
+                assert!(a
+                    .patches
+                    .iter()
+                    .zip(&b.patches)
+                    .all(|(p, q)| (p.key, p.mask, p.heights) == (q.key, q.mask, q.heights)));
+                moved = false;
+                order += 1;
+            }
+            assert_eq!(versions[0].fallback, 0);
+        }
+        for (stage, pair) in times.iter_mut().enumerate() {
+            for (local, values) in pair.iter_mut().enumerate() {
+                values.sort_unstable();
+                let n = values.len();
+                let name = ["move", "batch", "single"][stage];
+                let bytes = written[stage];
+                let median = values[n / 2];
+                let p95 = values[(n * 95).div_ceil(100) - 1];
+                println!(
+                    "{d}m {name} local={local} n={n} bytes={bytes} p50_ns={median} p95_ns={p95}"
+                );
+            }
+        }
+    }
+}
+
 fn main() {
+    #[cfg(all(feature = "splice", feature = "footprint"))]
+    if std::env::args().nth(1).as_deref() == Some("--splice-mask") {
+        return splice_mask_benchmark();
+    }
     #[cfg(feature = "footprint")]
     if std::env::args().nth(1).as_deref() == Some("--footprint") {
         return footprint_benchmark();

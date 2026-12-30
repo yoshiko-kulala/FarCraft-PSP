@@ -1402,8 +1402,13 @@ pub unsafe fn movie() {
     ge::init(false);
     upload_actors();
     let mut scene = Scene::new();
-    scene.preload_with(t, g.player.base, 6, &g.edits);
-    scene.extend(512, true);
+    scene.preload_with(
+        t,
+        g.player.base,
+        env!("FC_RADIUS").parse().unwrap(),
+        &g.edits,
+    );
+    scene.extend(env!("FC_FAR").parse().unwrap(), true);
     let mut line = String::with_capacity(128);
     let count = env!("PV_SECONDS").parse::<usize>().unwrap() * 30;
     let mut replay = crate::replay::Replay::default();
@@ -1464,5 +1469,20 @@ pub unsafe fn movie() {
         }
     }
     sceIoClose(fd);
+    let stream = scene.stream.as_ref().unwrap();
+    let far = scene.horizon.as_ref().unwrap();
+    line.clear();
+    writeln!(
+        line,
+        "FC MOVIE {} {} {} {} {} {}",
+        stream.radius,
+        stream.slots.len(),
+        far.distance,
+        far.patches.len(),
+        scene.peak_fallback,
+        far.fallback
+    )
+    .unwrap();
+    crate::emit(&line);
     sceGuTerm();
 }

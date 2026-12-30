@@ -244,6 +244,7 @@ SCENES = ("hello", "triangle", "islands", "grid", "flat", "ridge", "caves", "che
 MODES = ("baseline", "rgb565", "i8", "i16", "indexed", "strip", "small", "reuse", "overlap",
          "rgba", "clut4", "clut8", "swizzle", "vram", "flush")
 LIGHTING = ("lamps", "roofs", "lit", "reach", "lightwork", "litmask", "retain", "stride", "strata", "late", "relight")
+TERRAIN_PROFILES = {"performance": (4, 512), "balanced": (6, 512), "quality": (8, 512), "extreme": (6, 1024)}
 FLIGHTS = ("summit", "high", "forest", "dive", "turn", "coast", "frontier")
 LOD_MODES = ("unculled", "far", "wide", "km")
 MESH_MODES = ("all", "visible", "greedy", "binary")
@@ -262,16 +263,15 @@ def main():
                         help="require this PSP user partition size before launch")
     parser.add_argument("--capture", action="store_true")
     parser.add_argument("--view", choices=("full","archive","workshop","relamp","geology","underground","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
-    profiles = {"performance": (4, 512), "balanced": (6, 512), "quality": (8, 512), "extreme": (6, 1024)}
-    parser.add_argument("--terrain", choices=profiles, default="balanced")
+    parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable",*LIGHTING,"ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","crop","window","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","tileedges","gridfar","splice","fringe","footprint","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable",*LIGHTING,"ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","crop","window","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","tileedges","gridfar","splice","fringe","footprint","splice-mask","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
     parser.add_argument("--rust-opt", choices=("2", "3", "s", "z"),
                         help="override Cargo release optimization in a PPSSPP Rust build")
     parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)
     args = parser.parse_args()
-    if args.renderer in ("ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "crop", "window", "tileedges", "gridfar", "splice", "fringe", "footprint") and args.target != "ppsspp":
+    if args.renderer in ("ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "crop", "window", "tileedges", "gridfar", "splice", "fringe", "footprint", "splice-mask") and args.target != "ppsspp":
         parser.error("these rendering experiments require PPSSPP")
     if args.rust_opt and (args.target != "ppsspp" or args.language != "rust"):
         parser.error("--rust-opt requires Rust and PPSSPP")
@@ -280,7 +280,7 @@ def main():
     if (args.renderer!="stable" or args.budget_ms!=14) and args.scenario not in ("walk","glide","build"):
         parser.error("renderer diagnostics require walk, glide or build")
 
-    radius, far = profiles[args.terrain]
+    radius, far = TERRAIN_PROFILES[args.terrain]
     if args.renderer in ("paced", "staged", "ahead") and (
             args.target != "ppsspp" or args.view != "full" or args.terrain != "balanced" or args.budget_ms != 14):
         parser.error("streaming list replays require PPSSPP, full view, Balanced and 14 ms")
