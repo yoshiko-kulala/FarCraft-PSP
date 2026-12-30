@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/automation"))
-from play_timing import FIELDS, parse_play, summary
+from play_timing import FIELDS, focus, paired_views, parse_play, summary
 
 
 def sample(i=0, **kw):
@@ -40,3 +40,17 @@ class PlayTiming(unittest.TestCase):
                     sample(tick=20)+sample(1)+END.replace("1 0","2 0")):
             with self.subTest(log=log), self.assertRaises(ValueError):
                 parse_play(log, "stable")
+
+    def test_pairs_require_the_same_relative_tick_view_and_buttons(self):
+        def rows(first, delta=0):
+            log = (sample(tick=first, segment=1) + sample(1, segment=2, tick=first+1)
+                   + sample(2, segment=2, tick=first+1, terrain_faces=1+delta)
+                   + sample(3, segment=2, tick=first+2, x_bits=delta)
+                   + sample(4, segment=2, tick=first+3, buttons=delta)
+                   + sample(5, segment=3) + "FC INTERVALS stable 6 0")
+            return parse_play(log, "stable")
+        a, b = rows(10), rows(55, 1)
+        self.assertEqual(paired_views(focus("archive", a), focus("archive", b)),
+                         {"left": 4, "right": 4, "same_view": 2, "same_view_and_counts": 1})
+        with self.assertRaises(ValueError):
+            focus("race", b)

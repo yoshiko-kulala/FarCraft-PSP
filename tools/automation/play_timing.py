@@ -76,3 +76,75 @@ def save_play(dest, name, log, renderer, digest):
     totals = dict(summary(rows), renderer=renderer, sha256=digest, target="ppsspp")
     (dest / f"{name}.json").write_text(json.dumps(totals, indent=2) + "\n")
     print(name, "active intervals", totals["frames"], "misses", totals["missed_vblanks"], flush=True)
+
+
+# Only the segment containing the requested action is comparable. The
+# first island opens at a different time when generation is faster.
+WINDOWS = {"archive": (2, 3), "workshop": (2, 3), "race-impact": (2, 3),
+           "race": (3, 4), "race-resume": (2, 3), "race-best": (2, 2)}
+
+
+def focus(name, rows):
+    segment, count = WINDOWS[name]
+    if {r["segment"] for r in rows} != set(range(1, count + 1)):
+        raise ValueError(f"unexpected menu transitions for {name}")
+    return [r for r in rows if r["segment"] == segment]
+
+
+def paired_views(left, right):
+    """One-to-one matching without interpolating skipped ticks or positions."""
+    from collections import Counter
+
+    def keys(rows, fields):
+        t0 = rows[0]["tick"]
+        return Counter((r["tick"] - t0, *(r[k] for k in fields)) for r in rows)
+
+    def common(fields):
+        return (keys(left, fields) & keys(right, fields)).total()
+
+    view = ("chunk_x", "chunk_z", "x_bits", "y_bits", "z_bits", "yaw_bits", "pitch_bits", "buttons")
+    counts = ("terrain_faces", "terrain_calls", "fallback", "pending")
+    return {"left": len(left), "right": len(right), "same_view": common(view),
+            "same_view_and_counts": common(view + counts)}
+
+
+def read_play(folder, name):
+    meta = json.loads((folder / f"{name}.json").read_text())
+    trace = (folder / f"{name}.log").read_text()
+    if ("FC EXIT" not in trace.splitlines() or meta["renderer"] not in ("stable", "splice-quads")
+            or ("FC PREVIEW QUADS" in trace.splitlines()) != (meta["renderer"] == "splice-quads")):
+        raise ValueError("wrong renderer or no clean exit")
+    rows = parse_play(trace, meta["renderer"])
+    if meta.get("target") != "ppsspp" or meta != dict(
+            summary(rows), target="ppsspp", renderer=meta["renderer"], sha256=meta["sha256"]):
+        raise ValueError("unexpected play report")
+    with (folder / f"{name}.csv").open(newline="") as f:
+        data = csv.DictReader(f)
+        if (data.fieldnames != list(FIELDS)
+                or rows != [{k: int(v) for k, v in row.items()} for row in data]):
+            raise ValueError("CSV differs from the play log")
+    return focus(name, rows), meta
+
+
+def compare_play(name, left, right):
+    x, a = read_play(left, name)
+    y, b = read_play(right, name)
+
+    def describe(rows, meta):
+        return dict(summary(rows), renderer=meta["renderer"], sha256=meta["sha256"],
+                    start_tick=rows[0]["tick"], end_tick=rows[-1]["tick"])
+
+    return dict(scene=name, segment=WINDOWS[name][0], before=describe(x, a),
+                after=describe(y, b), paired=paired_views(x, y))
+
+
+if __name__ == "__main__":
+    import argparse
+    from pathlib import Path
+
+    cli = argparse.ArgumentParser(description="Compare active PPSSPP intervals between menu visits")
+    cli.add_argument("scene", choices=WINDOWS)
+    cli.add_argument("before", type=Path)
+    cli.add_argument("after", type=Path)
+    args = cli.parse_args()
+    print(json.dumps(compare_play(args.scene, args.before, args.after), indent=2))
