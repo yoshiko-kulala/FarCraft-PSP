@@ -142,3 +142,7 @@ PPSSPP の[遠景の補間](../benchmarks/optimization-history.md#地形の補�
 [先読みの時間幅](../benchmarks/optimization-history.md#外周の予測を-1-tick-にする)と[境界の共有](../benchmarks/optimization-history.md#遠景の境界共有と行ごとの接続判定)を PPSSPP で比較。各 6 秒で最長 472 µs。斜めの 30 秒では最長 695 µs、VBlank 逸失 2 回。次は接続面の補間を検査する。安定版への採用は保留。
 
 [ゲストの設置予告](multiplayer.md#参加者の肩に重なる設置枠)を通常版で修正した。PC で範囲と不正なデータを検査、PPSSPP で新旧 2 人の表示を比較した。PSPLink は通信異常後の中断を継続。
+
+[溶岩が段差を落ちる拠点](../benchmarks/experiments.md#段差越しに拠点へ届く溶岩)は PC と PPSSPP 通常版で再死亡を防いだ。[PC で 7 設備](../benchmarks/foundry.md#参加者の占有範囲を含む運転)を 1 時間運転し、通信で受け取った設置判定をページ作成時点の状態と比較した。PPSSPP 4 台の設備試験は 30 秒。実機は中断中。
+
+[復帰時の通信形式の再確認](multiplayer.md#復帰時に占有範囲を再確認する)を通常版に追加。PPSSPP で新旧の組み合わせ 3 通りの切断と編集を確認。[通常版 11 条件](../benchmarks/60fps.md#部屋再開時に通信形式を確認する通常版)は前回と全終点画像が一致。[斜めの滑空](../benchmarks/optimization-history.md#30-秒の滑空と接続面の傾き)で接続面を変更。次は衝突判定に使う地形の生成を再検査する。
