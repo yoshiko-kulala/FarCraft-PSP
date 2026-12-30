@@ -24,7 +24,7 @@ seam_modes="${seam_traces}|footprint|splice-mask|splice-rows"
 tower_modes='sky-limit|sky-copy|sky-merge|sky-slabs|sky-window|sky-cycle|sky-shallows|sky-fair|sky-bank|sky-batch|sky-initial'
 [[ $FC_RENDER =~ ^(stable|${tower_modes}|carts|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|crop|window|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|tileedges|gridfar|${seam_modes}|aged|aged-ring|postwait|postwait30|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|adaptive-15|carry|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
 export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}
-[[ $FC_VIEW =~ ^(full|tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|current|bend|archive|workshop|relamp|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
+[[ $FC_VIEW =~ ^(full|tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|tower-farm|current|bend|archive|workshop|relamp|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
 [[ $FC_RADIUS =~ ^(4|6|8)$ && $FC_FAR =~ ^(512|1024)$ ]] || exit 2
 if [[ $FC_VIEW =~ ^(geology|underground)$ && $target != ppsspp ]]; then exit 2; fi
 if [[ $FC_RENDER =~ ^(${seam_modes})$ ]]; then
@@ -78,7 +78,7 @@ if [[ $FC_TERRAIN_PASS != both ]]; then
     [[ $FC_TERRAIN_PASS =~ ^(detail|horizon)$ && $target == ppsspp && $PV_LINK == 0 &&
        $FC_VIEW =~ ^(current|tower-deck)$ && $FC_SCENE == walk && $FC_RENDER == stable ]] || exit 2
 fi
-tower_view='^(tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|current|bend)$'
+tower_view='^(tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|tower-farm|current|bend)$'
 if [[ $FC_RENDER =~ ^(${tower_modes})$ && ! $FC_VIEW =~ $tower_view ]]; then exit 2; fi
 if [[ $FC_MODE =~ $tower_view && $FC_VIEW != "$FC_MODE" ]]; then exit 2; fi
 # The console exception is only the four-second, full night deck.
@@ -100,6 +100,7 @@ elif [[ $FC_VIEW =~ ^(current|bend|tower-deck)$ && $FC_RENDER != stable ]]; then
     [[ ( $target == ppsspp && $PV_LINK == 0 && $FC_RENDER == window ) || $deck_window == 1 ]] || exit 2
     diagnostic=1
 fi
+if [[ $FC_VIEW == tower-farm && $FC_RENDER != stable ]]; then exit 2; fi
 if [[ $FC_VIEW == tower-water && ! $FC_RENDER =~ ^(sky-cycle|sky-shallows)$ ]]; then exit 2; fi
 if [[ $FC_RENDER == sky-shallows && $FC_VIEW != tower-water ]]; then exit 2; fi
 if [[ $FC_VIEW == tower-lines && ! $FC_RENDER =~ ^(sky-window|sky-fair|sky-bank|sky-batch|sky-initial)$ ]]; then exit 2; fi
@@ -260,7 +261,7 @@ if [[ $FC_SCENE != hello ]]; then
         { echo "invalid scene or language" >&2; exit 2; }
     [[ $FC_SEED =~ ^[0-9]{1,10}$ ]] && ((10#$FC_SEED <= 4294967295)) || exit 2
     if [[ $FC_SCENE =~ ^(movie|save)$ && $target != ppsspp ]]; then exit 2; fi
-    if [[ $FC_SCENE == movie && $FC_MODE =~ ^(tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|current|bend|walk|geology|underground|build|archive|rail|railstep|depot|shuttle|workshop|relamp|herd12|herd24|herd48|items96|items192|mixed192)$ ]]; then
+    if [[ $FC_SCENE == movie && $FC_MODE =~ ^(tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|tower-farm|current|bend|walk|geology|underground|build|archive|rail|railstep|depot|shuttle|workshop|relamp|herd12|herd24|herd48|items96|items192|mixed192)$ ]]; then
         [[ ! $FC_RENDER =~ ^(paced|staged|ahead)$ ]] || exit 2
     elif [[ $FC_SCENE =~ ^(movie|glide)$ ]]; then
         [[ $FC_MODE =~ ^(summit|high|forest|dive|turn|coast|frontier)$ ]] || exit 2

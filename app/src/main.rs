@@ -144,6 +144,7 @@ unsafe fn benchmark() {
             | "tower-unload"
             | "tower-water"
             | "tower-deck"
+            | "tower-farm"
             | "current"
             | "bend"
     ) {
@@ -201,6 +202,7 @@ unsafe fn benchmark() {
                 | "tower-unload"
                 | "tower-water"
                 | "tower-deck"
+                | "tower-farm"
                 | "current"
                 | "bend"
         ) {
@@ -385,6 +387,7 @@ unsafe fn benchmark() {
                         | "tower-unload"
                         | "tower-water"
                         | "tower-deck"
+                        | "tower-farm"
                         | "current"
                         | "bend"
                 ) {
@@ -540,7 +543,12 @@ unsafe fn benchmark() {
                 &mut line,
             );
             #[cfg(feature = "tower")]
-            tower.hud(&mut line);
+            {
+                tower.hud(&mut line);
+                if VIEW == "tower-farm" {
+                    game::building_labels(landscape.as_ref().unwrap(), &mut line);
+                }
+            }
         } else if !interactive && MODE != "overlap" {
             cpu_task(id);
         }

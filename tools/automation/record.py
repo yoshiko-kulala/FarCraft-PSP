@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from metrics import BEND_TRACES, SAVE_TRIALS, TOWER_VIEWS, check_trial_reference, current_metrics, check_tower_reference, cutter_metrics, postwait_metrics, tower_metrics, unload_metrics
+from metrics import BEND_TRACES, SAVE_TRIALS, TOWER_VIEWS, check_trial_reference, current_metrics, farm_metrics, check_tower_reference, cutter_metrics, postwait_metrics, tower_metrics, unload_metrics
 from run_benchmark import BANK_TRIALS, CUTTER_TRIALS, FLIGHTS, LIGHTING, LOCAL, ROOT, SEAM_MODES, TERRAIN_PROFILES, TOWER_TRIALS, verify
 
 
@@ -288,6 +288,8 @@ def main():
         parser.error("only flight recordings can exceed 15 seconds")
     if args.per_tick and not args.coverage:
         parser.error("per-tick recording requires coverage")
+    if args.route == "tower-farm" and args.renderer != "stable":
+        parser.error("tower-farm requires the stable renderer")
     if args.route in ("current", "bend", "tower-deck") and args.renderer != "stable" and not diagnostic:
         parser.error("unsupported channel or deck movie")
     if (args.route == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
@@ -374,6 +376,9 @@ def main():
         if args.route in TOWER_VIEWS:
             reference = ROOT / "build/tower" / (run + ".fcs.txt")
             metrics["tower"] = tower_movie(raw_log, run, reference.read_text(), args.route)
+            if args.route == "tower-farm":
+                counts, = [s.split()[3:] for s in raw_log.splitlines() if s.startswith(f"PV {run} FARM ")]
+                metrics["tower"].update(farm_metrics(counts, metrics["tower"]))
             if args.route == "tower-unload":
                 counts, = [s.split()[3:] for s in raw_log.splitlines() if s.startswith(f"PV {run} UNLOAD ")]
                 metrics["tower"].update(unload_metrics(counts, metrics["tower"]["basalt"]))

@@ -112,7 +112,7 @@ def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
     return trace
 
 
-TOWER_VIEWS = ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck")
+TOWER_VIEWS = ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck", "tower-farm")
 SAVE_TRIALS = (*TOWER_VIEWS, "current", "bend")
 BEND_TRACES = ("stable", "window", "masks", "slices", "adaptive", "adaptive-15")
 CURRENT_FIELDS = ("drift_ticks", "ticks", "player_x", "player_y", "player_z", "local_x_bits",
@@ -140,6 +140,17 @@ def tower_metrics(values, *, view="tower"):
     elif t["upper"] <= t["upper_start"] or t["lower"] <= t["lower_start"]:
         raise ValueError("incomplete two-floor tower run")
     return t
+
+
+def farm_metrics(values, tower):
+    stages, moisture, replanted, delivered = map(int, values)
+    # Bit zero lasts one simulation step and can fall between slow frames.
+    if (stages not in (0b11010, 0b11011) or (moisture, replanted, delivered) != (7, 1, 5)
+            or tower["grain"] != delivered or tower["tower_end"] - tower["tower_ticks"] != 3042
+            or (tower["upper_start"], tower["lower_start"]) != (6, 6)):
+        raise ValueError("unexpected harvest, replant or chest delivery")
+    return dict(farm_stages=stages, farm_moisture=moisture,
+                farm_replanted=replanted, grain_delivered=delivered)
 
 
 def unload_metrics(values, basalt):
@@ -288,6 +299,11 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 t["tower_ticks"] < 202 or (state["player_x"], state["player_y"], state["player_z"]) != (17, 60, 17)):
             raise ValueError("tower descent did not reach the boxes")
         result.update(t)
+        if view == "tower-farm":
+            if (renderer != "stable" or rows[1][:1] != ["FARM"]
+                    or (state["player_x"], state["player_y"], state["player_z"]) != (16, 85, 10)):
+                raise ValueError("missing farm close-up")
+            result.update(farm_metrics(rows.pop(1)[1:], t))
         if view == "tower-unload":
             if rows[1][:1] != ["UNLOAD"]:
                 raise ValueError("missing full-bin counts")

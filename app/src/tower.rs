@@ -10,8 +10,9 @@ use farcraft::{
     wild::KEEL,
 };
 
-// The full chest already has a two-line stock display at the top.
-pub(super) const HUD_TOP: i32 = if matches!(crate::VIEW.as_bytes(), b"tower-unload") {
+// Keep the counter clear of the stock or crop display.
+pub(super) const HUD_TOP: i32 = if matches!(crate::VIEW.as_bytes(), b"tower-unload" | b"tower-farm")
+{
     48
 } else {
     12
@@ -24,6 +25,7 @@ pub(super) struct Trial {
     stock: [u32; 2],
     swimmer_x: i32,
     falling: u8,
+    farm_stages: u8,
     peak: usize,
     states: [[u32; 2]; 3],
     previous: [u8; 3],
@@ -67,6 +69,7 @@ impl Trial {
             stock: first,
             swimmer_x: g.player.xyz()[0],
             falling: 0,
+            farm_stages: 0,
             peak: 0,
             states: [[0; 2]; 3],
             previous: [u8::MAX; 3],
@@ -98,6 +101,15 @@ impl Trial {
         }
         self.observed = g.ticks / 6;
         self.stock = chests(g);
+        if crate::VIEW == "tower-farm" {
+            if let Some(stage) = g
+                .sim
+                .node([16, 85, 6])
+                .filter(|n| n.kind == farcraft::life::SEED && n.level <= 4)
+            {
+                self.farm_stages |= 1 << stage.level;
+            }
+        }
         self.peak = self.peak.max(g.sim.bodies);
         for b in g.sim.active(g.player.base) {
             if crate::VIEW == "tower-deck" {
@@ -215,6 +227,30 @@ impl Trial {
         )
         .unwrap();
         emit(line);
+        if crate::VIEW == "tower-farm" {
+            use farcraft::life::{FIELD, SEED};
+            let level = |cell, kind| {
+                g.sim
+                    .node(cell)
+                    .filter(|n| n.kind == kind)
+                    .map_or(-1, |n| i32::from(n.level))
+            };
+            let harvest = g
+                .sim
+                .node([13, 85, 6])
+                .filter(|n| n.kind == farcraft::depot::CHEST && n.item == GRAIN)
+                .map_or(-1, |n| i32::from(n.count));
+            line.clear();
+            writeln!(
+                line,
+                "PV {RUN} FARM {} {} {} {harvest}",
+                self.farm_stages,
+                level([16, 84, 6], FIELD),
+                level([16, 85, 6], SEED)
+            )
+            .unwrap();
+            emit(line);
+        }
         if crate::VIEW == "tower-unload" {
             use farcraft::depot::{CHEST, INTAKE};
             line.clear();

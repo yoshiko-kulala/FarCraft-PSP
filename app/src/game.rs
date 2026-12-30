@@ -434,7 +434,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     if crate::SCENE == "play"
         || matches!(
             crate::VIEW,
-            "workshop" | "relamp" | "tower-deck" | "current" | "bend"
+            "workshop" | "relamp" | "tower-deck" | "tower-farm" | "current" | "bend"
         )
         || matches!(crate::MODE, "workshop" | "relamp")
     {
@@ -707,7 +707,8 @@ unsafe fn junction_map(route: &farcraft::rail::Junction) {
 
 fn show_crop(kind: u8) -> bool {
     use farcraft::life::{FIELD, GRAIN, SEED};
-    crate::SCENE == "play" && env!("PV_LINK") == "0" && matches!(kind, FIELD | SEED | GRAIN)
+    ((crate::SCENE == "play" && env!("PV_LINK") == "0") || crate::VIEW == "tower-farm")
+        && matches!(kind, FIELD | SEED | GRAIN)
 }
 
 fn show_harvester(kind: u8) -> bool {
@@ -1969,6 +1970,7 @@ pub unsafe fn movie() {
             | "tower-unload"
             | "tower-water"
             | "tower-deck"
+            | "tower-farm"
             | "current"
             | "bend"
             | "underground"
@@ -1998,7 +2000,7 @@ pub unsafe fn movie() {
     match crate::MODE {
         #[cfg(feature = "tower")]
         "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water" | "tower-deck"
-        | "current" | "bend" => {}
+        | "tower-farm" | "current" | "bend" => {}
         "underground" => underground(&mut g),
         "rail" | "railstep" => rail_course(&mut g),
         "depot" => depot_course(&mut g),
@@ -2059,7 +2061,7 @@ pub unsafe fn movie() {
             g.advance(dt, |tick| match crate::MODE {
                 #[cfg(feature = "tower")]
                 "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water"
-                | "tower-deck" | "current" | "bend" => trial.input(tick),
+                | "tower-deck" | "tower-farm" | "current" | "bend" => trial.input(tick),
                 "walk" | "geology" => Input::demo(tick),
                 "build" | "archive" | "workshop" => Input::build(tick),
                 "relamp" => farcraft::benchmark::lamp_input(tick),
@@ -2110,6 +2112,9 @@ pub unsafe fn movie() {
                 trial.observe(&g);
                 trial.published(&g, scene.cutter_mask);
                 trial.hud(&mut line);
+                if crate::VIEW == "tower-farm" {
+                    building_labels(&scene, &mut line);
+                }
             }
         }
         sceDisplayWaitVblankStart();

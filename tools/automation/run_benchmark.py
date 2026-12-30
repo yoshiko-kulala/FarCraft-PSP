@@ -415,6 +415,8 @@ def main():
         args.target == "ppsspp" and args.view in ("current", "bend") and args.renderer == "window")
     if args.view in ("tower-deck", "current", "bend") and args.renderer != "stable" and not diagnostic:
         parser.error("use stable, the supported window trial or a PPSSPP bend trace")
+    if args.view == "tower-farm" and args.renderer != "stable":
+        parser.error("tower-farm requires the stable renderer")
     if (args.view == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
             or args.renderer == "sky-shallows" and args.view != "tower-water"):
         parser.error("select the water channel with sky-cycle or sky-shallows")

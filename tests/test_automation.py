@@ -1316,8 +1316,20 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 measure(log.replace(old, new))
 
+    def test_farm_harvest_requires_replant_and_delivery(self):
+        from metrics import farm_metrics
+        tower = dict(upper_start=6, lower_start=6, grain=5, tower_ticks=238, tower_end=3280)
+        for stages in (26, 27):
+            self.assertEqual(farm_metrics((stages, 7, 1, 5), tower)["grain_delivered"], 5)
+        for bad in ((27, 6, 1, 5), (27, 7, 0, 5), (27, 7, 1, 4), (11, 7, 1, 5), (27, 7, 1)):
+            with self.assertRaises(ValueError):
+                farm_metrics(bad, tower)
+        for key in tower:
+            with self.assertRaises(ValueError):
+                farm_metrics((27, 7, 1, 5), {**tower, key: tower[key]+1})
+
     def test_tower_cannot_repeat_or_change_load_on_psp(self):
-        for view in ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck", "current", "bend"):
+        for view in ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck", "tower-farm", "current", "bend"):
             self.check_tower_args(view)
         self.check_tower_args("tower-deck", window=True)
 
@@ -1348,6 +1360,8 @@ class AutomationTest(unittest.TestCase):
                    ["--partition-mib", "24"], ["--terrain", "quality"], ["--scenario", "build"],
                    ["--terrain-pass", "detail"], ["--terrain-pass", "horizon"], ["--budget-ms", "4"]]
         changes += [["--timeline"], ["--timeline", "--budget-ms", "4"]]
+        if view == "tower-farm":
+            changes.append(["--renderer", "sky-cycle"])
         if view == "bend":
             for renderer in ("masks", "slices", "adaptive", "adaptive-15"):
                 changes += [["--renderer", renderer], ["--renderer", renderer, "--timeline"]]

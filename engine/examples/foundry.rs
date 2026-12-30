@@ -331,6 +331,90 @@ fn tower_reference(path: &str, game: Game, view: &str) {
     tower::reference(path, game, view, chests);
 }
 
+// Close-up on the existing powered harvester. Resume before the last
+// growth stage, while the two tower floors still have drops in flight.
+fn farm_view() -> Game {
+    use farcraft::inventory::{BUCKET, LAVA_BUCKET, WATER_BUCKET};
+    let mut g = start();
+    g.player.base = [1, 0];
+    g.player.pos = [0.5, 85.4, 10.5];
+    g.player.yaw = 0.;
+    g.player.pitch = -0.36;
+    g.building = true;
+    g.bag.bar = [
+        FIELD,
+        SEED,
+        GRAIN,
+        RATION,
+        REAPER,
+        CHEST,
+        BUCKET,
+        WATER_BUCKET,
+        LAVA_BUCKET,
+    ];
+    g.material = 1;
+    advance(&mut g, 90);
+    assert_eq!(g.player.xyz(), [16, 85, 10]);
+    assert_eq!(g.hit.unwrap().cell, [16, 85, 6]);
+    assert_eq!(chests(&g), [6, 6]);
+    g
+}
+
+#[test]
+fn tower_keeps_collecting_during_the_farm_close_up() {
+    let mut g = farm_view();
+    let mut last = None;
+    let mut phases = Vec::new();
+    let mut falls = [false; 2];
+    for dt in 0..=240 {
+        let node = g.sim.node([16, 85, 6]).unwrap();
+        let stored = g.sim.node([13, 85, 6]).unwrap();
+        let status = (node.kind, node.level, stored.count);
+        if last != Some(status) {
+            println!(
+                "farm {dt} t{} {status:?} boxes {:?} grain {}",
+                g.ticks,
+                chests(&g),
+                g.total(GRAIN)
+            );
+            phases.push((dt, status, g.total(GRAIN)));
+            last = Some(status);
+        }
+        for b in g.sim.active(g.player.base) {
+            if b.kind == KEEL && b.fall > 0 && b.cell[0] == 7 {
+                if b.cell[2] == 0 {
+                    falls[0] = true;
+                }
+                if b.cell[2] == 5 {
+                    falls[1] = true;
+                }
+            }
+        }
+        if dt % 6 == 0 {
+            assert_eq!(g.hit.unwrap().cell, [16, 85, 6]);
+            assert_eq!(g.sim.node([16, 84, 6]).unwrap().level, 7);
+            assert!(!g.sim.blocked && g.sim.deferred == 0);
+        }
+        if dt == 240 {
+            break;
+        }
+        advance(&mut g, 1);
+    }
+    assert_eq!(falls, [true, true]);
+    assert!(chests(&g).iter().all(|&n| n > 6));
+    // The reaper replants on the maturity tick. On the next world
+    // step the new seed grows once and the intake delivers the grain.
+    assert_eq!(
+        phases,
+        [
+            (0, (SEED, 3, 4), 4),
+            (54, (SEED, 4, 4), 4),
+            (174, (SEED, 0, 4), 5),
+            (180, (SEED, 1, 5), 5)
+        ]
+    );
+}
+
 fn cutters() -> Game {
     let mut g = start_lines(&[0, 16, 32]);
     tower_view(&mut g);
@@ -462,6 +546,10 @@ fn main() {
                 unload::full(1)
             };
             tower_reference(&args[2], game, path);
+            return;
+        }
+        if path == "--tower-farm" {
+            tower_reference(&args[2], farm_view(), path);
             return;
         }
         if path == "--cutters" {
