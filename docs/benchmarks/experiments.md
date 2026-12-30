@@ -1465,3 +1465,22 @@ python3 tools/automation/run_benchmark.py --target ppsspp --language rust --scen
 PC の水路試験 8 件は途中保存、異なる描画間隔、逆流に対する建築中の泳ぎ、慣性で岸に登らないこと、負座標への移動と水源撤去、落下流、静水・飛行、共同プレイ。最後の試験は PC 内のホストと参加者 1 人が入力と状態を交換。参加者が上流の足場から歩いて降り、手を離すと両者が終端に着く。実機の通信は使わない。
 
 砂浜では従来の復路だと上陸後も元のチャンクまで 0.190 m 届かなかった。復路の入力を 9 tick 延ばした。103 tick に潜り、139 tick に目が水面を越え、229 tick に岸、233 tick に元のチャンクに戻る。酸素 94 → 100。初回の画像判定は 26 枚目（0 起点）で砂 2,279 / 2,560 と失敗。抵抗によりその時点では目が水上だった。20 Hz の連続画像はそのままにして 30〜40 枚目の間に 10 枚を追加。水中 21 枚すべてに同じ判定を適用し、3 条件で最小 2,538、基準 2,500 以上。案内の切替は各 7 と 72 枚目。[性能](60fps.md#流水による移動と砂浜の往復)を別に測った。
+
+### 水路と夜の塔の描画比較
+
+まず PPSSPP のソフトウェア描画で、詳細と遠景を分けた提出量を調べる。次に全表示のまま視野外の面を省く。指定を省略した場合は常に両方を提出する。部分表示ではログに ISOLATED と対象がなければ失敗。動画用の保存と描画は計時とは別に実行する。
+
+```bash
+source tools/setup/env.sh
+for view in current tower-deck; do
+    for pass in both detail horizon; do
+        python3 tools/automation/run_benchmark.py --target ppsspp --scenario walk --view "$view" --duration 4 --terrain-pass "$pass" --capture
+    done
+    python3 tools/automation/run_benchmark.py --target ppsspp --scenario walk --view "$view" --duration 4 --renderer window --capture
+    for renderer in stable window; do
+        python3 tools/automation/record.py "$view" --duration 4 --renderer "$renderer" --keep-source
+    done
+done
+```
+
+記録先の 2 ディレクトリを同じ経路の順に `python3 tools/automation/frame_diff.py BEFORE AFTER --check-terrain --motion --require-identical` に渡す。各 30 Hz、4 秒、2 tick ごとに 1 枚。物理は全経路とも 240 tick 進め、PC と最終保存を照合する。512 列のうち表示される左 480 列だけで、圧縮前の RGB を比較。水路と夜の塔は各 120 枚すべてで差 0。中央の画面が直前と同じ区間は水路 9/119、夜の塔 116/119。水路の終点で停止し、夜の塔では小さな個体が見えている時間が短い。表示回数を別々の画像の枚数と混同しない。[性能と採否](60fps.md#水路と夜の塔で視野外の詳細を省く)を参照。
