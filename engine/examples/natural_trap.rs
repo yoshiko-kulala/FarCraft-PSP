@@ -229,8 +229,106 @@ fn continue_a_natural_fall_and_empty_the_outlet() {
     observe(g, 275);
 }
 
+// Real host/controller messages, transported locally. Do not pause the
+// host clock when a guest misses a packet or reconnects.
+fn room(ticks: u32) -> Game {
+    use farcraft::crew::{shared_state, Client, Host, SEATS, TIMEOUT};
+    let mut g = chamber();
+    let mut host = Host::default();
+    let mut guests: [_; SEATS] = std::array::from_fn(|_| {
+        (
+            Client::default().with_bounds(),
+            Game::new(Terrain::classic(0)),
+        )
+    });
+    let mut received = [0; SEATS];
+    let mut losses = [0; SEATS];
+    let mut rejoined = false;
+    let gone = 540;
+    let back = gone + TIMEOUT + 60;
+    for tick in 0..ticks + 64 {
+        let draining = tick >= ticks;
+        if tick == ticks {
+            host.drain();
+        }
+        if draining || tick % 2 == 0 {
+            for (seat, (client, view)) in guests.iter_mut().enumerate() {
+                if seat == SEATS - 1 {
+                    if (gone..back).contains(&tick) {
+                        continue;
+                    }
+                    if tick == back {
+                        assert!(!host.active(seat));
+                        client.reconnect();
+                    }
+                }
+                if draining && view.ticks == ticks {
+                    continue;
+                }
+                let request = client.request(Default::default());
+                let reply = host.reply(&mut g, seat, &request).unwrap();
+                if !draining && (tick / 2 + 7 * seat as u32) % 23 == 9 {
+                    losses[seat] += 1;
+                    continue;
+                }
+                if client.accept(view, &reply).unwrap() {
+                    assert!(save::encode(view, client.revision) == host.state(seat).unwrap());
+                    if seat == SEATS - 1 && tick >= back && !draining {
+                        rejoined = true;
+                    }
+                    received[seat] += 1;
+                    view.pending.clear();
+                }
+            }
+        }
+        if !draining {
+            host.tick(&mut g, Default::default());
+            g.pending.clear();
+            if g.ticks == 648 {
+                assert!(g
+                    .sim
+                    .active(g.player.base)
+                    .any(|b| inside(b) && b.fall == 7));
+                reload(&mut g);
+            }
+        }
+    }
+    assert!(rejoined && !g.sim.blocked);
+    assert_eq!(g.ticks, ticks);
+    let shared = shared_state(&g);
+    for (i, (_, view)) in guests.iter().enumerate() {
+        assert!(losses[i] > 0 && received[i] > 0);
+        assert_eq!(view.visitors.len(), SEATS);
+        assert!(shared_state(view) == shared);
+        assert_eq!(collected(view), collected(&g));
+    }
+    println!(
+        "room ticks={ticks} checked={received:?} dropped={losses:?} boxes={:?}",
+        collected(&g)
+    );
+    g
+}
+
+#[test]
+fn room_recovers_a_departure_during_the_first_spawn() {
+    let g = room(1200);
+    assert_eq!(collected(&g), [1, 0, 0, 0]);
+    let mut solo = chamber();
+    for _ in 0..1200 {
+        solo.tick(Default::default());
+    }
+    assert!(save::encode(&g, 1) == save::encode(&solo, 1));
+}
+
 fn main() {
     if let Some(path) = std::env::args_os().nth(1) {
+        if path == "--room-hour" {
+            let solo = run(&[16667, 16667, 16666], false);
+            let four = room(HOUR);
+            assert!(save::encode(&solo, 1) == save::encode(&four, 1));
+            println!("solo and four-player saves match after one hour");
+            return;
+        }
         return compare(path);
     }
     let mut a = run(&[16667, 16667, 16666], false);
