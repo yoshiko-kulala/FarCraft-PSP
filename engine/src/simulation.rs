@@ -178,6 +178,15 @@ impl Player {
         self.pitch = (self.pitch + pad.axis(TRIANGLE, CROSS) * turn * 0.77).clamp(-1.5, 1.5);
     }
     pub fn tick(&mut self, w: &impl Blocks, pad: Input, pressed: u16) {
+        self.tick_with_flow(w, pad, pressed, |_| [0.; 3]);
+    }
+    pub(crate) fn tick_with_flow(
+        &mut self,
+        w: &impl Blocks,
+        pad: Input,
+        pressed: u16,
+        flow: impl FnOnce([i32; 3]) -> [f32; 3],
+    ) {
         self.look(pad);
         if self.mode == Mode::Glide {
             self.steer(w, pad);
@@ -185,45 +194,71 @@ impl Player {
         }
         let (s, c) = libm::sincosf(self.yaw);
         let [x, z] = pad.stick();
+        let intent = [c * x - s * z, 0., s * x + c * z];
         let speed = if self.mode == Mode::Fly {
+            self.velocity[1] = pad.axis(R, L) * 14.;
             14.
-        } else if pad.keys & L != 0 {
-            7.
-        } else {
-            4.8
-        };
-        self.velocity[0] = (c * x - s * z) * speed;
-        self.velocity[2] = (s * x + c * z) * speed;
-        let mut at_surface = false;
-        if self.mode == Mode::Fly {
-            self.velocity[1] = pad.axis(R, L) * speed;
         } else {
             use crate::fluid::{STREAM, WATER};
             let [x, y, z] = self.xyz();
-            if matches!(w.block(x, y, z), WATER | STREAM) {
-                self.velocity[1] = if pad.keys & R != 0 {
-                    // In the top layer keep the feet one metre below the
-                    // surface. Do not carry a launch impulse into the air.
-                    let above = w.block(x, y + 1, z);
-                    let target = y + i32::from(matches!(above, WATER | STREAM));
-                    let rise = target as f32 - self.pos[1];
-                    at_surface = rise == 0. && matches!(above, 0 | crate::motion::OPEN);
-                    self.grounded = false;
-                    (rise / DT).clamp(-2., 4.)
+            let feet = w.block(x, y, z);
+            if matches!(feet, WATER | STREAM) {
+                let push = if feet == STREAM {
+                    flow([x, y, z])
                 } else {
-                    (self.velocity[1] - 6. * DT).max(-2.)
+                    [0.; 3]
                 };
-            } else {
-                if self.grounded && pressed & R != 0 {
-                    self.velocity[1] = 8.2;
-                    self.grounded = false;
-                }
-                self.velocity[1] = (self.velocity[1] - 22. * DT).max(-38.);
+                self.swim(w, pad, intent, push);
+                return;
             }
-        }
-        self.integrate(w, at_surface);
+            if self.grounded && pressed & R != 0 {
+                self.velocity[1] = 8.2;
+                self.grounded = false;
+            }
+            self.velocity[1] = (self.velocity[1] - 22. * DT).max(-38.);
+            if pad.keys & L != 0 {
+                7.
+            } else {
+                4.8
+            }
+        };
+        self.velocity[0] = intent[0] * speed;
+        self.velocity[2] = intent[2] * speed;
+        self.integrate(w, false, [true, false, true]);
     }
-    pub(crate) fn integrate(&mut self, w: &impl Blocks, mut shore_step: bool) {
+    fn swim(&mut self, w: &impl Blocks, pad: Input, intent: [f32; 3], push: [f32; 3]) {
+        use crate::fluid::{STREAM, WATER};
+        let mut step = [false; 3];
+        let speed = if pad.keys & L != 0 { 3.5 } else { 2.7 };
+        for axis in [0, 2] {
+            let target = intent[axis] * speed + push[axis];
+            // Decay relative to the current at 60 Hz. Retain saved momentum
+            // but cap entry speed at a land sprint.
+            let v = self.velocity[axis].clamp(-7., 7.);
+            self.velocity[axis] = if (target - v).abs() < 0.001 {
+                target
+            } else {
+                v + (target - v) * 0.25
+            };
+            // A current or coasting alone must not climb the bank.
+            step[axis] = intent[axis] * self.velocity[axis].signum() > 0.001;
+        }
+        let mut at_surface = false;
+        self.velocity[1] = if pad.keys & R != 0 {
+            // Hold the feet one metre below the surface without launching.
+            let [x, y, z] = self.xyz();
+            let above = w.block(x, y + 1, z);
+            let target = y + i32::from(matches!(above, WATER | STREAM));
+            let rise = target as f32 - self.pos[1];
+            at_surface = rise == 0. && matches!(above, 0 | crate::motion::OPEN);
+            self.grounded = false;
+            (rise / DT).clamp(-2. + push[1], 4. + push[1])
+        } else {
+            (self.velocity[1] - (6. - 4. * push[1]) * DT).max(-2. + push[1])
+        };
+        self.integrate(w, at_surface, step);
+    }
+    pub(crate) fn integrate(&mut self, w: &impl Blocks, mut shore_step: bool, step: [bool; 3]) {
         // Steps no longer than 0.25 m prevent high-speed tunnelling.
         let n = libm::ceilf(self.velocity.iter().map(|v| v.abs()).fold(0., f32::max) * DT * 4.)
             .max(1.) as usize;
@@ -241,7 +276,7 @@ impl Player {
                         self.grounded = false;
                     }
                 } else {
-                    if axis != 1 && self.mode == Mode::Walk && (self.grounded || shore_step) {
+                    if step[axis] && self.mode == Mode::Walk && (self.grounded || shore_step) {
                         let mut up = self.pos;
                         up[1] += 1.;
                         next[1] += 1.;

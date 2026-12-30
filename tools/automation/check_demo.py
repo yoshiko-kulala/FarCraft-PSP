@@ -341,7 +341,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current")
     packs = parser.add_mutually_exclusive_group()
     packs.add_argument("--natural-pack", action="store_true",
                        help="verify and export the night and day platforms and underground outlet")
@@ -989,6 +989,7 @@ def main():
             ("edge_awake", ("awake-load", "awake-start", "awake-end", "awake-save")),
             ("deck_day", ("day-load", "day-water", "day-outlet", "day-saved")),
             ("deck_night", ("night-load", "night-water", "night-outlet", "night-saved")),
+            ("current", ("current-load", "current-start", "current-end", "current-save")),
             ("dive", ("dive-load", "dive-start", "dive-end", "dive-save")),
             ("swim", ("swim-load", "swim-start", "swim-end", "swim-save")),
             ("rescue", ("rescue-load", "descent", "respawn", "rescue-save")),
@@ -1039,6 +1040,8 @@ def main():
                 shots += [(10, f"{prefix}-east"), (11, f"{prefix}-north-again"), (12, f"{prefix}-east-again")]
             if deck:
                 shots += [(9.3 + i / 30, f"{fixture}-{i:03}") for i in range(60)]
+            if fixture == "current":
+                shots += [(8.71 + i / 20, f"stream-{i:03}") for i in range(80)]
             if fixture == "natural_trap":
                 actions = [(11.4, UP)]
                 shots += [(9.25, "natural-landing"), (10.4, "natural-collected")]

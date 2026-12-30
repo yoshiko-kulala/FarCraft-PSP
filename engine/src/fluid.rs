@@ -171,18 +171,34 @@ impl Game {
         }
     }
     pub fn current(&self, p: Cell) -> Option<Cell> {
-        let n = self.sim.node(p)?;
-        if n.kind != STREAM {
-            return None;
-        }
-        let q = plus(p, DIRECTIONS[n.face as usize]);
-        if self.block(below(p)) == 0 || liquid(self.block(below(p))) {
-            Some(below(p))
-        } else if self.block(q) == 0 || self.block(q) == STREAM {
-            Some(q)
-        } else {
-            None
-        }
+        downstream(p, self.sim.node(p)?, |cell| self.block(cell))
+    }
+}
+
+// Loose items, creatures and swimmers agree on the outlet, including
+// waterfalls and blocked channels. Swimmers use a velocity in m/s.
+fn downstream(p: Cell, n: Node, block: impl Fn(Cell) -> u8) -> Option<Cell> {
+    if n.kind != STREAM {
+        return None;
+    }
+    let floor = block(below(p));
+    if floor == 0 || liquid(floor) {
+        return Some(below(p));
+    }
+    let q = plus(p, DIRECTIONS[n.face as usize]);
+    matches!(block(q), 0 | STREAM).then_some(q)
+}
+
+impl Sim {
+    pub(crate) fn water_push(&self, p: Cell, w: &impl crate::simulation::Blocks) -> [f32; 3] {
+        let Some(n) = self.node(p) else {
+            return [0.; 3];
+        };
+        let Some(q) = downstream(p, n, |[x, y, z]| w.block(x, y, z)) else {
+            return [0.; 3];
+        };
+        let speed = 0.85 + 0.15 * strength(n) as f32;
+        core::array::from_fn(|i| (q[i] - p[i]) as f32 * speed)
     }
 }
 #[cfg(test)]

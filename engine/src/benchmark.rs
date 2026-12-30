@@ -43,7 +43,8 @@ pub fn wade(tick: u32) -> crate::input::Input {
         x: 0,
         y: match tick {
             24..104 => -127,
-            150..230 => 127,
+            // Crossing the lip on the return costs a few extra ticks in water.
+            150..239 => 127,
             _ => 0,
         },
         keys: if (132..230).contains(&tick) {

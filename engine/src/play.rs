@@ -684,7 +684,7 @@ impl Game {
                     self.consumed_buttons |= L | R;
                     pad.keys &= mask;
                 }
-                self.player.tick(
+                self.player.tick_with_flow(
                     &blocks,
                     Input {
                         // Swimming uses held R. A jump on land uses the edge below.
@@ -692,6 +692,7 @@ impl Game {
                         ..pad
                     },
                     (pressed & mask) | if jump { R } else { 0 },
+                    |p| self.sim.water_push(p, &blocks),
                 );
                 self.hit = edit::ray(&blocks, self.player);
                 if pressed & UP != 0 && view.can_use(self) {
@@ -779,7 +780,8 @@ impl Game {
                         pad.keys |= R;
                     }
                 }
-                self.player.tick(&blocks, pad, pressed);
+                self.player
+                    .tick_with_flow(&blocks, pad, pressed, |p| self.sim.water_push(p, &blocks));
                 self.sprint.advance(self.player);
             }
         }
