@@ -160,6 +160,9 @@ pub struct Stream {
     pub center: Key,
     pub slots: Vec<Slot>,
     pub stats: Stats,
+    // Reversing across a boundary can evict slots without generating
+    // any new meshes or changing the center seen at the next draw.
+    pub(crate) focus_epoch: u32,
     pub detail_limited: bool,
     pub last_slot: usize,
     queue: Vec<Key>,
@@ -188,6 +191,7 @@ impl Stream {
             center: [0; 2],
             slots: (0..len).map(|_| Slot::default()).collect(),
             stats: Stats::default(),
+            focus_epoch: 0,
             detail_limited: false,
             last_slot: 0,
             queue: Vec::with_capacity(len),
@@ -374,6 +378,9 @@ impl Stream {
         #[cfg(feature = "aged")]
         let mut overdue = false;
         let moved = self.center != center;
+        if moved {
+            self.focus_epoch = self.focus_epoch.wrapping_add(1);
+        }
         self.center = center;
         self.direction = direction;
         let r = self.radius;

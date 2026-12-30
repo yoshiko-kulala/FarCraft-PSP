@@ -382,6 +382,7 @@ pub struct Horizon {
     step: i32,
     anchor: Key,
     last: Option<(Key, u32)>,
+    focus_epoch: u32,
 }
 fn sample(t: Terrain, x: i32, z: i32) -> (i16, u16) {
     lit(t.ground(x, z), || t.ground(x + 5, z + 3).surface())
@@ -597,6 +598,7 @@ impl Horizon {
             updates: 0,
             anchor: [i32::MAX; 2],
             last: None,
+            focus_epoch: 0,
         }
     }
     /// Keep every shared edge sample. A full flat patch needs only one
@@ -1474,6 +1476,13 @@ impl Horizon {
             self.last = None;
         }
         self.terrain = Some(stream.terrain);
+        // A single scroll accounts for one outgoing strip per axis.
+        // On multiple moves the final center can hide other evictions,
+        // even when a single new mesh was published in the meantime.
+        if stream.focus_epoch.wrapping_sub(self.focus_epoch) > 1 {
+            self.last = None;
+        }
+        self.focus_epoch = stream.focus_epoch;
         let tag = (stream.center, stream.stats.generated);
         let changed = self.last != Some(tag);
         if !changed && self.deferred == 0 {
@@ -2324,6 +2333,73 @@ fn spliced_seams_with_row_neighbors_preserve_order_and_uploads() {
 }
 
 #[test]
+fn focus_round_trips_cannot_leave_evicted_detail_in_far_masks() {
+    let edits = crate::edit::Edits::default();
+    let mut s = Stream::new(Terrain::islands(7), 2, 8 << 20);
+    let base = [-1, -1];
+    // Cross the wrapping counter during the first round trip.
+    s.focus_epoch = u32::MAX - 2;
+    s.focus(base, [1., 0.], [0.; 2]);
+    s.preload_batch(&edits, 25, |_, _| {});
+    assert_eq!(s.pending(), 0);
+    for (end, publications) in [(base, 0), (base, 1), ([0, 0], 0), ([0, 0], 1)] {
+        s.focus(base, [1., 0.], [0.; 2]);
+        s.preload_batch(&edits, 25, |_, _| {});
+        let mut compact = Horizon::new(256);
+        compact.enable_splice();
+        compact.enable_packing();
+        compact.enable_scroll_reuse(true);
+        let mut horizons = [
+            Horizon::new(256),
+            Horizon::cached(256),
+            Horizon::rolling(256),
+            compact,
+        ];
+        for h in &mut horizons {
+            h.sync(&s, |_| {});
+        }
+        // Evict a row and a column, then reverse between two calls to
+        // sync. Returning to the old center does not bring the meshes back.
+        s.focus([-2, -2], [-1., 0.], [0.; 2]);
+        s.focus(end, [1., 0.], [0.; 2]);
+        if publications > 0 {
+            s.preload_batch(&edits, publications, |_, _| {});
+        }
+        let absent = s.slots.iter().filter(|slot| slot.key.is_none()).count();
+        assert!(absent >= 8);
+        let mut reference = Horizon::new(256);
+        reference.sync(&s, |_| {});
+        for (i, h) in horizons.iter_mut().enumerate() {
+            h.sync(&s, |_| {});
+            assert_eq!(
+                h.fallback, absent,
+                "renderer {i}, end {end:?}, published {publications}"
+            );
+            for p in &h.patches {
+                let key = p.key.unwrap();
+                let expected = &reference.patches[reference.patch_index(key)];
+                if expected.key == Some(key) {
+                    assert_eq!(p.mask, expected.mask);
+                } else {
+                    assert_eq!(p.mask, 0);
+                }
+            }
+            if h.incremental {
+                for (slot, b) in s.slots.iter().zip(&h.segments) {
+                    assert_eq!(b.owner, slot.key);
+                    assert_eq!(b.open, slot.key.map_or(0, |k| Horizon::sides(&s, k)));
+                    if b.owner.is_none() {
+                        assert!(b.data.is_empty());
+                    }
+                }
+            } else {
+                assert_eq!(h.skirts, reference.skirts);
+            }
+        }
+    }
+}
+
+#[test]
 fn packed_scroll_reuses_unchanged_edges_in_ring_order() {
     verify_splices(Some(|h| {
         h.enable_packing();
@@ -2456,6 +2532,7 @@ fn verify_splices(extra: Option<fn(&mut Horizon)>) {
             let capacity = fast.skirts.capacity();
             let allocation = fast.skirts.as_ptr();
             let reuse = scroll
+                && s.focus_epoch.wrapping_sub(fast.focus_epoch) == 1
                 && fast.last.is_some_and(|(last, n)| {
                     last != s.center
                         && n == s.stats.generated
