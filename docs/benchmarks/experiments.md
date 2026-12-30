@@ -1689,3 +1689,25 @@ python3 tools/automation/check_shallows.py --falls
 cargo test --locked --manifest-path engine/Cargo.toml --example bottleneck
 python3 tools/automation/check_demo.py --group bottleneck --group crowd
 ```
+
+## 落ち口で右岸に見えた明線
+
+島 7 の曲がる水路を再生。通常操作の計測版を 8.700 秒から 20 Hz で 80 枚ずつ撮影した。古い不透明版 326ca03d は入口で止まり PC と位置が合わず、比較対象から除外。新しくビルドした不透明版 f5706d23 と、傾斜、滝を有効にした各試験版の全てで、画像 042 の (289,176) から (298,167) に同じ明線を確認した。
+
+- PC の 232 tick の視点は世界座標 (15.726, 82.931, 16.359)。石の上面の共有辺 (16,82,17) → (16,82,18) を投影すると (288.68,177.12) → (364.91,100.02) 付近。チャンク境界の両側で、長さの異なる二つの四角形はどちらも通常の近接クリップの対象外。水や滝を切り替えても同じ位置なので、岸の境界を対象にした。GE 内部の丸め順までは切り分けていない。
+- 水中と水面の直上で投影の手前限界が 0.10 m のときに限り、近くの固体上面の正の X / Z 境界に、両端を視線に沿って 1% 奥へずらした帯を足す。補正位置には GE に渡す精度の行列を使い、元の地形を残す。既にクリップが必要な面、液体、両端の一方でも奥行きが 4 m を超える辺には追加しない。近接バッファを半分以上使用しているときは既存の補修を優先する。
+- 画像 039〜044 の X=258〜369、Y=142〜202 にある赤と緑の両方が 135 を超える画素を検査。片側 0.18 px は 21 → 18、0.65 px と 0.35 px はともに 21 → 0。80 枚全体の変更は 0.65 px で延べ 210 画素、0.35 px で 54 画素。後者を採用。042 は 10 画素の線だけが変わった。038 の (357,142) は石の外周から背景へ切り替わる位置と一致し、検査対象の共有辺から外れる。
+- 通常版 9fd891c1 と 685ef49a の画像は 8.710 秒から。右岸の 17 画素が 0、80 枚全体で延べ 61 画素が変化。計測版とは撮影時刻とクリップ経路が異なる。通常版、計測版ともに不透明のまま。半透明の試験版では左岸の水と石の境界にも小さな差がある。実機 PRX の標準試験は水中の局所描画を有効にしていない。
+
+```sh
+source tools/setup/env.sh
+cargo build --release --locked --manifest-path engine/Cargo.toml --example shallows
+FC_SCENE=play FC_TIMELINE=1 ./tools/setup/build.sh rust ppsspp 1
+FC_SCENE=play FC_TIMELINE=1 FC_SHALLOWS=4 FC_RIPPLES=1 FC_WATER_GRADE=1 ./tools/setup/build.sh rust ppsspp 1
+FC_SCENE=play FC_TIMELINE=1 FC_SHALLOWS=4 FC_RIPPLES=1 FC_WATER_GRADE=1 FC_WATER_FALLS=1 ./tools/setup/build.sh rust ppsspp 1
+python3 tools/automation/check_shallows.py --bank-gap
+```
+
+この検査は 3 版で同一の開始セーブ、各描画時刻での PC とカメラ位置の一致、右岸の検査、終了 tick とセーブの全バイト一致を要求する。映像は PPSSPP の実行画面。不透明な計測版と滝の試験版を横に並べて比較できる。
+
+612ff96 で再試験。3 版で 264 姿勢を共有し、276 tick 後のセーブ 1,088 B が全て一致した。通常版も曲がり角と下段、建築中の浮上と潜水、4 体と満杯の箱を検査した。
