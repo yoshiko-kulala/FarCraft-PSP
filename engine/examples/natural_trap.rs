@@ -12,11 +12,18 @@ use farcraft::{
     wild::KEEL,
 };
 
-const UNDERGROUND: Trap = Trap { floor: 17 };
-const RAISED: Trap = Trap { floor: 89 };
+const UNDERGROUND: Trap = Trap {
+    floor: 17,
+    landing: 2,
+};
+const RAISED: Trap = Trap {
+    floor: 89,
+    landing: 74,
+};
 #[derive(Clone, Copy)]
 struct Trap {
     floor: i32,
+    landing: i32,
 }
 const SHAFT: i32 = 1;
 
@@ -30,9 +37,6 @@ fn put(g: &mut Game, p: Cell, id: u8) {
 }
 
 impl Trap {
-    fn landing(self) -> i32 {
-        self.floor - 15
-    }
     fn chamber(self) -> Game {
         let mut g = Game::new(Terrain::islands(7));
         // Each chute has a dedicated outlet.
@@ -52,14 +56,14 @@ impl Trap {
                     if x == -6 || x == 2 { 3 } else { 0 },
                 );
             }
-            for y in (self.landing() + 1..=self.floor).rev() {
+            for y in (self.landing + 1..=self.floor).rev() {
                 for [dx, dz] in [[1, 0], [-1, 0], [0, -1], [0, 1]] {
                     put(&mut g, [SHAFT + dx, y, z + dz], 3);
                 }
                 put(&mut g, [SHAFT, y, z], 0);
             }
-            put(&mut g, [SHAFT, self.landing(), z], INTAKE);
-            put(&mut g, [SHAFT + 1, self.landing(), z], CHEST);
+            put(&mut g, [SHAFT, self.landing, z], INTAKE);
+            put(&mut g, [SHAFT + 1, self.landing, z], CHEST);
             put(&mut g, [-5, self.floor + 1, z], WATER);
         }
         for y in self.floor..=self.floor + 3 {
@@ -79,7 +83,7 @@ impl Trap {
 
     fn collected(self, g: &Game) -> [u16; LANES.len()] {
         LANES.map(|z| {
-            let chest = g.sim.node([SHAFT + 1, self.landing(), z]).unwrap();
+            let chest = g.sim.node([SHAFT + 1, self.landing, z]).unwrap();
             assert!(chest.count == 0 || chest.item == PLUME);
             chest.count
         })
@@ -90,7 +94,7 @@ impl Trap {
         b.kind == KEEL
             && LANES.contains(&z)
             && ((y == self.floor + 1 && (-4..=SHAFT).contains(&x))
-                || (x == SHAFT && (self.landing() + 1..=self.floor).contains(&y)))
+                || (x == SHAFT && (self.landing + 1..=self.floor).contains(&y)))
     }
 }
 
@@ -131,9 +135,9 @@ impl Trap {
                     assert_eq!(g.block(b.cell), farcraft::fluid::STREAM);
                     spawned[i] += 1;
                 }
-                if y == self.landing() + 1 {
+                if y == self.landing + 1 {
                     assert_eq!(x, SHAFT);
-                    assert_eq!(b.fall, (self.floor - self.landing()) as u8);
+                    assert_eq!(b.fall, (self.floor - self.landing) as u8);
                     landed[i] += 1;
                 }
             }
@@ -214,11 +218,15 @@ fn observe(mut g: Game, ticks: u32) -> Vec<u8> {
 // Start before the first draw. Remove the first lane's roof and open the
 // observation platform for an unobstructed view of the waterline.
 fn platform(night: bool) -> Game {
-    let mut g = RAISED.chamber();
+    open_lane(RAISED, night)
+}
+
+fn open_lane(trap: Trap, night: bool) -> Game {
+    let mut g = trap.chamber();
     for x in -6..=2 {
-        put(&mut g, [x, RAISED.floor + 2, LANES[0]], 0);
+        put(&mut g, [x, trap.floor + 2, LANES[0]], 0);
     }
-    for y in RAISED.floor + 1..=RAISED.floor + 3 {
+    for y in trap.floor + 1..=trap.floor + 3 {
         for x in 7..=9 {
             for z in 7..=9 {
                 put(&mut g, [x, y, z], 0);
@@ -232,8 +240,11 @@ fn platform(night: bool) -> Game {
         g.tick(Default::default());
     }
     assert_eq!(g.sim.bodies, 0);
-    assert_eq!(RAISED.collected(&g), [0; 4]);
-    assert_eq!(g.block([-1, 90, 13]), farcraft::fluid::STREAM);
+    assert_eq!(trap.collected(&g), [0; 4]);
+    assert_eq!(
+        g.block([-1, trap.floor + 1, LANES[0]]),
+        farcraft::fluid::STREAM
+    );
     g
 }
 
@@ -278,10 +289,30 @@ fn open_platform_needs_night_and_survives_a_reload_before_the_draw() {
     }
 }
 
-fn compare(path: std::ffi::OsString, deck: Option<bool>) {
-    let g = deck.map_or_else(outlet, platform);
+enum Replay {
+    Outlet,
+    Deck { night: bool },
+    Edge { awake: bool },
+}
+
+fn compare(path: std::ffi::OsString, scene: Replay) {
+    let mut g = match scene {
+        Replay::Outlet => outlet(),
+        Replay::Deck { night } => platform(night),
+        Replay::Edge { awake } => {
+            let mut g = leave();
+            if awake {
+                return_to_range(&mut g);
+            }
+            g
+        }
+    };
     let first = save::encode(&g, 1);
-    let Some(result) = std::env::args_os().nth(2 + usize::from(deck.is_some())) else {
+    let Some(result) = std::env::args_os().nth(if matches!(scene, Replay::Outlet) {
+        2
+    } else {
+        3
+    }) else {
         use std::io::Write;
         std::fs::File::create_new(path)
             .unwrap()
@@ -295,7 +326,25 @@ fn compare(path: std::ffi::OsString, deck: Option<bool>) {
     let span = snap.ticks.checked_sub(g.ticks).unwrap();
     assert!((260..=290).contains(&span));
     assert_eq!(snap.sequence, 2);
-    if let Some(night) = deck {
+    if let Replay::Edge { awake } = scene {
+        let before = g.sim.regions[&[0, 0]].clone();
+        for _ in 0..span {
+            g.tick(Default::default());
+            if !awake {
+                assert_eq!(g.sim.regions[&[0, 0]], before);
+            }
+        }
+        assert!(!g.sim.blocked);
+        assert_eq!(DEEP.collected(&g), [u16::from(awake), 0, 0, 0]);
+        assert!(save::encode(&g, 2) == bytes);
+        println!(
+            "range: awake={awake} plumes={} {span} ticks, all {} bytes matched",
+            u8::from(awake),
+            bytes.len()
+        );
+        return;
+    }
+    if let Replay::Deck { night } = scene {
         assert!(watch(g, span, night) == bytes);
         println!(
             "raised trap: night={night} plumes={} {span} ticks, all {} bytes matched",
@@ -457,10 +506,20 @@ fn main() {
         if path == "--deck-day" || path == "--deck-night" {
             return compare(
                 std::env::args_os().nth(2).unwrap(),
-                Some(path == "--deck-night"),
+                Replay::Deck {
+                    night: path == "--deck-night",
+                },
             );
         }
-        return compare(path, None);
+        if path == "--edge-sleep" || path == "--edge-awake" {
+            return compare(
+                std::env::args_os().nth(2).unwrap(),
+                Replay::Edge {
+                    awake: path == "--edge-awake",
+                },
+            );
+        }
+        return compare(path, Replay::Outlet);
     }
     let mut a = UNDERGROUND.run(&[16667, 16667, 16666], false);
     let b = UNDERGROUND.run(&[33334, 33333, 33333], true);
@@ -508,7 +567,7 @@ fn check_lane(trap: Trap) {
         // falls on this lane. No den or scripted creature is involved.
         let p = [-1, trap.floor + 1, 13];
         if trap.floor == RAISED.floor {
-            assert!(g.terrain.column(p[0], p[2]).crest() < trap.landing());
+            assert!(g.terrain.column(p[0], p[2]).crest() < trap.landing);
         }
         match condition {
             "open" => {}
@@ -537,4 +596,107 @@ fn check_lane(trap: Trap) {
             "{condition}"
         );
     }
+}
+
+#[test]
+fn open_lane_switches_at_dusk_and_dawn_with_one_tick_precision() {
+    use farcraft::light::{sky, DAY};
+    for (time, light) in [(12115, 5), (12116, 4), (23884, 4), (23885, 5)] {
+        let mut g = platform(false);
+        g.sun_offset = (time + DAY - 600) % DAY;
+        assert_eq!(sky(time), light);
+        reload(&mut g);
+        let bytes = watch(g, 275, light == 4);
+        println!("draw at {time} light {light} save {}", bytes.len());
+    }
+}
+
+const DEEP: Trap = Trap {
+    floor: 89,
+    landing: 49,
+};
+
+fn fly(g: &mut Game, y: i8, n: u32) {
+    for _ in 0..n {
+        g.tick(farcraft::input::Input {
+            y,
+            ..Default::default()
+        });
+    }
+}
+
+fn leave() -> Game {
+    use farcraft::{
+        input::{Input, CROSS, DOWN, START},
+        simulation::Mode,
+    };
+    // A longer shaft gives time to reach the boundary by controller
+    // input before the animal lands. No relocation after the draw.
+    let mut g = open_lane(DEEP, true);
+    g.player.yaw = std::f32::consts::PI;
+    g.player.pitch = -0.32;
+    for _ in 0..60 {
+        g.tick(Input::default());
+    }
+    assert_eq!(g.ticks, 600);
+    assert_eq!(population(&g), 1);
+    for keys in [START, DOWN, CROSS] {
+        g.tick(Input {
+            keys,
+            ..Input::default()
+        });
+    }
+    assert_eq!(g.player.mode, Mode::Fly);
+    fly(&mut g, 127, 180);
+    assert_eq!(g.player.base, [0, -3]);
+    assert_eq!(population(&g), 0);
+    assert_eq!(DEEP.collected(&g), [0; 4]);
+    let body = g.sim.regions[&[0, 0]]
+        .bodies
+        .values()
+        .find(|b| DEEP.inside(b))
+        .unwrap();
+    assert_eq!(body.fall, 27);
+    g
+}
+
+fn return_to_range(g: &mut Game) {
+    let b = *g.sim.regions[&[0, 0]]
+        .bodies
+        .values()
+        .find(|b| DEEP.inside(b))
+        .unwrap();
+    fly(g, -127, 15);
+    assert_eq!(g.player.base, [0, -2]);
+    assert!(g
+        .sim
+        .active(g.player.base)
+        .any(|v| v.id == b.id && v.fall > b.fall));
+}
+
+#[test]
+fn fly_out_of_range_during_a_natural_fall_then_return() {
+    fn flight(resume: bool) -> Vec<u8> {
+        let mut g = leave();
+        let asleep = g.sim.regions[&[0, 0]].clone();
+        for n in 0..600 {
+            if resume && n == 300 {
+                reload(&mut g);
+            }
+            g.tick(Default::default());
+            assert_eq!(g.sim.regions[&[0, 0]], asleep);
+        }
+        assert_eq!(DEEP.collected(&g), [0; 4]);
+        return_to_range(&mut g);
+        fly(&mut g, -127, 165);
+        assert_eq!(g.player.base, [0, 0]);
+        assert_eq!(DEEP.collected(&g), [1, 0, 0, 0]);
+        assert!(!g.sim.blocked);
+        let bytes = save::encode(&g, 2);
+        println!("resumed {resume} tick {} bytes {}", g.ticks, bytes.len());
+        bytes
+    }
+    let plain = flight(false);
+    let restored = flight(true);
+    assert!(plain == restored);
 }

@@ -341,7 +341,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake")
     packs = parser.add_mutually_exclusive_group()
     packs.add_argument("--natural-pack", action="store_true",
                        help="verify and export the night and day platforms and underground outlet")
@@ -985,6 +985,8 @@ def main():
             ("lava_stairs", ("stairs-load", "stairs-escape", "stairs-bank", "stairs-save")),
             ("lava_basin", ("basin-load", "basin-escape", "basin-bank", "basin-save")),
             ("natural_trap", ("natural-load", "natural-falling", "natural-taken", "natural-save")),
+            ("edge_sleep", ("sleep-load", "sleep-start", "sleep-end", "sleep-save")),
+            ("edge_awake", ("awake-load", "awake-start", "awake-end", "awake-save")),
             ("deck_day", ("day-load", "day-water", "day-outlet", "day-saved")),
             ("deck_night", ("night-load", "night-water", "night-outlet", "night-saved")),
             ("dive", ("dive-load", "dive-start", "dive-end", "dive-save")),
@@ -1008,7 +1010,8 @@ def main():
             slot = natural_slots[fixture] if args.natural_pack else 1
             first, second = (path / (s[slot] + ".FCS") for s in ("ACE", "BDF"))
             deck = fixture in ("deck_day", "deck_night")
-            if deck:
+            deck_probe = deck or fixture in ("edge_sleep", "edge_awake")
+            if deck_probe:
                 example = "natural_trap"
             if fixture == "cutters":
                 example = "foundry"
@@ -1018,7 +1021,7 @@ def main():
                      str(ROOT / "engine/Cargo.toml"), "--example", example, "--",
                      *(["--stairs"] if steps else ["--passenger"] if passenger else []),
                      *(["--cutters"] if fixture == "cutters" else []),
-                     *(["--" + fixture.replace("_", "-")] if deck else []), str(first)]
+                     *(["--" + fixture.replace("_", "-")] if deck_probe else []), str(first)]
             if not args.natural_pack:
                 subprocess.run(probe, cwd=ROOT, check=True)
             flooded = fixture == "flooded_camp"
