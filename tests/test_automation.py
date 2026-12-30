@@ -48,6 +48,18 @@ class AutomationTest(unittest.TestCase):
                     for key, data in inputs.items():
                         self.assertEqual(z.read(f"memstick/PSP/{folder}/{key}.FCS"), data)
 
+    def test_harvester_panel_requires_an_unbroken_indicator(self):
+        from check_demo import machine_accent
+        frame = bytearray(480*272*3)
+        for y in range(12, 58):
+            i = (y*480+292)*3
+            frame[i:i+12] = bytes.fromhex("65eba2")*4
+        self.assertEqual(machine_accent(frame), "65eba2")
+        frame[i+11] = 0
+        for bad in (frame, frame[:-3]):
+            with self.assertRaises(ValueError):
+                machine_accent(bad)
+
     def test_den_panel_requires_matching_signal_and_light(self):
         from check_demo import check_den_pixels
         frame = bytearray(480*272*3)

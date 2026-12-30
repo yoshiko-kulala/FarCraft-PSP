@@ -1,6 +1,6 @@
 //! Empty one of the three full outputs using the same UP press as in the game.
 use super::*;
-use farcraft::{input::UP, inventory::MAX_STACK};
+use farcraft::{farm::HarvestState, input::UP, inventory::MAX_STACK};
 
 const BINS: [[i32; 3]; 3] = [[5, 82, 12], [21, 82, 12], [37, 82, 12]];
 
@@ -128,5 +128,115 @@ fn resume_only_the_aimed_line_with_the_up_button() {
         save::decode(&data).unwrap().restore(&mut g);
         g.paused = false;
         operate(&mut g, i, 720);
+    }
+}
+
+fn inspect(case: &str) -> (Game, [i32; 3], HarvestState) {
+    use HarvestState::*;
+    let mut g = if case == "crop" || case == "run" {
+        cutters()
+    } else {
+        full(1)
+    };
+    g.player.base = [1, 0];
+    g.player.pos = [1.5, 84.5, 11.5];
+    g.player.yaw = std::f32::consts::FRAC_PI_2;
+    g.player.pitch = -0.87;
+    g.building = true;
+    let mut cell = [20, 82, 11];
+    let want = match case {
+        "jam" => IntakeBusy,
+        "block" => {
+            assert!(g.modify([20, 83, 12], 3));
+            Blocked
+        }
+        "off" => {
+            assert!(g.interact([21, 82, 11]));
+            NoPower
+        }
+        "crop" => {
+            g.player.base = [0, 0];
+            g.player.pos = [15.5, 87., 9.5];
+            g.player.yaw = 0.;
+            g.player.pitch = -0.8;
+            cell = [15, 85, 6];
+            Waiting
+        }
+        "run" => Ready,
+        _ => panic!("unknown harvester case"),
+    };
+    advance(&mut g, 12);
+    if case == "run" {
+        for _ in 0..12 {
+            if g.harvester(cell).unwrap().state == Ready {
+                break;
+            }
+            advance(&mut g, 1);
+        }
+    }
+    assert_eq!(g.hit.map(|h| h.cell), Some(cell));
+    assert_eq!(g.harvester(cell).unwrap().state, want);
+    (g, cell, want)
+}
+
+fn observe(g: &mut Game, cell: [i32; 3], want: HarvestState, dt: u32) {
+    let before = stock(g);
+    let mut ready = 0;
+    for _ in 0..dt {
+        advance(g, 1);
+        assert_eq!(g.hit.map(|h| h.cell), Some(cell));
+        let state = g.harvester(cell).unwrap().state;
+        if want == HarvestState::Ready {
+            assert!(matches!(state, HarvestState::Ready | HarvestState::Waiting));
+            ready += usize::from(state == HarvestState::Ready);
+        } else {
+            assert_eq!(state, want);
+        }
+    }
+    if want == HarvestState::Ready {
+        assert!(ready > 0 && ready < dt as usize);
+        assert!(stock(g)[1] > before[1]);
+    } else if want != HarvestState::Waiting {
+        assert_eq!(stock(g), before);
+        assert_eq!(g.total(12), 3000);
+    }
+    assert!(!g.sim.blocked && g.sim.deferred == 0);
+    println!(
+        "{want:?} ready={ready}/{dt} boxes={:?} stone={:?}",
+        chests(g),
+        stock(g)
+    );
+}
+
+pub(super) fn panel(args: &[String]) {
+    let (mut g, cell, want) = inspect(&args[0]);
+    let bytes = save::encode(&g, 1);
+    if let Some(out) = args.get(2) {
+        assert_eq!(std::fs::read(&args[1]).unwrap(), bytes);
+        let saved = std::fs::read(out).unwrap();
+        let state = save::decode(&saved).unwrap();
+        assert_eq!(state.sequence, 2);
+        let dt = state.ticks - g.ticks;
+        assert!((240..=300).contains(&dt));
+        observe(&mut g, cell, want, dt);
+        assert!(save::encode(&g, 2) == saved);
+        println!(
+            "machine {} {dt} ticks exact, {} bytes",
+            args[0],
+            saved.len()
+        );
+    } else {
+        std::fs::write(&args[1], bytes).unwrap();
+    }
+}
+
+#[test]
+fn inspect_equipment_at_a_working_tower() {
+    for case in ["jam", "off", "block", "crop", "run"] {
+        let (mut g, cell, want) = inspect(case);
+        let bytes = save::encode(&g, 1);
+        save::decode(&bytes).unwrap().restore(&mut g);
+        g.paused = false;
+        observe(&mut g, cell, want, 300);
     }
 }

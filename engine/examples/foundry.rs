@@ -394,6 +394,10 @@ fn main() {
             );
             return;
         }
+        if path == "--machine" {
+            unload::panel(&args[2..]);
+            return;
+        }
         if path == "--unload" {
             unload::replay(&args[2..]);
             return;

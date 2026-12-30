@@ -112,6 +112,35 @@ def verify_guard(folder, stock, group):
         check_guard_pixels(frame, hp, action)
 
 
+def machine_accent(frame):
+    if len(frame) != 480 * 272 * 3:
+        raise ValueError("incomplete harvester frame")
+    at = (12*480 + 292)*3
+    color = frame[at:at+3]
+    for y in range(12, 58):
+        if not frame.startswith(color * 4, (y*480 + 292)*3):
+            raise ValueError("broken harvester indicator")
+    return color.hex()
+
+
+def verify_machine(folder, case, shots):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("FFmpeg missing, skipping harvester pixel checks", flush=True)
+        return
+    colors = set()
+    for _, label in shots:
+        frame = subprocess.check_output([ffmpeg, "-v", "error", "-i", folder / f"{label}.png",
+                                         "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                         "-f", "rawvideo", "-"])
+        colors.add(machine_accent(frame))
+    expected = {"run": {"65eba2", "ffdc80"}, "jam": {"f47975"}, "block": {"f47975"},
+                "off": {"ffdc80"}, "crop": {"ffdc80"}}
+    if colors != expected[case]:
+        raise ValueError(f"unexpected harvester colors for {case}: {colors}")
+    print(case, "harvester panel checked", len(shots), flush=True)
+
+
 def check_den_pixels(frame, case):
     if len(frame) != 480 * 272 * 3:
         raise ValueError("incomplete den frame")
@@ -272,7 +301,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine")
     parser.add_argument("--tower-pack", action="store_true",
                         help="verify three trap tower islands and export fresh PPSSPP saves under build/")
     parser.add_argument("--group", choices=("all", *choices), action="append",
@@ -470,7 +499,7 @@ def main():
             if (dest / "ride-recovered.png").read_bytes() != (dest / "ride-resumed.png").read_bytes():
                 raise ValueError("recovered seat differs from clean reload")
             root = Path(tmp) / "PSP"
-        if args.tower_pack or groups & {"den", "unload"}:
+        if args.tower_pack or groups & {"den", "unload", "machine"}:
             subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
                             str(ROOT / "engine/Cargo.toml"), "--example", "foundry"], cwd=ROOT, check=True)
             probe = ROOT / "engine/target/release/examples/foundry"
@@ -492,37 +521,49 @@ def main():
                      [(10, "full"), (10.9, "restart"), (14.8, "retry"), (21.2, "end"), (23.1, "save")]], 27)
                 subprocess.run([*command, b], check=True)
             root = Path(tmp) / "PSP"
-        if args.tower_pack or "den" in groups:
+        if args.tower_pack or groups & {"den", "machine"}:
             cases = []
             inputs = {}
-            for case in (("cutters", "live", "stop") if args.tower_pack else ("live", "stop", "lamp", "wall")):
-                stick = root if args.tower_pack else Path(tmp) / f"den-{case}" / "PSP"
+            scenarios = []
+            if args.tower_pack:
+                scenarios = [("cutters", ""), ("den", "live"), ("den", "stop")]
+            if "den" in groups:
+                scenarios.extend(("den", k) for k in ("live", "stop", "lamp", "wall"))
+            if "machine" in groups:
+                scenarios.extend(("machine", k) for k in ("jam", "off", "block", "crop", "run"))
+            for kind, case in scenarios:
+                label = f"{kind}-{case}" if case else kind
+                stick = root if args.tower_pack else Path(tmp) / label / "PSP"
                 base = stick / save_folder
                 base.mkdir(parents=True, exist_ok=True)
                 index = len(cases) if args.tower_pack else 0
                 key = "ACE"[index]
                 a, b = base / f"{key}.FCS", base / ("BDF"[index] + ".FCS")
-                command = [probe, "--cutters"] if case == "cutters" else [probe, "--inspect-den", case]
+                flag = {"cutters": "--cutters", "den": "--inspect-den", "machine": "--machine"}[kind]
+                command = [probe, flag] + ([case] if case else [])
                 subprocess.run([*command, a], check=True)
                 inputs[key] = a.read_bytes()
-                cases.append((case, stick, index, command, a, b))
-            for case, root, index, command, a, b in cases:
+                cases.append((kind, case, label, stick, index, command, a, b))
+            for kind, case, label, root, index, command, a, b in cases:
                 load = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN)]
                 if index:
                     load += [(4.3, 32 if index == 1 else 128), (4.6, CROSS), (4.9, CROSS)]
                 else:
                     load += [(4.3, CROSS), (4.6, CROSS)]
-                stop = 14 if case == "cutters" else 21.4
-                label = "cutters" if case == "cutters" else f"den-{case}"
+                stop = 21.4 if kind == "den" else 14
+                shots = [(10.6, f"{label}-start"), ((9.4+stop)/2, f"{label}-middle"), (stop-.3, f"{label}-end")]
+                if kind == "machine" and case == "run":
+                    shots += [(11 + i/20, f"{label}-cycle-{i}") for i in range(8)]
+                    shots.sort()
                 run(label, load + [(9.4, START), (stop, START), (stop+.3, DOWN), (stop+.6, DOWN),
                     (stop+.9, DOWN), (stop+1.2, CROSS), (stop+2, START), (stop+2.3, START),
                     (stop+2.6, UP), (stop+2.9, CROSS)],
-                    [(t, f"{label}-{stage}") for t, stage in
-                     [(10.6, "start"), ((9.4+stop)/2, "middle"), (stop-.3, "end"), (stop+1.7, "save")]],
-                    int(stop)+6)
+                    shots + [(stop+1.7, f"{label}-save")], int(stop)+6)
                 subprocess.run([*command, a, b], check=True)
-                if case != "cutters":
+                if kind == "den":
                     verify_den(dest, case)
+                elif kind == "machine":
+                    verify_machine(dest, case, shots)
             if args.tower_pack:
                 if any((root / save_folder / f"{k}.FCS").read_bytes() != data for k, data in inputs.items()):
                     raise ValueError("tower source generation changed")

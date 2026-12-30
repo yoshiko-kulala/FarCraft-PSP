@@ -10,7 +10,77 @@ use crate::{
 pub fn farm(m: u8) -> bool {
     matches!(m, FIELD | SEED | GRAIN | REAPER | CUTTER)
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HarvestState {
+    Ready,
+    NoPower,
+    Waiting,
+    Blocked,
+    IntakeBusy,
+    Limit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Harvester {
+    pub kind: u8,
+    pub face: u8,
+    pub power: u8,
+    pub state: HarvestState,
+}
+
+fn harvest_item(kind: u8) -> u8 {
+    if kind == REAPER {
+        GRAIN
+    } else {
+        12
+    }
+}
+
 impl Game {
+    /// Evaluate the same conditions as a scheduled harvest without consuming a tick.
+    pub fn harvester(&self, p: Cell) -> Option<Harvester> {
+        let n = self
+            .sim
+            .node(p)
+            .filter(|n| matches!(n.kind, REAPER | CUTTER))?;
+        Some(self.inspect_harvester(p, n))
+    }
+
+    fn inspect_harvester(&self, p: Cell, n: Node) -> Harvester {
+        use HarvestState::*;
+        let target = ahead(p, n.face);
+        let output = above(behind(p, n.face));
+        let power = self.power(p);
+        let state = if power == 0 {
+            NoPower
+        } else if self.block(target) != harvest_item(n.kind) {
+            Waiting
+        } else if !valid(output) || self.block(output) != 0 {
+            Blocked
+        } else if self
+            .sim
+            .node(below(output))
+            .is_some_and(|v| v.kind == crate::depot::INTAKE && v.count > 0)
+        {
+            IntakeBusy
+        } else if self.edits.0.len() >= MAX_EDITS
+            || self.sim.bodies >= MAX_BODIES
+            || self.sim.issued == u32::MAX
+            || self.sim.node(target).is_some_and(|a| a.count != 0)
+        {
+            Limit
+        } else {
+            Ready
+        };
+        Harvester {
+            kind: n.kind,
+            face: n.face,
+            power,
+            state,
+        }
+    }
+
     pub(crate) fn cultivate(&mut self, p: Cell, n: Node) {
         match n.kind {
             FIELD => {
@@ -38,25 +108,15 @@ impl Game {
                 self.sim.schedule(p, 20);
             }
             REAPER | CUTTER => {
-                let target = ahead(p, n.face);
-                let output = above(behind(p, n.face));
-                let crop = n.kind == REAPER;
-                let material = if crop { GRAIN } else { 12 };
-                if self.power(p) > 0
-                    && self.block(target) == material
-                    && valid(output)
-                    && self.block(output) == 0
-                    && self
-                        .sim
-                        .node(below(output))
-                        .is_none_or(|v| v.kind != crate::depot::INTAKE || v.count == 0)
-                    && self.edits.0.len() < MAX_EDITS
-                    && self.sim.bodies < MAX_BODIES
-                    && self.sim.issued < u32::MAX
-                    && self.sim.node(target).is_none_or(|a| a.count == 0)
-                    && self.replace(target, if crop { SEED } else { 0 }, n.face)
+                let info = self.inspect_harvester(p, n);
+                if info.state == HarvestState::Ready
+                    && self.replace(
+                        ahead(p, n.face),
+                        if n.kind == REAPER { SEED } else { 0 },
+                        n.face,
+                    )
                 {
-                    let ok = self.drop_stack(output, material, 1);
+                    let ok = self.drop_stack(above(behind(p, n.face)), harvest_item(n.kind), 1);
                     debug_assert!(ok);
                 }
                 self.sim.schedule(p, 5);
@@ -69,6 +129,62 @@ impl Game {
 mod tests {
     use super::*;
     use crate::{depot::*, pulse::LEVER, save, terrain::Terrain};
+    #[test]
+    fn harvester_inspection_matches_the_next_scheduled_action() {
+        use HarvestState::*;
+        for kind in [CUTTER, REAPER] {
+            for face in 0..4 {
+                let mut g = Game::new(Terrain::islands(7));
+                let p = [-16, 86, -1];
+                g.player.base = chunk(p);
+                g.bag.facing = face;
+                let front = ahead(p, face);
+                let rear = behind(p, face);
+                let output = above(rear);
+                let item = if kind == REAPER { GRAIN } else { 12 };
+                assert!(g.harvester(p).is_none());
+                assert!(g.modify(p, kind));
+                let n = g.sim.node(p).unwrap();
+                let check = |g: &mut Game, want| {
+                    let before = save::encode(g, 1);
+                    let info = g.harvester(p).unwrap();
+                    assert_eq!((info.kind, info.face, info.state), (kind, face, want));
+                    assert_eq!(info.power, if want == NoPower { 0 } else { 15 });
+                    assert!(save::encode(g, 1) == before);
+                    let old = g.block(front);
+                    let count = g.total(item);
+                    g.cultivate(p, n);
+                    if want == Ready {
+                        assert_eq!(g.block(front), if kind == REAPER { SEED } else { 0 });
+                        assert_eq!(g.total(item), count + 1);
+                    } else {
+                        assert_eq!(g.block(front), old);
+                        assert_eq!(g.total(item), count);
+                    }
+                };
+                check(&mut g, NoPower);
+                assert!(g.modify(below(p), LEVER));
+                assert!(g.interact(below(p)));
+                g.dynamics();
+                check(&mut g, Waiting);
+                assert!(g.modify(front, item));
+                assert!(g.modify(output, 3));
+                check(&mut g, Blocked);
+                assert!(g.modify(output, 0));
+                assert!(g.modify(rear, INTAKE));
+                assert!(g.harvester(rear).is_none());
+                assert!(g.deposit(rear, item, 1));
+                check(&mut g, IntakeBusy);
+                g.consume(rear, 1);
+                let issued = g.sim.issued;
+                g.sim.issued = u32::MAX;
+                check(&mut g, Limit);
+                g.sim.issued = issued;
+                check(&mut g, Ready);
+            }
+        }
+    }
+
     #[test]
     fn no_growth_until_water_then_self_replant() {
         let mut g = Game::new(Terrain::islands(73));

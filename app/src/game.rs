@@ -434,6 +434,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     sceGuDepthMask(1);
     scene.junction = None;
     scene.kiln = None;
+    scene.harvester = None;
     scene.sorter = None;
     let previous_den = scene.den.take();
     scene.detail_warning = crate::SCENE == "play"
@@ -526,6 +527,12 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
                         den_panel(info);
                     }
                 }
+                if show_harvester(n.kind) {
+                    scene.harvester = game.harvester(cell);
+                    if let Some(info) = scene.harvester {
+                        harvester_panel(info);
+                    }
+                }
                 if show_kiln(n.kind) {
                     scene.kiln = game.kiln(cell);
                     if let Some(k) = scene.kiln {
@@ -604,6 +611,55 @@ unsafe fn junction_map(route: &farcraft::rail::Junction) {
         sky::rect(u - 2, v - 2, 5, 5, color);
     }
     sky::rect(x - 3, y - 3, 7, 7, 0xff80dcff);
+}
+
+fn show_harvester(kind: u8) -> bool {
+    crate::SCENE == "play"
+        && env!("PV_LINK") == "0"
+        && matches!(kind, farcraft::life::CUTTER | farcraft::life::REAPER)
+}
+
+unsafe fn harvester_panel(info: farcraft::farm::Harvester) {
+    use farcraft::farm::HarvestState::*;
+    let color = match info.state {
+        Ready => 0xffa2eb65,
+        NoPower | Waiting => 0xff80dcff,
+        Blocked | IntakeBusy | Limit => 0xff7579f4,
+    };
+    sky::rect(292, 12, 176, 46, 0xff322318);
+    sky::rect(292, 12, 4, 46, color);
+}
+
+unsafe fn harvester_labels(info: farcraft::farm::Harvester, line: &mut String) {
+    use farcraft::farm::HarvestState::*;
+    let crop = info.kind == farcraft::life::REAPER;
+    let item = if crop { "GRAIN" } else { "BASALT" };
+    line.clear();
+    write!(
+        line,
+        "{} {}   SIGNAL {:2}\0",
+        name(info.kind),
+        COMPASS[info.face as usize],
+        info.power
+    )
+    .unwrap();
+    label(302, 18, line);
+    line.clear();
+    write!(line, "INPUT  {item}\0").unwrap();
+    label(302, 31, line);
+    label(
+        302,
+        44,
+        match info.state {
+            Ready => "READY\0",
+            NoPower => "NEEDS POWER\0",
+            Waiting if crop => "WAIT FOR GRAIN\0",
+            Waiting => "WAIT FOR BASALT\0",
+            Blocked => "CLEAR ABOVE REAR\0",
+            IntakeBusy => "CHECK REAR INTAKE\0",
+            Limit => "CAPACITY LIMIT\0",
+        },
+    );
 }
 
 fn show_den(kind: u8) -> bool {
@@ -776,6 +832,9 @@ unsafe fn kiln_labels(k: farcraft::life::Kiln, line: &mut String) {
 pub unsafe fn building_labels(scene: &Scene, line: &mut String) {
     if let Some((_, _, info)) = scene.den {
         den_labels(info, line);
+    }
+    if let Some(info) = scene.harvester {
+        harvester_labels(info, line);
     }
     if let Some(s) = scene.sorter {
         sorter_labels(s, line);
@@ -965,11 +1024,12 @@ pub(crate) unsafe fn overlay(
                 write!(line, "{}  {}\0", name(id), action).unwrap();
             }
             label(185, 17, line);
-        } else if let Some(n) = game
-            .hit
-            .and_then(|h| game.sim.node(h.cell))
-            .filter(|n| !show_kiln(n.kind) && !show_sorter(n.kind) && !show_den(n.kind))
-        {
+        } else if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)).filter(|n| {
+            !show_kiln(n.kind)
+                && !show_sorter(n.kind)
+                && !show_den(n.kind)
+                && !show_harvester(n.kind)
+        }) {
             line.clear();
             let tip = if farcraft::depot::container(n.kind) {
                 if n.kind == farcraft::depot::FILTER {
