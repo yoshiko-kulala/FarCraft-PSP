@@ -784,7 +784,9 @@ impl Game {
                     }
                     false
                 } else if keys == L && !self.bag.creative {
-                    if let Some(hit) = self.hit {
+                    // Don't charge a newly exposed surface before the
+                    // builder has seen it, even if L stays down.
+                    if let Some(hit) = self.hit.filter(|_| view.matches(self)) {
                         self.dig(hit.cell)
                     } else {
                         self.mining = None;

@@ -350,6 +350,7 @@ impl Host {
             return;
         }
         let previous = g.ticks;
+        let edits = g.edit_count;
         self.frames = self.frames.wrapping_add(1);
         g.peers(self.poses());
         let local = if g.visitors.is_empty() {
@@ -374,6 +375,9 @@ impl Host {
         }
         let check_life = self.team && previous != g.ticks && g.ticks % 6 == 0;
         self.host_view = BuildView::at(g, g.hit);
+        if self.team && !g.visitors.is_empty() {
+            self.check_mining(g, check_life || g.edit_count != edits);
+        }
         let mut guest_edited = false;
         for i in 0..SEATS {
             if !self.active(i) {
@@ -406,7 +410,8 @@ impl Host {
                 }
                 let edits = v.edit_count;
                 v.tick_with_view(input, view);
-                guest_edited |= v.edit_count != edits;
+                let edited = v.edit_count != edits;
+                guest_edited |= edited;
                 if !crate::dynamics::awake(v.player.base, g.player.base) {
                     v.player = old;
                 }
@@ -418,6 +423,9 @@ impl Host {
                     s.confirmed = None;
                     s.sent_view = BuildView::Remote(None);
                 }
+                if self.team {
+                    self.check_mining(g, edited);
+                }
             }
         }
         if guest_edited && g.building {
@@ -426,6 +434,20 @@ impl Host {
             g.refresh_aim();
         }
         g.peers(self.poses());
+    }
+    // Run between seats with the edits and inventory back on the host.
+    // A later builder can replace the same material or free the last slot
+    // again before the end of this tick. Neither revives a cancelled swing.
+    fn check_mining(&mut self, g: &mut Game, blocks_changed: bool) {
+        let valid = |m: &crate::play::Mining| {
+            g.full_drop(m.material).is_none() && (!blocks_changed || g.block(m.cell) == m.material)
+        };
+        for seat in &mut self.seats {
+            if let Some(v) = seat.visitor.as_mut() {
+                v.mining = v.mining.filter(valid);
+            }
+        }
+        g.mining = g.mining.filter(valid);
     }
     fn update_visitors(&mut self, g: &Game, i: usize) {
         let (left, rest) = self.seats.split_at_mut(i);

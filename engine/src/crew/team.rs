@@ -309,6 +309,140 @@ mod tests {
         }
     }
 
+    fn miners(stock: u16) -> (Game, Host, Client, Game) {
+        let mut g = island();
+        let mut host = Host::team();
+        let mut client = Client::team();
+        let mut view = island();
+        assert!(g.bag.add(12, stock));
+        g.building = true;
+        g.player.pitch = 0.;
+        for x in [-2, 0] {
+            assert!(g.modify([x, 82, -4], 12));
+            assert!(g.modify([x, 82, -5], 3));
+        }
+        sync(&mut host, &mut g, &mut client, &mut view, 0, 0);
+        let guest = host.seats[0].visitor.as_mut().unwrap();
+        guest.building = true;
+        guest.player.pitch = 0.;
+        guest.bag.bar[guest.material] = 12;
+        sync(&mut host, &mut g, &mut client, &mut view, 0, 0);
+        assert_eq!(view.hit.unwrap().cell, [0, 82, -4]);
+        host.tick(&mut g, Input::default());
+        assert_eq!(g.hit.unwrap().cell, [-2, 82, -4]);
+        (g, host, client, view)
+    }
+
+    #[test]
+    fn last_space_taken_by_guest_cancels_host_progress_in_the_same_tick() {
+        use crate::{input::L, inventory::MAX_STACK};
+        let (mut g, mut host, mut client, mut view) = miners(MAX_STACK - 1);
+        let mine = Input {
+            keys: L,
+            ..Default::default()
+        };
+        for t in 0..45 {
+            sync(&mut host, &mut g, &mut client, &mut view, 0, L);
+            host.tick(&mut g, if t >= 36 { mine } else { Input::default() });
+            if (36..44).contains(&t) {
+                assert_eq!(g.mining.unwrap().ticks, t - 35);
+            }
+        }
+        assert_eq!(g.block([0, 82, -4]), 0);
+        assert_eq!(g.block([-2, 82, -4]), 12);
+        assert_eq!(g.bag.count(12), MAX_STACK);
+        assert_eq!(g.mining, None);
+        // Let the guest put the block back, then leave while L is still down.
+        sync(&mut host, &mut g, &mut client, &mut view, 0, 0);
+        assert_eq!(view.hit.unwrap().cell, [0, 82, -5]);
+        sync(&mut host, &mut g, &mut client, &mut view, 0, R);
+        host.tick(&mut g, mine);
+        assert_eq!(g.block([0, 82, -4]), 12);
+        assert_eq!(g.bag.count(12), MAX_STACK - 1);
+        assert_eq!(g.mining, None);
+        host.leave(0);
+        for t in 1..45 {
+            host.tick(&mut g, mine);
+            assert_eq!(g.mining.unwrap().ticks, t);
+        }
+        host.tick(&mut g, mine);
+        assert_eq!(g.block([-2, 82, -4]), 0);
+        assert_eq!(g.bag.count(12), MAX_STACK);
+        let saved = save::encode(&g, 2);
+        assert_eq!(save::decode(&saved).unwrap().bag.count(12), MAX_STACK);
+    }
+
+    #[test]
+    fn held_guest_dig_needs_the_revealed_wall_in_a_confirmed_view() {
+        use crate::input::L;
+        let (mut g, mut host, mut client, mut view) = miners(1);
+        sync(&mut host, &mut g, &mut client, &mut view, 0, L);
+        host.tick(&mut g, Input::default());
+        let progress = |h: &Host| h.seats[0].visitor.as_ref().unwrap().mining;
+        assert_eq!(progress(&host).unwrap().ticks, 1);
+        assert!(g.modify([0, 82, -4], 0));
+        for _ in 0..12 {
+            host.tick(&mut g, Input::default());
+            assert_eq!(progress(&host), None);
+        }
+        sync(&mut host, &mut g, &mut client, &mut view, 0, L);
+        host.tick(&mut g, Input::default());
+        assert_eq!(view.hit.unwrap().cell, [0, 82, -5]);
+        assert_eq!(progress(&host), None);
+        for t in 1..=45 {
+            sync(&mut host, &mut g, &mut client, &mut view, 0, L);
+            host.tick(&mut g, Input::default());
+            if t < 45 {
+                assert_eq!(progress(&host).unwrap().ticks, t);
+                assert_eq!(g.block([0, 82, -5]), 3);
+            }
+        }
+        assert_eq!(g.block([0, 82, -5]), 0);
+        assert_eq!(g.bag.count(3), 1);
+    }
+
+    #[test]
+    fn two_guests_replacing_the_same_material_cancel_the_hosts_swing() {
+        use crate::input::L;
+        let (mut g, mut host, mut client, mut view) = miners(1);
+        let rock = [0, 82, -4];
+        let mut other = Client::team();
+        let mut last = island();
+        assert!(g.modify(rock, 0));
+        sync(&mut host, &mut g, &mut other, &mut last, 1, 0);
+        let v = host.seats[1].visitor.as_mut().unwrap();
+        v.player = Player::on_ground([0, -1], [1.5, 81., 14.5]);
+        v.player.pitch = 0.;
+        v.player.yaw = -0.36;
+        v.building = true;
+        v.bag.bar[v.material] = 12;
+        sync(&mut host, &mut g, &mut other, &mut last, 1, 0);
+        assert_eq!(last.hit.unwrap().adjacent, rock);
+        // Seat 1 has not yet received the new wall. Its late placement
+        // will be valid again after seat 0 removes the block.
+        assert!(g.modify(rock, 12));
+        g.player.yaw = 0.75;
+        let mine = Input {
+            keys: L,
+            ..Default::default()
+        };
+        for t in 0..45 {
+            sync(&mut host, &mut g, &mut client, &mut view, 0, L);
+            if t == 44 {
+                assert_eq!(g.mining.unwrap().ticks, 8);
+                sync(&mut host, &mut g, &mut other, &mut last, 1, R);
+            }
+            host.tick(&mut g, if t >= 36 { mine } else { Input::default() });
+            assert_eq!(g.hit.unwrap().cell, rock);
+        }
+        assert_eq!(host.building_counts(&g), [0, 1, 1, 0]);
+        assert_eq!(g.bag.count(12), 1);
+        assert_eq!(g.block(rock), 12);
+        assert_eq!(g.mining, None);
+        host.tick(&mut g, mine);
+        assert_eq!(g.mining.unwrap().ticks, 1);
+    }
+
     #[test]
     fn two_guests_cannot_fill_the_last_empty_bucket_twice() {
         use crate::{
