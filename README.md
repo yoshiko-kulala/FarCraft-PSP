@@ -78,6 +78,8 @@ In shared survival, everyone draws from the same pack. When another player takes
 
 In survival, refine basalt or shale in a kiln. Open the backpack, select BUCKET on page 4, press START to spend 3 ALLOY, then × to assign it. Aim at a water or lava source and tap R. The selected slot changes to WATER PAIL or LAVA PAIL. Release R, aim at a solid surface with space next to it and tap R to pour. Flowing liquid cannot fill a bucket. The filled pails are on page 5.
 
+In the standard build, taking seawater leaves a gap that persists after loading. [The shore test](docs/benchmarks/experiments.md#作ったバケツを海まで運ぶ) starts from a new survival island, then uses PPSSPP input playback to compare shallow water and an optional refill rule.
+
 **Save compatibility** — [v3 saves](docs/development/save-format.md#バケツを含む-v3) require a bucket-aware build, even if the bucket is stored in a chest. This build reads v1 and v2. Use matching builds for multiplayer.
 
 **Save manually before exiting.** In the pause menu select SAVE WORLD and press ×. If a fresh game would replace a saved world, SLOT IN USE asks for a second ×. Press START to cancel or use ← / → on the save row to select SAVE COPY. A copy requires an empty slot. Once SAVED AND VERIFIED appears, future saves go to that slot and the original stays intact.
