@@ -407,6 +407,11 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     sceGuDisable(GuState::DepthTest);
     sceGuDepthMask(1);
     scene.junction = None;
+    scene.detail_warning = crate::SCENE == "play"
+        && env!("PV_LINK") == "0"
+        && !game.panel
+        && !game.paused
+        && scene.stream.as_ref().is_some_and(|s| s.detail_limited);
     if game.panel {
         crate::ui::bag(game);
     } else if game.paused {
@@ -486,6 +491,10 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
         if env!("FC_SCENE") == "play" && game.route_name.is_some() {
             sky::rect(252, 12, 216, 18, 0xff322318);
         }
+        if scene.detail_warning {
+            sky::rect(12, 86, 124, 18, 0xff322318);
+            sky::rect(12, 86, 4, 18, 0xff7579f4);
+        }
         if game.debug {
             sky::rect(12, 34, 276, 48, 0xff322318);
         } else if !game.building && p.mode != Mode::Glide && game.ticks < 480 {
@@ -527,6 +536,9 @@ unsafe fn junction_map(route: &farcraft::rail::Junction) {
 }
 
 pub unsafe fn building_labels(scene: &Scene, line: &mut String) {
+    if scene.detail_warning {
+        label(22, 91, "DETAIL LIMIT\0");
+    }
     if let Some(hint) = scene.placement_hint {
         label(338, 211, hint);
     }
@@ -930,7 +942,7 @@ pub unsafe fn run() {
                         // The old scene is still valid until Snapshot::restore
                         // replaces the world. Compare both edit maps here.
                         let mut kept = if !linked
-                            && restore_trial != "full"
+                            && !matches!(restore_trial, "full" | "packed" | "planned")
                             && crate::RENDER == "stable"
                             && option_env!("FC_ROOM_TRACE") != Some("1")
                             && game.terrain == s.terrain
@@ -952,7 +964,8 @@ pub unsafe fn run() {
                         game.old = input.keys;
                         if kept.is_some() {
                             scene.load_chunks(&game.edits, usize::MAX);
-                            if scene.stream.as_ref().unwrap().stats.rejected != 0 {
+                            if kept != Some(0) && scene.stream.as_ref().unwrap().stats.rejected != 0
+                            {
                                 // A retained allocation must never cost the restored
                                 // world a detail chunk. Retry with a fresh cache.
                                 kept = None;
@@ -1003,6 +1016,20 @@ pub unsafe fn run() {
             .unwrap();
             if restore_trial == "far" {
                 writeln!(line, "FC HORIZON {far}").unwrap();
+            }
+            if matches!(restore_trial, "full" | "packed" | "planned") {
+                let stream = scene.stream.as_ref().unwrap();
+                let quads: usize = stream.slots.iter().map(|s| s.mesh.quads()).sum();
+                writeln!(
+                    line,
+                    "FC DETAIL {} {} {} {} {}",
+                    stream.stats.peak,
+                    stream.stats.packed,
+                    stream.stats.planned,
+                    quads,
+                    scene.horizon.as_ref().unwrap().fallback
+                )
+                .unwrap();
             }
             crate::emit(&line);
         }

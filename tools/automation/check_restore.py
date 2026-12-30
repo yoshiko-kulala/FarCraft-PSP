@@ -33,7 +33,22 @@ def metrics(log, mode, case):
     return kept, built, loading, total
 
 
-def run(case, mode, dest, source):
+def pressure_metrics(log, mode, reference):
+    rows = [line.split()[2:] for line in log.splitlines() if line.startswith("FC RESTORE ")]
+    detail = [line.split()[2:] for line in log.splitlines() if line.startswith("FC DETAIL ")]
+    if (len(rows) != 1 or len(rows[0]) != 6 or rows[0][0] != mode or "FC EXIT" not in log
+            or len(detail) != 1 or len(detail[0]) != 5):
+        raise ValueError("incomplete pressure measurement")
+    kept, built, rejected, loading, total = map(int, rows[0][1:])
+    peak, packed, planned, quads, fallback = map(int, detail[0])
+    if (kept != 0 or min(built, rejected, packed, planned, quads) < 0 or built + rejected != 169 or not 0 < loading < total
+            or fallback != rejected or not 0 < peak <= 8 << 20
+            or [built, rejected, peak, packed, planned, quads] != reference):
+        raise ValueError(f"load {rows}, detail {detail}, PC {reference}")
+    return built, rejected, peak, packed, planned, quads, loading, total
+
+
+def run(case, mode, dest, source, reference=None):
     pbp = ROOT / "build" / f"restore-{mode}" / "EBOOT.PBP"
     verify(pbp.parent, "farcraft-psp.prx")
     with TemporaryDirectory(dir=LOCAL) as tmp:
@@ -44,18 +59,20 @@ def run(case, mode, dest, source):
         buttons = [(2.8, 8), (3.1, 64), (3.4, 64), (3.7, 64), (4.0, 64),
                    (4.3, 16384), (4.6, 16384), (8.7, 16), (9.0, 16384),
                    (10.4, 8), (11.1, 8), (11.4, 16), (11.7, 16384)]
-        keys = ",".join(f"{t}:{k}:0.1" for t, k in buttons)
-        screens = [(8.5, "loaded"), (10.1, "saved"), (10.8, "world")]
+        extra = 6 if reference is not None else 0
+        keys = ",".join(f"{t+extra if t > 5 else t}:{k}:0.1" for t, k in buttons)
+        screens = [(8.5+extra, "loaded"), (10.1+extra, "saved"), (10.8+extra, "world")]
         files = [dest / f"{case}-{mode}-{key}.png" for _, key in screens]
         shots = ",".join(f"{t}:{p}" for (t, _), p in zip(screens, files))
         log = dest / f"{case}-{mode}.log"
         with log.open("wb") as output:
             subprocess.run([LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software",
-                            f"--memstick={tmp}", "--timeout-emulated=14",
+                            f"--memstick={tmp}", f"--timeout-emulated={14+extra}",
                             f"--press={keys}", f"--screenshot-at={shots}", pbp],
                            env=dict(os.environ, HOME=tmp), cwd=tmp, check=True, timeout=240,
                            stdout=output, stderr=subprocess.STDOUT)
-        result = metrics(log.read_text(), mode, case)
+        result = (metrics(log.read_text(), mode, case) if reference is None
+                  else pressure_metrics(log.read_text(), mode, reference))
         expected = bytearray(source)
         struct.pack_into("<I", expected, 8, 2)
         struct.pack_into("<I", expected, len(expected)-4, zlib.crc32(expected[:-4]))
@@ -73,13 +90,39 @@ def main():
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--far", action="store_true",
                         help="also compare reuse of the 512 m natural horizon")
+    parser.add_argument("--pressure", action="append", type=int, choices=(96, 128, 175, 192),
+                        help="isolated blocks per chunk under an 8 MiB detail limit")
     args = parser.parse_args()
+    if args.pressure and (args.far or args.case):
+        parser.error("--pressure has separate full, packed and planned builds")
     cases = args.case or CASES
     modes = VARIANTS + ("far",) if args.far else VARIANTS
     os.umask(0o077)
     dest = ROOT / "results/screenshots" / f"restore-{secrets.token_hex(4)}"
     dest.mkdir(parents=True)
     print(dest, flush=True)
+    if args.pressure:
+        subprocess.run(["cargo", "build", "--locked", "--quiet", "--release", "--manifest-path",
+                        "engine/Cargo.toml", "--example", "mesh_pressure"], check=True, cwd=ROOT)
+        for n in args.pressure:
+            with TemporaryDirectory(dir=LOCAL) as tmp:
+                path = Path(tmp) / "initial.fcs"
+                rows = subprocess.check_output([ROOT / "engine/target/release/examples/mesh_pressure",
+                                                path, str(n)], text=True, cwd=ROOT)
+                control, packed, planned = [list(map(int, row.split())) for row in rows.splitlines()]
+                source = path.read_bytes()
+            if ((packed[1] != 0) != (n == 192) or packed[1] > control[1]
+                    or control[3:5] != [0, 0] or packed[3] == 0 or packed[4] != 0
+                    or planned[:2] != packed[:2] or planned[4] == 0 or planned[5] != packed[5]):
+                raise ValueError("unexpected PC detail coverage")
+            full = run(f"dense{n}", "full", dest, source, control)
+            trial = run(f"dense{n}", "packed", dest, source, packed)
+            if trial != run(f"dense{n}", "planned", dest, source, planned):
+                raise ValueError("planned faces changed an accepted mesh")
+            if not control[1] and full != trial:
+                raise ValueError("altered complete scene")
+            print(n, sum(a != b for a, b in zip(full, trial)), "different PNGs", flush=True)
+        return
     examples = [part for name in cases for part in ("--example", name)]
     subprocess.run(["cargo", "build", "--locked", "--quiet", "--release",
                     "--manifest-path", "engine/Cargo.toml", *examples], check=True, cwd=ROOT)

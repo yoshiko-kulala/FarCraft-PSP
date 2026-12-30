@@ -60,6 +60,7 @@ pub struct Scene {
     pub animals: farcraft::wild::model::Pool,
     pub parcels: farcraft::actor::Parcels,
     pub junction: Option<farcraft::rail::Junction>,
+    pub detail_warning: bool,
     pub placement_hint: Option<&'static str>,
     pub fleet: farcraft::rail::model::Fleet,
     pub depot_x: [i32; 2],
@@ -99,6 +100,7 @@ impl Scene {
             animals: Default::default(),
             parcels: Default::default(),
             junction: None,
+            detail_warning: false,
             placement_hint: None,
             fleet: Default::default(),
             depot_x: [0; 2],
@@ -208,6 +210,18 @@ impl Scene {
         self.stream = None;
         self.reset_overlays();
         let mut stream = Stream::new(t, r, 8 << 20);
+        use farcraft::stream::Allocation;
+        let allocation = match option_env!("FC_RESTORE_TRIAL") {
+            Some("off") if crate::SCENE == "play" && env!("PV_LINK") == "0" => {
+                option_env!("FC_MESH_ALLOC")
+            }
+            trial => trial,
+        };
+        stream.allocation = match allocation {
+            Some("packed") => Allocation::Pack,
+            Some("planned") => Allocation::Plan,
+            _ => Allocation::Grow,
+        };
         if crate::RENDER == "occlusion" {
             stream.occlusion = Some(alloc::boxed::Box::new(farcraft::occlusion::Field::new(r)));
         }

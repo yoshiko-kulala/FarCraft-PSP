@@ -53,6 +53,8 @@ if [[ $FC_RENDER == carts ]]; then
 fi
 export FC_LIGHTING=${FC_LIGHTING:-local}
 [[ $FC_LIGHTING =~ ^(classic|local|deferred)$ ]] || exit 2
+export FC_MESH_ALLOC=${FC_MESH_ALLOC:-planned}
+[[ $FC_MESH_ALLOC =~ ^(grow|packed|planned)$ ]] || exit 2
 export FC_EDIT_SHIFT=${FC_EDIT_SHIFT:-words}
 [[ $FC_EDIT_SHIFT =~ ^(bytes|words)$ ]] || exit 2
 export FC_CARTS=${FC_CARTS:-smooth}
@@ -72,7 +74,7 @@ export FC_ANIMALS=${FC_ANIMALS:-cached}
 export FC_ROOM_TRACE=${FC_ROOM_TRACE:-0}
 export FC_RESTORE_TRIAL=${FC_RESTORE_TRIAL:-off}
 if [[ $FC_RESTORE_TRIAL != off ]]; then
-    [[ $FC_RESTORE_TRIAL =~ ^(full|reuse|far)$ && $FC_SCENE == play && $target == ppsspp &&
+    [[ $FC_RESTORE_TRIAL =~ ^(full|reuse|far|packed|planned)$ && $FC_SCENE == play && $target == ppsspp &&
        $language == rust && $FC_ROOM_TRACE == 0 && $FC_RENDER == stable ]] || exit 2
 fi
 export FC_ROOM_REUSE=${FC_ROOM_REUSE:-0}

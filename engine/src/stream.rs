@@ -21,6 +21,8 @@ pub struct Slot {
 pub struct Stats {
     pub discarded: u32,
     pub generated: u32,
+    pub packed: u32,
+    pub planned: u32,
     pub replaced: u32,
     pub rejected: u32,
     pub peak: usize,
@@ -36,6 +38,13 @@ pub enum Path {
     PatchBits,
     Sliced,
 }
+#[derive(Default, Copy, Clone, PartialEq, Eq)]
+pub enum Allocation {
+    #[default]
+    Grow,
+    Pack,
+    Plan,
+}
 struct Job {
     part: usize,
     start: usize,
@@ -45,6 +54,8 @@ struct Job {
 }
 pub struct Stream {
     pub path: Path,
+    pub allocation: Allocation,
+    faces: Vec<crate::meshing::Face>,
     pub occlusion: Option<alloc::boxed::Box<crate::occlusion::Field>>,
     masks: crate::planes::Planes,
     pub terrain: Terrain,
@@ -52,6 +63,7 @@ pub struct Stream {
     pub center: Key,
     pub slots: Vec<Slot>,
     pub stats: Stats,
+    pub detail_limited: bool,
     pub last_slot: usize,
     queue: Vec<Key>,
     light: crate::light::Field,
@@ -68,12 +80,15 @@ impl Stream {
         Self {
             terrain: t,
             path: Path::Standard,
+            allocation: Allocation::Grow,
+            faces: Vec::new(),
             occlusion: None,
             masks: Default::default(),
             radius,
             center: [0; 2],
             slots: (0..len).map(|_| Slot::default()).collect(),
             stats: Stats::default(),
+            detail_limited: false,
             last_slot: 0,
             queue: Vec::with_capacity(len),
             light: Default::default(),
@@ -398,10 +413,25 @@ impl Stream {
                     crate::portals::openings(&self.work.section);
             }
             let start = self.work.mesh.vertices.len();
-            let ok = self
-                .work
-                .mesh
-                .append(&self.work.section, job.y, LIMIT_QUADS);
+            // Only a dense final section knows the final allocation size.
+            let plan = self.allocation == Allocation::Plan && job.y + 16 > job.top && {
+                let changes = edits.region(job.key);
+                changes.len() >= 64 && changes[changes.len() - 64].cell[1] >= job.y
+            };
+            let ok = if plan
+                && self.work.mesh.append_planned(
+                    &self.work.section,
+                    job.y,
+                    LIMIT_QUADS,
+                    &mut self.faces,
+                ) {
+                self.stats.planned += 1;
+                true
+            } else {
+                self.work
+                    .mesh
+                    .append(&self.work.section, job.y, LIMIT_QUADS)
+            };
             if self.terrain.islands && ok {
                 self.light.shade(
                     self.terrain,
@@ -415,6 +445,7 @@ impl Stream {
             ok
         };
         if !ok {
+            self.detail_limited |= !self.preview;
             self.preview = false;
             self.stats.rejected += 1;
             return;
@@ -429,6 +460,22 @@ impl Stream {
         }
         let job = self.job.take()?;
         let i = self.index(job.key);
+        // A single large section can nearly double a growing Vec. Only
+        // pack edited candidates over their share of the cache. Never
+        // relocate a resident mesh or require a second GE upload.
+        let v = &mut self.work.mesh.vertices;
+        if self.allocation != Allocation::Grow
+            && v.capacity() > v.len()
+            && v.capacity() * size_of::<crate::render::Vertex>() * self.slots.len() > self.limit
+            && !edits.region(job.key).is_empty()
+        {
+            let mut exact = Vec::new();
+            if exact.try_reserve_exact(v.len()).is_ok() {
+                exact.extend_from_slice(v);
+                *v = exact;
+                self.stats.packed += 1;
+            }
+        }
         if self.bytes() > self.limit {
             // Reclaim oversized capacities before rejecting the candidate.
             for s in &mut self.slots {
@@ -438,6 +485,7 @@ impl Stream {
             }
             if self.bytes() - self.slots[i].mesh.bytes() > self.limit {
                 self.work.mesh = Mesh::default();
+                self.detail_limited = true;
                 self.stats.rejected += 1;
                 return None;
             }
@@ -491,6 +539,15 @@ impl Stream {
         }
         slot.key = Some(job.key);
         slot.dirty_sections = 0;
+        if self.detail_limited
+            && self.queue.is_empty()
+            && self
+                .slots
+                .iter()
+                .all(|s| s.key.is_some() && s.dirty_sections == 0)
+        {
+            self.detail_limited = false;
+        }
         self.last_slot = i;
         self.stats.generated += 1;
         self.stats.peak = self.stats.peak.max(self.bytes());
@@ -548,7 +605,14 @@ mod tests {
         s.limit = 64;
         settle(&mut s);
         assert_eq!(s.stats.rejected, 9);
+        assert!(s.detail_limited);
         assert_eq!(s.bytes(), 0);
+        s.limit = 1 << 20;
+        s.focus([8, 8], [1., 0.], [0., 0.]);
+        assert!(s.detail_limited);
+        settle(&mut s);
+        assert!(!s.detail_limited);
+        assert_eq!(s.stats.generated, 9);
     }
 }
 

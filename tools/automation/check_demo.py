@@ -38,6 +38,15 @@ def check_placement_pixels(frame, stage):
     return total
 
 
+def check_detail_warning(frame, expected):
+    if len(frame) != 480 * 272 * 3:
+        raise ValueError("incomplete density frame")
+    stripe = sum(frame.startswith(b"\xf4\x79\x75", (480*y+x)*3)
+                 for x in range(12, 16) for y in range(86, 104))
+    if stripe != (72 if expected else 0):
+        raise ValueError(f"unexpected detail warning: {stripe} pixels")
+
+
 def verify_placement(folder, stages):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -53,7 +62,7 @@ def verify_placement(folder, stages):
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     groups = set(parser.parse_args().group or ["all"])
@@ -156,6 +165,36 @@ def main():
                 raise ValueError("recovery changed an input generation")
             if (dest / "ride-recovered.png").read_bytes() != (dest / "ride-resumed.png").read_bytes():
                 raise ValueError("recovered seat differs from clean reload")
+            root = Path(tmp) / "PSP"
+        if "density" in groups:
+            subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
+                            str(ROOT / "engine/Cargo.toml"), "--example", "mesh_pressure"], cwd=ROOT, check=True)
+            for n in (175, 192):
+                name = f"dense{n}"
+                root = Path(tmp) / name / "PSP"
+                base = root / "FARCRAFT_DEV"
+                base.mkdir(parents=True)
+                initial = base / "A.FCS"
+                subprocess.check_output([ROOT / "engine/target/release/examples/mesh_pressure", initial, str(n)])
+                source = initial.read_bytes()
+                run(name, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                           (4.3, CROSS), (4.6, CROSS), (14.7, UP), (15, CROSS), (16.4, START),
+                           (17.1, START), (17.4, UP), (17.7, CROSS)],
+                    [(14.5, name+"-loaded"), (16.1, name+"-saved"), (16.8, name+"-world")], 20)
+                second = bytearray(source)
+                struct.pack_into("<I", second, 8, 2)
+                struct.pack_into("<I", second, len(second)-4, zlib.crc32(second[:-4]))
+                if {f.name: f.read_bytes() for f in base.iterdir()} != {"A.FCS": source, "B.FCS": second}:
+                    raise ValueError(f"data changed under mesh pressure at {n} blocks/chunk")
+                if ffmpeg := shutil.which("ffmpeg"):
+                    raw = subprocess.check_output([ffmpeg, "-v", "error", "-i", dest / f"{name}-world.png",
+                                                   "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                                   "-f", "rawvideo", "-"])
+                    limited = n == 192 or os.environ.get("FC_MESH_ALLOC") == "grow"
+                    check_detail_warning(raw, limited)
+                    print(name, "detail warning", limited, flush=True)
+                else:
+                    print("FFmpeg missing, skipping detail warning pixel checks", flush=True)
             root = Path(tmp) / "PSP"
         if "recovery" in groups:
             # Copy out a valid v2 island without resuming its clock. A bad

@@ -205,6 +205,36 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             metrics(kept, "reuse", "joint")
 
+    def test_detail_warning_requires_the_entire_stripe(self):
+        from check_demo import check_detail_warning
+        frame = bytearray(480 * 272 * 3)
+        check_detail_warning(frame, False)
+        for y in range(86, 104):
+            start = (y * 480 + 12) * 3
+            frame[start:start+12] = b"\xf4\x79\x75" * 4
+        check_detail_warning(frame, True)
+        with self.assertRaises(ValueError):
+            check_detail_warning(frame, False)
+        frame[start] = 0
+        for bad in [frame, frame[:-1]]:
+            for expected in [True, False]:
+                with self.assertRaises(ValueError):
+                    check_detail_warning(bad, expected)
+
+    def test_mesh_pressure_checks_pc_counts_footprints_and_capacity(self):
+        from check_restore import pressure_metrics
+        fixture = ("FC RESTORE planned 0 168 1 4000000 4100000\n"
+                   "FC DETAIL 8349504 0 169 260922 1\nFC EXIT\n")
+        reference = [168, 1, 8349504, 0, 169, 260922]
+        self.assertEqual(list(pressure_metrics(fixture, "planned", reference)[:6]), reference)
+        for bad in (fixture.replace("260922", "260923"), fixture.replace("8349504", "8388609"),
+                    fixture.replace("168 1", "168 0"), fixture.replace("260922 1", "260922 0"),
+                    fixture.replace("FC EXIT", ""), fixture + fixture):
+            with self.assertRaises(ValueError):
+                pressure_metrics(bad, "planned", reference)
+        with self.assertRaises(ValueError):
+            pressure_metrics(fixture, "full", reference)
+
     def test_far_reuse_requires_a_complete_matching_island(self):
         from check_restore import metrics
         warm = "FC RESTORE far 160 9 0 31000 67000\nFC HORIZON 361\nFC EXIT\n"

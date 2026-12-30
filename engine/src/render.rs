@@ -236,6 +236,42 @@ impl Mesh {
         }
         true
     }
+    // Keep the original binary greedy emission order. Stage at most
+    // 14 KiB of rectangles. A failed plan leaves every vertex untouched.
+    pub(crate) fn append_planned(
+        &mut self,
+        s: &Section,
+        y: i32,
+        limit: usize,
+        faces: &mut Vec<Face>,
+    ) -> bool {
+        const MAX_FACES: usize = 2048;
+        faces.clear();
+        if faces.try_reserve_exact(MAX_FACES).is_err() {
+            return false;
+        }
+        let mut overflow = false;
+        meshing::mesh(s, Method::Binary, |q| {
+            if faces.len() == MAX_FACES {
+                overflow = true;
+            } else {
+                faces.push(q);
+            }
+        });
+        if overflow
+            || self.quads() + faces.len() > limit
+            || self.vertices.try_reserve_exact(4 * faces.len()).is_err()
+        {
+            return false;
+        }
+        if !faces.is_empty() {
+            self.height = self.height.max((y + 16) as u8);
+            for &q in faces.iter() {
+                self.push(q, y, s);
+            }
+        }
+        true
+    }
     // A failed replacement is never installed. Keep the old geometry or LOD.
     pub fn append(&mut self, s: &Section, y: i32, limit: usize) -> bool {
         let mut ok = true;
@@ -269,6 +305,33 @@ impl Work {
         }
         true
     }
+}
+
+#[test]
+fn face_staging_falls_back_before_changing_an_existing_section() {
+    let mut mesh = Mesh::default();
+    let mut scratch = Vec::new();
+    let mut simple = Section::default();
+    simple.set(5, 5, 5, 10);
+    assert!(mesh.append(&simple, 0, LIMIT_QUADS));
+    let before = mesh.vertices.clone();
+    let counts = mesh.counts;
+    let mut dense = Section::default();
+    dense.fill(|x, y, z| ((x + y + z) & 1) as u8);
+    assert!(!mesh.append_planned(&dense, 16, LIMIT_QUADS, &mut scratch));
+    assert!(!mesh.append_planned(&simple, 16, 11, &mut scratch));
+    assert_eq!(mesh.vertices, before);
+    assert_eq!(mesh.counts, counts);
+    assert_eq!(mesh.height, 16);
+    assert!(mesh.append(&dense, 16, LIMIT_QUADS));
+    assert!(mesh.append_planned(&simple, 32, LIMIT_QUADS, &mut scratch));
+    let mut normal = Mesh::default();
+    for (y, s) in [(0, &simple), (16, &dense), (32, &simple)] {
+        assert!(normal.append(s, y, LIMIT_QUADS));
+    }
+    assert_eq!(mesh.height, normal.height);
+    assert_eq!(mesh.counts, normal.counts);
+    assert!(mesh.vertices == normal.vertices);
 }
 
 #[test]

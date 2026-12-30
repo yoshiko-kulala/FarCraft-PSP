@@ -270,3 +270,7 @@ python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
 ```
 
 slabs、crop、window には各 result.json のあるディレクトリ、left、right には隣り合う 2 方式の録画先を指定する。距離と霧は共通で、録画は速度測定に含めない。
+
+## 建築が密集した場合
+
+[頂点の確保量と詳細地形の欠落](optimization-history.md#密集した建築と頂点の確保量)を PC と PPSSPP で比較した。通常版は面数を確認してから確保する。従来版で 44 チャンクが遠景だった条件でも 169 チャンクを表示するため、処理する面数が変わる。建築速度を比較するときはカメラと編集数に加えて詳細を表示できた数も揃える。
