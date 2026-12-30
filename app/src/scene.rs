@@ -677,7 +677,11 @@ impl Scene {
                             "splice-next" | "splice-next-crest"
                         ) {
                             #[cfg(feature = "splice-prefix")]
-                            h.predict_strip(g.terrain, g.player);
+                            if crate::RENDER == "splice-early" {
+                                h.predict_early(g.terrain, g.player);
+                            } else {
+                                h.predict_strip(g.terrain, g.player);
+                            }
                             #[cfg(not(feature = "splice-prefix"))]
                             h.predict_next_tick(g.terrain, g.player);
                         } else if horizon_mode == "splice-cross" && h.deferred > 0 {

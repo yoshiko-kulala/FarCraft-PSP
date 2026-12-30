@@ -777,19 +777,48 @@ impl Horizon {
             return;
         }
         for offset in 0..=2 {
-            let Some((mut key, axis)) = self.first_strip(t, p, (offset + 1) as f32 * DT) else {
-                continue;
-            };
-            if offset == 0 {
-                self.prepare_key(t, key);
-            } else {
-                key[axis] += offset as i32;
-                let slot = offset - 1;
-                core::mem::swap(&mut self.prepared, &mut self.upcoming[slot]);
-                self.prepare_key(t, key);
-                core::mem::swap(&mut self.prepared, &mut self.upcoming[slot]);
+            if let Some(first) = self.first_strip(t, p, (offset + 1) as f32 * DT) {
+                self.prepare_strip_key(t, first, offset);
+                break;
             }
-            break;
+        }
+    }
+
+    /// Try the same three keys in consumption order, starting two ticks
+    /// earlier. When the player turns, take the nearest crossing on the
+    /// new path. Only a single patch may be sampled per call.
+    #[cfg(any(test, feature = "splice-prefix"))]
+    pub fn predict_early(&mut self, t: Terrain, p: crate::simulation::Player) {
+        use crate::simulation::DT;
+        if self.deferred != 0 {
+            self.predict_next_tick(t, p);
+            return;
+        }
+        let Some(far) = self.first_strip(t, p, 5. * DT) else {
+            return;
+        };
+        let first = (1..5)
+            .find_map(|n| self.first_strip(t, p, n as f32 * DT))
+            .unwrap_or(far);
+        let before = self.predictions;
+        for offset in 0..=2 {
+            self.prepare_strip_key(t, first, offset);
+            if self.predictions != before {
+                break;
+            }
+        }
+    }
+
+    #[cfg(any(test, feature = "splice-prefix"))]
+    fn prepare_strip_key(&mut self, t: Terrain, (mut key, axis): (Key, usize), offset: usize) {
+        if offset == 0 {
+            self.prepare_key(t, key);
+        } else {
+            key[axis] += offset as i32;
+            let slot = offset - 1;
+            core::mem::swap(&mut self.prepared, &mut self.upcoming[slot]);
+            self.prepare_key(t, key);
+            core::mem::swap(&mut self.prepared, &mut self.upcoming[slot]);
         }
     }
 
@@ -3367,6 +3396,16 @@ fn flat_water_fan_retains_boundary_and_area() {
 
 #[test]
 fn predicting_three_patches_keeps_upload_order_and_ignores_a_wrong_island() {
+    check_predicted_strip(false);
+}
+
+#[test]
+fn predicting_in_consumption_order_never_samples_more_than_one_patch_per_tick() {
+    check_predicted_strip(true);
+}
+
+#[cfg(test)]
+fn check_predicted_strip(early: bool) {
     use crate::simulation::Player;
     let t = Terrain::islands(7);
     for distance in [512, 1024] {
@@ -3411,12 +3450,20 @@ fn predicting_three_patches_keeps_upload_order_and_ignores_a_wrong_island() {
                 }
             }
             let (made, used) = (lead.predictions, lead.reused);
-            for pos in [0.8, 0.5, 0.25] {
+            let samples = [1.5, 1.2, 0.8, 0.5, 0.25];
+            let start = if early { 0 } else { 2 };
+            for (step, &pos) in samples[start..].iter().enumerate() {
                 player.pos[0] = if dx > 0 { 16. - pos } else { pos };
                 player.pos[2] = if dz > 0 { 16. - pos } else { pos };
-                lead.predict_strip(Terrain::islands(11), player);
-                lead.predict_strip(t, player);
-                lead.predict_strip(t, player);
+                if early {
+                    lead.predict_early(Terrain::islands(11), player);
+                    lead.predict_early(t, player);
+                    assert_eq!(lead.predictions - made, (step as u32 + 1).min(3));
+                } else {
+                    lead.predict_strip(Terrain::islands(11), player);
+                    lead.predict_strip(t, player);
+                    lead.predict_strip(t, player);
+                }
                 assert_eq!(lead.geometry, normal.geometry);
                 assert_eq!(lead.guard, normal.guard);
             }
