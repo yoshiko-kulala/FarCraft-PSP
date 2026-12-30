@@ -505,6 +505,76 @@ mod tests {
     }
 
     #[test]
+    fn rejoining_after_a_lost_bucket_reply_neither_duplicates_nor_loses_the_water() {
+        use crate::{
+            fluid::WATER,
+            inventory::{BUCKET, WATER_BUCKET},
+        };
+        let run = |lost: bool| {
+            let mut g = island();
+            let cell = [1, 81, 0];
+            assert!(g.modify(cell, WATER));
+            assert!(g.bag.add(BUCKET, 2));
+            let mut h = Host::team();
+            let mut c = Client::team().with_mining();
+            let mut v = island();
+            sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+            let guest = h.seats[0].visitor.as_mut().unwrap();
+            guest.player = Player::on_ground([0, 0], [1.5, 81., 1.5]);
+            guest.player.pitch = -1.14;
+            guest.building = true;
+            guest.bag.bar[guest.material] = BUCKET;
+            h.tick(&mut g, Input::default());
+            sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+            assert_eq!(v.hit.unwrap().cell, cell);
+            sync(&mut h, &mut g, &mut c, &mut v, 0, R);
+            h.tick(&mut g, Input::default());
+            let counts = |w: &Game| [BUCKET, WATER_BUCKET, WATER].map(|item| w.bag.count(item));
+            assert_eq!(counts(&v), [2, 0, 0]);
+            assert_eq!(counts(&g), [1, 1, 0]);
+            // The guest never receives the first page containing the fill.
+            // Compare a timeout while holding R to an acknowledged departure.
+            let delayed = h
+                .reply(
+                    &mut g,
+                    0,
+                    &c.request(Input {
+                        keys: R,
+                        ..Default::default()
+                    }),
+                )
+                .unwrap();
+            if !lost {
+                if !c.accept(&mut v, &delayed).unwrap() {
+                    sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+                }
+                assert_eq!(counts(&v), [1, 1, 0]);
+                h.leave(0);
+            }
+            for age in 1..=TIMEOUT + 1 {
+                h.tick(&mut g, Input::default());
+                assert_eq!(h.active(0), lost && age <= TIMEOUT);
+                assert_eq!(counts(&g), [1, 1, 0]);
+                assert_eq!(g.block(cell), 0);
+            }
+            let data = save::encode(&g, 2);
+            save::decode(&data).unwrap().restore(&mut g);
+            c.reconnect();
+            assert_eq!(c.accept(&mut v, &delayed), Ok(false));
+            if lost {
+                assert_eq!(counts(&v), [2, 0, 0]);
+            }
+            sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+            assert_eq!(v.block(cell), 0);
+            assert_eq!(counts(&v), [1, 1, 0]);
+            h.leave(0);
+            assert!(save::encode(&g, 2) == data);
+            data
+        };
+        assert!(run(true) == run(false));
+    }
+
+    #[test]
     fn two_guests_cannot_fill_the_last_empty_bucket_twice() {
         use crate::{
             fluid::WATER,
