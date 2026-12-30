@@ -96,11 +96,10 @@ diagnostic=0
 if [[ $FC_VIEW == bend && $target == ppsspp && $PV_LINK == 0 &&
       ( $FC_TIMELINE == 1 || $FC_COVERAGE == 1 ) && $FC_RENDER =~ ^(masks|slices|adaptive|adaptive-15)$ ]]; then
     diagnostic=1
-elif [[ $FC_VIEW =~ ^(current|bend|tower-deck)$ && $FC_RENDER != stable ]]; then
+elif [[ $FC_VIEW =~ ^(current|bend|tower-deck|tower-farm)$ && $FC_RENDER != stable ]]; then
     [[ ( $target == ppsspp && $PV_LINK == 0 && $FC_RENDER == window ) || $deck_window == 1 ]] || exit 2
     diagnostic=1
 fi
-if [[ $FC_VIEW == tower-farm && $FC_RENDER != stable ]]; then exit 2; fi
 if [[ $FC_VIEW == tower-water && ! $FC_RENDER =~ ^(sky-cycle|sky-shallows)$ ]]; then exit 2; fi
 if [[ $FC_RENDER == sky-shallows && $FC_VIEW != tower-water ]]; then exit 2; fi
 if [[ $FC_VIEW == tower-lines && ! $FC_RENDER =~ ^(sky-window|sky-fair|sky-bank|sky-batch|sky-initial)$ ]]; then exit 2; fi

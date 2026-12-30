@@ -277,7 +277,7 @@ def main():
         parser.error("select the tower recording for tower renderers")
     if args.renderer == "adaptive-15" and (args.route != "bend" or not args.coverage or args.budget_ms != 14):
         parser.error("adaptive-15 requires bend coverage with the 14 ms ceiling")
-    diagnostic = ((args.route in ("current", "bend", "tower-deck") and args.renderer == "window")
+    diagnostic = ((args.route in ("current", "bend", "tower-deck", "tower-farm") and args.renderer == "window")
                   or (args.route == "bend" and args.coverage and args.renderer in BEND_TRACES))
     if args.route in SAVE_TRIALS and ((args.renderer not in ("stable", *TOWER_TRIALS) and not diagnostic)
                                   or args.duration != 4 or args.seed != 7 or args.clip != "standard"
@@ -288,9 +288,7 @@ def main():
         parser.error("only flight recordings can exceed 15 seconds")
     if args.per_tick and not args.coverage:
         parser.error("per-tick recording requires coverage")
-    if args.route == "tower-farm" and args.renderer != "stable":
-        parser.error("tower-farm requires the stable renderer")
-    if args.route in ("current", "bend", "tower-deck") and args.renderer != "stable" and not diagnostic:
+    if args.route in ("current", "bend", "tower-deck", "tower-farm") and args.renderer != "stable" and not diagnostic:
         parser.error("unsupported channel or deck movie")
     if (args.route == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
             or args.renderer == "sky-shallows" and args.route != "tower-water"):

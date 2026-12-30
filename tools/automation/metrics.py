@@ -300,7 +300,7 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
             raise ValueError("tower descent did not reach the boxes")
         result.update(t)
         if view == "tower-farm":
-            if (renderer != "stable" or rows[1][:1] != ["FARM"]
+            if (renderer not in ("stable", "window") or rows[1][:1] != ["FARM"]
                     or (state["player_x"], state["player_y"], state["player_z"]) != (16, 85, 10)):
                 raise ValueError("missing farm close-up")
             result.update(farm_metrics(rows.pop(1)[1:], t))
