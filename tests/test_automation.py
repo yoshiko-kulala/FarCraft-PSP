@@ -307,6 +307,59 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 check_cart_path(path, seats, mode)
 
+    def test_dense_camera_comparison_requires_one_valid_angle_pair(self):
+        from check_restore import camera_bits
+        import struct
+        row = "FC CAMERA 1065353216 3204448256"
+        self.assertEqual(camera_bits(row), struct.pack("<ff", 1., -0.5))
+        for bad in ("", row+"\n"+row, "FC CAMERA 0", "FC CAMERA 0 1073741824",
+                    "FC CAMERA 2143289344 0"):
+            with self.assertRaises(ValueError):
+                camera_bits(bad)
+
+    def test_dense_display_checks_list_space_and_nonempty_world(self):
+        from check_restore import display_metrics
+        log = "FC DISPLAY 140 4050000 84552 942 30018"
+        self.assertEqual(display_metrics(log), (140, 4050000, 84552, 942, 30018))
+        for bad in ("", log+"\n"+log, log.replace("84552", "102404"), log.replace("140", "0"),
+                    log.replace("4050000", "2900000"), log.replace("30018", "0")):
+            with self.assertRaises(ValueError):
+                display_metrics(bad)
+
+    def test_shared_layers_check_real_geometry_and_distinct_capacity(self):
+        from check_restore import pressure_metrics
+        saved = ("FC RESTORE shared 0 169 0 4405111 4537865\n"
+                 "FC RESERVE 0 739328\nFC DETAIL 5448288 0 169 295251 0\n"
+                 "FC LAYERS 94 43008\nFC EXIT\n")
+        reference = [169, 0, 5448288, 0, 169, 295251, 94, 43008]
+        self.assertEqual(list(pressure_metrics(saved, "shared", reference)[:6]), reference[:6])
+        for wrong in ("", "FC LAYERS 94 0", "FC LAYERS 0 43008", "FC LAYERS 93 43008"):
+            with self.assertRaises(ValueError):
+                pressure_metrics(saved.replace("FC LAYERS 94 43008", wrong), "shared", reference)
+        with self.assertRaises(ValueError):
+            pressure_metrics(saved.replace("295251", "276422"), "shared", reference)
+        with self.assertRaises(ValueError):
+            pressure_metrics(saved.replace("94 43008", "170 43008"), "shared", reference[:6]+[170, 43008])
+
+    def test_repeated_islands_detect_total_and_contiguous_memory_loss(self):
+        from check_restore import check_cycle_memory
+        start = [(200, 190), (160, 153), (155, 150)]
+        next_visit = [(200, 180), (160, 152), (155, 149)]
+        final = [(200, 179), (160, 152), (155, 149)]
+        check_cycle_memory(start + next_visit*3, 4)
+        samples = start + next_visit + final*4
+        check_cycle_memory(samples, 6)
+        for index, changed in ((3, (199, 180)), (6, (200, 175)), (16, (160, 151)),
+                               (17, (155, 148)), (2, (155, 149))):
+            broken = samples.copy()
+            broken[index] = changed
+            with self.assertRaises(ValueError):
+                check_cycle_memory(broken, 6)
+        with self.assertRaises(ValueError):
+            check_cycle_memory(samples[:-1], 6)
+        with self.assertRaises(ValueError):
+            check_cycle_memory(samples[:12], 4)
+
     def test_dense_cycle_checks_each_slot_and_memory_after_swap(self):
         from check_restore import cycle_metrics
         ref = [[169, 0, 8409696, 0, 169, 262803]]

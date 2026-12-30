@@ -31,6 +31,18 @@ fn world(n: usize) -> Game {
     g
 }
 
+// Same number and position of faces, one different material in
+// each chunk. This must not be mistaken for reusable geometry.
+fn vary(g: &mut Game) {
+    for (i, [x, z]) in (-6..=6)
+        .flat_map(|x| (-6..=6).map(move |z| [x, z]))
+        .enumerate()
+    {
+        let cell = g.edits.region([x, z])[i].cell;
+        assert!(g.edits.set(g.terrain, cell, 11));
+    }
+}
+
 fn generate(g: &Game, budget: usize, pack: Allocation) -> Stream {
     let mut s = Stream::new(g.terrain, 6, budget);
     s.allocation = pack;
@@ -40,19 +52,91 @@ fn generate(g: &Game, budget: usize, pack: Allocation) -> Stream {
 }
 
 fn reserved(g: &Game) -> Stream {
+    balanced(g, Allocation::Defer)
+}
+
+fn balanced(g: &Game, mode: Allocation) -> Stream {
     let mut s = Stream::new(g.terrain, 6, DETAIL_LIMIT);
-    s.allocation = Allocation::Defer;
+    s.allocation = mode;
     s.focus([0, 0], [0., -1.], [0.; 2]);
     s.preload_balanced(&g.edits, |_, _| {});
     s
 }
 
+fn build_fixture(path: &str, saved: Option<&str>) {
+    use farcraft::input::{Input, L, R};
+    let mut g = world(224);
+    g.player.pos = [8.5, 84.5, 8.5];
+    g.player.yaw = 0.;
+    g.player.pitch = -1.5;
+    g.building = true;
+    let original = save::encode(&g, 1);
+    let Some(second) = saved else {
+        std::fs::write(path, original).unwrap();
+        return;
+    };
+    assert_eq!(std::fs::read(path).unwrap(), original);
+    let data = std::fs::read(second).unwrap();
+    let after = save::decode(&data).unwrap();
+    assert!((110..=240).contains(&after.ticks));
+    for keys in [R, L, R] {
+        g.tick(Input::default());
+        g.tick(Input {
+            keys,
+            ..Default::default()
+        });
+        assert_eq!(g.edits.get([8, 83, 8]), (keys == R).then_some(10));
+    }
+    assert_eq!(g.edit_count, 3);
+    while g.ticks < after.ticks {
+        g.tick(Input::default());
+    }
+    let expected = save::encode(&g, 2);
+    assert!(data == expected);
+    println!(
+        "{} ticks, {} edits, {} bytes exact",
+        g.ticks,
+        g.edits.0.len(),
+        data.len()
+    );
+}
+
 fn main() {
     if let Some(output) = std::env::args().nth(1) {
+        if output == "--build" {
+            build_fixture(
+                &std::env::args().nth(2).unwrap(),
+                std::env::args().nth(3).as_deref(),
+            );
+            return;
+        }
         let n = std::env::args().nth(2).unwrap().parse().unwrap();
-        assert!(matches!(n, 96 | 128 | 175 | 192 | 224));
-        let g = world(n);
+        assert!(matches!(n, 96 | 128 | 175 | 192 | 224 | 256 | 350));
+        let mut g = world(n);
+        if std::env::args().nth(4).as_deref() == Some("--vary") {
+            assert_eq!(n, 224);
+            vary(&mut g);
+        }
         let compare_reserve = std::env::args().nth(3).as_deref() == Some("--reserve");
+        if std::env::args().nth(3).as_deref() == Some("--shared") {
+            for mode in [Allocation::Defer, Allocation::Shared] {
+                let s = balanced(&g, mode);
+                let quads: usize = s.slots.iter().map(|slot| slot.quads()).sum();
+                println!(
+                    "{} {} {} {} {} {} {} {}",
+                    s.stats.generated,
+                    s.stats.rejected,
+                    s.stats.peak,
+                    s.stats.packed,
+                    s.stats.planned,
+                    quads,
+                    s.slots.iter().filter(|k| k.upper().is_some()).count(),
+                    s.shared_bytes()
+                );
+            }
+            std::fs::write(output, save::encode(&g, 1)).unwrap();
+            return;
+        }
         let cases = if compare_reserve {
             &[Some(Plan), None][..]
         } else {
@@ -283,6 +367,134 @@ fn turns_do_not_retry_missing_chunks_until_space_or_terrain_changes() {
     for (a, b) in s.slots.iter().zip(&reference.slots) {
         assert_eq!(a.key, b.key);
         assert_eq!(a.rim, b.rim);
+        assert!(a.mesh.vertices == b.mesh.vertices);
+    }
+}
+
+#[cfg(test)]
+fn match_geometry(s: &Stream, g: &Game) {
+    let mut full = Stream::new(g.terrain, 6, 32 << 20);
+    full.focus(s.center, [0., -1.], [0.; 2]);
+    full.preload_batch(&g.edits, usize::MAX, |_, _| {});
+    let mut unique = std::collections::BTreeMap::new();
+    for (a, b) in s.slots.iter().zip(&full.slots) {
+        assert_eq!(a.key, b.key);
+        assert_eq!(a.rim, b.rim);
+        assert_eq!(a.mesh.height, b.mesh.height);
+        assert_eq!(a.quads(), b.quads());
+        let pieces = || std::iter::once(&a.mesh).chain(a.upper());
+        assert!(pieces().flat_map(|m| &m.vertices).eq(&b.mesh.vertices));
+        for eye in [[8., 81., 8.], [-16., 17., 19.], [99., 145., -31.]] {
+            let mut actual = Vec::new();
+            let mut expected = Vec::new();
+            for m in pieces() {
+                m.facing(eye, |v| actual.extend_from_slice(v));
+            }
+            b.mesh.facing(eye, |v| expected.extend_from_slice(v));
+            assert!(actual == expected);
+        }
+        if let Some(part) = a.upper() {
+            unique.insert(part.vertices.as_ptr(), part.bytes());
+        }
+    }
+    assert_eq!(s.shared_bytes(), unique.values().sum());
+    let budget = DETAIL_LIMIT
+        + if s.uses_grid_reserve() {
+            farcraft::stream::GRID_RESERVE
+        } else {
+            0
+        };
+    assert!(s.bytes() <= budget && s.stats.peak <= budget);
+    assert!(!s.detail_limited);
+}
+
+#[test]
+fn repeated_sections_preserve_every_face_and_release_their_last_reference() {
+    for n in [175, 192, 224, 350] {
+        let g = world(n);
+        let mut s = Stream::new(g.terrain, 6, DETAIL_LIMIT);
+        s.allocation = Allocation::Shared;
+        s.focus([0; 2], [0., -1.], [0.; 2]);
+        let mut uploads = 0;
+        s.preload_balanced(&g.edits, |s, i| {
+            uploads += usize::from(s.slots[i].upload_upper().is_some());
+        });
+        assert_eq!(uploads, usize::from(n >= 224));
+        assert_eq!(s.stats.rejected, 0);
+        assert_eq!(s.uses_grid_reserve(), n == 192);
+        assert_eq!(s.shared_bytes() > 0, n >= 224);
+        match_geometry(&s, &g);
+        if n != 224 {
+            continue;
+        }
+        for center in [[-2, 1], [13, -1], [0, 0]] {
+            s.focus(center, [0., 1.], [0.; 2]);
+            if center == [13, -1] {
+                assert_eq!(s.shared_bytes(), 0);
+            }
+            s.preload_batch(&g.edits, usize::MAX, |_, _| {});
+            match_geometry(&s, &g);
+        }
+    }
+}
+
+#[test]
+fn changing_one_copy_detaches_only_that_chunk_after_the_fence() {
+    let mut g = world(224);
+    let mut s = balanced(&g, Allocation::Shared);
+    let i = s.slots.iter().position(|a| a.upper().is_some()).unwrap();
+    let k = s.slots[i].key.unwrap();
+    let first = s.slots[i].upper().unwrap().vertices.as_ptr();
+    let others: Vec<_> = s
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(j, a)| i != *j && a.upper().is_some())
+        .map(|(j, _)| j)
+        .collect();
+    assert!(others.len() > 1);
+    for (y, id, same) in [
+        (71, 11, true),
+        (80, 11, false),
+        (80, 10, true),
+        (80, 0, false),
+        (80, 10, true),
+    ] {
+        assert!(g
+            .edits
+            .set(g.terrain, [16 * k[0] + 8, y, 16 * k[1] + 8], id));
+        s.dirty_sections(k, 1 << (y / 16));
+        s.focus([0; 2], [0., -1.], [0.; 2]);
+        let ptr = s.slots[i].upper().map(|m| m.vertices.as_ptr());
+        for _ in 0..8 {
+            s.prepare(&g.edits, None);
+            assert_eq!(s.slots[i].upper().map(|m| m.vertices.as_ptr()), ptr);
+        }
+        assert!(s.ready());
+        assert_eq!(s.publish(&g.edits), Some(i));
+        assert_eq!(
+            s.slots[i].upper().map(|m| m.vertices.as_ptr()),
+            same.then_some(first)
+        );
+        for &j in &others {
+            assert_eq!(s.slots[j].upper().unwrap().vertices.as_ptr(), first);
+        }
+        match_geometry(&s, &g);
+    }
+}
+
+#[test]
+fn shape_alone_never_shares_a_different_material() {
+    let mut g = world(224);
+    vary(&mut g);
+    let plain = reserved(&g);
+    let shared = balanced(&g, Allocation::Shared);
+    assert_eq!(shared.shared_bytes(), 0);
+    assert!(shared.detail_limited);
+    assert_eq!(plain.stats.rejected, shared.stats.rejected);
+    assert_eq!(plain.bytes(), shared.bytes());
+    for (a, b) in plain.slots.iter().zip(&shared.slots) {
+        assert_eq!(a.key, b.key);
         assert!(a.mesh.vertices == b.mesh.vertices);
     }
 }

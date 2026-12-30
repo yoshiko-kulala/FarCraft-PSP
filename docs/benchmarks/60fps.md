@@ -294,3 +294,7 @@ done
 python3 tools/automation/compare.py "$before" "$after" --check-grid --out results/reports/gridfar.html
 python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
 ```
+
+## 通常版の密集した島
+
+[詳細チャンクの復帰と送信面数](optimization-history.md#同じ構造を繰り返す島の詳細地形)は 30 fps を目標とする通常版の PPSSPP 比較。領域は 13×13 と 512 m で固定。3 秒間の旋回は実際のボタン操作で、処理時間によって角度がずれる。視点を固定する検査を分けている。画面交換回数を VSync ごとの新規表示の証明に使わない。実機の Balanced 59.94 fps は未達。

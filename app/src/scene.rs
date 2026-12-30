@@ -32,6 +32,11 @@ unsafe fn detail_upload(copies: &mut Option<Copies>, s: &Stream, i: usize) {
     let data = &s.slots[i].mesh.vertices;
     if !crate::replay::COPIED {
         ge::writeback(data);
+        if sharing_enabled() {
+            if let Some(m) = s.slots[i].upload_upper() {
+                ge::writeback(&m.vertices);
+            }
+        }
         return;
     }
     ge::writeback(copies.as_mut().unwrap().detail.upload(i, data));
@@ -231,16 +236,11 @@ impl Scene {
         self.reset_overlays();
         let mut stream = Stream::new(t, r, farcraft::stream::DETAIL_LIMIT);
         use farcraft::stream::Allocation;
-        let allocation = match option_env!("FC_RESTORE_TRIAL") {
-            Some("off") if crate::SCENE == "play" && env!("PV_LINK") == "0" => {
-                option_env!("FC_MESH_ALLOC")
-            }
-            trial => trial,
-        };
-        stream.allocation = match allocation {
+        stream.allocation = match effective_allocation() {
             Some("packed") => Allocation::Pack,
             Some("planned" | "repeat") => Allocation::Plan,
-            Some("reserve") => Allocation::Defer,
+            Some("shared" | "windowed") if sharing_enabled() => Allocation::Shared,
+            Some("reserve" | "shared" | "windowed") => Allocation::Defer,
             _ => Allocation::Grow,
         };
         if crate::RENDER == "occlusion" {
@@ -597,6 +597,9 @@ impl Scene {
                 | VertexType::INDEX_16BIT,
         );
         let mut detail_models = ge::TerrainModels::new(128.);
+        let clip_dense = sharing_enabled()
+            && effective_allocation() == Some("windowed")
+            && self.stream.as_ref().is_some_and(|s| s.shared_bytes() != 0);
         for (index, (x, z, mesh, slot_id)) in self.meshes().enumerate() {
             if crate::VIEW == "faronly" {
                 break;
@@ -604,9 +607,11 @@ impl Scene {
             let mut slabs = 63;
             let mut cuts = 0;
             if self.horizon.is_some() && self.cull {
-                if matches!(crate::RENDER, "slabs" | "occlusion" | "crop" | "window") && calls < 800
+                if (clip_dense
+                    || matches!(crate::RENDER, "slabs" | "occlusion" | "crop" | "window"))
+                    && calls < 800
                 {
-                    if crate::RENDER == "window" {
+                    if clip_dense || crate::RENDER == "window" {
                         (slabs, cuts) = frustum.window(x, z, mesh.height);
                     } else {
                         slabs = frustum.sections(x, z, mesh.height);
@@ -680,7 +685,24 @@ impl Scene {
             };
             if selective {
                 let local = [eye[0] - x as f32, eye[1], eye[2] - z as f32];
-                if crate::RENDER == "crop" {
+                if clip_dense {
+                    let mut visible = |m: &Mesh| {
+                        if cuts != 0 {
+                            m.cropped(
+                                local,
+                                slabs,
+                                |i| frustum.window_limits(x, z, i, cuts),
+                                &mut submit,
+                            );
+                        } else {
+                            m.filtered(local, |i| slabs & (1 << i) != 0, &mut submit);
+                        }
+                    };
+                    visible(mesh);
+                    if let Some(m) = self.stream.as_ref().and_then(|s| s.slots[slot_id].upper()) {
+                        visible(m);
+                    }
+                } else if crate::RENDER == "crop" {
                     mesh.cropped(local, slabs, |i| frustum.plane_limits(x, z, i), submit);
                 } else if crate::RENDER == "window" && cuts != 0 {
                     mesh.cropped(
@@ -706,10 +728,21 @@ impl Scene {
                         submit,
                     );
                 } else {
-                    mesh.facing(local, submit);
+                    mesh.facing(local, &mut submit);
+                    if sharing_enabled() {
+                        if let Some(m) = self.stream.as_ref().and_then(|s| s.slots[slot_id].upper())
+                        {
+                            m.facing(local, submit);
+                        }
+                    }
                 }
             } else {
                 submit(&mesh.vertices);
+                if sharing_enabled() {
+                    if let Some(m) = self.stream.as_ref().and_then(|s| s.slots[slot_id].upper()) {
+                        submit(&m.vertices);
+                    }
+                }
             }
         }
         detail_format.finish();
@@ -904,6 +937,7 @@ impl Scene {
                 .meshes()
                 .map(|(_, _, m, _)| m.vertices.len() * size_of::<Vertex>())
                 .sum::<usize>()
+            + self.stream.as_ref().map_or(0, Stream::shared_bytes)
             + self.horizon.as_ref().map_or(0, |h| {
                 (h.geometry.len() + h.skirts.len() + self.marks.vertices.len())
                     * size_of::<FarVertex>()
@@ -911,14 +945,28 @@ impl Scene {
     }
 }
 
+fn effective_allocation() -> Option<&'static str> {
+    match option_env!("FC_RESTORE_TRIAL") {
+        Some("off") if crate::SCENE == "play" && env!("PV_LINK") == "0" => {
+            option_env!("FC_MESH_ALLOC")
+        }
+        trial => trial,
+    }
+}
+
+fn sharing_enabled() -> bool {
+    grid_reserve_enabled() && matches!(effective_allocation(), Some("shared" | "windowed"))
+}
+
 fn grid_reserve_enabled() -> bool {
     env!("PV_LINK") == "0"
         && crate::SCENE == "play"
         && crate::RENDER == "stable"
         && option_env!("FC_ROOM_TRACE") != Some("1")
-        && (matches!(option_env!("FC_RESTORE_TRIAL"), Some("repeat" | "reserve"))
-            || (option_env!("FC_RESTORE_TRIAL") == Some("off")
-                && option_env!("FC_MESH_ALLOC") == Some("reserve")))
+        && matches!(
+            effective_allocation(),
+            Some("repeat" | "reserve" | "shared" | "windowed")
+        )
 }
 
 // Publish only on the next call to update, after the GE fence. Keep

@@ -853,6 +853,17 @@ pub unsafe fn run() {
     // The PSPLink build is a bounded hardware test. No reset or host command is needed to exit.
     let linked = env!("PV_LINK") == "1";
     let restore_trial = option_env!("FC_RESTORE_TRIAL").unwrap_or("off");
+    // Only the PPSSPP restore trials measure active play after a load.
+    // Do not include the pause menu, disk I/O or the initial island.
+    let profile_restore =
+        !linked && matches!(restore_trial, "repeat" | "reserve" | "shared" | "windowed");
+    let cold_load = profile_restore || matches!(restore_trial, "full" | "packed" | "planned");
+    let mut restored = false;
+    let mut frames = 0u32;
+    let mut elapsed = 0u32;
+    let mut max_list = 0;
+    let mut max_calls = 0;
+    let mut max_faces = 0;
     let mut power = farcraft::trial::Power::default();
     let mut next_check = 0;
     if linked {
@@ -963,10 +974,7 @@ pub unsafe fn run() {
                         // The old scene is still valid until Snapshot::restore
                         // replaces the world. Compare both edit maps here.
                         let mut kept = if !linked
-                            && !matches!(
-                                restore_trial,
-                                "full" | "packed" | "planned" | "repeat" | "reserve"
-                            )
+                            && !cold_load
                             && crate::RENDER == "stable"
                             && option_env!("FC_ROOM_TRACE") != Some("1")
                             && game.terrain == s.terrain
@@ -1022,7 +1030,13 @@ pub unsafe fn run() {
             });
             previous = clock();
         }
-        let (faces, _) = frame(&mut game, &mut scene);
+        let (faces, calls) = frame(&mut game, &mut scene);
+        let playing = profile_restore && restored && !game.paused && !game.panel;
+        if playing {
+            max_list = max_list.max(sceGuCheckList());
+            max_calls = max_calls.max(calls);
+            max_faces = max_faces.max(faces);
+        }
         sceGuFinish();
         scene.prepare_next(&game);
         ge::wait();
@@ -1030,7 +1044,12 @@ pub unsafe fn run() {
         building_labels(&scene, &mut line);
         sceDisplayWaitVblankStart();
         sceGuSwapBuffers();
+        if playing {
+            frames += 1;
+            elapsed = elapsed.wrapping_add(clock().wrapping_sub(now));
+        }
         if let Some((requested, load, kept, built, rejected, far)) = restore_stats {
+            restored = true;
             let total = clock().wrapping_sub(requested);
             line.clear();
             writeln!(
@@ -1041,7 +1060,7 @@ pub unsafe fn run() {
             if restore_trial == "far" {
                 writeln!(line, "FC HORIZON {far}").unwrap();
             }
-            if matches!(restore_trial, "repeat" | "reserve") {
+            if profile_restore {
                 let h = scene.horizon.as_ref().unwrap();
                 writeln!(
                     line,
@@ -1051,12 +1070,9 @@ pub unsafe fn run() {
                 )
                 .unwrap();
             }
-            if matches!(
-                restore_trial,
-                "full" | "packed" | "planned" | "repeat" | "reserve"
-            ) {
+            if cold_load {
                 let stream = scene.stream.as_ref().unwrap();
-                let quads: usize = stream.slots.iter().map(|s| s.mesh.quads()).sum();
+                let quads: usize = stream.slots.iter().map(|s| s.quads()).sum();
                 writeln!(
                     line,
                     "FC DETAIL {} {} {} {} {}",
@@ -1069,7 +1085,7 @@ pub unsafe fn run() {
                 .unwrap();
             }
             crate::emit(&line);
-            if restore_trial == "reserve" {
+            if matches!(restore_trial, "reserve" | "shared" | "windowed") {
                 line.clear();
                 writeln!(
                     line,
@@ -1079,11 +1095,21 @@ pub unsafe fn run() {
                     sceKernelMaxFreeMemSize()
                 )
                 .unwrap();
+                if matches!(restore_trial, "shared" | "windowed") {
+                    let s = scene.stream.as_ref().unwrap();
+                    writeln!(
+                        line,
+                        "FC LAYERS {} {}",
+                        s.slots.iter().filter(|k| k.upper().is_some()).count(),
+                        s.shared_bytes()
+                    )
+                    .unwrap();
+                }
                 crate::emit(&line);
             }
         }
     }
-    if !linked && matches!(restore_trial, "repeat" | "reserve") {
+    if profile_restore {
         let stream = scene.stream.as_ref().unwrap();
         line.clear();
         writeln!(
@@ -1096,6 +1122,18 @@ pub unsafe fn run() {
             scene.profile[0],
             scene.profile[1],
             scene.late
+        )
+        .unwrap();
+        writeln!(
+            line,
+            "FC DISPLAY {frames} {elapsed} {max_list} {max_calls} {max_faces}"
+        )
+        .unwrap();
+        writeln!(
+            line,
+            "FC CAMERA {} {}",
+            game.player.yaw.to_bits(),
+            game.player.pitch.to_bits()
         )
         .unwrap();
         crate::emit(&line);

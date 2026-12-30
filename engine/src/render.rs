@@ -218,6 +218,52 @@ impl Mesh {
             });
         }
     }
+    // Sections are emitted bottom to top. The last nonempty section can
+    // be separated without changing the order of a single triangle.
+    fn tail(&self) -> Option<(usize, usize)> {
+        let row = (self.height as usize / 16).checked_sub(1)?;
+        let n = self.counts[row].iter().map(|&n| n as usize).sum::<usize>();
+        (n >= 256).then(|| (row, self.vertices.len() - 4 * n))
+    }
+    pub(crate) fn same_tail(&self, other: &Self) -> bool {
+        if self.height != other.height {
+            return false;
+        }
+        let Some((row, start)) = self.tail() else {
+            return false;
+        };
+        let n = self.vertices.len() - start;
+        self.counts[row] == other.counts[row]
+            && other.vertices.len() >= n
+            && self.vertices[start..] == other.vertices[other.vertices.len() - n..]
+    }
+    pub(crate) fn split_tail(
+        &mut self,
+        known: Option<&alloc::rc::Rc<Self>>,
+    ) -> Option<alloc::rc::Rc<Self>> {
+        let (row, start) = self.tail()?;
+        let mut prefix = Vec::new();
+        prefix.try_reserve_exact(start).ok()?;
+        prefix.extend_from_slice(&self.vertices[..start]);
+        let upper = if let Some(known) = known {
+            known.clone()
+        } else {
+            let mut piece = Mesh::default();
+            piece
+                .vertices
+                .try_reserve_exact(self.vertices.len() - start)
+                .ok()?;
+            piece.vertices.extend_from_slice(&self.vertices[start..]);
+            piece.counts[row] = self.counts[row];
+            piece.height = self.height;
+            piece.open[row] = self.open[row];
+            alloc::rc::Rc::new(piece)
+        };
+        self.vertices = prefix;
+        // Keep the combined height for the chunk frustum test.
+        self.counts[row] = [0; 6];
+        Some(upper)
+    }
     // Append a clean section in the same order as meshing from scratch.
     pub(crate) fn copy_section(&mut self, old: &Self, y: i32, limit: usize) -> bool {
         let i = y as usize / 16;

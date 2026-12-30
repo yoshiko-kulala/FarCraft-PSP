@@ -43,7 +43,7 @@ def pressure_metrics(log, mode, reference, require_exit=True):
     peak, packed, planned, quads, fallback = map(int, detail[0])
     limit = 8 << 20
     reserve = [line for line in log.splitlines() if line.startswith("FC RESERVE ")]
-    if mode in ("repeat", "reserve"):
+    if mode in ("repeat", "reserve", "shared", "windowed"):
         active = peak > limit
         vertices = 81 if active else 256
         if reserve != [f"FC RESERVE {int(active)} {361*vertices*8}"]:
@@ -52,6 +52,13 @@ def pressure_metrics(log, mode, reference, require_exit=True):
             limit += 448 << 10
     elif reserve:
         raise ValueError("unexpected reserve on baseline")
+    if mode in ("shared", "windowed"):
+        layers = [line for line in log.splitlines() if line.startswith("FC LAYERS ")]
+        if len(reference) != 8 or layers != [f"FC LAYERS {reference[6]} {reference[7]}"]:
+            raise ValueError("shared layer count or capacity differs from PC")
+        if not 0 <= reference[6] <= built or not 0 <= reference[7] < peak or bool(reference[6]) != bool(reference[7]):
+            raise ValueError("invalid shared layer usage")
+        reference = reference[:6]
     if (kept != 0 or min(built, rejected, packed, planned, quads) < 0 or built + rejected != 169 or not 0 < loading < total
             or fallback != rejected or not 0 < peak <= limit
             or [built, rejected, peak, packed, planned, quads] != reference):
@@ -73,7 +80,49 @@ def turn_metrics(log, reference, defer):
     return extra, pending, survey, mesh, late
 
 
-def run(case, mode, dest, source, reference=None, turn=False):
+def display_metrics(log):
+    rows = [row.split()[2:] for row in log.splitlines() if row.startswith("FC DISPLAY ")]
+    if len(rows) != 1 or len(rows[0]) != 5:
+        raise ValueError("missing active play counters")
+    frames, us, size, calls, faces = map(int, rows[0])
+    if (min(frames, size, calls, faces) <= 0 or us < 3_000_000 or size > 100 * 1024
+            or size % 4 or calls > faces):
+        raise ValueError("empty or over-budget terrain during rotation")
+    return frames, us, size, calls, faces
+
+
+def camera_bits(log):
+    rows = [line.split()[2:] for line in log.splitlines() if line.startswith("FC CAMERA ")]
+    if len(rows) != 1 or len(rows[0]) != 2:
+        raise ValueError("missing final camera angle")
+    bits = struct.pack("<II", *map(int, rows[0]))
+    yaw, pitch = struct.unpack("<ff", bits)
+    if not (-4 <= yaw <= 4 and -1.5 <= pitch <= 1.5):
+        raise ValueError("invalid camera")
+    return bits
+
+
+def compare_endpoints(case, dest, source, reference):
+    # Variable swap rates can change how many input ticks see a held button.
+    # Replay both actual endpoints in fixed views of this disposable FCS.
+    modes = ("shared", "windowed")
+    angles = [camera_bits((dest / f"{case}-{mode}.log").read_text()) for mode in modes]
+    print(case, "yaw and pitch", [struct.unpack("<ff", a) for a in angles], flush=True)
+    for index, bits in enumerate(dict.fromkeys(angles)):
+        fixture = bytearray(source)
+        fixture[48:56] = bits
+        struct.pack_into("<I", fixture, len(fixture)-4, zlib.crc32(fixture[:-4]))
+        name = f"{case}-angle{index}"
+        images = [run(name, mode, dest, fixture, reference) for mode in modes]
+        for mode in modes:
+            if camera_bits((dest / f"{name}-{mode}.log").read_text()) != bits:
+                raise ValueError("camera moved during fixed view")
+        if images[0] != images[1]:
+            raise ValueError(f"{name}: different images at equal camera angles")
+        print(name, "three fixed PNGs matched", flush=True)
+
+
+def run(case, mode, dest, source, reference=None, play=None):
     pbp = ROOT / "build" / f"restore-{mode}" / "EBOOT.PBP"
     verify(pbp.parent, "farcraft-psp.prx")
     with TemporaryDirectory(dir=LOCAL) as tmp:
@@ -85,19 +134,23 @@ def run(case, mode, dest, source, reference=None, turn=False):
                    (4.3, 16384), (4.6, 16384), (8.7, 16), (9.0, 16384),
                    (10.4, 8), (11.1, 8), (11.4, 16), (11.7, 16384)]
         extra = 6 if reference is not None else 0
-        if turn:
-            buttons = buttons[:-3] + [(11.0, 8192, 3.0), (14.7, 8), (15.0, 16), (15.3, 16384)]
+        still = play == "still"
+        if play:
+            rotation = [] if still else [(11.0, 8192, 3.0)]
+            buttons = buttons[:-3] + rotation + [(14.7, 8), (15.0, 16), (15.3, 16384)]
         keys = ",".join(f"{t+extra if t > 5 else t}:{k}:{length[0] if length else 0.1}"
                         for t, k, *length in buttons)
         screens = [(8.5+extra, "loaded"), (10.1+extra, "saved"), (10.8+extra, "world")]
-        if turn:
+        if still:
+            screens = screens[:2] + [((166+i)/10, f"fixed-{i:02}") for i in range(40)]
+        elif play:
             screens.extend([(12.5+extra, "moving"), (14.5+extra, "turned")])
         files = [dest / f"{case}-{mode}-{key}.png" for _, key in screens]
         shots = ",".join(f"{t}:{p}" for (t, _), p in zip(screens, files))
         log = dest / f"{case}-{mode}.log"
         with log.open("wb") as output:
             subprocess.run([LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software",
-                            f"--memstick={tmp}", f"--timeout-emulated={(17 if turn else 14)+extra}",
+                            f"--memstick={tmp}", f"--timeout-emulated={(17 if play else 14)+extra}",
                             f"--press={keys}", f"--screenshot-at={shots}", pbp],
                            env=dict(os.environ, HOME=tmp), cwd=tmp, check=True, timeout=240,
                            stdout=output, stderr=subprocess.STDOUT)
@@ -110,15 +163,21 @@ def run(case, mode, dest, source, reference=None, turn=False):
             raise ValueError(f"{case} {mode}: save or original changed")
         print(case, mode, *result, len(expected), "bytes exact", flush=True)
         frames = [p.read_bytes() for p in files]
-        if turn:
+        if still and camera_bits(log.read_text()) != source[48:56]:
+            raise ValueError("camera changed during stationary comparison")
+        if play:
+            display = display_metrics(log.read_text())
+            print(mode, "frames, elapsed us, peak list bytes, peak draws, peak faces", *display, flush=True)
+        if play == "retry":
             values = turn_metrics(log.read_text(), reference, mode == "reserve")
             print(mode, "extra rejects, pending, survey us, mesh us, late", *values, flush=True)
-        if len(set(frames)) != len(screens) or any(not v.startswith(b"\x89PNG") for v in frames):
+        distinct = frames[:3] if still else frames
+        if len(set(distinct)) != len(distinct) or any(not v.startswith(b"\x89PNG") for v in frames):
             raise ValueError(f"{case} {mode}: missing or stale screen")
         return frames
 
 
-def cycle_metrics(log, references, cycles):
+def cycle_metrics(log, references, cycles, mode="reserve"):
     if log.splitlines().count("FC EXIT") != 1:
         raise ValueError("cycle did not exit normally")
     loads = log.split("FC RESTORE ")[1:]
@@ -133,16 +192,35 @@ def cycle_metrics(log, references, cycles):
         world, free, largest = map(int, memory[0])
         if world != slot or not 0 < largest <= free:
             raise ValueError("wrong slot or invalid memory sample")
-        pressure_metrics("FC RESTORE " + segment, "reserve", references[slot], require_exit=False)
+        pressure_metrics("FC RESTORE " + segment, mode, references[slot], require_exit=False)
         samples.append((free, largest))
     return samples
 
 
+def check_cycle_memory(samples, cycles):
+    # Every load must restore the exact free total for its island.
+    # A different preceding heap layout may initially affect the largest
+    # extent. Require repeatable transitions and a stable final sequence.
+    if len(samples) != cycles * 3 or cycles not in (4, 6):
+        raise ValueError("incomplete memory series")
+    free = [total for total, _ in samples]
+    if free != free[:3]*cycles:
+        raise ValueError("less or more free memory on revisit")
+    observed = {}
+    for step in range(1, len(samples)):
+        key = step % 3, samples[step-1]
+        if observed.setdefault(key, samples[step]) != samples[step]:
+            raise ValueError("different largest block from the same previous sample")
+    stable = 4 if cycles == 6 else 3
+    if samples[-3*stable:] != samples[-3:] * stable:
+        raise ValueError("largest block still changing between revisits")
+
+
 def run_cycle(mode, dest):
-    # A, C and E occupy three different slots. First load the world
-    # that cannot fit, then visit both layouts, then repeat in-process.
+    # A, C and E use separate slots. Alternate between a dense repeated
+    # build, the ordinary grid and the borrowed grid in one process.
     demo = mode == "demo"
-    pbp = ROOT / "build" / ("demo-ppsspp" if demo else "restore-reserve") / "EBOOT.PBP"
+    pbp = ROOT / "build" / ("demo-ppsspp" if demo else f"restore-{mode}") / "EBOOT.PBP"
     verify(pbp.parent, "farcraft-psp.prx")
     if demo and pbp.read_bytes() != (ROOT / "build/demo/EBOOT.PBP").read_bytes():
         raise ValueError("staged PBP differs from demo")
@@ -150,15 +228,16 @@ def run_cycle(mode, dest):
         base = Path(tmp) / "PSP/FARCRAFT_DEV"
         base.mkdir(parents=True)
         references = []
+        policy = "--shared" if mode in ("shared", "windowed") else "--reserve"
         for slot, count in zip("ACE", (224, 175, 192)):
             rows = subprocess.check_output([ROOT / "engine/target/release/examples/mesh_pressure",
-                                            base / f"{slot}.FCS", str(count), "--reserve"], text=True)
+                                            base / f"{slot}.FCS", str(count), policy], text=True)
             references.append([int(v) for v in rows.splitlines()[1].split()])
         originals = {p.name: p.read_bytes() for p in base.iterdir()}
         keys = []
         shots = []
         names = []
-        cycles = 2 if demo else 4
+        cycles = 2 if demo else 6 if mode in ("shared", "windowed") else 4
         for step in range(cycles*3):
             start = 2.8 + step * 9.5
             buttons = [8, 64, 64, 64, 64] + ([32] if step else []) + [16384, 16384]
@@ -181,15 +260,9 @@ def run_cycle(mode, dest):
         if trace.splitlines().count("FC EXIT") != 1:
             raise ValueError("missing FC EXIT")
         if not demo:
-            samples = cycle_metrics(trace, references, cycles)
+            samples = cycle_metrics(trace, references, cycles, mode)
             print("free bytes, largest free block", samples, flush=True)
-            free = [total for total, _ in samples]
-            if free != free[:3]*cycles:
-                raise ValueError("less or more free memory on revisit")
-            # The first cycle starts in the game's empty world. Compare
-            # contiguous extents when re-entering from the same dense world.
-            if samples[3:] != samples[3:6]*(cycles-1):
-                raise ValueError("largest block not stable after the first cycle")
+            check_cycle_memory(samples, cycles)
         frames = [p.read_bytes() for p in names]
         if (any(not v.startswith(b"\x89PNG") for v in frames) or len(set(frames)) != 3
                 or frames[:3]*cycles != frames):
@@ -204,23 +277,42 @@ def main():
                         help="also compare reuse of the 512 m natural horizon")
     parser.add_argument("--reserve", action="store_true",
                         help="compare planned meshes against borrowing space from a smaller far grid")
-    parser.add_argument("--cycle", choices=("demo", "reserve"),
+    parser.add_argument("--cycle", choices=("demo", "reserve", "shared", "windowed"),
                         help="repeat loads of three isolated dense islands in one process, without saving")
-    parser.add_argument("--turn", action="store_true",
-                        help="compare retry policies on a saturated island during a three-second turn")
-    parser.add_argument("--pressure", action="append", type=int, choices=(96, 128, 175, 192, 224),
+    parser.add_argument("--windowed", action="store_true",
+                        help="compare the same shared meshes with tighter frustum limits")
+    parser.add_argument("--vary", action="store_true",
+                        help="give each chunk a distinct material pattern with the same shape")
+    parser.add_argument("--shared", action="store_true",
+                        help="compare whole chunks with shared identical upper sections")
+    play = parser.add_mutually_exclusive_group()
+    play.add_argument("--turn", action="store_true",
+                      help="rotate for three seconds after loading a dense island")
+    play.add_argument("--still", action="store_true",
+                      help="capture 40 identical-view samples at 10 Hz for the shared and windowed comparison")
+    parser.add_argument("--pressure", action="append", type=int, choices=(96, 128, 175, 192, 224, 256, 350),
                         help="isolated blocks per chunk under an 8 MiB detail limit")
     args = parser.parse_args()
+    if args.still and not args.windowed:
+        parser.error("use --still with --shared --windowed")
+    if args.windowed and not args.shared:
+        parser.error("use --windowed with --shared")
+    if args.vary and (not args.shared or args.pressure != [224]):
+        parser.error("use --vary with --shared --pressure 224")
+    if args.shared and (not args.pressure or args.cycle or args.reserve or args.far or args.case):
+        parser.error("use --shared with --pressure only")
+    if not args.shared and any(n > 224 for n in args.pressure or []):
+        parser.error("use --shared for more than 224 blocks")
     if args.cycle and (args.pressure or args.far or args.case or args.reserve or args.turn):
         parser.error("--cycle uses its own three slots")
-    if args.turn:
+    if args.turn and not args.shared:
         if args.pressure or args.far or args.case or args.reserve:
             parser.error("--turn uses its own dense island and retry policies")
         args.reserve = True
         args.pressure = [224]
     if args.reserve and not args.pressure:
         parser.error("--reserve requires --pressure")
-    if not args.reserve and 224 in (args.pressure or []):
+    if not args.shared and not args.reserve and 224 in (args.pressure or []):
         parser.error("use --reserve with 224")
     if args.pressure and (args.far or args.case):
         parser.error("--pressure has separate full, packed and planned builds")
@@ -240,18 +332,43 @@ def main():
             with TemporaryDirectory(dir=LOCAL) as tmp:
                 path = Path(tmp) / "initial.fcs"
                 rows = subprocess.check_output([ROOT / "engine/target/release/examples/mesh_pressure",
-                                                path, str(n), *(["--reserve"] if args.reserve else [])],
+                                                path, str(n), *(["--shared"] if args.shared else
+                                                               ["--reserve"] if args.reserve else []), *(["--vary"] if args.vary else [])],
                                                text=True, cwd=ROOT)
                 reference = [list(map(int, row.split())) for row in rows.splitlines()]
                 source = path.read_bytes()
+            if args.shared:
+                plain, shared = reference
+                if args.vary or n <= 192:
+                    if plain != shared or shared[6:] != [0, 0]:
+                        raise ValueError("mismatched or low-pressure layers must stay private")
+                elif (plain[6:] != [0, 0] or shared[0:2] != [169, 0] or shared[5] < plain[5]
+                      or shared[6] < 2 or shared[2] >= plain[2]):
+                    raise ValueError("expected all chunks, no lost faces and reduced dense capacity")
+                trial = "layers" if args.turn else "still" if args.still else None
+                if args.windowed:
+                    before = run(f"dense{n}", "shared", dest, source, shared, trial)
+                    after = run(f"dense{n}", "windowed", dest, source, shared, trial)
+                    if before[:3] != after[:3] or (args.still and before != after):
+                        raise ValueError("different fixed view from the same shared meshes")
+                    if args.turn:
+                        compare_endpoints(f"dense{n}", dest, source, shared)
+                else:
+                    before = run(f"dense{n}", "reserve", dest, source, plain[:6], trial)
+                    after = run(f"dense{n}", "shared", dest, source, shared, trial)
+                print(n, "slots, shared bytes", *shared[6:], "different PNGs",
+                      sum(a != b for a, b in zip(before, after)), flush=True)
+                if (args.vary or not plain[1]) and before != after:
+                    raise ValueError("shared layers changed a complete island")
+                continue
             if args.reserve:
                 planned, reserve = reference
                 if ((reserve[1] > 0) != (n == 224) or (planned[1] > 0) != (n >= 192)
                         or (n >= 192 and reserve[1] >= planned[1])):
                     raise ValueError("unexpected PC reserve coverage")
                 if args.turn:
-                    before = run(f"dense{n}", "repeat", dest, source, reserve, turn=True)
-                    after = run(f"dense{n}", "reserve", dest, source, reserve, turn=True)
+                    before = run(f"dense{n}", "repeat", dest, source, reserve, play="retry")
+                    after = run(f"dense{n}", "reserve", dest, source, reserve, play="retry")
                     if before[:3] != after[:3]:
                         raise ValueError("different scene before turn")
                     print(n, "moving and final PNGs match", [a == b for a, b in zip(before[3:], after[3:])])

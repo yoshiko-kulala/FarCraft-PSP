@@ -4,7 +4,7 @@ use crate::{
     render::{Mesh, Work, LIMIT_QUADS},
     terrain::{Terrain, Tile},
 };
-use alloc::vec::Vec;
+use alloc::{rc::Rc, vec::Vec};
 pub type Key = [i32; 2];
 pub const DETAIL_LIMIT: usize = 8 << 20;
 // A 512 m shared horizon frees 505,400 vertex bytes. Keep headroom
@@ -18,9 +18,29 @@ pub fn key(x: i32, z: i32) -> Key {
 pub struct Slot {
     pub key: Option<Key>,
     pub mesh: Mesh,
+    upper: Option<Rc<Mesh>>,
     pub dirty_sections: u8,
     blocked: Blocked,
     pub rim: [[(u8, u8); 16]; 4],
+}
+impl Slot {
+    pub fn upper(&self) -> Option<&Mesh> {
+        self.upper.as_deref()
+    }
+    // One reference in the table, one in the new slot. Additional users
+    // see exactly the same immutable GE input, already written back.
+    pub fn upload_upper(&self) -> Option<&Mesh> {
+        self.upper
+            .as_ref()
+            .filter(|m| Rc::strong_count(m) == 2)
+            .map(Rc::as_ref)
+    }
+    pub fn quads(&self) -> usize {
+        self.mesh.quads() + self.upper().map_or(0, Mesh::quads)
+    }
+    fn private_bytes(&self) -> usize {
+        self.mesh.bytes() + self.upload_upper().map_or(0, Mesh::bytes)
+    }
 }
 #[derive(Default, PartialEq, Eq)]
 enum Blocked {
@@ -58,6 +78,13 @@ pub enum Allocation {
     Plan,
     /// Plan dense sections and retry failed jobs only when their inputs change.
     Defer,
+    /// Additionally intern repeated dense sections on a stable, single-list stream.
+    Shared,
+}
+impl Allocation {
+    fn defers(self) -> bool {
+        matches!(self, Self::Defer | Self::Shared)
+    }
 }
 struct Job {
     part: usize,
@@ -70,6 +97,8 @@ pub struct Stream {
     pub path: Path,
     pub allocation: Allocation,
     faces: Vec<crate::meshing::Face>,
+    templates: Vec<Rc<Mesh>>,
+    share_dense: bool,
     pub occlusion: Option<alloc::boxed::Box<crate::occlusion::Field>>,
     masks: crate::planes::Planes,
     pub terrain: Terrain,
@@ -97,6 +126,8 @@ impl Stream {
             path: Path::Standard,
             allocation: Allocation::Grow,
             faces: Vec::new(),
+            templates: Vec::new(),
+            share_dense: false,
             occlusion: None,
             masks: Default::default(),
             radius,
@@ -163,8 +194,58 @@ impl Stream {
     pub fn pending(&self) -> usize {
         self.queue.len() + (self.job.is_some() && !self.preview) as usize
     }
+    pub fn shared_bytes(&self) -> usize {
+        self.templates.iter().map(|m| m.bytes()).sum()
+    }
     pub fn bytes(&self) -> usize {
-        self.slots.iter().map(|s| s.mesh.bytes()).sum::<usize>() + self.work.mesh.bytes()
+        self.slots.iter().map(|s| s.mesh.bytes()).sum::<usize>()
+            + self.work.mesh.bytes()
+            + self.shared_bytes()
+    }
+    fn collect_templates(&mut self) {
+        self.templates.retain(|m| Rc::strong_count(m) > 1);
+    }
+    fn share_tail(&mut self, i: usize) -> Option<Rc<Mesh>> {
+        // Avoid bookkeeping for ordinary scenes. Only split a candidate
+        // after an exact match in a different slot or a live template.
+        if self.allocation != Allocation::Shared
+            || self.stats.peak < self.limit / 2
+            || self.path != Path::Standard
+        {
+            return None;
+        }
+        if !self.share_dense {
+            // Estimate full occupancy after half the byte budget is in use.
+            // Once activated, keep the same policy across eviction/re-entry.
+            let n = self.slots.len() as u64;
+            let capacity = self.limit + if self.grid_reserve { GRID_RESERVE } else { 0 };
+            if !self.detail_limited
+                && self.stats.peak as u64 * n
+                    <= capacity as u64 * n.min(self.stats.generated as u64)
+            {
+                return None;
+            }
+            self.share_dense = true;
+        }
+        let m = &mut self.work.mesh;
+        if let Some(hit) = self.templates.iter().find(|other| m.same_tail(other)) {
+            return m.split_tail(Some(hit));
+        }
+        if self.templates.len() == 8
+            || !self
+                .slots
+                .iter()
+                .enumerate()
+                .filter(|(j, s)| *j != i && s.key.is_some() && s.upper.is_none())
+                .take(4)
+                .any(|(_, s)| m.same_tail(&s.mesh))
+        {
+            return None;
+        }
+        self.templates.try_reserve(1).ok()?;
+        let part = m.split_tail(None)?;
+        self.templates.push(part.clone());
+        Some(part)
     }
     /// A failed edit stays marked dirty for a later rebuild, but must
     /// not keep the synchronous editing path active every frame.
@@ -234,6 +315,7 @@ impl Stream {
                         }
                         self.stats.replaced += 1;
                     }
+                    slot.upper = None;
                     slot.mesh.clear();
                     slot.dirty_sections = 0;
                 }
@@ -244,6 +326,9 @@ impl Stream {
                     self.queue.push(k);
                 }
             }
+        }
+        if moved {
+            self.collect_templates();
         }
         let index = |[x, z]: Key| {
             let n = r * 2 + 1;
@@ -287,6 +372,7 @@ impl Stream {
             || self.occlusion.is_some()
             || self.job.is_some()
             || !self.queue.is_empty()
+            || !self.templates.is_empty()
             || self.grid_reserve
             || self.stats.rejected != 0
             || self
@@ -330,6 +416,7 @@ impl Stream {
         }
         self.work.mesh = Mesh::default();
         self.stats = Stats::default();
+        self.share_dense = false;
         self.direction = [99, 99];
         self.focus(center, [0., -1.], [0.; 2]);
         Some(kept)
@@ -409,7 +496,11 @@ impl Stream {
         let slot = &self.slots[self.index(job.key)];
         let reuse = slot.key == Some(job.key) && slot.dirty_sections & (1 << (job.y / 16)) == 0;
         let ok = if reuse {
-            self.work.mesh.copy_section(&slot.mesh, job.y, LIMIT_QUADS)
+            let from = slot
+                .upper()
+                .filter(|m| m.height as i32 == job.y + 16)
+                .unwrap_or(&slot.mesh);
+            self.work.mesh.copy_section(from, job.y, LIMIT_QUADS)
         } else if matches!(
             self.path,
             Path::Masked | Path::Buried | Path::Materials | Path::PatchBits | Path::Sliced
@@ -470,7 +561,7 @@ impl Stream {
             }
             let start = self.work.mesh.vertices.len();
             // Only a dense final section knows the final allocation size.
-            let plan = matches!(self.allocation, Allocation::Plan | Allocation::Defer)
+            let plan = (self.allocation == Allocation::Plan || self.allocation.defers())
                 && job.y + 16 > job.top
                 && {
                     let changes = edits.region(job.key);
@@ -503,7 +594,7 @@ impl Stream {
             ok
         };
         if !ok {
-            if self.allocation == Allocation::Defer && !self.preview {
+            if self.allocation.defers() && !self.preview {
                 let i = self.index(job.key);
                 self.slots[i].blocked = Blocked::Faces;
                 self.work.mesh = Mesh::default();
@@ -527,7 +618,8 @@ impl Stream {
         // pack oversized edited candidates, except during recovery: a
         // freshly cleared chunk can still hold the previous build's
         // allocation. Never relocate a resident mesh in the GE queue.
-        let recovering = self.detail_limited && self.allocation == Allocation::Defer;
+        let recovering = self.detail_limited && self.allocation.defers();
+        let upper = self.share_tail(i);
         let v = &mut self.work.mesh.vertices;
         if self.allocation != Allocation::Grow
             && v.capacity() > v.len()
@@ -541,7 +633,13 @@ impl Stream {
                 self.stats.packed += 1;
             }
         }
-        let released = recovering && self.slots[i].mesh.bytes() > self.work.mesh.bytes();
+        let released = recovering
+            && self.slots[i].private_bytes()
+                > self.work.mesh.bytes()
+                    + upper
+                        .as_ref()
+                        .filter(|m| Rc::strong_count(m) == 2)
+                        .map_or(0, |m| m.bytes());
         if self.bytes() > self.limit {
             // Reclaim oversized capacities before rejecting the candidate.
             for s in &mut self.slots {
@@ -552,9 +650,11 @@ impl Stream {
             // Preserve the original packing threshold and reclaim spare
             // capacities before borrowing from the far vertex allocation.
             let limit = self.limit + if self.grid_reserve { GRID_RESERVE } else { 0 };
-            if self.bytes() - self.slots[i].mesh.bytes() > limit {
+            if self.bytes() - self.slots[i].private_bytes() > limit {
                 self.work.mesh = Mesh::default();
-                if self.allocation == Allocation::Defer {
+                drop(upper);
+                self.collect_templates();
+                if self.allocation.defers() {
                     self.slots[i].blocked = Blocked::Bytes;
                 }
                 self.detail_limited = true;
@@ -565,6 +665,8 @@ impl Stream {
         }
         let slot = &mut self.slots[i];
         core::mem::swap(&mut self.work.mesh, &mut slot.mesh);
+        let replaced_upper = slot.upper.is_some();
+        slot.upper = upper;
         // Preserve surface samples for stitching. No terrain evaluation in the seam loop.
         for i in 0..16 {
             for (side, (x, z)) in [(0, i), (15, i), (i, 0), (i, 15)].into_iter().enumerate() {
@@ -611,6 +713,9 @@ impl Stream {
         }
         slot.key = Some(job.key);
         slot.dirty_sections = 0;
+        if replaced_upper {
+            self.collect_templates();
+        }
         if released {
             // A smaller replacement can make an earlier candidate fit
             // even if the player never moves or turns the camera again.
