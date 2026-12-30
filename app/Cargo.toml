@@ -20,6 +20,8 @@ splice-align = ["splice-pack", "farcraft/splice-align"]
 splice-wide = ["splice-align", "farcraft/splice-wide"]
 splice-scroll = ["splice-wide", "farcraft/splice-scroll"]
 splice-retire = ["splice-scroll"]
+splice-lattice = ["splice-retire", "farcraft/splice-lattice"]
+splice-shade = ["splice-lattice"]
 splice-rows = ["splice", "farcraft/splice-rows"]
 spans = ["farcraft/spans"]
 

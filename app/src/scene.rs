@@ -384,30 +384,25 @@ impl Scene {
             h.enable_fringe();
         }
         #[cfg(feature = "splice")]
-        if matches!(
-            crate::RENDER,
-            "splice"
-                | "splice-mask"
-                | "splice-rows"
-                | "splice-fringe"
-                | "splice-pack"
-                | "splice-align"
-                | "splice-wide"
-                | "splice-scroll"
-                | "splice-retire"
-        ) && cull
-        {
+        if cull && (crate::RENDER == "splice" || crate::RENDER.starts_with("splice-")) {
             h.enable_splice();
             #[cfg(feature = "splice-pack")]
-            if matches!(
+            if !matches!(
                 crate::RENDER,
-                "splice-pack" | "splice-align" | "splice-wide" | "splice-scroll" | "splice-retire"
+                "splice" | "splice-mask" | "splice-rows" | "splice-fringe"
             ) {
                 h.enable_packing();
             }
             #[cfg(feature = "splice-scroll")]
-            if matches!(crate::RENDER, "splice-scroll" | "splice-retire") {
-                h.enable_scroll_reuse(crate::RENDER == "splice-retire");
+            if matches!(
+                crate::RENDER,
+                "splice-scroll" | "splice-retire" | "splice-lattice" | "splice-shade"
+            ) {
+                h.enable_scroll_reuse(crate::RENDER != "splice-scroll");
+            }
+            #[cfg(feature = "splice-lattice")]
+            if matches!(crate::RENDER, "splice-lattice" | "splice-shade") {
+                h.enable_patch_sampling(crate::RENDER == "splice-shade");
             }
             #[cfg(feature = "splice-rows")]
             if crate::RENDER == "splice-rows" {

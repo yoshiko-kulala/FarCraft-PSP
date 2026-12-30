@@ -152,11 +152,13 @@ impl<const S: u32> Layer<S> {
 }
 
 impl Terrain {
-    pub(crate) fn patch_samples(
+    /// Lighting samples are only needed above sea level. Keep an eager
+    /// version for comparing both paths with identical noise interpolation.
+    pub(crate) fn patch_samples<const SKIP_SUBMERGED: bool>(
         self,
         [a, b]: [i32; 2],
         step: i32,
-        mut visit: impl FnMut(usize, Column, Column),
+        mut visit: impl FnMut(usize, Column, Option<Column>),
     ) {
         let (x, z) = (a * 64, b * 64);
         let s = self.seed;
@@ -194,7 +196,9 @@ impl Terrain {
             let shade = row(z + 3);
             for i in 0..=64 / step {
                 let x = x + i * step;
-                visit((j * 9 + i) as usize, base(x), shade(x + 5));
+                let c = base(x);
+                let probe = (!SKIP_SUBMERGED || c.ground as i32 > SEA).then(|| shade(x + 5));
+                visit((j * 9 + i) as usize, c, probe);
             }
         }
     }
@@ -545,11 +549,17 @@ fn patch_grid_matches_individual_queries() {
         for step in [8, 16] {
             for x in [-1562495, -11, -4, -1, 0, 1, 3, 10, 1562496] {
                 for z in -9..9 {
-                    t.patch_samples([x, z], step, |i, a, b| {
+                    t.patch_samples::<false>([x, z], step, |i, a, b| {
                         let u = x * 64 + i as i32 % 9 * step;
                         let v = z * 64 + i as i32 / 9 * step;
                         assert_eq!(a, t.ground(u, v));
-                        assert_eq!(b, t.ground(u + 5, v + 3));
+                        assert_eq!(b, Some(t.ground(u + 5, v + 3)));
+                    });
+                    t.patch_samples::<true>([x, z], step, |i, a, b| {
+                        let u = x * 64 + i as i32 % 9 * step;
+                        let v = z * 64 + i as i32 / 9 * step;
+                        assert_eq!(a, t.ground(u, v));
+                        assert_eq!(b, (a.ground as i32 > SEA).then(|| t.ground(u + 5, v + 3)));
                     });
                 }
             }

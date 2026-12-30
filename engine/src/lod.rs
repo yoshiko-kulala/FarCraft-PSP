@@ -341,6 +341,8 @@ pub struct Horizon {
     group: usize,
     rolling: bool,
     lattice: bool,
+    #[cfg(any(test, feature = "splice-lattice"))]
+    skip_submerged: bool,
     border: bool,
     tile_edges: bool,
     terrain: Option<Terrain>,
@@ -554,6 +556,8 @@ impl Horizon {
             group: 0,
             rolling: false,
             lattice: false,
+            #[cfg(any(test, feature = "splice-lattice"))]
+            skip_submerged: false,
             border: false,
             tile_edges: false,
             terrain: None,
@@ -753,6 +757,13 @@ impl Horizon {
         }
         ([low, high], shared)
     }
+    #[cfg(any(test, feature = "splice-lattice"))]
+    pub fn enable_patch_sampling(&mut self, skip_submerged: bool) {
+        assert!(self.last.is_none() && self.retire_missing);
+        self.lattice = true;
+        self.skip_submerged = skip_submerged;
+    }
+
     fn rebuild(&mut self, t: Terrain, k: Key, i: usize) {
         let mut nodes = [(0i16, 0u16); 81];
         let step = self.step;
@@ -776,12 +787,21 @@ impl Horizon {
             [low, high] = bounds;
             self.shared_samples = self.shared_samples.wrapping_add(shared);
         } else if self.lattice {
-            t.patch_samples(k, step, |i, a, b| {
-                let node = lit(a, || b.surface());
+            let visit = |i: usize, a, b: Option<crate::terrain::Column>| {
+                let node = lit(a, || b.unwrap().surface());
                 low = low.min(node.0);
                 high = high.max(node.0);
                 nodes[i] = node;
-            });
+            };
+            #[cfg(any(test, feature = "splice-lattice"))]
+            let skip = self.skip_submerged;
+            #[cfg(not(any(test, feature = "splice-lattice")))]
+            let skip = false;
+            if skip {
+                t.patch_samples::<true>(k, step, visit);
+            } else {
+                t.patch_samples::<false>(k, step, visit);
+            }
         } else {
             [low, high] = grid(t, k, step, &mut nodes);
         }
@@ -2317,6 +2337,39 @@ fn packed_scroll_retiring_only_missing_detail_matches_every_upload() {
         h.enable_packing();
         h.enable_scroll_reuse(true);
     }));
+}
+
+#[test]
+fn reused_patch_samples_preserve_seams_above_and_below_sea_level() {
+    for compare in [false, true] {
+        let mut s = Stream::new(Terrain::islands(7), 6, 8 << 20);
+        for d in [256, 512, 1024] {
+            let mut full = Horizon::new(d);
+            let mut fast = Horizon::new(d);
+            fast.enable_splice();
+            fast.enable_packing();
+            fast.enable_scroll_reuse(true);
+            fast.enable_patch_sampling(compare);
+            for center in [[-1, -1], [0, 0], [4, 3], [4, 4], [-1300, 1099]] {
+                s.focus(center, [0., -1.], [0.; 2]);
+                for n in [0, 1, 7, 0] {
+                    if n > 0 {
+                        s.preload_batch(&crate::edit::Edits::default(), n, |_, _| {});
+                    }
+                    full.sync(&s, |_| {});
+                    fast.sync(&s, |_| {});
+                    assert_eq!(fast.geometry, full.geometry);
+                    assert_eq!(fast.skirts, full.skirts);
+                    assert_eq!(fast.deferred, full.deferred);
+                    assert!(fast.patches.iter().zip(&full.patches).all(|(a, b)| (
+                        a.key, a.heights, a.mask
+                    ) == (
+                        b.key, b.heights, b.mask
+                    )));
+                }
+            }
+        }
+    }
 }
 
 #[test]

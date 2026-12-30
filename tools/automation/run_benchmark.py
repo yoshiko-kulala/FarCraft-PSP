@@ -270,6 +270,9 @@ def save(batch, rows, planned):
 SCENES = ("hello", "triangle", "islands", "grid", "flat", "ridge", "caves", "checker", "arch", "panorama", "stream", "horizon", "walk", "pause", "glide", "build")
 MODES = ("baseline", "rgb565", "i8", "i16", "indexed", "strip", "small", "reuse", "overlap",
          "rgba", "clut4", "clut8", "swizzle", "vram", "flush")
+SEAM_TRACES = ("splice", "fringe", "splice-fringe", "splice-pack", "splice-align", "splice-wide",
+               "splice-scroll", "splice-retire", "splice-lattice", "splice-shade")
+SEAM_MODES = (*SEAM_TRACES, "footprint", "splice-mask", "splice-rows")
 LIGHTING = ("lamps", "roofs", "lit", "reach", "lightwork", "litmask", "retain", "stride", "strata", "late", "relight")
 TERRAIN_PROFILES = {"performance": (4, 512), "balanced": (6, 512), "quality": (8, 512), "extreme": (6, 1024)}
 FLIGHTS = ("summit", "high", "forest", "dive", "turn", "coast", "frontier")
@@ -295,18 +298,18 @@ def main():
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable",*LIGHTING,"ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","crop","window","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","tileedges","gridfar","splice","fringe","footprint","splice-mask","splice-rows", "splice-fringe", "splice-pack", "splice-align", "splice-wide", "splice-scroll", "splice-retire","aged","aged-ring","carry","postwait","postwait30","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable",*LIGHTING,"ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","crop","window","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","tileedges","gridfar",*SEAM_MODES,"aged","aged-ring","carry","postwait","postwait30","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
     parser.add_argument("--rust-opt", choices=("2", "3", "s", "z"),
                         help="override Cargo release optimization in a PPSSPP Rust build")
     parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)
     args = parser.parse_args()
-    if args.renderer in ("ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "crop", "window", "tileedges", "gridfar", "splice", "fringe", "footprint", "splice-mask", "splice-rows", "splice-fringe", "splice-pack", "splice-align", "splice-wide", "splice-scroll", "splice-retire") and args.target != "ppsspp":
+    if args.renderer in ("ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "crop", "window", "tileedges", "gridfar", *SEAM_MODES) and args.target != "ppsspp":
         parser.error("these rendering experiments require PPSSPP")
     if (args.timeline or args.renderer in ("aged", "aged-ring", "carry")) and (
             args.target != "ppsspp" or args.language != "rust" or args.scenario != "glide" or args.view != "full"):
         parser.error("these flight experiments require PPSSPP and full view")
     if args.timeline and args.renderer not in (
-            "stable", "masks", "slices", "adaptive", "carry", "splice", "fringe", "splice-fringe", "splice-pack", "splice-align", "splice-wide", "splice-scroll", "splice-retire"):
+            "stable", "masks", "slices", "adaptive", "carry", *SEAM_TRACES):
         parser.error("unsupported renderer for the flight timeline")
     if args.renderer == "postwait30" and args.terrain != "quality":
         parser.error("postwait30 is a Quality-only experiment")

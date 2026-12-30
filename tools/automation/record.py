@@ -9,7 +9,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from metrics import postwait_metrics
-from run_benchmark import FLIGHTS, LIGHTING, LOCAL, ROOT, TERRAIN_PROFILES, verify
+from run_benchmark import FLIGHTS, LIGHTING, LOCAL, ROOT, SEAM_MODES, TERRAIN_PROFILES, verify
 
 
 DEPOTS = ("depot", "shuttle")
@@ -163,7 +163,7 @@ def main():
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable", *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "tileedges", "gridfar", "splice", "fringe", "footprint", "splice-mask", "splice-rows", "splice-fringe", "splice-pack", "splice-align", "splice-wide", "splice-scroll", "splice-retire", "aged", "aged-ring", "carry", "postwait", "postwait30", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable", *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "tileedges", "gridfar", *SEAM_MODES, "aged", "aged-ring", "carry", "postwait", "postwait30", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     parser.add_argument("--coverage", action="store_true", help="track missing detail chunks for each flight frame")
     parser.add_argument("--budget-ms", type=int, choices=(2, 4, 6, 8, 14),

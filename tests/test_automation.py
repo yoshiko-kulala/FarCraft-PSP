@@ -766,10 +766,18 @@ class AutomationTest(unittest.TestCase):
                 self.assertEqual(err.exception.code, 2)
                 run.assert_not_called()
 
+    def test_seam_renderers_cover_each_experimental_cargo_feature(self):
+        import tomllib
+        app = tomllib.loads((runner.ROOT / "app/Cargo.toml").read_text())
+        modes = {key for key in app["features"] if key.startswith("splice") or key in ("fringe", "footprint")}
+        self.assertCountEqual(modes, runner.SEAM_MODES)
+        self.assertIn("splice-lattice", runner.SEAM_TRACES)
+        self.assertIn("splice-shade", runner.SEAM_TRACES)
+
     def test_replays_are_rejected_before_device_access(self):
         from contextlib import redirect_stderr
         from io import StringIO
-        for mode in ("paced", "staged", "ahead", "ranges", "crop", "window", "splice", "fringe", "footprint", "splice-mask", "splice-rows", "splice-fringe", "splice-pack", "splice-align", "splice-wide", "splice-scroll", "splice-retire", "aged", "aged-ring", "carry", "postwait", "postwait30"):
+        for mode in ("paced", "staged", "ahead", "ranges", "crop", "window", *runner.SEAM_MODES, "aged", "aged-ring", "carry", "postwait", "postwait30"):
             argv = ["run_benchmark.py", "--target", "psp", "--scenario", "glide",
                     "--mode", "high", "--renderer", mode]
             with patch.object(sys, "argv", argv), patch.object(runner, "run_one") as run:
