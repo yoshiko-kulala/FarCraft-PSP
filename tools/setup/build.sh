@@ -45,6 +45,9 @@ if [[ $FC_TIMELINE == 1 && ${FC_SCENE:-} == play ]]; then
     [[ $target == ppsspp && $language == rust && $FC_VIEW == full &&
        $FC_RENDER =~ ^(stable|splice-quads)$ && $FC_RADIUS == 6 && $FC_FAR == 512 &&
        $FC_BUDGET == 14 && $FC_CLIP == standard ]] || exit 2
+elif [[ $FC_TIMELINE == 1 && $FC_VIEW == bend ]]; then
+    [[ $target == ppsspp && $language == rust && ${FC_SCENE:-} == walk &&
+       $FC_RENDER =~ ^(stable|window|masks|slices|adaptive)$ ]] || exit 2
 elif [[ $FC_TIMELINE != 0 ]]; then
     [[ $FC_TIMELINE == 1 && $target == ppsspp && $language == rust && ${FC_SCENE:-} == glide &&
        $FC_VIEW == full && $FC_RENDER =~ ^(stable|masks|slices|adaptive|carry|${seam_traces})$ &&
@@ -64,7 +67,7 @@ fi
 FC_COVERAGE=${FC_COVERAGE:-0}
 if [[ $FC_COVERAGE != 0 ]]; then
     [[ $FC_COVERAGE == 1 && $target == ppsspp && $language == rust && ${FC_SCENE:-} == movie &&
-       ${FC_MODE:-} =~ ^(summit|high|forest|dive|turn|coast|frontier)$ && ! $FC_RENDER =~ ^(paced|staged|ahead)$ ]] || exit 2
+       ${FC_MODE:-} =~ ^(summit|high|forest|dive|turn|coast|frontier|bend)$ && ! $FC_RENDER =~ ^(paced|staged|ahead)$ ]] || exit 2
 fi
 export FC_PER_TICK=${FC_PER_TICK:-0}
 [[ $FC_PER_TICK == 0 || ( $FC_PER_TICK == 1 && $FC_COVERAGE == 1 ) ]] || exit 2
@@ -85,10 +88,13 @@ if [[ $FC_VIEW == tower-deck && $FC_RENDER == window && $target == psp &&
       $PV_LINK == 1 && $FC_TERRAIN_PASS == both && $FC_SCENE == walk && $PV_CAPTURE == 0 ]]; then
     deck_window=1
 fi
-window_trial=0
-if [[ $FC_VIEW =~ ^(current|bend|tower-deck)$ && $FC_RENDER != stable ]]; then
+diagnostic=0
+if [[ $FC_VIEW == bend && $target == ppsspp && $PV_LINK == 0 &&
+      ( $FC_TIMELINE == 1 || $FC_COVERAGE == 1 ) && $FC_RENDER =~ ^(masks|slices|adaptive)$ ]]; then
+    diagnostic=1
+elif [[ $FC_VIEW =~ ^(current|bend|tower-deck)$ && $FC_RENDER != stable ]]; then
     [[ ( $target == ppsspp && $PV_LINK == 0 && $FC_RENDER == window ) || $deck_window == 1 ]] || exit 2
-    window_trial=1
+    diagnostic=1
 fi
 if [[ $FC_VIEW == tower-water && ! $FC_RENDER =~ ^(sky-cycle|sky-shallows)$ ]]; then exit 2; fi
 if [[ $FC_RENDER == sky-shallows && $FC_VIEW != tower-water ]]; then exit 2; fi
@@ -97,8 +103,10 @@ if [[ $FC_RENDER =~ ^(sky-bank|sky-batch|sky-initial)$ && $FC_VIEW != tower-line
 if [[ $FC_VIEW =~ $tower_view ]]; then
     [[ $language == rust && ( ( $FC_SCENE == walk && $FC_MODE == baseline ) ||
        ( $target == ppsspp && $FC_SCENE == movie && $FC_MODE == "$FC_VIEW" ) ) &&
-       $FC_SEED == 7 && $FC_RADIUS == 6 && $FC_FAR == 512 && $FC_BUDGET == 14 &&
-       ( $FC_RENDER =~ ^(stable|${tower_modes})$ || $window_trial == 1 ) && $FC_CLIP == standard && $PV_SECONDS == 4 ]] || exit 2
+       $FC_SEED == 7 && $FC_RADIUS == 6 && $FC_FAR == 512 &&
+       ( $FC_BUDGET == 14 || ( $FC_VIEW == bend && $target == ppsspp &&
+                              ( $FC_TIMELINE == 1 || $FC_COVERAGE == 1 ) ) ) &&
+       ( $FC_RENDER =~ ^(stable|${tower_modes})$ || $diagnostic == 1 ) && $FC_CLIP == standard && $PV_SECONDS == 4 ]] || exit 2
     # This ordinary game save is generated on the PC. Only the initial
     # island is embedded in the PRX. Expected results stay on the host.
     mkdir -p build/tower

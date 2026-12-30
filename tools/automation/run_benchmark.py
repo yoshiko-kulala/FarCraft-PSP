@@ -16,7 +16,7 @@ import sys
 import tempfile
 from time import monotonic, sleep
 
-from metrics import CROSSING_MODES, SAVE_TRIALS, check_power, check_trial_reference, parse, memory_snapshot, postwait_metrics
+from metrics import BEND_TRACES, CROSSING_MODES, SAVE_TRIALS, check_power, check_trial_reference, parse, memory_snapshot, postwait_metrics
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / ".local"
@@ -359,7 +359,7 @@ def main():
                         help="require this PSP user partition size before launch")
     parser.add_argument("--capture", action="store_true")
     parser.add_argument("--timeline", action="store_true",
-                        help="save per-frame CPU and wait times in a PPSSPP flight")
+                        help="save per-frame CPU and wait times in a PPSSPP flight or bend trial")
     parser.add_argument("--view", choices=("full",*SAVE_TRIALS,"archive","workshop","relamp","geology","underground","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
     parser.add_argument("--terrain-pass", choices=("both", "detail", "horizon"), default="both",
                         help="PPSSPP only, isolate drawing without changing the save or streaming")
@@ -379,10 +379,13 @@ def main():
                           "crop", "window", "tileedges", "gridfar", *SEAM_MODES)
             and args.target != "ppsspp" and not deck_window):
         parser.error("these rendering experiments require PPSSPP")
-    if (args.timeline or args.renderer in ("aged", "aged-ring", "carry")) and (
+    bend_trace = (args.timeline and args.target == "ppsspp" and args.language == "rust"
+                  and args.scenario == "walk" and args.view == "bend"
+                  and args.renderer in BEND_TRACES)
+    if not bend_trace and (args.timeline or args.renderer in ("aged", "aged-ring", "carry")) and (
             args.target != "ppsspp" or args.language != "rust" or args.scenario != "glide" or args.view != "full"):
         parser.error("these flight experiments require PPSSPP and full view")
-    if args.timeline and args.renderer not in (
+    if args.timeline and not bend_trace and args.renderer not in (
             "stable", "masks", "slices", "adaptive", "carry", *SEAM_TRACES):
         parser.error("unsupported renderer for the flight timeline")
     if args.renderer == "postwait30" and args.terrain != "quality":
@@ -406,10 +409,10 @@ def main():
         parser.error("command list diagnostics require PPSSPP and --view fixed")
     if args.renderer in TOWER_TRIALS and args.view not in SAVE_TRIALS:
         parser.error("tower experiments require a tower view")
-    window_trial = deck_window or (
+    diagnostic = bend_trace or deck_window or (
         args.target == "ppsspp" and args.view in ("current", "bend") and args.renderer == "window")
-    if args.view in ("tower-deck", "current", "bend") and args.renderer != "stable" and not window_trial:
-        parser.error("use stable, or window on the night deck or PPSSPP channel")
+    if args.view in ("tower-deck", "current", "bend") and args.renderer != "stable" and not diagnostic:
+        parser.error("use stable, the supported window trial or a PPSSPP bend trace")
     if (args.view == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
             or args.renderer == "sky-shallows" and args.view != "tower-water"):
         parser.error("select the water channel with sky-cycle or sky-shallows")
@@ -418,8 +421,8 @@ def main():
         parser.error("select a matching tower-lines renderer")
     if args.view in SAVE_TRIALS and (
             args.scenario != "walk" or args.duration != 4 or args.seed != 7 or args.repeat != 1
-            or (args.renderer not in ("stable", *TOWER_TRIALS) and not window_trial)
-            or args.budget_ms != 14 or args.terrain != "balanced"
+            or (args.renderer not in ("stable", *TOWER_TRIALS) and not diagnostic)
+            or (args.budget_ms != 14 and not bend_trace) or args.terrain != "balanced"
             or args.clip != "standard" or args.rust_opt or args.target == "psp" and (
                 args.partition_mib != 55 or args.capture)):
         parser.error("save trial requires one four-second Balanced walk with seed 7, "

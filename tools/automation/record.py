@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from metrics import SAVE_TRIALS, TOWER_VIEWS, check_trial_reference, current_metrics, check_tower_reference, cutter_metrics, postwait_metrics, tower_metrics, unload_metrics
+from metrics import BEND_TRACES, SAVE_TRIALS, TOWER_VIEWS, check_trial_reference, current_metrics, check_tower_reference, cutter_metrics, postwait_metrics, tower_metrics, unload_metrics
 from run_benchmark import BANK_TRIALS, CUTTER_TRIALS, FLIGHTS, LIGHTING, LOCAL, ROOT, SEAM_MODES, TERRAIN_PROFILES, TOWER_TRIALS, verify
 
 
@@ -220,24 +220,26 @@ def main():
                         help="PPSSPP experiment for the near clipping correction")
     parser.add_argument("--renderer", choices=("stable", *TOWER_TRIALS, *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "tileedges", "gridfar", *SEAM_MODES, "aged", "aged-ring", "carry", "postwait", "postwait30", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
-    parser.add_argument("--coverage", action="store_true", help="track missing detail chunks for each flight frame")
+    parser.add_argument("--coverage", action="store_true", help="track missing detail chunks during flight or the bend descent")
     parser.add_argument("--per-tick", action="store_true", help="record every simulation tick with --coverage")
     parser.add_argument("--budget-ms", type=int, choices=(2, 4, 6, 8, 14),
                         default=os.environ.get("FC_BUDGET", "14"), help="terrain preparation target per frame")
     args = parser.parse_args()
     if args.renderer in TOWER_TRIALS and args.route not in TOWER_VIEWS:
         parser.error("select the tower recording for tower renderers")
-    window_trial = args.route in ("current", "bend", "tower-deck") and args.renderer == "window"
-    if args.route in SAVE_TRIALS and ((args.renderer not in ("stable", *TOWER_TRIALS) and not window_trial)
+    diagnostic = ((args.route in ("current", "bend", "tower-deck") and args.renderer == "window")
+                  or (args.route == "bend" and args.coverage and args.renderer in BEND_TRACES))
+    if args.route in SAVE_TRIALS and ((args.renderer not in ("stable", *TOWER_TRIALS) and not diagnostic)
                                   or args.duration != 4 or args.seed != 7 or args.clip != "standard"
-                                  or args.terrain != "balanced" or args.budget_ms != 14):
+                                  or args.terrain != "balanced"
+                                  or (args.budget_ms != 14 and not (args.route == "bend" and args.coverage))):
         parser.error("tower requires --duration 4, Balanced, seed 7 and standard clipping")
     if args.duration > 15 and args.route not in FLIGHTS:
         parser.error("only flight recordings can exceed 15 seconds")
     if args.per_tick and not args.coverage:
         parser.error("per-tick recording requires coverage")
-    if args.route in ("current", "bend", "tower-deck") and args.renderer not in ("stable", "window"):
-        parser.error("channel and deck movies support stable and window")
+    if args.route in ("current", "bend", "tower-deck") and args.renderer != "stable" and not diagnostic:
+        parser.error("unsupported channel or deck movie")
     if (args.route == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
             or args.renderer == "sky-shallows" and args.route != "tower-water"):
         parser.error("select the water channel with sky-cycle or sky-shallows")
@@ -252,8 +254,8 @@ def main():
     if args.renderer in ("postwait", "postwait30") and (args.route not in FLIGHTS or args.budget_ms != 14):
         parser.error("postwait requires a flight and 14 ms")
     if args.coverage and (
-            args.route not in FLIGHTS or args.renderer in ("paced", "staged", "ahead")):
-        parser.error("coverage requires a flight without list replay")
+            args.route not in (*FLIGHTS, "bend") or args.renderer in ("paced", "staged", "ahead")):
+        parser.error("coverage requires a flight or bend without list replay")
     if args.budget_ms != 14 and args.renderer in ("paced", "staged", "ahead"):
         parser.error("list replay requires the default terrain budget")
     radius, far = TERRAIN_PROFILES[args.terrain]

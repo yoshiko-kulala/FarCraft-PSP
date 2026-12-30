@@ -1056,6 +1056,10 @@ class AutomationTest(unittest.TestCase):
         changes = [["--repeat", "2"], ["--capture"], ["--seed", "8"], ["--duration", "10"],
                    ["--partition-mib", "24"], ["--terrain", "quality"], ["--scenario", "build"],
                    ["--terrain-pass", "detail"], ["--terrain-pass", "horizon"], ["--budget-ms", "4"]]
+        changes += [["--timeline"], ["--timeline", "--budget-ms", "4"]]
+        if view == "bend":
+            for renderer in ("masks", "slices", "adaptive"):
+                changes += [["--renderer", renderer], ["--renderer", renderer, "--timeline"]]
         if view != "tower-deck":
             changes.append(["--renderer", "window"])
         if window:
@@ -1191,7 +1195,7 @@ class AutomationTest(unittest.TestCase):
             with self.subTest(change=b), self.assertRaises(ValueError):
                 replay(raw.replace(a, b))
 
-    def test_only_unbuffered_emulator_flights_allow_frame_tracing(self):
+    def test_frame_trace_requires_supported_emulator_route(self):
         from contextlib import redirect_stderr
         from io import StringIO
         for target, scenario, mode, renderer in [
@@ -1202,6 +1206,18 @@ class AutomationTest(unittest.TestCase):
         ]:
             argv = ["run_benchmark.py", "--target", target, "--scenario", scenario,
                     "--mode", mode, "--renderer", renderer, "--timeline"]
+            with patch.object(sys, "argv", argv), patch.object(runner, "run_one") as run:
+                with self.assertRaises(SystemExit) as err, redirect_stderr(StringIO()):
+                    runner.main()
+                self.assertEqual(err.exception.code, 2)
+                run.assert_not_called()
+
+    def test_bend_budget_requires_the_ppsspp_trace(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        for view, flags in [("bend", []), ("current", ["--timeline"]), ("tower-deck", ["--timeline"])]:
+            argv = ["run_benchmark.py", "--target", "ppsspp", "--scenario", "walk", "--view", view,
+                    "--duration", "4", "--budget-ms", "4", *flags]
             with patch.object(sys, "argv", argv), patch.object(runner, "run_one") as run:
                 with self.assertRaises(SystemExit) as err, redirect_stderr(StringIO()):
                     runner.main()

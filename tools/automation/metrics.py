@@ -54,7 +54,7 @@ LOD_FIELDS = ("horizon_us", "moved", "published", "rebuilt", "mask_changes", "de
 
 
 def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
-    """Match ordered PPSSPP flight samples to the independent per-run counters."""
+    """Match ordered PPSSPP frame samples to the independent per-run counters."""
     if not rows or len(rows) != len(samples):
         raise ValueError("missing flight timeline")
     # Older captures lack the extra clock read and the PRELOAD record.
@@ -114,6 +114,7 @@ def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
 
 TOWER_VIEWS = ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck")
 SAVE_TRIALS = (*TOWER_VIEWS, "current", "bend")
+BEND_TRACES = ("stable", "window", "masks", "slices", "adaptive")
 CURRENT_FIELDS = ("drift_ticks", "ticks", "player_x", "player_y", "player_z", "local_x_bits",
                   "ram_save_bytes", "current_crc32")
 TOWER_FIELDS = ("tower_ticks", "tower_end", "upper", "lower", "plume", "grain", "basalt",
@@ -267,7 +268,8 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
             raise ValueError("unexpected simulation state")
         result.update(state)
     if view in ("current", "bend"):
-        if (scenario != "walk" or seconds != 4 or seed != 7 or renderer not in ("stable", "window")
+        allowed = BEND_TRACES if view == "bend" and timeline is not None else ("stable", "window")
+        if (scenario != "walk" or seconds != 4 or seed != 7 or renderer not in allowed
                 or radius != 6 or far != 512 or rows[1][:1] != ["CURRENT"]):
             raise ValueError("missing four-second channel trial")
         if result["rejected"] or result["center_misses"]:
@@ -424,8 +426,9 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
     if not n or min(samples) <= 0 or n != result["frames"] or sum(samples) != result["elapsed_us"]:
         raise ValueError("incomplete frame data")
     if timeline is not None:
-        if scenario != "glide" or view != "full":
-            raise ValueError("timeline requires a full flight")
+        if not ((scenario == "glide" and view == "full") or
+                (scenario == "walk" and view == "bend" and preload is not None)):
+            raise ValueError("timeline requires a full flight or a bend trial with preload")
         records = frame_timeline(timings, samples, result, preload=preload,
                                  anticipatory=None if crossing else anticipatory)
         if preload is not None:

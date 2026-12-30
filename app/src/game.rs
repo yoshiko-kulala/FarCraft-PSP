@@ -1924,6 +1924,10 @@ pub unsafe fn movie() {
     );
     scene.extend(env!("FC_FAR").parse().unwrap(), true);
     let mut line = String::with_capacity(128);
+    // Save-based routes can begin after settling the machinery.
+    // Report elapsed simulation ticks on the same scale as flights.
+    #[cfg(feature = "movie-coverage")]
+    let first_tick = g.ticks;
     let per_tick = option_env!("FC_PER_TICK") == Some("1");
     // Replay overload deterministically at four simulation ticks per image.
     let (dt, rate) = if crate::MODE == "tower-lines" {
@@ -1988,7 +1992,7 @@ pub unsafe fn movie() {
             #[cfg(feature = "postwait")]
             let fence = clock();
             #[cfg(feature = "movie-coverage")]
-            trace_coverage(&scene, i, g.ticks, &mut line);
+            trace_coverage(&scene, i, g.ticks - first_tick, &mut line);
             #[cfg(feature = "postwait")]
             scene.post_wait(&g, fence);
             hud(&g, dt, faces, &mut line);

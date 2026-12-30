@@ -293,10 +293,13 @@ class CoverageTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 postwait_metrics("FC POSTWAIT " + bad, 4)
 
-    def test_no_trace_for_prepared_lists_or_non_flight(self):
+    def test_no_trace_for_prepared_lists_or_unsupported_routes(self):
         from contextlib import redirect_stderr
         from io import StringIO
-        for args in [["walk", "--coverage"], ["high", "--renderer", "ahead", "--coverage"],
+        for args in [["bend", "--duration", "4", "--budget-ms", "8"],
+                     ["current", "--duration", "4", "--coverage"],
+                     ["bend", "--duration", "4", "--coverage", "--renderer", "ahead"],
+                     ["walk", "--coverage"], ["high", "--renderer", "ahead", "--coverage"],
                      ["walk", "--renderer", "carry"], ["walk", "--renderer", "aged"], ["build", "--renderer", "aged-ring"],
                      ["walk", "--renderer", "postwait"], ["high", "--renderer", "postwait30"],
                       ["high", "--renderer", "postwait", "--budget-ms", "6"],
