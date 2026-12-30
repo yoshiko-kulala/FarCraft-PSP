@@ -81,6 +81,7 @@ In survival, use a CAMP to set your return point. If it becomes blocked, the gam
 | Ride a cart | Look around with the face buttons. Press up or select LEAVE CART in the pause menu to get off |
 | Unload or collect a cart | In build mode, aim at the rail. Press up to unload the entire stack, L to collect an empty cart, or R to place the selected cart. Only the host can unload or collect |
 | Use a storage container | In build mode, press up to put one selected item into an empty container or take an entire stack. Only the host can withdraw items in a room. On a filter, up sets the item to sort |
+| Move part of a stack | Aim at a CHEST in build mode and press SELECT. Up stores the selected hotbar item, down takes the item in the chest. Left and right adjust by one, L and R by ten. Triangle switches between one and the maximum that fits. Cross confirms once. Square opens the pack and Circle closes the panel. Only the host can open this panel in a room |
 | Attack | Left while exploring |
 | Race 100 m | Highlight FLIGHT TEST and press △. Survival requires a SAIL and consumes one BOOST per burst |
 | Resume a race | Save during flight to keep your start point, time, remaining boost and best result for this world |

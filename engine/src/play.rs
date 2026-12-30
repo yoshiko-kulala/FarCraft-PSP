@@ -111,6 +111,7 @@ pub struct Game {
     pub material: usize,
     pub bag: crate::inventory::Bag,
     pub panel: bool,
+    pub(crate) chest: Option<crate::depot::Chest>,
     pub cursor: usize,
     pub pending: Vec<(Key, u8)>,
     pub edit_count: u32,
@@ -164,6 +165,7 @@ impl Game {
             material: 0,
             bag: Default::default(),
             panel: false,
+            chest: None,
             cursor: 0,
             pending: Vec::new(),
             edit_count: 0,
@@ -317,6 +319,10 @@ impl Game {
             self.consumed_buttons &= pad.keys;
         }
         if self.panel {
+            if let Some(chest) = self.chest() {
+                self.chest_input(chest, pressed);
+                return;
+            }
             if pressed & START != 0 {
                 self.craft((self.cursor + 1) as u8);
                 return;
@@ -493,6 +499,11 @@ impl Game {
         if pressed & SELECT != 0 {
             if self.building {
                 self.panel = true;
+                self.chest = if view.matches(self) {
+                    self.open_chest()
+                } else {
+                    None
+                };
                 self.cursor = self.bag.bar[self.material] as usize - 1;
                 return;
             }

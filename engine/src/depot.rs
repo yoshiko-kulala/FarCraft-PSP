@@ -1,4 +1,5 @@
 //! Atomic stack transfers. A receiver must accept the entire offered quantity.
+mod chest;
 use crate::{
     dynamics::*,
     edit::Cell,
@@ -7,6 +8,7 @@ use crate::{
     pulse::{ahead, behind},
     rail::HAUL,
 };
+pub use chest::{Chest, Transfer};
 pub const CHEST: u8 = 40;
 pub const INTAKE: u8 = 41;
 pub const PIPE: u8 = 42;

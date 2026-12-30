@@ -664,7 +664,15 @@ pub(crate) unsafe fn overlay(
     if game.building {
         line.clear();
         let m = game.bag.bar[game.material];
-        if farcraft::life::personal(m) && !game.bag.creative && game.bag.count(m) == 0 {
+        if !game.visitor
+            && game.hit.is_some_and(|hit| {
+                game.sim
+                    .node(hit.cell)
+                    .is_some_and(|n| n.kind == farcraft::depot::CHEST)
+            })
+        {
+            write!(line, "{}   SELECT CHEST\0", name(m)).unwrap();
+        } else if farcraft::life::personal(m) && !game.bag.creative && game.bag.count(m) == 0 {
             write!(line, "{}  EMPTY   SELECT BAG\0", name(m)).unwrap();
         } else if farcraft::life::personal(m) {
             let action = if m == farcraft::life::RATION {
@@ -737,7 +745,13 @@ pub(crate) unsafe fn overlay(
                 } else if game.visitor {
                     "HOST ONLY"
                 } else if game.bag.count(n.item) > farcraft::inventory::MAX_STACK - n.count {
-                    "BAG FULL"
+                    if n.kind == farcraft::depot::CHEST
+                        && game.bag.count(n.item) < farcraft::inventory::MAX_STACK
+                    {
+                        "SELECT PART"
+                    } else {
+                        "BAG FULL"
+                    }
                 } else {
                     "UP TAKE ALL"
                 }

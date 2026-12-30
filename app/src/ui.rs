@@ -260,7 +260,126 @@ pub unsafe fn swatch(x: i32, y: i32, id: u8) {
     rect(x, y, 16, 10, color);
     rect(x + 11, y + 10, 5, 6, farcraft::voxel::shade(id, 0));
 }
+unsafe fn chest_panel(g: &Game, chest: farcraft::depot::Chest) {
+    use farcraft::inventory::MAX_STACK;
+    let stock = g.bag.count(chest.item());
+    let ready = chest.limit(g).is_ok();
+    rect(16, 14, 448, 244, INK);
+    rect(16, 14, 448, 3, MINT);
+    swatch(32, 28, farcraft::depot::CHEST);
+    for (x, id, count) in [(32, chest.item(), stock), (252, chest.stored, chest.count)] {
+        let source = (x == 252) == chest.take;
+        rect(x, 56, 196, 78, PANEL);
+        if source {
+            rect(x, 56, 3, 78, SUN);
+        }
+        if id != 0 {
+            swatch(x + 12, 85, id);
+        }
+        rect(x + 12, 114, 172, 5, INK);
+        let fill = if x == 32 && g.bag.creative && !chest.take {
+            172
+        } else {
+            (172 * count as i32 + MAX_STACK as i32 - 1) / MAX_STACK as i32
+        };
+        rect(x + 12, 114, fill, 5, if source { SUN } else { MINT });
+    }
+    if ready {
+        let dx = if chest.take { -1 } else { 1 };
+        rect(233, 92, 14, 3, MINT);
+        for i in 0..4 {
+            rect(239 + dx * (6 - 2 * i), 92 - 2 * i, 2, 3 + 4 * i, MINT);
+        }
+    }
+    for (x, selected) in [(32, !chest.take), (243, chest.take)] {
+        rect(x, 144, 205, 23, if selected { 0xff664630 } else { PANEL });
+        if selected {
+            rect(x, 144, 3, 23, SUN);
+        }
+    }
+    rect(32, 174, 416, 24, PANEL);
+    rect(32, 174, 3, 24, if ready { MINT } else { 0xff7579f4 });
+}
+
+unsafe fn chest_text(g: &Game, chest: farcraft::depot::Chest, line: &mut String) {
+    use farcraft::{depot::Transfer, inventory::name};
+    line.clear();
+    write!(
+        line,
+        "CHEST    /    SLOT {}  {} \0",
+        g.material + 1,
+        name(g.bag.bar[g.material])
+    )
+    .unwrap();
+    label(58, 32, line);
+    label(
+        353,
+        32,
+        if g.bag.creative {
+            "UNLIMITED\0"
+        } else {
+            "SURVIVAL\0"
+        },
+    );
+    let limit = chest.limit(g);
+    for (x, id, count) in [
+        (44, chest.item(), g.bag.count(chest.item())),
+        (264, chest.stored, chest.count),
+    ] {
+        label(x, 68, if x == 44 { "PACK\0" } else { "CHEST\0" });
+        line.clear();
+        if x == 44 && g.bag.creative && !chest.take {
+            line.push_str("NO LIMIT\0");
+        } else if limit.is_ok() {
+            let after = if (x == 264) == chest.take {
+                count - chest.amount
+            } else {
+                count + chest.amount
+            };
+            write!(line, "{count} > {after}\0").unwrap();
+        } else {
+            write!(line, "{count} / 999\0").unwrap();
+        }
+        label(x + 79, 68, line);
+        label(
+            x + 26,
+            89,
+            if id == 0 {
+                "EMPTY\0"
+            } else {
+                line.clear();
+                write!(line, "{}\0", name(id)).unwrap();
+                line
+            },
+        );
+    }
+    label(80, 152, "UP    STORE\0");
+    label(289, 152, "DOWN    TAKE\0");
+    line.clear();
+    match limit {
+        Ok(max) => write!(
+            line,
+            "AMOUNT   {} / {}             X CONFIRM\0",
+            chest.amount, max
+        )
+        .unwrap(),
+        Err(reason) => line.push_str(match reason {
+            Transfer::EmptyChest => "CHEST EMPTY    UP TO STORE\0",
+            Transfer::EmptyBag => "NO STOCK    CHOOSE ANOTHER ITEM\0",
+            Transfer::BagFull => "PACK FULL    MAKE SPACE FIRST\0",
+            Transfer::ChestFull => "CHEST FULL    DOWN TO TAKE\0",
+            Transfer::DifferentItem => "DIFFERENT ITEM    EMPTY CHEST FIRST\0",
+            Transfer::Changed => "TARGET CHANGED    CLOSE AND REOPEN\0",
+        }),
+    }
+    label(46, 182, line);
+    label(38, 213, "LEFT/RIGHT  1    L/R  10    TRIANGLE  MAX/1\0");
+    label(38, 233, "SQUARE  PACK                O  CLOSE\0");
+}
 pub unsafe fn bag(g: &Game) {
+    if let Some(chest) = g.chest() {
+        return chest_panel(g, chest);
+    }
     rect(16, 14, 448, 244, INK);
     rect(16, 14, 448, 3, MINT);
     let start = g.cursor / 15 * 15;
@@ -276,6 +395,9 @@ pub unsafe fn bag(g: &Game) {
     }
 }
 pub unsafe fn bag_text(g: &Game, line: &mut String) {
+    if let Some(chest) = g.chest() {
+        return chest_text(g, chest, line);
+    }
     let start = g.cursor / 15 * 15;
     line.clear();
     write!(

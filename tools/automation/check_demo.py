@@ -62,7 +62,7 @@ def verify_placement(folder, stages):
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     groups = set(parser.parse_args().group or ["all"])
@@ -165,6 +165,61 @@ def main():
                 raise ValueError("recovery changed an input generation")
             if (dest / "ride-recovered.png").read_bytes() != (dest / "ride-resumed.png").read_bytes():
                 raise ValueError("recovered seat differs from clean reload")
+            root = Path(tmp) / "PSP"
+        if "chest" in groups:
+            subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
+                            str(ROOT / "engine/Cargo.toml"), "--example", "chest"], cwd=ROOT, check=True)
+            probe = ROOT / "engine/target/release/examples/chest"
+            load = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN),
+                    (4, DOWN), (4.3, CROSS), (4.6, CROSS), (8.4, START)]
+
+            def finish(t):
+                return [(t, START), (t+.3, DOWN), (t+.6, DOWN), (t+.9, DOWN), (t+1.2, CROSS),
+                        (t+2, START), (t+2.3, START), (t+2.6, UP), (t+2.9, CROSS)]
+
+            for case in ("stock", "kiln"):
+                root = Path(tmp) / case / "PSP"
+                base = root / "FARCRAFT_DEV"
+                base.mkdir(parents=True)
+                a, b = base / "A.FCS", base / "B.FCS"
+                subprocess.run([probe, case, a], check=True)
+                original = a.read_bytes()
+                control = []
+                if case == "kiln":
+                    root = Path(tmp) / "timing" / "PSP"
+                    timing = root / "FARCRAFT_DEV"
+                    timing.mkdir(parents=True)
+                    (timing / "A.FCS").write_bytes(original)
+                    run("chest-control", load + finish(9.4), [(11.1, "chest-control")], 14)
+                    if (timing / "A.FCS").read_bytes() != original:
+                        raise ValueError("timing control overwrote source")
+                    control = [timing / "B.FCS"]
+                    root = base.parent
+                buttons = load + [(9.4, 1), (9.9, 4096), (10.4, CROSS, .28)]
+                if case == "stock":
+                    run("chest-stock", buttons + [(10.9, CROSS), (11.4, UP), (11.8, R),
+                        (12.2, 32), (12.7, CROSS, .28), (13.3, 32768), (13.8, 8192)] + finish(15),
+                        [(9.1, "chest-aim"), (9.65, "chest-one"), (10.2, "chest-take"),
+                         (10.8, "chest-full"), (11.2, "chest-denied"), (12.5, "chest-store"),
+                         (13.1, "chest-after"), (13.6, "chest-pack"), (14.4, "chest-back"),
+                         (16.8, "chest-save")], 20)
+                    full, denied = [(dest / f"chest-{state}.png").read_bytes() for state in ("full", "denied")]
+                    if full != denied or full == (dest / "chest-take.png").read_bytes():
+                        raise ValueError("unexpected stack limit or stale preview")
+                else:
+                    run("chest-kiln", buttons + [(10.9, 8192)] + finish(15.5),
+                        [(10.2, "chest-batch"), (10.8, "chest-empty"), (15.2, "chest-cooking"),
+                         (17.3, "chest-mid")], 20)
+                if a.read_bytes() != original:
+                    raise ValueError("first generation changed")
+                subprocess.run([probe, case, a, b, *control], check=True)
+                if case == "kiln":
+                    mid = b.read_bytes()
+                    run("chest-resume", load + finish(14.1),
+                        [(8.1, "chest-restored"), (13.8, "chest-done"), (15.9, "chest-final")], 19)
+                    if b.read_bytes() != mid:
+                        raise ValueError("mid-process save overwritten")
+                    subprocess.run([probe, case, a, b, *control, a], check=True)
             root = Path(tmp) / "PSP"
         if "density" in groups:
             subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
