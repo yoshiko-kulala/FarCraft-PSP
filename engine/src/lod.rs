@@ -369,6 +369,8 @@ pub struct Horizon {
     pack_seams: bool,
     #[cfg(any(test, feature = "splice-scroll"))]
     spare_edges: Option<Vec<Edge>>,
+    #[cfg(any(test, feature = "splice-scroll"))]
+    retire_missing: bool,
     pub count: usize,
     pub changes: u32,
     pub fallback: usize,
@@ -584,6 +586,8 @@ impl Horizon {
             pack_seams: false,
             #[cfg(any(test, feature = "splice-scroll"))]
             spare_edges: None,
+            #[cfg(any(test, feature = "splice-scroll"))]
+            retire_missing: false,
             changes: 0,
             fallback: 0,
             updates: 0,
@@ -1094,11 +1098,38 @@ impl Horizon {
     /// Trade the previous packed seam allocation for a second output buffer.
     /// Call before the first sync, after enabling packed single publications.
     #[cfg(any(test, feature = "splice-scroll"))]
-    pub fn enable_scroll_reuse(&mut self) {
+    pub fn enable_scroll_reuse(&mut self, retire_missing: bool) {
         assert!(self.last.is_none() && self.pack_seams);
         let work = self.replacement.as_mut().unwrap();
         work.reserve_exact(self.skirts.capacity());
         self.spare_edges = Some(Vec::with_capacity(self.edges.capacity()));
+        self.retire_missing = retire_missing;
+    }
+
+    // Without a publication each missing slot either stayed empty or
+    // lost its old owner. Invert the ring index in the *previous* square
+    // to find that owner, including when several focus calls intervened.
+    #[cfg(any(test, feature = "splice-scroll"))]
+    fn retire_masks(&mut self, s: &Stream, prev: Key) {
+        let side = 2 * s.radius + 1;
+        let [x0, z0] = prev.map(|v| v - s.radius);
+        for (i, slot) in s.slots.iter().enumerate() {
+            if slot.key.is_some() {
+                continue;
+            }
+            let x = x0 + (i as i32 % side - x0).rem_euclid(side);
+            let z = z0 + (i as i32 / side - z0).rem_euclid(side);
+            let k = [x.div_euclid(4), z.div_euclid(4)];
+            let patch = self.patch_index(k);
+            debug_assert_eq!(self.patches[patch].key, Some(k));
+            let mask = &mut self.patches[patch].mask;
+            let bit = 1 << (x.rem_euclid(4) + 4 * z.rem_euclid(4));
+            if *mask & bit != 0 {
+                *mask &= !bit;
+                self.fallback += 1;
+                self.changes += 1;
+            }
+        }
     }
 
     #[cfg(any(test, feature = "splice-scroll"))]
@@ -1525,7 +1556,11 @@ impl Horizon {
             // Read the prior coverage before updating it. Guard band writes
             // above are disjoint from the ring and its immediate neighbours.
             self.reuse_scroll(stream, prev);
-            self.update_masks(stream, old);
+            if self.retire_missing {
+                self.retire_masks(stream, prev);
+            } else {
+                self.update_masks(stream, old);
+            }
             upload(&self.skirts);
             return;
         }
@@ -2272,8 +2307,68 @@ fn spliced_seams_with_row_neighbors_preserve_order_and_uploads() {
 fn packed_scroll_reuses_unchanged_edges_in_ring_order() {
     verify_splices(Some(|h| {
         h.enable_packing();
-        h.enable_scroll_reuse();
+        h.enable_scroll_reuse(false);
     }));
+}
+
+#[test]
+fn packed_scroll_retiring_only_missing_detail_matches_every_upload() {
+    verify_splices(Some(|h| {
+        h.enable_packing();
+        h.enable_scroll_reuse(true);
+    }));
+}
+
+#[test]
+fn retiring_aliases_handles_all_ring_sizes_and_previous_holes() {
+    let mut full = Horizon::new(256);
+    let mut fast = Horizon::new(256);
+    for z in -5..=5 {
+        for x in -5..=5 {
+            let k = [x, z];
+            let i = full.patch_index(k);
+            full.patches[i].key = Some(k);
+            fast.patches[i].key = Some(k);
+        }
+    }
+    for r in 1..=8 {
+        let side = 2 * r + 1;
+        let mut s = Stream::new(Terrain::classic(7), r, 8 << 20);
+        for offset in 0..side {
+            let prev = [offset - r, r - offset];
+            for [dx, dz] in [
+                [1, 0],
+                [-1, 0],
+                [0, 1],
+                [0, -1],
+                [1, -1],
+                [-1, 1],
+                [1, 1],
+                [-1, -1],
+            ] {
+                s.focus(prev, [0., -1.], [0.; 2]);
+                for z in prev[1] - r..=prev[1] + r {
+                    for x in prev[0] - r..=prev[0] + r {
+                        let i = s.index([x, z]);
+                        s.slots[i].key = ((x + 2 * z).rem_euclid(5) != 0).then_some([x, z]);
+                    }
+                }
+                full.update_masks(&s, None);
+                fast.update_masks(&s, None);
+                // Cross the opposite boundary before the observed move.
+                s.focus([prev[0] - dx, prev[1] - dz], [0., -1.], [0.; 2]);
+                s.focus([prev[0] + dx, prev[1] + dz], [0., -1.], [0.; 2]);
+                full.update_masks(&s, None);
+                fast.retire_masks(&s, prev);
+                assert_eq!((fast.changes, fast.fallback), (full.changes, full.fallback));
+                assert!(fast
+                    .patches
+                    .iter()
+                    .zip(&full.patches)
+                    .all(|(a, b)| a.mask == b.mask));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
