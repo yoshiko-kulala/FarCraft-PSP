@@ -419,9 +419,20 @@ def check_team(log, players, host):
     return int(food == 18)
 
 
+def check_rescue(log, players, host):
+    rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
+            if line.startswith("FC TEAM ")]
+    expected = [(18, 0, 6 if host else 12, 0), (0, 18, 10 if host else 12, int(host))]
+    if (not rows or any(len(row) != 6 for row in rows) or "FC ROOM LOST" in log
+            or [row[2:] for row in rows if row[1] == players] != expected
+            or rows[-1][2:] != expected[-1] or not 390 <= rows[-1][0] <= 420):
+        raise RuntimeError(f"missing or duplicated team rescue: {rows}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     layouts = parser.add_mutually_exclusive_group()
+    layouts.add_argument("--team-rescue", action="store_true", help="drown and respawn the host by camp")
     layouts.add_argument("--team", action="store_true", help="craft and consume one shared ration")
     layouts.add_argument("--foundry", action="store_true")
     layouts.add_argument("--joint", action="store_true", help="four builders work on the same wall")
@@ -456,6 +467,7 @@ def main():
                         help="observe at least 3600 common ticks in the four-player foundry")
     parser.add_argument("--exact", action="store_true", help="compare all edited cells and simulation bytes")
     options = parser.parse_args()
+    options.team |= options.team_rescue
     if options.team and options.exact:
         parser.error("--team uses the ordinary PBP and a manual save")
     if options.rows and not options.reuse:
@@ -555,6 +567,8 @@ def main():
                         path.mkdir()
                         args = (["--seated"] if options.ride else ["--stride"] if options.stride
                                 else ["--same"] if options.same else ["--turn"] if options.turn else [])
+                        if options.team_rescue:
+                            args.append("--rescue")
                         if options.cart_long:
                             args.insert(0, "--long")
                         subprocess.run([ROOT / "engine/target/release/examples" / fixture, *args,
@@ -600,9 +614,12 @@ def main():
                                  "25.5:16384:0.1,26.5:8:0.1,27:8:0.1")
                     else:
                         keys = ("7.5:8:0.1,7.8:64:0.1,8.1:4096:0.1,8.4:16:0.1,9.2:4096:0.1,"
-                                "14:16384:0.15,17:64:0.12,17.5:1:0.12,18:256:0.12,18.4:512:0.12,"
-                                "18.8:512:0.12,19.2:512:0.12,19.6:64:0.12,20:8:0.12,"
-                                "21:16384:0.12,22:512:0.12,24:8:0.1")
+                                "14:16384:0.15")
+                        if not options.team_rescue:
+                            keys += (",17:64:0.12,17.5:1:0.12,18:256:0.12,18.4:512:0.12,"
+                                     "18.8:512:0.12,19.2:512:0.12,19.6:64:0.12,20:8:0.12,"
+                                     "21:16384:0.12,22:512:0.12")
+                        keys += ",24:8:0.1"
                     keys += ",28:16:0.1,28.4:16384:0.1"
                     moments = [9, 13, 16, 19.9, 20.5, 23, 26]
                     screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
@@ -720,10 +737,14 @@ def main():
             if "FC EXIT" not in log or "FC ROOM END" not in log or (co_build and "FC ROOM EDITS 2" not in log):
                 raise RuntimeError("room or co-build not confirmed")
             if options.team:
-                meals += check_team(log, len(roles), role == "host")
+                if options.team_rescue:
+                    check_rescue(log, len(roles), role == "host")
+                else:
+                    meals += check_team(log, len(roles), role == "host")
                 directory = Path(tmp) / role / "PSP/FARCRAFT_DEV"
                 if role == "host":
-                    subprocess.run([ROOT / "engine/target/release/examples/team",
+                    args = ["--rescue"] if options.team_rescue else []
+                    subprocess.run([ROOT / "engine/target/release/examples/team", *args,
                                     directory / "C.FCS", directory / "D.FCS"], check=True)
                 elif list(directory.glob("*.FCS")):
                     raise RuntimeError("guest saved a visiting world")
@@ -766,7 +787,9 @@ def main():
                         for tick, n in flows[-1]:
                             if int.from_bytes(worlds[-1][tick][13:17], "little") != n:
                                 raise RuntimeError("wrong wall size in trace")
-        if options.team:
+        if options.team_rescue:
+            print("One host rescue, shared recovery of 18 items pending, no guest saves")
+        elif options.team:
             if meals != 1:
                 raise RuntimeError(f"one ration fed {meals} players")
             print("One ration consumed by one guest, no guest saves")

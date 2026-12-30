@@ -112,6 +112,17 @@ class AutomationTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, f"byte {i}"):
                     validate_worlds([state, damaged])
 
+    def test_team_recovery_distinguishes_guest_and_host_life(self):
+        from check_adhoc import check_rescue
+        host = "FC TEAM 110 2 18 0 6 0\nFC TEAM 390 2 0 18 10 1\n"
+        guest = "FC TEAM 111 2 18 0 12 0\nFC TEAM 392 2 0 18 12 0\n"
+        check_rescue(host, 2, True)
+        check_rescue(guest, 2, False)
+        for bad in (guest, host.replace("390", "380"), host.replace("18 10", "17 10"),
+                    host.replace("10 1", "10 2"), host + "FC ROOM LOST\n"):
+            with self.assertRaises(RuntimeError):
+                check_rescue(bad, 2, True)
+
     def test_team_requires_one_meal_and_host_owned_stock(self):
         from check_adhoc import check_team
         log = ("FC TEAM 101 4 2 0 12 0\nFC TEAM 145 4 1 0 12 0\n"
