@@ -1,6 +1,7 @@
 //! The GE can discard an entire primitive if a corner projects outside its
 //! coordinate guard band. Clip just the straddling faces in camera space.
 mod immersed;
+pub mod shallows;
 use crate::{camera::Mat, render::Vertex};
 use alloc::vec::Vec;
 pub use immersed::Pool;
@@ -23,9 +24,16 @@ impl Near {
             -z * 0.75 - y,
         ]
     }
-    fn lerp(self, b: Self, t: f32) -> Self {
+    fn lerp<const ALPHA: bool>(self, b: Self, t: f32) -> Self {
         Self {
-            color: [0, 8, 16].into_iter().fold(0xff000000, |rgb, k| {
+            color: (if ALPHA {
+                &[0, 8, 16, 24][..]
+            } else {
+                &[0, 8, 16][..]
+            })
+            .iter()
+            .copied()
+            .fold(if ALPHA { 0 } else { 0xff000000 }, |rgb, k| {
                 let a = ((self.color >> k) & 255u32) as f32;
                 let end = ((b.color >> k) & 255u32) as f32;
                 rgb | (((a + (end - a) * t + 0.5) as u32) << k)
@@ -72,7 +80,14 @@ fn overlap(points: &mut [Near]) {
     }
 }
 
-fn clip<const OVERLAP: bool>(mut points: [Near; 10], out: &mut Vec<Near>, near: f32) {
+fn clip<const OVERLAP: bool>(points: [Near; 10], out: &mut Vec<Near>, near: f32) {
+    polygon::<OVERLAP, false>(points, out, near)
+}
+fn polygon<const OVERLAP: bool, const ALPHA: bool>(
+    mut points: [Near; 10],
+    out: &mut Vec<Near>,
+    near: f32,
+) {
     let mut n = 4;
     for plane in 0..5 {
         if n < 3 {
@@ -85,7 +100,7 @@ fn clip<const OVERLAP: bool>(mut points: [Near; 10], out: &mut Vec<Near>, near: 
         for &b in &points[..n] {
             let db = b.distances(near)[plane];
             if (da < 0.) != (db < 0.) {
-                temp[m] = a.lerp(b, da / (da - db));
+                temp[m] = a.lerp::<ALPHA>(b, da / (da - db));
                 m += 1;
             }
             if db >= 0. {

@@ -369,6 +369,13 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     let speed = libm::sqrtf(p.velocity[0] * p.velocity[0] + p.velocity[2] * p.velocity[2]).max(1.);
     if crate::scene::pool_walls_enabled() {
         scene.pool.refresh(game, p.base, p.eye());
+        #[cfg(feature = "shallows")]
+        scene.shallows.begin(
+            game,
+            p.base,
+            p.eye(),
+            if env!("FC_SHALLOWS") == "4" { 4 } else { 8 },
+        );
     }
     if !game.pending.is_empty() {
         scene.den = None;
@@ -433,6 +440,8 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     } else {
         actors(game, p.pos, scene);
     }
+    #[cfg(feature = "shallows")]
+    scene.water(camera::view(p.eye(), p.yaw, p.pitch));
     scene.placement_hint = if game.building { outline(game) } else { None };
     if game.panel || game.paused {
         scene.placement_hint = None;
@@ -1591,6 +1600,19 @@ pub unsafe fn run() {
     sceGuTerm();
     #[cfg(feature = "play-timing")]
     timing.report(&mut line);
+    #[cfg(feature = "shallows")]
+    {
+        line.clear();
+        writeln!(
+            line,
+            "FC SHALLOWS {} {} {}",
+            env!("FC_SHALLOWS"),
+            scene.shallows.bytes(),
+            scene.shallows.fallbacks
+        )
+        .unwrap();
+        crate::emit(&line);
+    }
     #[cfg(feature = "play-cycle")]
     if let Some(stream) = scene.stream.as_ref() {
         line.clear();

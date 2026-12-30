@@ -1,0 +1,597 @@
+//! Bounded, above-water surface experiment. Terrain and actor buffers stay
+//! immutable. Replace a complete greedy top or submit the original unchanged.
+use super::{polygon, Mat, Near};
+use crate::{
+    edit::Cell,
+    fluid::{STREAM, WATER},
+    meshing::Face,
+    motion::OPEN,
+    play::Game,
+    render::Vertex,
+    terrain::{Terrain, HEIGHT},
+    voxel,
+};
+use alloc::vec::Vec;
+use core::array::from_fn;
+
+const DROP: usize = 8;
+const DEPTH: usize = 3;
+const LIMIT: usize = 4096;
+const SPLITS: usize = 48;
+
+#[derive(Clone, Copy, Default)]
+struct Column {
+    // Descend from the eye cell, retaining one row under the deepest bed.
+    blocks: [u8; DROP + DEPTH + 2],
+    start: usize,
+    depth: usize,
+}
+impl Column {
+    fn sample(mut get: impl FnMut(i32) -> u8) -> Self {
+        let blocks = from_fn(|i| get(i as i32));
+        let mut col = Self {
+            blocks,
+            ..Self::default()
+        };
+        for start in 1..=DROP + 1 {
+            if blocks[start - 1] != 0 || !water(blocks[start]) {
+                continue;
+            }
+            for depth in 1..=DEPTH {
+                let bed = blocks[start + depth];
+                if !water(bed) {
+                    if !matches!(bed, 0 | OPEN) && !crate::fluid::hot(bed) {
+                        col.start = start;
+                        col.depth = depth;
+                    }
+                    break;
+                }
+            }
+            break;
+        }
+        col
+    }
+}
+
+fn water(id: u8) -> bool {
+    matches!(id, WATER | STREAM)
+}
+
+// A visible point on a unit quad 1.5 m below the eye is at least
+// 1.5 / 0.65 m deep. Even the farthest corner (sqrt(2) m away)
+// stays ahead of the near plane and inside the GE guard band.
+// Keep the CPU clipper for lower viewpoints and longer spans.
+const CLEARANCE: f32 = 1.50;
+
+struct Cached {
+    origin: [i32; 2],
+    face: [Vertex; 4],
+    end: [usize; 2],
+}
+
+#[derive(Default)]
+pub struct Shallows {
+    key: Option<(Terrain, Cell, i32)>,
+    columns: Vec<Column>,
+    side: i32,
+    center: Cell,
+    eye: [f32; 3],
+    radius: i32,
+    splits: usize,
+    cached: Vec<Cached>,
+    pub direct: bool,
+    pub dirty: bool,
+    pub beds: Vec<Near>,
+    pub surfaces: Vec<Near>,
+    pub fallbacks: usize,
+}
+
+impl Shallows {
+    // Call after the previous GE fence and before draining edited sections.
+    pub fn begin(&mut self, g: &Game, base: [i32; 2], eye: [f32; 3], radius: i32) {
+        let stationary = self.eye == eye;
+        self.splits = 0;
+        self.eye = eye;
+        self.center = eye.map(|v| libm::floorf(v) as i32);
+        let [u, y, v] = self.center;
+        let x = u + 16 * base[0];
+        let z = v + 16 * base[1];
+        let key = (g.terrain, [x, y, z], radius);
+        let fresh = self.key == Some(key) && g.pending.is_empty();
+        self.dirty = false;
+        if fresh && stationary && self.direct {
+            return;
+        }
+        self.cached.clear();
+        self.beds.clear();
+        self.surfaces.clear();
+        if fresh {
+            self.direct = self.clearance();
+            return;
+        }
+        self.key = Some(key);
+        self.radius = 0;
+        self.columns.clear();
+        if !matches!(radius, 4 | 8) || !(2..=HEIGHT + DROP as i32).contains(&y) {
+            return;
+        }
+        let edge = radius + 1;
+        self.side = edge * 2 + 1;
+        self.columns.reserve((self.side * self.side) as usize);
+        for wz in z - edge..=z + edge {
+            for wx in x - edge..=x + edge {
+                let [u, v] = [wx - g.origin[0], wz - g.origin[1]];
+                let c = if (-1..=16).contains(&u) && (-1..=16).contains(&v) {
+                    g.tile.col(u, v)
+                } else {
+                    g.terrain.column(wx, wz)
+                };
+                let col = Column::sample(|i| {
+                    let h = y - i;
+                    g.edits.get([wx, h, wz]).unwrap_or_else(|| c.block(h))
+                });
+                if col.depth != 0 {
+                    self.radius = radius;
+                }
+                self.columns.push(col);
+            }
+        }
+        self.direct = self.clearance();
+    }
+
+    fn clearance(&self) -> bool {
+        let fraction = self.eye[1] - self.center[1] as f32;
+        self.columns
+            .iter()
+            .all(|c| c.depth == 0 || fraction + c.start as f32 - 1. >= CLEARANCE)
+    }
+
+    fn discard_tail(&mut self) {
+        self.cached.truncate(self.splits);
+        let [beds, surfaces] = self.cached.last().map_or([0; 2], |c| c.end);
+        self.beds.truncate(beds);
+        self.surfaces.truncate(surfaces);
+    }
+
+    pub fn finish(&mut self) {
+        // A turn can remove an entire chunk from the end of the draw sequence.
+        if self.direct {
+            self.discard_tail();
+        }
+    }
+
+    fn index(&self, x: i32, z: i32) -> Option<usize> {
+        let (a, b) = (x - self.center[0], z - self.center[2]);
+        let r = self.radius;
+        (a.abs() <= r && b.abs() <= r).then_some(((b + r + 1) * self.side + a + r + 1) as usize)
+    }
+
+    fn eligible(&self, x: i32, y: i32, z: i32, id: u8) -> Option<usize> {
+        let i = self.index(x, z)?;
+        let col = &self.columns[i];
+        (col.depth > 0 && self.center[1] + 1 - y == col.start as i32 && col.blocks[col.start] == id)
+            .then_some(i)
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.cached.capacity() * size_of::<Cached>()
+            + self.columns.capacity() * size_of::<Column>()
+            + (self.surfaces.capacity() + self.beds.capacity()) * size_of::<Near>()
+    }
+
+    pub fn filter<'a>(
+        &mut self,
+        vertices: &'a [Vertex],
+        x: i32,
+        z: i32,
+        view: &Mat,
+        near: f32,
+        mut opaque: impl FnMut(&'a [Vertex]),
+    ) {
+        let r = self.radius;
+        let [u, _, v] = self.center;
+        if self.splits == SPLITS
+            || r == 0
+            || x > u + r
+            || x + 16 <= u - r
+            || z > v + r
+            || z + 16 <= v - r
+        {
+            opaque(vertices);
+            return;
+        }
+        let mut start = 0;
+        for (k, q) in vertices.as_chunks::<4>().0.iter().enumerate() {
+            // +Y quads advance in Z first. -Y and side faces stay opaque.
+            if !water(q[0].pad) || q[1].xyz[2] <= q[0].xyz[2] || q[2].xyz[0] <= q[0].xyz[0] {
+                continue;
+            }
+            let origin = [x, z];
+            if !self
+                .cached
+                .get(self.splits)
+                .is_some_and(|c| c.origin == origin && c.face == *q)
+            {
+                let y = q[0].xyz[1] as i32;
+                if y as f32 + near >= self.eye[1] || y < self.center[1] - DROP as i32 {
+                    continue;
+                }
+                let xs = x + q[0].xyz[0] as i32..x + q[3].xyz[0] as i32;
+                let mut zs = z + q[0].xyz[2] as i32..z + q[3].xyz[2] as i32;
+                if !zs.any(|w| {
+                    xs.clone()
+                        .any(|u| self.eligible(u, y, w, q[0].pad).is_some())
+                }) {
+                    continue;
+                }
+                if self.direct {
+                    self.discard_tail();
+                }
+                let a = self.beds.len();
+                let b = self.surfaces.len();
+                self.dirty = true;
+                if !self.replace(q, x, z, view, near) {
+                    self.beds.truncate(a);
+                    self.surfaces.truncate(b);
+                    continue;
+                }
+                if self.direct {
+                    self.cached.push(Cached {
+                        origin,
+                        face: *q,
+                        end: [self.beds.len(), self.surfaces.len()],
+                    });
+                }
+            }
+            if start < k * 4 {
+                opaque(&vertices[start..k * 4]);
+            }
+            start = k * 4 + 4;
+            self.splits += 1;
+            if self.splits == SPLITS {
+                self.fallbacks += 1;
+                break;
+            }
+        }
+        if start < vertices.len() {
+            opaque(&vertices[start..]);
+        }
+    }
+
+    fn replace(&mut self, q: &[Vertex; 4], x: i32, z: i32, view: &Mat, near: f32) -> bool {
+        let (x0, x1) = (x + q[0].xyz[0] as i32, x + q[3].xyz[0] as i32);
+        let (z0, z1) = (z + q[0].xyz[2] as i32, z + q[3].xyz[2] as i32);
+        let y = q[0].xyz[1] as i32;
+        let id = q[0].pad;
+        let projection = Projection {
+            view,
+            near,
+            direct: self.direct,
+        };
+        let [ua, va] = q[0].uv.map(|v| v as f32 / 128.);
+        let [ub, vb] = q[3].uv.map(|v| v as f32 / 128.);
+        let across = q[1].uv[0] == q[0].uv[0];
+        let base = rgb(q[0].color);
+        for w in z0..z1 {
+            let mut u = x0;
+            while u < x1 {
+                let cell = self.eligible(u, y, w, id);
+                let mut end = u + 1;
+                // Keep the rest of the greedy rectangle opaque, with its original UVs.
+                if !self.direct && cell.is_none() {
+                    while end < x1 && self.eligible(end, y, w, id).is_none() {
+                        end += 1;
+                    }
+                }
+                let mut points = [Near::default(); 10];
+                for (i, [a, b]) in [[u, w], [u, w + 1], [end, w + 1], [end, w]]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let dx = (a - x0) as f32 / (x1 - x0) as f32;
+                    let dz = (b - z0) as f32 / (z1 - z0) as f32;
+                    let (s, t) = if across { (dx, dz) } else { (dz, dx) };
+                    let alpha = if let Some(k) = cell {
+                        let [ex, ey, ez] = self.eye;
+                        let d2 = (a as f32 - ex) * (a as f32 - ex)
+                            + (b as f32 - ez) * (b as f32 - ez)
+                            + (y as f32 - ey) * (y as f32 - ey);
+                        let radius = self.radius as f32;
+                        // Fade before a grazing ray reaches the artificial edge
+                        // of the bed, not when it reaches the edge at the surface.
+                        let height = ey - y as f32;
+                        let reach =
+                            (a as f32 - ex).abs().max((b as f32 - ez).abs()) * (1. + 2. / height);
+                        let fade = ((d2.max(reach * reach) / (radius * radius) - 0.37) / 0.63)
+                            .clamp(0., 1.);
+                        let light = 166. - self.columns[k].depth as f32 * 22.;
+                        255 - (light * (1. - fade)) as u32
+                    } else {
+                        255
+                    };
+                    points[i] = projection.point(
+                        [a, y, b],
+                        [ua + s * (ub - ua), va + t * (vb - va)],
+                        base | (alpha << 24),
+                    );
+                }
+                if !projection.append(points, &mut self.surfaces)
+                    || cell.is_some_and(|k| !self.interior(k, [u, y, w], &projection))
+                {
+                    self.fallbacks += 1;
+                    return false;
+                }
+                u = end;
+            }
+        }
+        true
+    }
+
+    fn interior(&mut self, k: usize, [x, y, z]: Cell, p: &Projection) -> bool {
+        let col = self.columns[k];
+        if !p.face(
+            [x, y - col.depth as i32 - 1, z],
+            3,
+            col.blocks[col.start + col.depth],
+            &mut self.beds,
+        ) {
+            return false;
+        }
+        // Only walls facing the observer. Close the boundary of the local
+        // water volume even when the neighbouring water is too deep.
+        for (axis, side) in [(0, 1), (2, self.side)] {
+            let b = if axis == 0 { x } else { z };
+            let step = if self.eye[axis] < b as f32 + 0.5 {
+                1
+            } else {
+                -1
+            };
+            let n = &self.columns[(k as i32 + step * side) as usize];
+            let mut pos = [x, y, z];
+            pos[axis] += step;
+            for j in 0..col.depth {
+                let h = col.start + j;
+                let id = n.blocks[h];
+                if water(id)
+                    && n.start <= h
+                    && h < n.start + n.depth
+                    && self.index(pos[0], pos[2]).is_some()
+                {
+                    continue;
+                }
+                pos[1] = y - j as i32 - 1;
+                let material = if matches!(id, 0 | OPEN) { WATER } else { id };
+                if !p.face(
+                    pos,
+                    axis as u8 * 2 + u8::from(step < 0),
+                    material,
+                    &mut self.beds,
+                ) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+fn rgb(c: u16) -> u32 {
+    let c = c as u32;
+    (c & 31) * 255 / 31 | ((((c >> 5) & 63) * 255 / 63) << 8) | (((c >> 11) * 255 / 31) << 16)
+}
+
+struct Projection<'a> {
+    view: &'a Mat,
+    near: f32,
+    direct: bool,
+}
+impl Projection<'_> {
+    fn point(&self, [x, y, z]: Cell, uv: [f32; 2], color: u32) -> Near {
+        let m = self.view;
+        Near {
+            xyz: if self.direct {
+                [x as f32, y as f32, z as f32]
+            } else {
+                from_fn(|a| m[0][a] * x as f32 + m[1][a] * y as f32 + m[2][a] * z as f32 + m[3][a])
+            },
+            uv,
+            color,
+        }
+    }
+    fn append(&self, points: [Near; 10], out: &mut Vec<Near>) -> bool {
+        if out.len() + 21 > LIMIT {
+            return false;
+        }
+        if self.direct {
+            out.extend([0, 1, 2, 0, 2, 3].map(|i| points[i]));
+        } else {
+            polygon::<false, true>(points, out, self.near);
+        }
+        true
+    }
+    fn face(&self, origin: Cell, dir: u8, material: u8, out: &mut Vec<Near>) -> bool {
+        let face = Face {
+            origin: [0; 3],
+            dir,
+            material,
+            width: 1,
+            height: 1,
+        };
+        let corners = face.corners();
+        let (row, _) = voxel::surface(material, dir);
+        let mut points = [Near::default(); 10];
+        for (i, j) in [0, 1, 3, 2].into_iter().enumerate() {
+            let xyz = from_fn(|a| origin[a] + corners[j][a] as i32);
+            let (mut u, mut v) = ((j & 1) as u8, (j >> 1) as u8);
+            if matches!(dir, 1 | 4) {
+                core::mem::swap(&mut u, &mut v);
+            }
+            points[i] = self.point(
+                xyz,
+                [u as f32 / 16., (row + 8 * (1 - v)) as f32 / 128.],
+                voxel::shade(material, dir),
+            );
+        }
+        self.append(points, out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        camera,
+        chunk::Section,
+        fluid::{LAVA, MOLTEN},
+        render::Mesh,
+    };
+
+    fn basin() -> (Game, [f32; 3]) {
+        let mut g = Game::new(Terrain::islands(7));
+        for x in -4..4 {
+            for z in -5..1 {
+                assert!(g.replace([x, 80, z], 3, 0));
+                assert!(g.replace([x, 81, z], WATER, 0));
+            }
+        }
+        (g, [0.5, 83.59, 0.5])
+    }
+    fn top(x: u8, z: u8, width: u8, height: u8, dir: u8, material: u8) -> Vec<Vertex> {
+        let mut m = Mesh::default();
+        m.push(
+            Face {
+                origin: [x, 1, z],
+                width,
+                height,
+                dir,
+                material,
+            },
+            80,
+            &Section::default(),
+        );
+        m.vertices
+    }
+    fn submit(s: &mut Shallows, v: &[Vertex], x: i32, z: i32, yaw: f32) -> Vec<Vertex> {
+        let mut original = Vec::new();
+        s.filter(v, x, z, &camera::view(s.eye, yaw, -0.65), 0.3, |v| {
+            original.extend_from_slice(v)
+        });
+        original
+    }
+
+    #[test]
+    fn only_supported_water_columns_are_opened() {
+        for (layers, depth) in [
+            ([WATER, 3, 0, 0], 1),
+            ([STREAM, WATER, 3, 0], 2),
+            ([WATER, STREAM, WATER, 3], 3),
+            ([WATER, WATER, WATER, WATER], 0),
+            ([MOLTEN, 3, 0, 0], 0),
+            ([LAVA, 3, 0, 0], 0),
+            ([WATER, LAVA, 0, 0], 0),
+            ([WATER, 0, 0, 0], 0),
+            ([WATER, OPEN, 0, 0], 0),
+        ] {
+            let c = Column::sample(|i| if i >= 9 { layers[i as usize - 9] } else { 0 });
+            assert_eq!(c.depth, depth);
+        }
+    }
+
+    #[test]
+    fn top_replacement_preserves_every_opaque_run_and_triangle_area() {
+        let (g, eye) = basin();
+        let mut s = Shallows::default();
+        s.begin(&g, [0, 0], eye, 4);
+        let mut mesh = Vec::new();
+        let mut expected = Vec::new();
+        for material in [WATER, LAVA, 3, STREAM, MOLTEN] {
+            for dir in 0..6 {
+                let v = top(12, 11, 5, 4, dir, material);
+                mesh.extend_from_slice(&v);
+                if dir != 3 || material != WATER {
+                    expected.extend_from_slice(&v);
+                }
+            }
+        }
+        assert_eq!(submit(&mut s, &mesh, -16, -16, 0.), expected);
+        s.finish();
+        assert!(s.dirty && s.direct);
+        assert_eq!(s.surfaces.len(), 20 * 6);
+        let mut area = 0.;
+        for v in s.surfaces.chunks_exact(3) {
+            let [a, b, c] = [v[0].xyz, v[1].xyz, v[2].xyz];
+            assert!(v.iter().all(|p| p.xyz[1] == 82.));
+            area += ((b[2] - a[2]) * (c[0] - a[0]) - (c[2] - a[2]) * (b[0] - a[0])) * 0.5;
+        }
+        assert_eq!(area, 20.);
+        assert!(s.surfaces.iter().any(|p| p.color >> 24 == 255));
+        assert!(s.surfaces.iter().any(|p| p.color >> 24 < 200));
+        assert!(s
+            .beds
+            .iter()
+            .any(|p| p.xyz[1] == 81. && p.color == voxel::shade(3, 3)));
+    }
+
+    #[test]
+    fn reuse_checks_mesh_edits_anchor_and_visibility() {
+        let (mut g, eye) = basin();
+        let mut s = Shallows::default();
+        let mut v = top(15, 15, 1, 1, 3, WATER);
+        let other = top(0, 15, 1, 1, 3, WATER);
+        for count in [2, 1, 0] {
+            s.begin(&g, [0, 0], eye, 8);
+            g.pending.clear();
+            if count >= 1 {
+                assert!(submit(&mut s, &v, -16, -16, count as f32).is_empty());
+            }
+            if count >= 2 {
+                assert!(submit(&mut s, &other, 0, -16, 0.).is_empty());
+            }
+            s.finish();
+            assert_eq!(s.surfaces.len(), count * 6);
+            assert_eq!(s.dirty, count == 2);
+        }
+        for tint in [1, 2] {
+            s.begin(&g, [0, 0], eye, 8);
+            v[0].color = tint;
+            assert!(submit(&mut s, &v, -16, -16, 0.).is_empty());
+            s.finish();
+            assert!(s.dirty);
+            assert_eq!(s.surfaces[0].color & 0xffffff, rgb(tint));
+        }
+        let other_eye = [16.5, eye[1], 16.5];
+        s.begin(&g, [-1, -1], other_eye, 8);
+        assert!(submit(&mut s, &v, 0, 0, 0.).is_empty());
+        assert_eq!(s.surfaces[0].xyz, [15., 82., 15.]);
+        assert!(g.replace([-1, 80, -1], 0, 0));
+        s.begin(&g, [-1, -1], other_eye, 8);
+        assert_eq!(submit(&mut s, &v, 0, 0, 0.), v);
+        assert!(s.surfaces.is_empty());
+    }
+
+    #[test]
+    fn low_eye_clips_alpha_and_full_buffers_keep_the_original_quad() {
+        let (g, mut eye) = basin();
+        let v = top(12, 11, 5, 4, 3, WATER);
+        let mut s = Shallows::default();
+        eye[1] = 82.8;
+        s.begin(&g, [0, 0], eye, 8);
+        assert!(!s.direct);
+        assert!(submit(&mut s, &v, -16, -16, -0.4).is_empty());
+        assert!(!s.surfaces.is_empty());
+        assert!(s
+            .surfaces
+            .iter()
+            .all(|p| p.distances(0.30).iter().all(|d| *d >= -1e-4)));
+        assert!(s.surfaces.iter().any(|p| p.color >> 24 < 255));
+        s.begin(&g, [0, 0], eye, 8);
+        s.beds.resize(LIMIT - 3, Near::default());
+        assert_eq!(submit(&mut s, &v, -16, -16, 0.), v);
+        assert_eq!(s.beds.len(), LIMIT - 3);
+        assert!(s.surfaces.is_empty());
+        assert_eq!(s.fallbacks, 1);
+        eye[1] = 82.1;
+        s.begin(&g, [0, 0], eye, 8);
+        assert_eq!(submit(&mut s, &v, -16, -16, 0.), v);
+    }
+}

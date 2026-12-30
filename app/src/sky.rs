@@ -52,7 +52,7 @@ unsafe fn gradient(t: i32, b: i32, c0: u32, c1: u32) {
 pub unsafe fn sky(yaw: f32, pitch: f32, haze: u32) {
     cycle(yaw, pitch, haze, 0);
 }
-unsafe fn alpha_blend() {
+pub(crate) unsafe fn alpha_blend() {
     sceGuEnable(GuState::Blend);
     sceGuBlendFunc(
         BlendOp::Add,

@@ -84,6 +84,8 @@ pub struct Scene {
     order: Vec<Key>,
     pub(crate) near: Vec<farcraft::clip::Near>,
     pub(crate) pool: farcraft::clip::Pool,
+    #[cfg(feature = "shallows")]
+    pub(crate) shallows: farcraft::clip::shallows::Shallows,
     pub horizon: Option<Horizon>,
     pub daylight: u32,
     pub cull: bool,
@@ -152,6 +154,8 @@ impl Scene {
             order: Vec::new(),
             near: Vec::with_capacity(farcraft::clip::MAX_VERTICES),
             pool: Default::default(),
+            #[cfg(feature = "shallows")]
+            shallows: Default::default(),
             horizon: None,
             daylight: 0,
             cull: true,
@@ -260,6 +264,10 @@ impl Scene {
     fn reset_overlays(&mut self) {
         self.den = None;
         self.pool = Default::default();
+        #[cfg(feature = "shallows")]
+        {
+            self.shallows = Default::default();
+        }
         self.edit_started = None;
         self.copies = None;
         self.marks = Default::default();
@@ -991,6 +999,8 @@ impl Scene {
         }
         let mut near = core::mem::take(&mut self.near);
         near.clear();
+        #[cfg(feature = "shallows")]
+        let mut shallows = core::mem::take(&mut self.shallows);
         let mut calls = 0;
         let mut faces = 0;
         let mut extra = 0;
@@ -1102,6 +1112,9 @@ impl Scene {
                     faces += chunk.len() / 4;
                 }
             };
+            #[cfg(feature = "shallows")]
+            let mut submit =
+                |v: &[Vertex]| shallows.filter(v, x, z, &clip_view, clip_near, &mut submit);
             if selective {
                 let local = [eye[0] - x as f32, eye[1], eye[2] - z as f32];
                 if clip_dense {
@@ -1173,6 +1186,21 @@ impl Scene {
         detail_format.finish();
         if pool_walls_enabled() {
             faces += self.pool.submit(&mut near, &clip_view);
+        }
+        #[cfg(feature = "shallows")]
+        {
+            shallows.finish();
+            self.shallows = shallows;
+            let beds = &self.shallows.beds;
+            if !beds.is_empty() {
+                water_pass(beds, view, &self.shallows);
+                calls += 1;
+                extra += beds.len();
+            }
+            if !self.shallows.surfaces.is_empty() {
+                calls += 1;
+                extra += self.shallows.surfaces.len();
+            }
         }
         if !near.is_empty() {
             ge::writeback(&near);
@@ -1373,6 +1401,49 @@ impl Scene {
                 (h.geometry.len() + h.skirts.len() + self.marks.vertices.len())
                     * size_of::<FarVertex>()
             })
+    }
+}
+
+#[cfg(feature = "shallows")]
+unsafe fn water_pass(
+    vertices: &[farcraft::clip::Near],
+    view: camera::Mat,
+    water: &farcraft::clip::shallows::Shallows,
+) {
+    if water.dirty {
+        ge::writeback(vertices);
+    }
+    let identity = camera::model(1., [0.; 3]);
+    if !water.direct {
+        ge::matrix(MatrixMode::View, identity);
+    }
+    ge::matrix(MatrixMode::Model, identity);
+    sceGuDrawArray(
+        GuPrimitive::Triangles,
+        VertexType::TEXTURE_32BITF | VertexType::COLOR_8888 | VertexType::VERTEX_32BITF,
+        vertices.len() as i32,
+        core::ptr::null(),
+        vertices.as_ptr().cast(),
+    );
+    if !water.direct {
+        ge::matrix(MatrixMode::View, view);
+    }
+}
+
+#[cfg(feature = "shallows")]
+impl Scene {
+    pub unsafe fn water(&self, view: camera::Mat) {
+        if self.shallows.surfaces.is_empty() {
+            return;
+        }
+        // The actor pass uses vertex colours and leaves the terrain atlas bound.
+        sceGuEnable(GuState::Texture2D);
+        sceGuDepthMask(1);
+        crate::sky::alpha_blend();
+        water_pass(&self.shallows.surfaces, view, &self.shallows);
+        sceGuDisable(GuState::Blend);
+        sceGuDepthMask(0);
+        sceGuDisable(GuState::Texture2D);
     }
 }
 

@@ -1,0 +1,141 @@
+"""Compare water in three isolated, instrumented PPSSPP play builds."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+from tempfile import TemporaryDirectory
+
+from play_timing import parse_play, summary
+from run_benchmark import LOCAL, ROOT, verify
+
+PROBE = ROOT / "engine/target/release/examples/shallows"
+KEYS = ("2.8:8:0.1,3.1:64:0.1,3.4:64:0.1,3.7:64:0.1,4:64:0.1,"
+        "4.3:32:0.1,4.6:16384:0.1,4.9:16384:0.1,8.4:8:0.1,"
+        "9.4:8192:0.4,10.6:32768:0.4,13:8:0.1,13.3:64:0.1,13.6:64:0.1,13.9:64:0.1,"
+        "14.2:16384:0.1,14.8:8:0.1,15.1:8:0.1,15.4:16:0.1,15.7:16384:0.1")
+
+
+def turn_inputs(rows):
+    # Each advance samples one pad for all fixed ticks since the last frame.
+    # The first interval is omitted by the clock trace while the camera rests.
+    keys = bytearray()
+    for row in rows:
+        n = row["tick"] - len(keys)
+        key = {0: 0, 8: 0, 8192: 1, 32768: 2}.get(row["buttons"])
+        if not 0 <= n <= 6 or key is None:
+            raise ValueError("unexpected pad or missed tick")
+        keys.extend([key] * n)
+    if not 260 <= len(keys) <= 290:
+        raise ValueError("unexpected simulation duration")
+    for button, start in ((1, 60), (2, 132)):
+        n = keys.count(button)
+        if not 21 <= n <= 27 or abs(keys.index(button) - start) > 4 or bytes([button])*n not in keys:
+            raise ValueError("unexpected turn timing")
+    return keys
+
+
+def capture(root, place, radius):
+    name = f"shallows-{radius}" if radius else "stable"
+    folder = ROOT / f"build/timing-ppsspp-{name}"
+    out = root / f"{place}-{radius}"
+    out.mkdir()
+    verify(folder, "farcraft-psp.prx")
+    with TemporaryDirectory(dir=LOCAL) as tmp:
+        mem = Path(tmp)
+        saves = mem / "PSP/FARCRAFT_PREVIEW"
+        saves.mkdir(parents=True)
+        initial, result = saves / "C.FCS", saves / "D.FCS"
+        subprocess.run([PROBE, place, initial], check=True)
+        source = initial.read_bytes()
+        pbp = mem / "EBOOT.PBP"
+        pbp.write_bytes((folder / "EBOOT.PBP").read_bytes())
+        print(place, name, hashlib.sha256(pbp.read_bytes()).hexdigest(), flush=True)
+        times = ",".join(f"{8.7+i/20:.2f}:{out}/{i:03d}.png" for i in range(80))
+        with (out / "run.log").open("wb") as log:
+            subprocess.run([LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software",
+                            f"--memstick={mem}", "--timeout-emulated=20", f"--press={KEYS}",
+                            f"--screenshot-at={times}", pbp], check=True, timeout=200,
+                           cwd=mem, env=dict(os.environ, HOME=str(mem)), stdout=log,
+                           stderr=subprocess.STDOUT)
+        log = (out / "run.log").read_text(errors="replace")
+        if "FC EXIT" not in log or initial.read_bytes() != source:
+            raise RuntimeError("unclean game exit or changed source save")
+        marker = [line.split()[2:] for line in log.splitlines() if line.startswith("FC SHALLOWS ")]
+        allocated = 0
+        if radius:
+            if len(marker) != 1 or len(marker[0]) != 3:
+                raise ValueError("missing surface report")
+            measured, allocated, overflow = map(int, marker[0])
+            if measured != radius or not allocated or overflow:
+                raise ValueError("wrong distance, no water, or incomplete geometry")
+        elif marker:
+            raise ValueError("reference must be opaque")
+        rows = parse_play(log, "stable")
+        rows = [row for row in rows if row["segment"] == 2]
+        stats = summary(rows)
+        keys = turn_inputs(rows)
+        inputs = mem / "turns.bin"
+        inputs.write_bytes(keys)
+        print(stats, keys.count(1), keys.count(2), flush=True)
+        subprocess.run([PROBE, place, initial, result, inputs], check=True)
+        stats.update(water_bytes=allocated, radius=radius, place=place,
+                     sha256=hashlib.sha256(pbp.read_bytes()).hexdigest())
+        (out / "metrics.json").write_text(json.dumps(stats, indent=2) + "\n")
+        # Matching input ticks alone would not establish an identical camera.
+        poses = [(r["tick"], r["chunk_x"], r["chunk_z"], r["x_bits"], r["y_bits"],
+                  r["z_bits"], r["yaw_bits"], r["pitch_bits"]) for r in rows]
+        return source, result.read_bytes(), keys, poses
+
+
+def compare(root, place):
+    inputs = []
+    samples = []
+    for radius in (0, 4, 8):
+        folder = root / f"{place}-{radius}"
+        frames = [(folder / f"{i:03d}.png").read_bytes() for i in range(80)]
+        if len(set(frames)) < 8 or not all(data.startswith(b"\x89PNG") for data in frames):
+            raise ValueError("missing turn or image")
+        inputs += ["-framerate", "20", "-i", folder / "%03d.png"]
+        raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", folder / "018.png",
+                                       "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                       "-f", "rawvideo", "-"], timeout=20)
+        if len(raw) != 480 * 272 * 3:
+            raise ValueError("invalid sample")
+        samples.append(raw)
+    if any(s[y*1440:y*1440+360] != samples[0][y*1440:y*1440+360]
+           for y in range(36) for s in samples):
+        raise ValueError("the dry control strip changed")
+
+    def difference(a, b):
+        # In the middle of the turn there is only water in this rectangle.
+        return sum(abs(a[i]-b[i]) > 18 for y in range(120, 227)
+                   for i in range((y*480+160)*3, (y*480+320)*3, 3))
+
+    delta = [difference(samples[i], samples[j]) for i, j in [(0, 1), (0, 2), (1, 2)]]
+    if min(delta) < 1000 or delta[1] <= delta[0]:
+        raise ValueError(f"missing near or extended bed in {place} {delta}")
+    print(place, "changed red samples", delta, flush=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-n", *inputs, "-filter_complex",
+                    "[0:v]crop=480:272:0:0[a];[1:v]crop=480:272:0:0[b];"
+                    "[2:v]crop=480:272:0:0[c];[a][b][c]hstack=inputs=3",
+                    "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16",
+                    "-movflags", "+faststart", root / f"{place}.mp4"], check=True, timeout=60)
+
+
+def main():
+    os.umask(0o077)
+    root = ROOT / "results/videos" / f"shallows-{secrets.token_hex(4)}"
+    root.mkdir(parents=True)
+    print(root, flush=True)
+    for place in ("coast", "tank"):
+        ref = capture(root, place, 0)
+        for radius in (4, 8):
+            if capture(root, place, radius) != ref:
+                raise ValueError("save, input or camera path differs from the reference")
+        compare(root, place)
+
+
+if __name__ == "__main__":
+    main()
