@@ -825,6 +825,58 @@ mod damage {
     }
 
     #[test]
+    fn water_brakes_a_fall_after_loading_midair() {
+        use crate::fluid::{STREAM, WATER};
+        // One dry control, a source, a deeper pool and a real horizontal
+        // stream. A layer of water is currently a full block everywhere.
+        for (depth, flow) in [(0, false), (1, false), (3, false), (1, true)] {
+            let mut g = Game::new(Terrain::islands(7));
+            g.bag.creative = false;
+            g.player.pos = [8.5, 93., 8.5];
+            g.player.grounded = false;
+            for x in 6..=9 {
+                for z in 7..=9 {
+                    assert!(g.modify([x, 80, z], 3));
+                    let open = z == 8 && (x == 8 || flow && x == 7);
+                    if !open {
+                        for h in 1..=depth {
+                            assert!(g.modify([x, 80 + h, z], 3));
+                        }
+                    }
+                }
+            }
+            for h in 1..=depth {
+                assert!(g.modify([if flow { 7 } else { 8 }, 80 + h, 8], WATER));
+            }
+            for _ in 0..45 {
+                g.tick(Input::default());
+            }
+            assert!(!g.player.grounded && g.player.velocity[1] < -14.);
+            let expected = if flow {
+                STREAM
+            } else if depth > 0 {
+                WATER
+            } else {
+                0
+            };
+            assert_eq!(g.block([8, 81, 8]), expected);
+            let mut loaded = Game::new(g.terrain);
+            save::decode(&save::encode(&g, 1))
+                .unwrap()
+                .restore(&mut loaded);
+            loaded.paused = false;
+            for _ in 45..150 {
+                g.tick(Input::default());
+                loaded.tick(Input::default());
+            }
+            assert_eq!(save::encode(&g, 2), save::encode(&loaded, 2));
+            assert_eq!(g.player.xyz(), [8, 81, 8]);
+            assert!(g.player.grounded && g.life.deaths == 0);
+            assert_eq!(g.life.hp == 20, depth > 0);
+        }
+    }
+
+    #[test]
     fn landing_costs_health() {
         let mut g = Game::new(Terrain::islands(7));
         g.bag.creative = false;

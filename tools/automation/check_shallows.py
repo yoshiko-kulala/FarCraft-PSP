@@ -102,6 +102,28 @@ def capture(root, place, radius):
         return source, result.read_bytes(), keys, poses
 
 
+def check_seabed(folder):
+    # Below the waterline this rectangle must show the submerged sand.
+    # A missing contact used to expose very dark rock and bright sky.
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", folder / "%03d.png",
+        "-vf", r"select=between(n\,26\,40),crop=160:16:160:72",
+        "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"
+    ], timeout=30)
+    size = 160 * 16 * 3
+    if len(raw) != size * 15:
+        raise ValueError("missing underwater samples")
+
+    def sand(frame):
+        return sum(1 for r, g, b in zip(frame[::3], frame[1::3], frame[2::3])
+                   if r > 48 and 80 < g < 200 and b < 220 and b - g < 65)
+
+    low = min(sand(raw[i:i+size]) for i in range(0, len(raw), size))
+    print(folder.name, "minimum submerged sand pixels", low, flush=True)
+    if low < 2500:
+        raise ValueError("missing seabed")
+
+
 def compare(root, place):
     inputs = []
     samples = []
@@ -110,6 +132,8 @@ def compare(root, place):
         frames = [(folder / f"{i:03d}.png").read_bytes() for i in range(80)]
         if len(set(frames)) < 8 or not all(data.startswith(b"\x89PNG") for data in frames):
             raise ValueError("missing turn or image")
+        if place == "wade":
+            check_seabed(folder)
         inputs += ["-framerate", "20", "-i", folder / "%03d.png"]
         raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", folder / "018.png",
                                        "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",

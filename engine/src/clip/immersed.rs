@@ -13,9 +13,11 @@ use crate::{
 use alloc::vec::Vec;
 use core::array::from_fn;
 
-const R: i32 = 4;
+const R: i32 = 8;
+const VERTICAL: i32 = 4;
 const SIDE: usize = (R as usize * 2) + 1;
-const CELLS: usize = SIDE * SIDE * SIDE;
+const LEVELS: usize = (VERTICAL as usize * 2) + 1;
+const CELLS: usize = SIDE * LEVELS * SIDE;
 const ORIGIN: i32 = R + 1;
 
 #[derive(Default)]
@@ -23,6 +25,7 @@ pub struct Pool {
     key: Option<(Terrain, Cell)>,
     origin: Cell,
     near_floor: bool,
+    open_water: bool,
     // Kind at the eye and top of a bounded, contiguous column of that fluid.
     column: Option<(u8, i32)>,
     faces: Vec<Face>,
@@ -92,7 +95,7 @@ impl Pool {
             // until the eye clears the surface. No tint above the water.
             if kind == 0 && near_floor && y > 1 && liquid(blocks.block(x, y - 1, z)) {
                 self.origin[1] -= 1;
-                self.flood(&blocks, [x, y - 1, z]);
+                self.collect(&blocks, [x, y - 1, z]);
             }
             return;
         }
@@ -105,11 +108,69 @@ impl Pool {
             top += 1;
         }
         self.column = Some((kind, top));
-        self.flood(&blocks, center);
+        self.collect(&blocks, center);
+    }
+
+    fn collect(&mut self, blocks: &Local<'_>, center: Cell) {
+        // A pool can cross the collision tile. Evaluate each external
+        // terrain column at most once during this traversal.
+        let mut apron = [None; (SIDE + 2) * (SIDE + 2)];
+        self.flood(
+            |p @ [x, y, z]| {
+                let (a, b) = (x - blocks.origin[0], z - blocks.origin[1]);
+                if (-1..=16).contains(&a) && (-1..=16).contains(&b) {
+                    return blocks.block(x, y, z);
+                }
+                let k = (x - center[0] + ORIGIN) as usize
+                    + (z - center[2] + ORIGIN) as usize * (SIDE + 2);
+                blocks.edits.get(p).unwrap_or_else(|| {
+                    apron[k]
+                        .get_or_insert_with(|| blocks.terrain.column(x, z))
+                        .block(y)
+                })
+            },
+            center,
+        );
+        self.open_water = self.faces.iter().any(|f| liquid(f.material));
+        if self.open_water {
+            self.merge_runs();
+        }
+    }
+
+    // Adjacent floor tiles and the vertical outline of a wide pool
+    // can share a strip. Split the run at every change of material.
+    fn merge_runs(&mut self) {
+        self.faces.sort_unstable_by_key(|f| {
+            let [x, y, z] = f.origin;
+            let (fixed, along) = if f.dir >= 4 { (z, x) } else { (x, z) };
+            (f.dir, y, fixed, f.material, along)
+        });
+        let mut n = 0;
+        for i in 0..self.faces.len() {
+            let f = self.faces[i];
+            if n != 0 {
+                let prev = &mut self.faces[n - 1];
+                let mut next = prev.origin;
+                let len = if f.dir < 2 {
+                    &mut prev.height
+                } else {
+                    &mut prev.width
+                };
+                next[if f.dir >= 4 { 0 } else { 2 }] += *len;
+                if prev.dir == f.dir && prev.material == f.material && next == f.origin && *len < 4
+                {
+                    *len += 1;
+                    continue;
+                }
+            }
+            self.faces[n] = f;
+            n += 1;
+        }
+        self.faces.truncate(n);
     }
 
     #[inline(never)]
-    fn flood(&mut self, blocks: &impl Blocks, center: Cell) {
+    fn flood(&mut self, mut sample: impl FnMut(Cell) -> u8, center: Cell) {
         // Only connected fluid cells are queued. A solid cell can contribute
         // multiple different sides, each reached from its unique liquid neighbour.
         let mut queue = [0u16; CELLS];
@@ -121,14 +182,18 @@ impl Pool {
         while read < len {
             let k = queue[read] as usize;
             read += 1;
-            let p = [k % SIDE, (k / SIDE) % SIDE, k / (SIDE * SIDE)].map(|i| i as i32 - R);
+            let p = [
+                (k % SIDE) as i32 - R,
+                ((k / SIDE) % LEVELS) as i32 - VERTICAL,
+                (k / (SIDE * LEVELS)) as i32 - R,
+            ];
             for axis in 0..3 {
                 for step in [-1, 1] {
                     let mut q = p;
                     q[axis] += step;
-                    let inside = q[axis].abs() <= R;
+                    let inside = q[axis].abs() <= if axis == 1 { VERTICAL } else { R };
                     let idx = if inside {
-                        let stride = [1, SIDE, SIDE * SIDE][axis];
+                        let stride = [1, SIDE, SIDE * LEVELS][axis];
                         let n = if step < 0 { k - stride } else { k + stride };
                         if seen[n / 32] & (1 << (n % 32)) != 0 {
                             continue;
@@ -141,14 +206,19 @@ impl Pool {
                     if !(0..HEIGHT).contains(&y) {
                         continue;
                     }
-                    let id = blocks.block(x, y, z);
-                    if liquid(id) {
-                        if inside {
-                            seen[idx / 32] |= 1 << (idx % 32);
-                            queue[len] = idx as u16;
-                            len += 1;
-                        }
-                    } else if id != 0 && id != crate::motion::OPEN && p[axis] * step >= 0 {
+                    let id = sample([x, y, z]);
+                    if inside && liquid(id) {
+                        seen[idx / 32] |= 1 << (idx % 32);
+                        queue[len] = idx as u16;
+                        len += 1;
+                    } else if id != 0
+                        && id != crate::motion::OPEN
+                        && !hot(id)
+                        && p[axis] * step >= 0
+                    {
+                        // A ray leaving the local volume through more water
+                        // must see deep water, never the far side of the island.
+                        // Air openings and exposed banks remain unchanged.
                         self.faces.push(Face {
                             origin: q.map(|v| (v + ORIGIN) as u8),
                             dir: axis as u8 * 2 + u8::from(step < 0),
@@ -181,14 +251,28 @@ impl Pool {
                 let xyz =
                     from_fn(|a| view[0][a] * x + view[1][a] * y + view[2][a] * z + view[3][a]);
                 let (mut u, mut v) = ((j & 1) as u8, (j >> 1) as u8);
-                if matches!(f.dir, 1 | 4) {
+                if matches!(f.dir, 1 | 4) || (f.dir == 2 && f.width > 1) {
                     core::mem::swap(&mut u, &mut v);
                 }
-                points[i] = Near {
-                    xyz,
-                    color,
-                    uv: [u as f32 / 16., (row + 8 * (1 - v)) as f32 / 128.],
+                let depth = (ORIGIN + 1 - corners[j][1] as i32).clamp(0, 5) as u32;
+                let water = 0xffbf9051 - depth * 0x00120f0b;
+                let (color, uv) = if liquid(f.material) {
+                    // A constant bright texel in the water band.
+                    (water, [1.5 / 128., 65.5 / 128.])
+                } else {
+                    (
+                        if self.open_water {
+                            attenuate(color, water, xyz)
+                        } else {
+                            color
+                        },
+                        [
+                            u as f32 * f.width.max(f.height) as f32 / 16.,
+                            (row + 8 * (1 - v)) as f32 / 128.,
+                        ],
+                    )
                 };
+                points[i] = Near { xyz, color, uv };
                 for (bit, d) in points[i].distances(Self::NEAR).iter().enumerate() {
                     if *d >= 0. {
                         all &= !(1 << bit);
@@ -204,6 +288,19 @@ impl Pool {
         }
         visible
     }
+}
+
+// A longer path through water absorbs the bed's colour. Measure
+// distance in camera space so rebasing and turning do not move the band.
+// Leave a small amount of texture even at the limit of the traversal.
+fn attenuate(color: u32, water: u32, [x, y, z]: [f32; 3]) -> u32 {
+    let d2 = x * x + y * y + z * z;
+    if d2 <= 4. {
+        return color;
+    }
+    let t = ((d2 - 4.) * 6.).min(256.) as u32;
+    let mix = |mask: u32| (((color & mask) * (256 - t) + (water & mask) * t) >> 8) & mask;
+    0xff000000u32 | mix(0xff00ff) | mix(0xff00)
 }
 
 #[cfg(test)]
@@ -351,13 +448,100 @@ mod tests {
         }
     }
     #[test]
+    fn open_water_attenuation_depends_on_range_and_preserves_float_origin() {
+        let rock = 0xffb8a47a;
+        let water = 0xff753511;
+        assert_eq!(attenuate(rock, water, [0., 0., -2.]), rock);
+        assert_eq!(attenuate(rock, water, [0., 8., 0.]), water);
+        let mid = attenuate(rock, water, [3., 0., -4.]);
+        assert_eq!(attenuate(rock, water, [0., 0., -5.]), mid);
+        for k in [0, 8, 16] {
+            let channel = |v: u32| (v >> k) & 255u32;
+            assert!(channel(water) < channel(mid) && channel(mid) < channel(rock));
+        }
+    }
+
+    #[test]
+    fn shallow_sea_does_not_end_after_four_blocks() {
+        // The player swims north across the negative Z chunk boundary.
+        let g = Game::new(Terrain::islands(7));
+        let mut p = Pool::default();
+        let eye = [3.5, 22.59, 10.1];
+        p.refresh(&g, [2, -2], eye);
+        let mut out = Vec::new();
+        p.submit(&mut out, &camera::view(eye, 0., 0.));
+        // A horizontal ray must hit the distant water, and a ray
+        // reaching the seabed six metres out must see the actual sand.
+        for (slope, bed) in [(0., false), (-1.59 / 6., true)] {
+            let mut depth = f32::INFINITY;
+            for t in out.chunks_exact(3) {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|v| v.xyz);
+                let edge = |u: [f32; 3], v: [f32; 3]| {
+                    u[0] * (v[1] + slope * v[2]) - v[0] * (u[1] + slope * u[2])
+                };
+                let weights = [edge(b, c), edge(c, a), edge(a, b)];
+                let area = weights.iter().sum::<f32>();
+                if area.abs() > 1e-5 && weights.iter().all(|w| *w / area >= -1e-5) {
+                    let z = -(a[2] * weights[0] + b[2] * weights[1] + c[2] * weights[2]) / area;
+                    depth = depth.min(z);
+                }
+            }
+            if bed {
+                assert!((depth - 6.).abs() < 0.001, "floor depth {depth}");
+            } else {
+                assert!((8.0..=9.01).contains(&depth), "open water depth {depth}");
+            }
+        }
+    }
+
+    #[test]
+    fn merged_strips_cover_the_exact_cells_in_all_six_directions() {
+        let mut p = Pool::default();
+        for dir in 0..6 {
+            for row in 1..=3 {
+                for i in (1..=17).rev().filter(|&v| v != 9) {
+                    p.faces.push(Face {
+                        origin: if dir >= 4 { [i, row, 2] } else { [2, row, i] },
+                        dir,
+                        width: 1,
+                        height: 1,
+                        material: if i <= 6 { WATER } else { 4 },
+                    });
+                }
+            }
+        }
+        let mut expected = p.faces.clone();
+        p.merge_runs();
+        assert!(p.faces.len() < expected.len());
+        let mut actual = Vec::new();
+        for f in &p.faces {
+            let axis = (f.dir / 2) as usize;
+            for i in 0..f.width {
+                for j in 0..f.height {
+                    let mut unit = Face {
+                        width: 1,
+                        height: 1,
+                        ..*f
+                    };
+                    unit.origin[(axis + 1) % 3] += i;
+                    unit.origin[(axis + 2) % 3] += j;
+                    actual.push(unit);
+                }
+            }
+        }
+        expected.sort_unstable();
+        actual.sort_unstable();
+        assert_eq!(expected, actual);
+    }
+
+    #[test]
     fn full_pool_never_overruns_queue_or_reads_beyond_one_apron() {
         struct Sea;
         impl Blocks for Sea {
             fn block(&self, x: i32, y: i32, z: i32) -> u8 {
-                let d = x.abs().max((y - 44).abs()).max(z.abs());
-                assert!(d <= R + 1);
-                if d <= R {
+                let d = x.abs().max(z.abs());
+                assert!(d <= R + 1 && (y - 44).abs() <= VERTICAL + 1);
+                if d <= R && (y - 44).abs() <= VERTICAL {
                     WATER
                 } else {
                     3
@@ -365,10 +549,10 @@ mod tests {
             }
         }
         let mut p = Pool::default();
-        p.flood(&Sea, [0, 44, 0]);
-        assert_eq!(p.faces.len(), 6 * SIDE * SIDE);
+        p.flood(|[x, y, z]| Sea.block(x, y, z), [0, 44, 0]);
+        assert_eq!(p.faces.len(), 2 * SIDE * SIDE + 4 * LEVELS * SIDE);
         p.faces.sort_unstable();
         p.faces.dedup();
-        assert_eq!(p.faces.len(), 6 * SIDE * SIDE);
+        assert_eq!(p.faces.len(), 2 * SIDE * SIDE + 4 * LEVELS * SIDE);
     }
 }
