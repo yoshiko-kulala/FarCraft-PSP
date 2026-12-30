@@ -492,14 +492,18 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
                 0xff80dcff,
             );
         }
+        if !game.building
+            && p.mode == Mode::Walk
+            && crate::SCENE == "play"
+            && env!("PV_LINK") == "0"
+        {
+            scene.junction = game.rider_junction();
+        }
         if game.building {
             if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)) {
                 if crate::SCENE == "play" && env!("PV_LINK") == "0" && farcraft::rail::track(n.kind)
                 {
                     scene.junction = game.hit.and_then(|h| game.junction(h.cell));
-                    if let Some(route) = &scene.junction {
-                        junction_map(route);
-                    }
                 }
                 if show_kiln(n.kind) {
                     scene.kiln = game.hit.and_then(|h| game.kiln(h.cell));
@@ -530,6 +534,9 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
                 }
                 crate::ui::swatch(x + 3, 237, id);
             }
+        }
+        if let Some(route) = &scene.junction {
+            junction_map(route);
         }
         if env!("FC_SCENE") == "play" && game.route_name.is_some() {
             sky::rect(252, 12, 216, 18, 0xff322318);

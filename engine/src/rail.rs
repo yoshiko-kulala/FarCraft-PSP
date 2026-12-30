@@ -14,7 +14,7 @@ pub const CART: u8 = 38;
 pub const CARGO: u8 = 39;
 pub const RIDE: u8 = 2;
 pub const HAUL: u8 = 3;
-/// Track layout as seen on the construction HUD, with north at the top.
+/// Track layout for builders and passengers, with north at the top.
 /// Heights are relative to the currently selected rail.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Junction {
@@ -233,12 +233,22 @@ impl Game {
             || (rider && (self.block(above(q)) != 0 || self.other_at(above(q))))
     }
 
+    /// Follow the confirmed seat, even while the camera crosses a chunk
+    /// boundary or looks backwards. Visitors never occupy the host's cart.
+    pub fn rider_junction(&self) -> Option<Junction> {
+        let cart = self.rider()?;
+        self.route_at(below(cart.cell), Some(cart))
+    }
+
     pub fn junction(&self, p: Cell) -> Option<Junction> {
+        self.route_at(p, self.vehicle(above(p)))
+    }
+
+    fn route_at(&self, p: Cell, car: Option<Body>) -> Option<Junction> {
         let rail = self.block(p);
         if !track(rail) {
             return None;
         }
-        let car = self.vehicle(above(p));
         let heading = car.map_or(self.bag.facing, |b| b.face);
         let rider = car.is_some_and(|b| b.kind == RIDE && b.flags & 1 != 0);
         let power = self.power(p);
@@ -532,6 +542,47 @@ mod tests {
         });
         assert!(g.rider().is_none() && !g.paused);
         assert_eq!(g.player.mode, Mode::Walk);
+    }
+
+    #[test]
+    fn passenger_guide_follows_the_seat_and_checks_headroom_across_chunks() {
+        let mut g = Game::new(Terrain::islands(7));
+        let start = [-1, 80, 4];
+        let hill = [0, 81, 4];
+        let turn = [0, 81, 3];
+        for p in [start, hill, turn] {
+            assert!(g.modify(p, RAIL));
+        }
+        g.bag.facing = 1;
+        assert!(g.launch_cart(start, CART));
+        assert!(g.rider_junction().is_none());
+        assert!(g.board(start));
+        g.player.yaw = -core::f32::consts::FRAC_PI_2;
+        g.bag.facing = 3;
+        let clear = g.rider_junction().unwrap();
+        assert_eq!(clear.chosen, Some(1));
+        assert_eq!(clear.exits[1], Some(1));
+        assert!(!clear.blocked);
+        g.visitors.push(above(above(hill)));
+        assert!(g.rider_junction().unwrap().blocked);
+        g.dynamics();
+        assert_eq!(g.rider().unwrap().cell, above(start));
+        g.visitors.clear();
+        g.dynamics();
+        assert_eq!(g.rider().unwrap().cell, above(hill));
+        assert_eq!(g.rider_view().xyz(), above(start));
+        let before = save::encode(&g, 1);
+        let route = g.rider_junction().unwrap();
+        assert_eq!(route.chosen, Some(0));
+        assert_eq!(route.exits, [Some(0), None, None, Some(-1)]);
+        assert_eq!(save::encode(&g, 1), before);
+        save::decode(&before).unwrap().restore(&mut g);
+        assert_eq!(g.rider_junction(), Some(route));
+        g.visitor = true;
+        assert!(g.rider_junction().is_none());
+        g.visitor = false;
+        assert!(g.board(hill));
+        assert!(g.rider_junction().is_none());
     }
 
     #[test]
