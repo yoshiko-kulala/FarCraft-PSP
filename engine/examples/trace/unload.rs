@@ -351,6 +351,75 @@ fn mine(g: &mut Game, ticks: u32) {
     );
 }
 
+fn place(g: &mut Game, ticks: u32, phase: u32) {
+    use farcraft::input::{L, LEFT, R};
+    let rock = [20, 82, 10];
+    let cap = [20, 83, 10];
+    let on_top = phase >= 6;
+    let target = if on_top { cap } else { rock };
+    let initial = g.total(12);
+    let edits = g.edit_count;
+    let when = 60 + phase;
+    let mut made = 0;
+    for t in 0..ticks {
+        if t == when {
+            let hit = g.hit.unwrap();
+            assert_eq!(g.bag.bar[g.material], 12);
+            assert_eq!(hit.adjacent, target);
+            assert_eq!(g.placement(hit, 12), Placement::Block(target));
+        }
+        let previous = g.block(rock);
+        let keys = match t {
+            20..26 => LEFT,
+            168..216 => L,
+            _ if (when..when + 6).contains(&t) => R,
+            _ => 0,
+        };
+        g.tick(Input {
+            keys,
+            ..Input::default()
+        });
+        if t == when {
+            assert_eq!(g.edit_count, edits + 1);
+            assert_eq!(g.bag.count(12), MAX_STACK - 1);
+            assert_eq!(g.block(target), 12);
+        }
+        if previous == 0 && g.block(rock) == 12 && !(t == when && !on_top) {
+            made += 1;
+        }
+        // Count the loose and installed blocks separately. A cutter can
+        // take the player's block, in which case it belongs to the line.
+        let installed = [rock, cap].iter().filter(|&&p| g.block(p) == 12).count();
+        assert_eq!(g.total(12) + installed, initial + made, "tick {}", g.ticks);
+        assert_eq!(g.block([20, 81, 10]), farcraft::fluid::STREAM);
+        if on_top && (when..212).contains(&t) {
+            assert_eq!(g.hit.unwrap().cell, cap);
+        }
+    }
+    assert_eq!(g.edit_count, edits + 1 + u32::from(on_top));
+    assert_eq!(g.bag.count(12), MAX_STACK - u16::from(!on_top));
+    assert_eq!(g.block(cap), 0);
+    assert!(made > 0 && !g.sim.blocked && g.sim.deferred == 0);
+    println!(
+        "placed at {target:?}, mined={on_top}, produced={made}, bins {:?}",
+        stock(g)
+    );
+}
+
+#[test]
+fn placing_at_every_phase_keeps_the_preview_and_accounts_for_each_block() {
+    let mut g = quarry();
+    let bytes = save::encode(&g, 1);
+    for phase in 0..12 {
+        save::decode(&bytes).unwrap().restore(&mut g);
+        g.paused = false;
+        place(&mut g, 275, phase);
+        let saved = save::encode(&g, 2);
+        save::decode(&saved).unwrap().restore(&mut g);
+        assert!(save::encode(&g, 2) == saved);
+    }
+}
+
 pub(super) fn quarry_save(args: &[String]) {
     let mut g = quarry();
     let bytes = save::encode(&g, 1);
@@ -362,7 +431,12 @@ pub(super) fn quarry_save(args: &[String]) {
         assert!((260..=290).contains(&dt));
         save::decode(&bytes).unwrap().restore(&mut g);
         g.paused = false;
-        mine(&mut g, dt);
+        match args.get(2).map(String::as_str) {
+            None => mine(&mut g, dt),
+            Some("gap") => place(&mut g, dt, 3),
+            Some("top") => place(&mut g, dt, 9),
+            _ => panic!("unknown quarry input"),
+        }
         assert!(save::encode(&g, 2) == saved);
         println!("quarry exact, {} bytes", saved.len());
     } else {

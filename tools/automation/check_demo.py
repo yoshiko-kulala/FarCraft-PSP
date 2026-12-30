@@ -417,7 +417,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "first_bucket", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "quarry", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "bend", "elbow", "bottleneck", "crowd", "refill", "bucket", "bucket_backup")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "quarry", "quarry_place", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "bend", "elbow", "bottleneck", "crowd", "refill", "bucket", "bucket_backup")
     packs = parser.add_mutually_exclusive_group()
     packs.add_argument("--natural-pack", action="store_true",
                        help="verify and export the night and day platforms and underground outlet")
@@ -716,7 +716,7 @@ def main():
             if (dest / "ride-recovered.png").read_bytes() != (dest / "ride-resumed.png").read_bytes():
                 raise ValueError("recovered seat differs from clean reload")
             root = Path(tmp) / "PSP"
-        if args.tower_pack or groups & {"den", "unload", "machine", "quarry"}:
+        if args.tower_pack or groups & {"den", "unload", "machine", "quarry", "quarry_place"}:
             # build.sh can relink the same example with poll-depots while
             # PPSSPP is running. Keep the event-driven oracle independent.
             target = ROOT / "engine/target/demo-events"
@@ -724,19 +724,32 @@ def main():
                             str(ROOT / "engine/Cargo.toml"), "--target-dir", target,
                             "--example", "foundry"], cwd=ROOT, check=True)
             probe = target / "release/examples/foundry"
-        if "quarry" in groups:
-            root = Path(tmp) / "quarry" / "PSP"
+        quarry_cases = ["quarry"] if "quarry" in groups else []
+        if "quarry_place" in groups:
+            quarry_cases.extend(("gap", "top"))
+        for case in quarry_cases:
+            label = "quarry" if case == "quarry" else f"quarry-{case}"
+            root = Path(tmp) / label / "PSP"
             base = root / save_folder
             base.mkdir(parents=True)
             a, b = base / "A.FCS", base / "B.FCS"
             command = [probe, "--quarry", a]
             subprocess.run(command, check=True)
-            shots = [(9.71 + i/30, f"quarry-{i:03}") for i in range(120)]
-            run("quarry", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
-                (4.3, CROSS), (4.6, CROSS), (9.4, START), (10.1, L, 3.3),
+            shots = [(9.71 + i/30, f"{label}-{i:03}") for i in range(120)]
+            if case == "quarry":
+                action = [(10.1, L, 3.3)]
+            else:
+                # Left selects the 999 recovered blocks. Aim below or above
+                # the changing surface, then try to recover the placed stone.
+                action = [(9.74, 128), (10.45 if case == "gap" else 10.55, R), (12.2, L, .8)]
+            run(label, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                (4.3, CROSS), (4.6, CROSS), (9.4, START), *action,
                 (14, START), (14.3, DOWN), (14.6, DOWN), (14.9, DOWN), (15.2, CROSS),
                 (16, START), (16.3, START), (16.6, UP), (16.9, CROSS)],
-                shots + [(15.7, "quarry-save")], 20)
+                shots + [(15.7, f"{label}-save")], 20)
+            if case != "quarry":
+                subprocess.run([*command, b, case], check=True)
+                continue
             subprocess.run([*command, b], check=True)
             verify_quarry(dest, expect_prefix)
             if args.time_play:
@@ -746,6 +759,7 @@ def main():
                 print("quarry delayed swaps", len(delayed), "of", len(rows), flush=True)
                 if expect_prefix and delayed:
                     raise ValueError(f"delayed mesh at tick {delayed[0]}")
+        if quarry_cases:
             root = Path(tmp) / "PSP"
         if "unload" in groups:
             for index in range(3):
