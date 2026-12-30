@@ -71,8 +71,10 @@ export FC_PER_TICK=${FC_PER_TICK:-0}
 export FC_SEED=${FC_SEED:-7}
 export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
 if [[ $FC_RENDER =~ ^(${tower_modes})$ && $FC_VIEW != tower ]]; then exit 2; fi
+if [[ $FC_MODE == tower && $FC_VIEW != tower ]]; then exit 2; fi
 if [[ $FC_VIEW == tower ]]; then
-    [[ $language == rust && $FC_SCENE == walk && $FC_MODE == baseline &&
+    [[ $language == rust && ( ( $FC_SCENE == walk && $FC_MODE == baseline ) ||
+       ( $target == ppsspp && $FC_SCENE == movie && $FC_MODE == tower ) ) &&
        $FC_SEED == 7 && $FC_RADIUS == 6 && $FC_FAR == 512 && $FC_BUDGET == 14 &&
        $FC_RENDER =~ ^(stable|${tower_modes})$ && $FC_CLIP == standard && $PV_SECONDS == 4 ]] || exit 2
     # This ordinary game save is generated on the PC. Only the initial
@@ -169,7 +171,7 @@ if [[ $FC_SCENE != hello ]]; then
         { echo "invalid scene or language" >&2; exit 2; }
     [[ $FC_SEED =~ ^[0-9]{1,10}$ ]] && ((10#$FC_SEED <= 4294967295)) || exit 2
     if [[ $FC_SCENE =~ ^(movie|save)$ && $target != ppsspp ]]; then exit 2; fi
-    if [[ $FC_SCENE == movie && $FC_MODE =~ ^(walk|geology|underground|build|archive|rail|railstep|depot|shuttle|workshop|relamp|herd12|herd24|herd48|items96|items192|mixed192)$ ]]; then
+    if [[ $FC_SCENE == movie && $FC_MODE =~ ^(tower|walk|geology|underground|build|archive|rail|railstep|depot|shuttle|workshop|relamp|herd12|herd24|herd48|items96|items192|mixed192)$ ]]; then
         [[ ! $FC_RENDER =~ ^(paced|staged|ahead)$ ]] || exit 2
     elif [[ $FC_SCENE =~ ^(movie|glide)$ ]]; then
         [[ $FC_MODE =~ ^(summit|high|forest|dive|turn|coast|frontier)$ ]] || exit 2

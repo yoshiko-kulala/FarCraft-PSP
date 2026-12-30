@@ -8,12 +8,24 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from metrics import postwait_metrics
-from run_benchmark import FLIGHTS, LIGHTING, LOCAL, ROOT, SEAM_MODES, TERRAIN_PROFILES, verify
+from metrics import check_tower_reference, postwait_metrics, tower_metrics
+from run_benchmark import FLIGHTS, LIGHTING, LOCAL, ROOT, SEAM_MODES, TERRAIN_PROFILES, TOWER_TRIALS, verify
 
 
 DEPOTS = ("depot", "shuttle")
 YARDS = {"items96": 96, "items192": 192, "mixed192": 192}
+
+
+def tower_movie(log, run, reference):
+    records = [line.split()[3:] for line in log.splitlines() if line.startswith(f"PV {run} TOWER ")]
+    if len(records) != 1:
+        raise ValueError("missing or duplicate tower record")
+    row = tower_metrics(records[0])
+    if row["tower_ticks"] != 240:
+        raise ValueError("incomplete tower movie")
+    row["ticks"] = row["tower_end"]
+    check_tower_reference(row, reference)
+    return row
 
 
 def terrain_metrics(log, profile):
@@ -158,19 +170,25 @@ def cart_metrics(log, frames, renderer):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("route", choices=(*FLIGHTS, "archive", "workshop", "relamp", "walk", "build", "geology", "underground", "rail", "railstep", *DEPOTS, "herd12", "herd24", "herd48", *YARDS))
+    parser.add_argument("route", choices=(*FLIGHTS, "tower", "archive", "workshop", "relamp", "walk", "build", "geology", "underground", "rail", "railstep", *DEPOTS, "herd12", "herd24", "herd48", *YARDS))
     parser.add_argument("--duration", type=int, choices=range(1, 31), default=6)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable", *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "tileedges", "gridfar", *SEAM_MODES, "aged", "aged-ring", "carry", "postwait", "postwait30", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable", *TOWER_TRIALS, *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "tileedges", "gridfar", *SEAM_MODES, "aged", "aged-ring", "carry", "postwait", "postwait30", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     parser.add_argument("--coverage", action="store_true", help="track missing detail chunks for each flight frame")
     parser.add_argument("--per-tick", action="store_true", help="record every simulation tick with --coverage")
     parser.add_argument("--budget-ms", type=int, choices=(2, 4, 6, 8, 14),
                         default=os.environ.get("FC_BUDGET", "14"), help="terrain preparation target per frame")
     args = parser.parse_args()
+    if args.renderer in TOWER_TRIALS and args.route != "tower":
+        parser.error("select the tower recording for tower renderers")
+    if args.route == "tower" and (args.renderer not in ("stable", *TOWER_TRIALS)
+                                  or args.duration != 4 or args.seed != 7 or args.clip != "standard"
+                                  or args.terrain != "balanced" or args.budget_ms != 14):
+        parser.error("tower requires --duration 4, Balanced, seed 7 and standard clipping")
     if args.duration > 15 and args.route not in FLIGHTS:
         parser.error("only flight recordings can exceed 15 seconds")
     if args.per_tick and not args.coverage:
@@ -226,9 +244,11 @@ def main():
     dest.mkdir(parents=True)
     print(dest, flush=True)
     folder = ROOT / "build/movie"
+    run = secrets.token_hex(8)
     with (dest / "build.log").open("wb") as log:
         subprocess.run([ROOT / "tools/setup/build.sh", "rust", "ppsspp", str(args.duration)],
-                       env=dict(os.environ, FC_MODE=args.route, FC_CLIP=args.clip, FC_RENDER=args.renderer,
+                       env=dict(os.environ, PV_RUN=run, FC_MODE=args.route, FC_CLIP=args.clip, FC_RENDER=args.renderer,
+                                FC_VIEW="tower" if args.route == "tower" else "full",
                                 FC_COVERAGE=str(int(args.coverage)), FC_PER_TICK=str(int(args.per_tick)),
                                 FC_BUDGET=str(args.budget_ms),
                                 FC_RADIUS=str(radius), FC_FAR=str(far), FC_SCENE="movie", FC_SEED=str(args.seed)),
@@ -245,6 +265,9 @@ def main():
         metrics = terrain_metrics(raw_log, args.terrain)
         metrics.update(route=args.route, renderer=args.renderer, seed=args.seed, frames=args.duration * rate,
                        capture_hz=rate, clip=args.clip, budget_ms=args.budget_ms)
+        if args.route == "tower":
+            reference = ROOT / "build/tower" / (run + ".fcs.txt")
+            metrics["tower"] = tower_movie(raw_log, run, reference.read_text())
         if args.renderer in ("postwait", "postwait30"):
             metrics.update(postwait_metrics(raw_log, metrics["frames"]))
         if args.coverage:

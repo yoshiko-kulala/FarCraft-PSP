@@ -1514,6 +1514,7 @@ pub unsafe fn movie() {
     let t = if matches!(
         crate::MODE,
         "geology"
+            | "tower"
             | "underground"
             | "rail"
             | "railstep"
@@ -1533,7 +1534,14 @@ pub unsafe fn movie() {
         Terrain::classic(seed)
     };
     let mut g = Game::new(t);
+    #[cfg(feature = "tower")]
+    let Some(mut trial) = crate::tower::Trial::load(&mut g) else {
+        sceIoClose(fd);
+        return;
+    };
     match crate::MODE {
+        #[cfg(feature = "tower")]
+        "tower" => {}
         "underground" => underground(&mut g),
         "rail" | "railstep" => rail_course(&mut g),
         "depot" => depot_course(&mut g),
@@ -1626,6 +1634,11 @@ pub unsafe fn movie() {
             #[cfg(feature = "postwait")]
             scene.post_wait(&g, fence);
             hud(&g, dt, faces, &mut line);
+            #[cfg(feature = "tower")]
+            {
+                trial.observe(&g);
+                trial.hud(&mut line);
+            }
         }
         sceDisplayWaitVblankStart();
         sceGuSwapBuffers();
@@ -1635,6 +1648,8 @@ pub unsafe fn movie() {
         }
     }
     sceIoClose(fd);
+    #[cfg(feature = "tower")]
+    trial.report(&mut g, &mut line);
     #[cfg(feature = "postwait")]
     scene.report_post_wait();
     let stream = scene.stream.as_ref().unwrap();

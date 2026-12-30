@@ -758,6 +758,13 @@ class AutomationTest(unittest.TestCase):
                         + " 14 4 185 133 4 0 0 10358 1234" for dt in range(301))
         row = measure(raw)
         check_tower_reference(row, ref)
+        from record import tower_movie
+        movie = raw.replace("239 3191", "240 3192")
+        self.assertEqual(tower_movie(movie, "abc", ref)["ticks"], 3192)
+        for log in [raw, movie + movie, movie.replace("3 5 1", "2 5 1"),
+                    movie.replace("PV abc", "PV old"), movie.replace("1234", "9999")]:
+            with self.assertRaises(ValueError):
+                tower_movie(log, "abc", ref)
         for old, new in [("239 3191", "239 3192"), ("7 7 14", "6 7 14"), ("7 7 14", "7 6 14"),
                          ("3 5 1", "1 5 1"), ("3 5 1", "3 5 0"), ("4 0 0 10358", "4 0 1 10358")]:
             with self.assertRaises(ValueError):
@@ -953,7 +960,7 @@ class AutomationTest(unittest.TestCase):
     def test_tower_renderers_do_not_select_an_unrelated_trial(self):
         from contextlib import redirect_stderr
         from io import StringIO
-        for renderer in ("sky-limit", "sky-copy", "sky-merge", "sky-slabs", "sky-window"):
+        for renderer in runner.TOWER_TRIALS:
             argv = ["run_benchmark.py", "--target", "psp", "--scenario", "walk", "--renderer", renderer]
             with patch.object(sys, "argv", argv), patch.object(runner, "run_one") as run:
                 with self.assertRaises(SystemExit) as err, redirect_stderr(StringIO()):

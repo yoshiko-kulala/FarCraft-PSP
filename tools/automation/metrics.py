@@ -116,6 +116,19 @@ TOWER_FIELDS = ("tower_ticks", "tower_end", "upper", "lower", "plume", "grain", 
                 "nodes", "bodies", "blocked", "deferred", "ram_save_bytes", "tower_crc32")
 
 
+def tower_metrics(values):
+    fields = TOWER_FIELDS + ("upper_start", "lower_start", "fall_mask", "observed_bodies",
+                             "ram_restored", "ram_check_us")
+    t = dict(zip(fields, map(int, values), strict=True))
+    if (min(t.values()) < 0 or not 192 <= t["tower_ticks"] <= 240
+            or t["upper"] <= t["upper_start"] or t["lower"] <= t["lower_start"]
+            or t["upper"] + t["lower"] > t["plume"] or t["fall_mask"] != 3
+            or t["blocked"] or t["deferred"] or t["observed_bodies"] < t["bodies"]
+            or t["ram_restored"] != 1 or not t["ram_check_us"]):
+        raise ValueError("incomplete two-floor tower run")
+    return t
+
+
 def check_tower_reference(row, text):
     """Cross-check the final snapshot with a PC replay at the actual game tick."""
     samples = [line.split()[1:] for line in text.splitlines() if line.startswith("TOWER ")]
@@ -188,16 +201,9 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
     if view == "tower":
         if rows[1][:1] != ["TOWER"] or scenario != "walk" or seconds != 4:
             raise ValueError("missing tower measurements")
-        fields = TOWER_FIELDS + ("upper_start", "lower_start", "fall_mask", "observed_bodies",
-                                 "ram_restored", "ram_check_us")
-        t = dict(zip(fields, map(int, rows.pop(1)[1:]), strict=True))
-        if (min(t.values()) < 0 or not 192 <= t["tower_ticks"] <= 240 or t["tower_end"] != state["ticks"]
-                or t["upper"] <= t["upper_start"] or t["lower"] <= t["lower_start"]
-                or t["upper"] + t["lower"] > t["plume"] or t["fall_mask"] != 3
-                or t["blocked"] or t["deferred"] or t["observed_bodies"] < t["bodies"]
-                or t["ram_restored"] != 1 or not t["ram_check_us"] or result["rejected"]
-                or result["center_misses"]):
-            raise ValueError("incomplete two-floor tower run")
+        t = tower_metrics(rows.pop(1)[1:])
+        if t["tower_end"] != state["ticks"] or result["rejected"] or result["center_misses"]:
+            raise ValueError("invalid tower terrain or tick")
         result.update(t)
     if scenario == "build":
         if rows[1][:1] != ["EDIT"]:
