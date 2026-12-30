@@ -54,28 +54,54 @@ pub enum Notice {
     Conflict(crate::save::Branch),
     Failed(crate::save::Error),
 }
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum TargetState {
+    Block,
+    Vehicle(u32),
+    Stock(u8, u16),
+}
 /// The host derives these targets from its own world snapshots. An empty
 /// view cannot authorize an action on a newly appeared surface.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) enum BuildView {
     #[default]
     Local,
-    Remote(Option<(Hit, u8, Option<u32>)>),
+    Remote(Option<(Hit, u8, TargetState)>),
 }
 impl BuildView {
     pub(crate) fn at(game: &Game, hit: Option<Hit>) -> Self {
         Self::Remote(hit.map(|h| {
             let m = game.block(h.cell);
-            let id = if crate::rail::track(m) {
-                game.cart_on(h.cell).map(|cart| cart.id)
+            let state = if crate::rail::track(m) {
+                game.cart_on(h.cell)
+                    .map(|cart| TargetState::Vehicle(cart.id))
+            } else if crate::depot::container(m) {
+                game.sim
+                    .node(h.cell)
+                    .map(|n| TargetState::Stock(n.item, n.count))
             } else {
                 None
             };
-            (h, m, id)
+            (h, m, state.unwrap_or(TargetState::Block))
         }))
     }
     fn matches(self, g: &Game) -> bool {
+        // Placing next to a working pipe does not depend on its contents.
+        if let Self::Remote(Some((hit, kind, TargetState::Stock(..)))) = self {
+            return g.hit == Some(hit) && g.block(hit.cell) == kind;
+        }
         self == Self::Local || self == Self::at(g, g.hit)
+    }
+    fn can_use(self, g: &Game) -> bool {
+        // UP means supply on an empty container and withdraw on a full
+        // one. A filter always sets its rule regardless of the current stack.
+        if matches!(self, Self::Remote(Some((_, crate::depot::FILTER, _)))) {
+            return self.matches(g);
+        }
+        self == Self::Local || self == Self::at(g, g.hit)
+    }
+    fn stocked(self) -> bool {
+        matches!(self, Self::Remote(Some((_, _, TargetState::Stock(_, 1..)))))
     }
 }
 const MENU: usize = 7;
@@ -618,7 +644,7 @@ impl Game {
                     (pressed & mask) | if jump { R } else { 0 },
                 );
                 self.hit = edit::ray(&blocks, self.player);
-                if pressed & UP != 0 && view.matches(self) {
+                if pressed & UP != 0 && view.can_use(self) {
                     if let Some(h) = self.hit {
                         self.interact(h.cell);
                     }
@@ -626,7 +652,13 @@ impl Game {
                 self.repeat = self.repeat.saturating_sub(1);
                 let keys = pad.keys & (L | R);
                 let cart = keys == L && self.hit.is_some_and(|h| self.cart_on(h.cell).is_some());
-                let ready = if cart {
+                let ready = if keys == L && view.stocked() {
+                    // A machine or another player may empty the container
+                    // while L is held. Require a fresh press after seeing it empty.
+                    self.consumed_buttons |= L;
+                    self.mining = None;
+                    false
+                } else if cart {
                     // The same L press must not mine the rail when the cart
                     // leaves, is collected, or is currently full.
                     self.consumed_buttons |= L;
@@ -1050,4 +1082,36 @@ fn copy_selection_does_not_rebind_or_reuse_confirmation() {
     assert_eq!((g.world, g.save_target), (2, 1));
     press(&mut g, START);
     assert_eq!(g.save_target, g.world);
+}
+
+#[test]
+fn use_requires_the_same_stack_but_placement_and_filter_settings_do_not() {
+    use crate::depot::{CHEST, EJECT, FILTER, INTAKE, PIPE};
+    let mut g = Game::new(Terrain::classic(7));
+    g.player.switch(Mode::Fly);
+    g.player.pos = [8.5, 82., 9.5];
+    g.player.yaw = 0.;
+    g.player.pitch = 0.;
+    g.building = true;
+    let cell = [8, 83, 4];
+    for kind in [CHEST, INTAKE, PIPE, EJECT, FILTER] {
+        assert!(g.modify(cell, kind));
+        g.hit = g.crosshair();
+        assert_eq!(g.hit.unwrap().cell, cell);
+        let empty = BuildView::at(&g, g.hit);
+        assert!(g.deposit(cell, 6, 2));
+        let wood = BuildView::at(&g, g.hit);
+        assert!(wood.can_use(&g));
+        assert_eq!(empty.can_use(&g), kind == FILTER);
+        assert!(empty.matches(&g));
+        assert!(g.deposit(cell, 6, 1));
+        assert_eq!(wood.can_use(&g), kind == FILTER);
+        g.consume(cell, 3);
+        assert!(g.deposit(cell, 10, 2));
+        assert_eq!(wood.can_use(&g), kind == FILTER);
+        assert!(wood.matches(&g));
+        assert!(BuildView::Local.can_use(&g));
+        g.consume(cell, 2);
+        assert!(g.modify(cell, 0));
+    }
 }

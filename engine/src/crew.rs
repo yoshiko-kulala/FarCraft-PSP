@@ -1000,6 +1000,74 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_chest_requires_a_new_guest_view_before_supply_or_removal() {
+        use crate::{depot::CHEST, simulation::Mode};
+        for key in [UP, L] {
+            let mut g = Game::new(Terrain::classic(7));
+            g.player.switch(Mode::Fly);
+            g.player.pos = [6.5, 80., 9.5];
+            g.player.yaw = 0.;
+            g.player.pitch = 0.;
+            let chest = [8, 83, 4];
+            assert!(g.modify(chest, CHEST));
+            assert!(g.deposit(chest, 6, 24));
+            let mut host = Host::default();
+            let mut link = Client::default();
+            let mut view = Game::new(g.terrain);
+            for button in [DOWN, 0, 0] {
+                let packet = link.request(Input {
+                    keys: button,
+                    ..Default::default()
+                });
+                let reply = host.reply(&mut g, 0, &packet).unwrap();
+                assert_eq!(link.accept(&mut view, &reply), Ok(true));
+                host.tick(&mut g, Input::default());
+            }
+            assert_eq!(view.hit.unwrap().cell, chest);
+            assert_eq!(view.sim.node(chest).unwrap().count, 24);
+            // The host extracts everything before the guest's press arrives.
+            assert!(g.interact(chest));
+            let packet = link.request(Input {
+                keys: key,
+                ..Default::default()
+            });
+            let reply = host.reply(&mut g, 0, &packet).unwrap();
+            host.tick(&mut g, Input::default());
+            assert_eq!(g.block(chest), CHEST);
+            assert_eq!(g.sim.node(chest).unwrap().count, 0);
+            assert_eq!(g.bag.count(6), 24);
+            assert_eq!(link.accept(&mut view, &reply), Ok(true));
+            assert_eq!(view.sim.node(chest).unwrap().count, 0);
+            for _ in 0..15 {
+                let packet = link.request(Input {
+                    keys: key,
+                    ..Default::default()
+                });
+                let reply = host.reply(&mut g, 0, &packet).unwrap();
+                assert_eq!(link.accept(&mut view, &reply), Ok(true));
+                host.tick(&mut g, Input::default());
+                assert_eq!(g.block(chest), CHEST);
+                assert_eq!(g.sim.node(chest).unwrap().count, 0);
+            }
+            for button in [0, key] {
+                let packet = link.request(Input {
+                    keys: button,
+                    ..Default::default()
+                });
+                let reply = host.reply(&mut g, 0, &packet).unwrap();
+                assert_eq!(link.accept(&mut view, &reply), Ok(true));
+                host.tick(&mut g, Input::default());
+            }
+            if key == L {
+                assert_eq!(g.block(chest), 0);
+            } else {
+                assert_eq!(g.sim.node(chest).unwrap().count, 1);
+            }
+            assert_eq!(g.bag.count(6), 24);
+        }
+    }
+
+    #[test]
     fn shared_stock_survives_guest_interaction_and_departure() {
         use crate::{depot::CHEST, simulation::Mode};
         let mut g = Game::new(Terrain::classic(7));
