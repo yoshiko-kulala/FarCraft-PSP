@@ -440,3 +440,22 @@ a94f7b2。PC、島 7 の高床の 4 水路。DEN は置かず、出現と死亡�
 ```sh
 cargo test --release --locked --manifest-path engine/Cargo.toml --example natural_trap one_hour_of_natural -- --nocapture
 ```
+
+## 上下に並べた造石機の再開
+
+80bc343。上下 2 経路の DEN を含む設備の島に 3 台の水と溶岩、切断機、取り込み口、箱を高さ 79、82、85 に並べた。14,400 tick 動かして 3 箱が各 999、取り込み口は各 1 になるのを待つ。持ち物は空。対岸に移動せず 1 か所から視点を上に振って SELECT を使う。下から 949、31、19 個を取ると、空きは 999 → 50 → 19 → 0 になる。仕込み済みの島を使った通常操作。自然出現だけの塔は別に検査する。
+
+|環境と経過|下・中・上の箱|切断数|上・下の羽|
+|---|---|---|---|
+|PC、2 箱、348 tick|73 / 983 / 999|22 / 15 / 0|87 / 88|
+|PC、3 箱、348 tick|73 / 983 / 990|22 / 15 / 10|87 / 88|
+|通常 PPSSPP、3 箱、344 tick|72 / 983 / 990|22 / 14 / 9|87 / 88|
+
+PC では各取引直後に保存し直して復元した場合と、連続運転の全バイトが一致。続けて 216,000 tick の試験も実施。下、中、上の順に開始から 11,460、534、450 tick で満杯。羽は 85 / 86 → 1,284 / 1,285。玄武岩は持ち物を含め 3,999 個、輸送品は 240 個。死亡、処理停止、繰り越しは 0。取引後と稼働中に復元を挟んでも同じ 12,034 B。1 時間はゲーム内時間。
+
+通常 PBP d12b5559 の PPSSPP で 2 回。6 時点の持ち物と箱の棒、残容量を示す矢印、成功の色を判定。上段の 19 個で矢印が消えた。11,857 B の手動保存がどちらも同じ経過の PC と一致。動画は 15 Hz で 171 枚。複数の設備が動く間の[ゲスト操作](../development/multiplayer.md#共有バッグと補充中の箱)も確認。実機では[横に並べた別の配置](../hardware/psp-go.md#横に並べた造石機と上下の落下の再確認)を試した。
+
+```sh
+cargo test --locked --release --manifest-path engine/Cargo.toml --example foundry --features mesh-bank,fair-edits,mesh-start rack:: -- --nocapture
+python3 tools/automation/check_demo.py --group rack
+```

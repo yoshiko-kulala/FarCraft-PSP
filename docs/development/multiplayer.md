@@ -646,3 +646,25 @@ unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --t
 ```
 
 画像検査には FFmpeg を使用。旧版混在の再現には FCT2 対応で FCT3 追加前の通常版を `build/demo-ppsspp-fct2/EBOOT.PBP` に別途保持し、最後の行に `--classic-room host` または `--classic-room guest` を加える。PSPLink から通信を開始しない。
+
+## 共有バッグと補充中の箱
+
+通常 PBP、設営済みの[上下の造石機](../benchmarks/foundry.md#上下に並べた造石機の再開)。下段から 949 個取ったところから部屋に入り、ホストは中段の箱で 11 個を指定。ゲストが玄武岩を 1 個掘ると空きが 50 → 49 になり、最初の × は無効。下で最新の在庫を確認し、R で再度 11 個にして × を長押しする。移動は 1 回。上段は満杯のまま。
+
+d12b5559 はゲスト採掘時も機械の補充時も TARGET CHANGED と出た。成功表示が消え、補充されても 988 のまま。f8c59e5 で取引前の数量と現在の数量を分離。8eda5edb は 20.85 秒に 989、21.70 秒に 992 と出て、TOOK 11 BASALT を保持した。下で 1 個に戻した後、次の補充で再び矢印が消え、確認を促す。閉じるまでに何度も補充されると再入力が必要になる。連続供給中の操作性には改善の余地がある。
+
+|PPSSPP 2 台、遅延指定 12 ms|ゲストで 950 を確認|ゲストで 961 を確認|ホストが単独に戻った時刻|
+|---|---:|---:|---:|
+|d12b5559 同士|17,841|17,937|部屋を閉じた|
+|8eda5edb 同士|17,841|17,937|部屋を閉じた|
+|8eda5edb、採掘後 START 退出|17,839|退出済み|18,068|
+
+表は各端末に届いた世界の tick。ホストは 17,826 と 17,936 で在庫が変わった。ゲストが退出したときは RETURNING HOME、ホストは 1/4 を確認。通信が途絶えた場合の期限切れを PC で別に再現。PC 比較ではホストの在庫が変わった時刻と保存時刻を使って入力を再生する。全パケットを同じ時刻に再現する試験ではない。開始 17,442 から 697 tick 後、3 条件とも箱 114 / 999 / 999、持ち物 961、上下の羽 90 / 90。開始時の原本は不変。ホストの次世代 12,017 B は PC と全バイト一致。訪問側に保存なし。実機通信は未検証。
+
+```sh
+cargo build --locked --release --manifest-path engine/Cargo.toml --example foundry
+unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --team-rack --players 2 --delay-ms 12
+unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --team-rack --rack-leave --players 2 --delay-ms 12
+```
+
+通常版を用意してから実行。cb69b7b の判定では、7 時点の左右の棒、矢印、警告色に加え、同じ長さの棒になる補充中の 2 時点で数字の画素も比較する。旧版の画像で失敗することを確認した。
