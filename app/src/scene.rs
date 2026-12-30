@@ -360,7 +360,7 @@ impl Scene {
                 farcraft::stream::Path::Crest
             }
             "buried" => farcraft::stream::Path::Buried,
-            "slices" | "adaptive" | "carry" => farcraft::stream::Path::Sliced,
+            "slices" | "adaptive" | "adaptive-15" | "carry" => farcraft::stream::Path::Sliced,
             _ => farcraft::stream::Path::Standard,
         };
         stream.focus(center, [0., -1.], [0.; 2]);
@@ -815,8 +815,15 @@ impl Scene {
             #[cfg(not(feature = "play-timing"))]
             let edit_limit = 8_000;
             budget.min(edit_limit)
-        } else if matches!(crate::RENDER, "adaptive" | "carry") {
-            let slack = 15_500u32.saturating_sub(start.wrapping_sub(self.frame_start));
+        } else if matches!(crate::RENDER, "adaptive" | "adaptive-15" | "carry") {
+            // PPSSPP bend trial only. A running stage may still overrun
+            // the target before the next yield point.
+            let target: u32 = if crate::RENDER == "adaptive-15" {
+                15_000
+            } else {
+                15_500
+            };
+            let slack = target.saturating_sub(start.wrapping_sub(self.frame_start));
             // Never starve an old frontier under sustained pressure.
             let floor = match s.pending() {
                 0..=3 => 2000,

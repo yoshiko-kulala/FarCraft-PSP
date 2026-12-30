@@ -366,7 +366,7 @@ def main():
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable",*TOWER_TRIALS,*LIGHTING,"ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","crop","window","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","tileedges","gridfar",*SEAM_MODES,"aged","aged-ring","carry","postwait","postwait30","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable",*TOWER_TRIALS,*LIGHTING,"ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","crop","window","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","tileedges","gridfar",*SEAM_MODES,"aged","aged-ring","carry","postwait","postwait30","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","adaptive-15","order","seams","sections","atlas","balanced"), default="stable")
     parser.add_argument("--rust-opt", choices=("2", "3", "s", "z"),
                         help="override Cargo release optimization in a PPSSPP Rust build")
     parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)
@@ -382,6 +382,8 @@ def main():
     bend_trace = (args.timeline and args.target == "ppsspp" and args.language == "rust"
                   and args.scenario == "walk" and args.view == "bend"
                   and args.renderer in BEND_TRACES)
+    if args.renderer == "adaptive-15" and (not bend_trace or args.budget_ms != 14):
+        parser.error("adaptive-15 requires a PPSSPP bend trace with the 14 ms ceiling")
     if not bend_trace and (args.timeline or args.renderer in ("aged", "aged-ring", "carry")) and (
             args.target != "ppsspp" or args.language != "rust" or args.scenario != "glide" or args.view != "full"):
         parser.error("these flight experiments require PPSSPP and full view")

@@ -298,6 +298,7 @@ class CoverageTest(unittest.TestCase):
         from io import StringIO
         for args in [["bend", "--duration", "4", "--budget-ms", "8"],
                      ["current", "--duration", "4", "--coverage"],
+                     ["bend", "--duration", "4", "--coverage", "--renderer", "adaptive-15", "--budget-ms", "8"],
                      ["bend", "--duration", "4", "--coverage", "--renderer", "ahead"],
                      ["walk", "--coverage"], ["high", "--renderer", "ahead", "--coverage"],
                      ["walk", "--renderer", "carry"], ["walk", "--renderer", "aged"], ["build", "--renderer", "aged-ring"],

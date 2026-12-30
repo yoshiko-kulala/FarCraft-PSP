@@ -1058,7 +1058,7 @@ class AutomationTest(unittest.TestCase):
                    ["--terrain-pass", "detail"], ["--terrain-pass", "horizon"], ["--budget-ms", "4"]]
         changes += [["--timeline"], ["--timeline", "--budget-ms", "4"]]
         if view == "bend":
-            for renderer in ("masks", "slices", "adaptive"):
+            for renderer in ("masks", "slices", "adaptive", "adaptive-15"):
                 changes += [["--renderer", renderer], ["--renderer", renderer, "--timeline"]]
         if view != "tower-deck":
             changes.append(["--renderer", "window"])
@@ -1203,6 +1203,7 @@ class AutomationTest(unittest.TestCase):
             ("ppsspp", "walk", "baseline", "stable"),
             ("ppsspp", "glide", "high", "ahead"),
             ("ppsspp", "glide", "high", "postwait"),
+            ("ppsspp", "glide", "high", "adaptive-15"),
         ]:
             argv = ["run_benchmark.py", "--target", target, "--scenario", scenario,
                     "--mode", mode, "--renderer", renderer, "--timeline"]

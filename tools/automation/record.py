@@ -218,7 +218,7 @@ def main():
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable", *TOWER_TRIALS, *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "tileedges", "gridfar", *SEAM_MODES, "aged", "aged-ring", "carry", "postwait", "postwait30", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable", *TOWER_TRIALS, *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "tileedges", "gridfar", *SEAM_MODES, "aged", "aged-ring", "carry", "postwait", "postwait30", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "adaptive-15", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     parser.add_argument("--coverage", action="store_true", help="track missing detail chunks during flight or the bend descent")
     parser.add_argument("--per-tick", action="store_true", help="record every simulation tick with --coverage")
@@ -227,6 +227,8 @@ def main():
     args = parser.parse_args()
     if args.renderer in TOWER_TRIALS and args.route not in TOWER_VIEWS:
         parser.error("select the tower recording for tower renderers")
+    if args.renderer == "adaptive-15" and (args.route != "bend" or not args.coverage or args.budget_ms != 14):
+        parser.error("adaptive-15 requires bend coverage with the 14 ms ceiling")
     diagnostic = ((args.route in ("current", "bend", "tower-deck") and args.renderer == "window")
                   or (args.route == "bend" and args.coverage and args.renderer in BEND_TRACES))
     if args.route in SAVE_TRIALS and ((args.renderer not in ("stable", *TOWER_TRIALS) and not diagnostic)

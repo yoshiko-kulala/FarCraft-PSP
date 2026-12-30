@@ -114,7 +114,7 @@ def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
 
 TOWER_VIEWS = ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck")
 SAVE_TRIALS = (*TOWER_VIEWS, "current", "bend")
-BEND_TRACES = ("stable", "window", "masks", "slices", "adaptive")
+BEND_TRACES = ("stable", "window", "masks", "slices", "adaptive", "adaptive-15")
 CURRENT_FIELDS = ("drift_ticks", "ticks", "player_x", "player_y", "player_z", "local_x_bits",
                   "ram_save_bytes", "current_crc32")
 TOWER_FIELDS = ("tower_ticks", "tower_end", "upper", "lower", "plume", "grain", "basalt",

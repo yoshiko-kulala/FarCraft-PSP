@@ -22,7 +22,7 @@ export FC_RENDER=${FC_RENDER:-stable} FC_BUDGET=${FC_BUDGET:-14}
 seam_traces='splice|fringe|splice-fringe|splice-pack|splice-align|splice-wide|splice-scroll|splice-retire|splice-lattice|splice-shade|splice-queue|splice-prepare|splice-columns|splice-lead|splice-strips|splice-lead-strips|splice-cross|splice-fused|splice-crest|splice-arrival|splice-next|splice-arrival-crest|splice-next-crest|splice-perimeter|splice-neighbors|splice-corners|splice-slopes|splice-slide|splice-prefix|splice-early|splice-xz|splice-quads'
 seam_modes="${seam_traces}|footprint|splice-mask|splice-rows"
 tower_modes='sky-limit|sky-copy|sky-merge|sky-slabs|sky-window|sky-cycle|sky-shallows|sky-fair|sky-bank|sky-batch|sky-initial'
-[[ $FC_RENDER =~ ^(stable|${tower_modes}|carts|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|crop|window|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|tileedges|gridfar|${seam_modes}|aged|aged-ring|postwait|postwait30|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|carry|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
+[[ $FC_RENDER =~ ^(stable|${tower_modes}|carts|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|crop|window|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|tileedges|gridfar|${seam_modes}|aged|aged-ring|postwait|postwait30|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|adaptive-15|carry|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
 export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}
 [[ $FC_VIEW =~ ^(full|tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|current|bend|archive|workshop|relamp|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
 [[ $FC_RADIUS =~ ^(4|6|8)$ && $FC_FAR =~ ^(512|1024)$ ]] || exit 2
@@ -47,7 +47,7 @@ if [[ $FC_TIMELINE == 1 && ${FC_SCENE:-} == play ]]; then
        $FC_BUDGET == 14 && $FC_CLIP == standard ]] || exit 2
 elif [[ $FC_TIMELINE == 1 && $FC_VIEW == bend ]]; then
     [[ $target == ppsspp && $language == rust && ${FC_SCENE:-} == walk &&
-       $FC_RENDER =~ ^(stable|window|masks|slices|adaptive)$ ]] || exit 2
+       $FC_RENDER =~ ^(stable|window|masks|slices|adaptive|adaptive-15)$ ]] || exit 2
 elif [[ $FC_TIMELINE != 0 ]]; then
     [[ $FC_TIMELINE == 1 && $target == ppsspp && $language == rust && ${FC_SCENE:-} == glide &&
        $FC_VIEW == full && $FC_RENDER =~ ^(stable|masks|slices|adaptive|carry|${seam_traces})$ &&
@@ -88,9 +88,13 @@ if [[ $FC_VIEW == tower-deck && $FC_RENDER == window && $target == psp &&
       $PV_LINK == 1 && $FC_TERRAIN_PASS == both && $FC_SCENE == walk && $PV_CAPTURE == 0 ]]; then
     deck_window=1
 fi
+if [[ $FC_RENDER == adaptive-15 ]]; then
+    [[ $FC_VIEW == bend && $target == ppsspp && $FC_BUDGET == 14 &&
+       ( $FC_TIMELINE == 1 || $FC_COVERAGE == 1 ) ]] || exit 2
+fi
 diagnostic=0
 if [[ $FC_VIEW == bend && $target == ppsspp && $PV_LINK == 0 &&
-      ( $FC_TIMELINE == 1 || $FC_COVERAGE == 1 ) && $FC_RENDER =~ ^(masks|slices|adaptive)$ ]]; then
+      ( $FC_TIMELINE == 1 || $FC_COVERAGE == 1 ) && $FC_RENDER =~ ^(masks|slices|adaptive|adaptive-15)$ ]]; then
     diagnostic=1
 elif [[ $FC_VIEW =~ ^(current|bend|tower-deck)$ && $FC_RENDER != stable ]]; then
     [[ ( $target == ppsspp && $PV_LINK == 0 && $FC_RENDER == window ) || $deck_window == 1 ]] || exit 2
