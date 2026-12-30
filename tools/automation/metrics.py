@@ -194,7 +194,7 @@ def check_tower_reference(row, text):
 
 
 def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7, view="full",
-          radius=6, far=512, renderer="stable", *, timeline=None):
+          radius=6, far=512, renderer="stable", *, timeline=None, terrain_pass="both"):
     anticipatory = renderer in ("splice-lead", "splice-lead-strips")
     crossing = renderer in CROSSING_MODES
     guard = anticipatory or crossing or renderer in ("guard", "splice-prepare")
@@ -370,6 +370,13 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 scenario not in ("walk", "glide", "build")):
             raise ValueError("missing vertex format counts")
         sets, reused = map(int, rows.pop(1)[1:])
+    if terrain_pass != "both":
+        if (terrain_pass not in ("detail", "horizon") or view not in ("current", "tower-deck")
+                or renderer != "stable" or rows[1] != ["ISOLATED", terrain_pass]
+                or rows[2][:1] != ["DETAIL"]):
+            raise ValueError("unconfirmed isolated terrain pass")
+        rows.pop(1)
+        result["isolated_pass"] = terrain_pass
     detail = ("sum_faces", "sum_vertices", "sum_calls", "matrix_sets", "texture_sets",
               "writeback_bytes", "sum_fallback", "sum_pending", "peak_pending", "vblanks", "missed_vblanks")
     if rows[1][:1] == ["DETAIL"]:

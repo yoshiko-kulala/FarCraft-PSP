@@ -969,7 +969,9 @@ impl Scene {
         } else {
             sceGuFog(35., 95., sky);
         }
-        if crate::VIEW != "faronly" {
+        let draw_detail = crate::VIEW != "faronly" && crate::TERRAIN_PASS != "horizon";
+        let draw_horizon = crate::VIEW != "nearonly" && crate::TERRAIN_PASS != "detail";
+        if draw_detail {
             ge::texture(
                 TexturePixelFormat::PsmT4,
                 false,
@@ -1031,7 +1033,7 @@ impl Scene {
         );
         let by_section = window || matches!(crate::RENDER, "slabs" | "sky-slabs" | "occlusion");
         for (index, (x, z, mesh, slot_id)) in self.meshes().enumerate() {
-            if crate::VIEW == "faronly" {
+            if !draw_detail {
                 break;
             }
             let mut slabs = 63;
@@ -1237,7 +1239,7 @@ impl Scene {
         self.vertex_count = near.len() + extra;
         self.near = near;
         sceGuDisable(GuState::Texture2D);
-        if let Some(h) = self.horizon.as_ref().filter(|_| crate::VIEW != "nearonly") {
+        if let Some(h) = self.horizon.as_ref().filter(|_| draw_horizon) {
             let s = self.stream.as_ref().unwrap();
             let mut saved_vertices = 0;
             let mut far_format = ge::TerrainFormat::new(

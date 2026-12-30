@@ -70,6 +70,11 @@ export FC_PER_TICK=${FC_PER_TICK:-0}
 [[ $FC_PER_TICK == 0 || ( $FC_PER_TICK == 1 && $FC_COVERAGE == 1 ) ]] || exit 2
 export FC_SEED=${FC_SEED:-7}
 export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
+export FC_TERRAIN_PASS=${FC_TERRAIN_PASS:-both}
+if [[ $FC_TERRAIN_PASS != both ]]; then
+    [[ $FC_TERRAIN_PASS =~ ^(detail|horizon)$ && $target == ppsspp && $PV_LINK == 0 &&
+       $FC_VIEW =~ ^(current|tower-deck)$ && $FC_SCENE == walk && $FC_RENDER == stable ]] || exit 2
+fi
 tower_view='^(tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|current)$'
 if [[ $FC_RENDER =~ ^(${tower_modes})$ && ! $FC_VIEW =~ $tower_view ]]; then exit 2; fi
 if [[ $FC_MODE =~ $tower_view && $FC_VIEW != "$FC_MODE" ]]; then exit 2; fi

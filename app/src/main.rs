@@ -36,6 +36,16 @@ fn horizon_renderer() -> &'static str {
     }
 }
 const VIEW: &str = env!("FC_VIEW");
+// Restrict draw isolation to the two short PPSSPP trials. Keep both
+// streaming systems active and never strip a pass from the console build.
+const TERRAIN_PASS: &str = if matches!(env!("PV_LINK").as_bytes(), b"0")
+    && matches!(VIEW.as_bytes(), b"current" | b"tower-deck")
+    && matches!(SCENE.as_bytes(), b"walk")
+{
+    env!("FC_TERRAIN_PASS")
+} else {
+    "both"
+};
 mod sky;
 mod storage;
 #[cfg(feature = "tower")]
@@ -805,6 +815,11 @@ unsafe fn benchmark() {
             line.clear();
             let [sets, reused] = ge::format_counts();
             writeln!(line, "PV {RUN} FORMATS {sets} {reused}").unwrap();
+            emit(&line);
+        }
+        if TERRAIN_PASS != "both" {
+            line.clear();
+            writeln!(line, "PV {RUN} ISOLATED {TERRAIN_PASS}").unwrap();
             emit(&line);
         }
         let [m, t, w] = ge::counters();

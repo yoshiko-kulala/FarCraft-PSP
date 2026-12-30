@@ -252,7 +252,7 @@ def run_one(row, folder, history):
         subprocess.run([ROOT / "tools/setup/build.sh", lang, row["target"], str(row["duration_s"])],
                        cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=300, check=True,
                        env=dict(build_env, PV_RUN=row["run_id"], PV_BUILD=row["build_id"],
-                                FC_CLIP=row["clip"],FC_RENDER=row["renderer"],FC_BUDGET=str(row["budget_ms"]),FC_VIEW=row["view"], FC_RADIUS=str(row["detail_radius"]), FC_FAR=str(row["far_m"]),
+                                FC_TERRAIN_PASS=row["terrain_pass"], FC_CLIP=row["clip"],FC_RENDER=row["renderer"],FC_BUDGET=str(row["budget_ms"]),FC_VIEW=row["view"], FC_RADIUS=str(row["detail_radius"]), FC_FAR=str(row["far_m"]),
                                 FC_SCENE=row["scenario"], FC_MODE=row["mode"], FC_SEED=str(row["seed"]),
                                 FC_TIMELINE=str(int(row.get("timeline", False))),
                                 PV_CAPTURE=str(int(row["capture"]))))
@@ -278,7 +278,7 @@ def run_one(row, folder, history):
     raw_log = (folder / "stdout.log").read_text()
     timeline = [] if row.get("timeline") else None
     row.update(parse(raw_log, row["run_id"], row["build_id"],
-                     row["git"][:12], row["duration_s"], row["scenario"], row["mode"], row["seed"], row["view"], row["detail_radius"], row["far_m"], row["renderer"], timeline=timeline))
+                     row["git"][:12], row["duration_s"], row["scenario"], row["mode"], row["seed"], row["view"], row["detail_radius"], row["far_m"], row["renderer"], timeline=timeline, terrain_pass=row["terrain_pass"]))
     if row["view"] in SAVE_TRIALS:
         oracle = ROOT / "build/tower" / (row["run_id"] + ".fcs.txt")
         check_trial_reference(row, oracle.read_text())
@@ -343,6 +343,8 @@ def main():
     parser.add_argument("--timeline", action="store_true",
                         help="save per-frame CPU and wait times in a PPSSPP flight")
     parser.add_argument("--view", choices=("full",*SAVE_TRIALS,"archive","workshop","relamp","geology","underground","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
+    parser.add_argument("--terrain-pass", choices=("both", "detail", "horizon"), default="both",
+                        help="PPSSPP only, isolate drawing without changing the save or streaming")
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
@@ -351,6 +353,9 @@ def main():
                         help="override Cargo release optimization in a PPSSPP Rust build")
     parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)
     args = parser.parse_args()
+    if args.terrain_pass != "both" and (args.target != "ppsspp" or args.view not in ("current", "tower-deck")
+                                         or args.renderer != "stable" or args.scenario != "walk"):
+        parser.error("isolated terrain passes require a PPSSPP channel or night deck trial")
     if args.renderer in ("ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "crop", "window", "tileedges", "gridfar", *SEAM_MODES) and args.target != "ppsspp":
         parser.error("these rendering experiments require PPSSPP")
     if (args.timeline or args.renderer in ("aged", "aged-ring", "carry")) and (
@@ -449,7 +454,7 @@ def main():
         row = dict(utc=datetime.now(timezone.utc).isoformat(), run_id=run, git=revision,
                    dirty=dirty, expected_partition=expected, target=args.target, language=args.language, scenario=args.scenario, mode=args.mode, seed=args.seed,
                    build_id=f"{args.language}-{run[:12]}", profile="release", rust_opt=args.rust_opt, renderer=args.renderer, clip=args.clip, budget_ms=args.budget_ms, view=args.view, terrain=args.terrain, detail_radius=radius, far_m=far, capture=args.capture,
-                   timeline=args.timeline, duration_s=args.duration, result="failed", reason="", phase="preflight",
+                   terrain_pass=args.terrain_pass, timeline=args.timeline, duration_s=args.duration, result="failed", reason="", phase="preflight",
                    sdk="pspdev-v20261203" if args.language == "cpp" else
                    "rust-psp-dced052 / nightly-2026-12-15")
         rows.append(row)

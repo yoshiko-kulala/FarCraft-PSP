@@ -986,6 +986,15 @@ class AutomationTest(unittest.TestCase):
         def measure(raw):
             return parse(raw, "abc", "build", "head", 4, "walk", view="current")
         row = measure(log)
+        isolated = log.replace("PV abc US", "PV abc ISOLATED horizon\n"
+                               "PV abc DETAIL 650 2600 150 120 120 0 0 0 0 240 120\nPV abc US")
+        for mode in ("both", "detail"):
+            with self.assertRaises(ValueError):
+                parse(isolated, "abc", "build", "head", 4, "walk", view="current", terrain_pass=mode)
+        with self.assertRaises(ValueError):
+            parse(log, "abc", "build", "head", 4, "walk", view="current", terrain_pass="detail")
+        self.assertEqual(parse(isolated, "abc", "build", "head", 4, "walk", view="current",
+                               terrain_pass="horizon")["isolated_pass"], "horizon")
         ref = "CURRENT 0 90 14 81 8 1097334784 1234 800\n" + "".join(
             f"CURRENT {i} {i+90} 19 81 8 1078204385 1234 993\n" for i in range(1, 241))
         check_trial_reference(row, ref)
@@ -1012,7 +1021,8 @@ class AutomationTest(unittest.TestCase):
         if view == "tower-water":
             argv += ["--renderer", "sky-shallows"]
         for flags in (["--repeat", "2"], ["--capture"], ["--seed", "8"], ["--duration", "10"],
-                      ["--partition-mib", "24"], ["--terrain", "quality"], ["--scenario", "build"]):
+                      ["--partition-mib", "24"], ["--terrain", "quality"], ["--scenario", "build"],
+                      ["--terrain-pass", "detail"], ["--terrain-pass", "horizon"]):
             with patch.object(sys, "argv", argv + flags), patch.object(runner, "run_one") as run:
                 with self.assertRaises(SystemExit) as err, redirect_stderr(StringIO()):
                     runner.main()
