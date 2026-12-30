@@ -265,8 +265,8 @@ impl Game {
         debug_assert!(ok);
     }
     fn step_body(&mut self, b: &mut Body) -> bool {
-        if crate::wild::creature(b) {
-            return self.animal(b);
+        if let Some(rule) = crate::wild::species(b.kind) {
+            return self.animal(b, rule);
         }
         if b.kind == crate::depot::DROP {
             return self.dropped(b);

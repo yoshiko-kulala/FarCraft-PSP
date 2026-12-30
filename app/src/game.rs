@@ -196,9 +196,9 @@ unsafe fn actors(game: &Game, rider_pos: [f32; 3], scene: &mut Scene) -> (usize,
             ge::matrix(MatrixMode::Model, camera::model(1., [0.; 3]));
             continue;
         }
-        if farcraft::wild::creature(body) {
+        if let Some(species) = farcraft::wild::species(body.kind) {
             let [x, y, z] = center;
-            let keel = body.kind == farcraft::wild::KEEL;
+            let keel = species.model == farcraft::wild::Model::Keel;
             if crate::RENDER == "animals" {
                 use farcraft::wild::model;
                 ge::matrix(MatrixMode::Model, camera::model(1., center));

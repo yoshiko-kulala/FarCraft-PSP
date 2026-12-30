@@ -1,17 +1,19 @@
 //! The marsh tuft and the nocturnal keel. Movement is resolved against
 //! actual edits, with a short breadth-first search only near the player.
 pub mod model;
+mod species;
 use crate::{
     dynamics::*,
     edit::Cell,
     inventory::DIRECTIONS,
-    life::{DEN, PLUME},
+    life::DEN,
     light::Field,
     play::Game,
     pulse::ahead,
     terrain::{hash, HEIGHT},
 };
 use alloc::vec::Vec;
+pub use species::{species, Model, Reaction, Species};
 pub const TUFT: u8 = 5;
 pub const KEEL: u8 = 6;
 pub const MAX_WILD: usize = 48;
@@ -38,7 +40,7 @@ fn distance(a: Cell, b: Cell) -> i32 {
     (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs()
 }
 pub fn creature(b: &Body) -> bool {
-    matches!(b.kind, KEEL | TUFT)
+    species(b.kind).is_some()
 }
 impl Game {
     fn wild_space(&self, p: Cell) -> Option<DenState> {
@@ -95,13 +97,16 @@ impl Game {
     }
 
     pub fn wild(&mut self, p: Cell, kind: u8) -> bool {
-        if !matches!(kind, TUFT | KEEL) || self.wild_space(p).is_some() {
+        let Some(rule) = species(kind) else {
+            return false;
+        };
+        if self.wild_space(p).is_some() {
             return false;
         }
         self.sim.spawn(Body {
             kind,
             cell: p,
-            hp: if kind == TUFT { 6 } else { 10 },
+            hp: rule.hp,
             ..Default::default()
         })
     }
@@ -134,26 +139,20 @@ impl Game {
                 continue;
             }
             let floor = self.block(below(q));
-            if !matches!(floor, 1..=4 | 8 | 12 | DEN) {
-                continue;
-            }
-            let brightness = Field::default().amount(self.terrain, &self.edits, q, self.sun());
-            let species = if brightness <= 4 {
-                KEEL
-            } else if brightness >= 10 && matches!(floor, 1 | 8) {
-                TUFT
-            } else {
+            let Some(kind) = species::natural(floor, || {
+                Field::default().amount(self.terrain, &self.edits, q, self.sun())
+            }) else {
                 continue;
             };
-            if self.wild(q, species) {
+            if self.wild(q, kind) {
                 break;
             }
         }
     }
-    fn path_step(&self, b: Body, target: Cell) -> Option<Cell> {
-        let flee = b.kind == TUFT;
+    fn path_step(&self, b: Body, target: Cell, rule: &Species) -> Option<Cell> {
+        let flee = rule.reaction == Reaction::Flee;
         let distance0 = distance(b.cell, target);
-        let roaming = distance0 > if flee { 5 } else { 12 };
+        let roaming = distance0 > rule.range;
         let limit = if roaming { 5 } else { 24 };
         let mut queue = Vec::with_capacity(limit);
         queue.push((b.cell, b.cell));
@@ -202,10 +201,10 @@ impl Game {
         }
         best
     }
-    pub(crate) fn animal(&mut self, b: &mut Body) -> bool {
+    pub(crate) fn animal(&mut self, b: &mut Body, rule: &Species) -> bool {
         b.age = b.age.saturating_add(1);
         if b.hp == 0 {
-            return !self.drop_stack(b.cell, PLUME, 1);
+            return !self.drop_stack(b.cell, rule.drop.0, rule.drop.1);
         }
         let p = b.cell;
         if crate::fluid::hot(self.block(p)) {
@@ -229,28 +228,30 @@ impl Game {
         }
         b.fall = 0;
         if b.hp == 0 {
-            return !self.drop_stack(b.cell, PLUME, 1);
+            return !self.drop_stack(b.cell, rule.drop.0, rule.drop.1);
         }
         if b.wait > 0 {
             b.wait -= 1;
             return true;
         }
         let target = self.player.xyz();
-        if b.kind == KEEL && distance(p, target) <= 1 {
-            self.hurt(3);
-            b.wait = 8;
-        } else {
-            if let Some(next) = self.path_step(*b, target) {
-                b.face = (0..4)
-                    .find(|&f| {
-                        let q = ahead(p, f);
-                        q[0] == next[0] && q[2] == next[2]
-                    })
-                    .unwrap_or(0);
-                b.cell = next;
+        if let Reaction::Pursue { damage, recovery } = rule.reaction {
+            if distance(p, target) <= 1 {
+                self.hurt(damage);
+                b.wait = recovery;
+                return true;
             }
-            b.wait = if b.kind == KEEL { 2 } else { 4 };
         }
+        if let Some(next) = self.path_step(*b, target, rule) {
+            b.face = (0..4)
+                .find(|&f| {
+                    let q = ahead(p, f);
+                    q[0] == next[0] && q[2] == next[2]
+                })
+                .unwrap_or(0);
+            b.cell = next;
+        }
+        b.wait = rule.rest;
         true
     }
     pub fn swing(&mut self) -> bool {
@@ -266,11 +267,13 @@ impl Game {
                 break;
             }
             if let Some(r) = self.sim.regions.get(&chunk(at)) {
-                if let Some(b) = r
-                    .bodies
-                    .values()
-                    .find(|b| creature(b) && (b.cell == at || above(b.cell) == at))
-                {
+                if let Some(b) = r.bodies.values().find(|b| {
+                    b.cell[0] == at[0]
+                        && b.cell[2] == at[2]
+                        && at[1] >= b.cell[1]
+                        && species(b.kind)
+                            .is_some_and(|rule| at[1] - b.cell[1] < i32::from(rule.hit_height))
+                }) {
                     hit = Some((chunk(at), b.id));
                     break;
                 }
@@ -314,7 +317,7 @@ pub fn herd(g: &mut Game, count: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terrain::Terrain;
+    use crate::{life::PLUME, terrain::Terrain};
     #[test]
     fn hostile_navigation_attack_and_melee_drop() {
         let mut g = Game::new(Terrain::islands(7));
@@ -421,6 +424,44 @@ mod tests {
         g.den(p);
         assert_eq!(g.sim.bodies, MAX_WILD);
         assert!(!g.sim.blocked);
+    }
+
+    #[test]
+    fn natural_spawns_check_the_host_distance_and_local_sky() {
+        let t = Terrain::islands(7);
+        // Choose real ten-second draws. Keep the floor under the first
+        // draw level with the player and check that exact cell only.
+        for (tick, dx, dz, offset, expected_light, expected) in [
+            (24_000, -1, -4, 30_000, 2, None),
+            (39_000, 2, 4, 0, 15, None),
+            (39_000, 2, 4, 9_000, 5, None),
+            (39_000, 2, 4, 9_200, 4, Some(KEEL)),
+        ] {
+            let mut g = Game::new(t);
+            g.ticks = tick;
+            g.sun_offset = offset;
+            let h = hash(t.seed, tick as i32, 0);
+            assert_eq!(
+                ((h & 31) as i32 - 16, ((h >> 5) & 31) as i32 - 16),
+                (dx, dz)
+            );
+            let (x, z) = (8 + dx, 8 + dz);
+            let y = t.column(x, z).crest() + 1;
+            let cell = [x, y, z];
+            g.player.pos = [8.5, y as f32, 8.5];
+            if g.block(below(cell)) != 3 {
+                assert!(g.modify(below(cell), 3));
+            }
+            assert_eq!(g.block(cell), 0);
+            assert_eq!(g.den_light(cell), expected_light);
+            g.wildlife();
+            let kind = g
+                .sim
+                .active(g.player.base)
+                .find(|b| b.cell == cell)
+                .map(|b| b.kind);
+            assert_eq!(kind, expected, "at {tick} plus {offset}");
+        }
     }
 
     #[test]
