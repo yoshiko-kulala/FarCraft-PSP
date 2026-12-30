@@ -103,6 +103,7 @@ pub enum Placement {
     Vehicle(Cell),
     Personal,
     Equipped,
+    HostOnly,
     Supply,
     Empty,
     NeedTrack,
@@ -154,8 +155,15 @@ impl Game {
             base
         }
     }
+    // Gear uses personal durability that a departing guest cannot return.
+    pub fn host_gear(&self, id: u8) -> bool {
+        self.visitor && !self.bag.creative && matches!(id, PICK | GUARD)
+    }
     pub fn use_item(&mut self, id: u8) -> bool {
-        if self.life.equipped(id) || (!self.bag.creative && self.bag.count(id) == 0) {
+        if self.host_gear(id)
+            || self.life.equipped(id)
+            || (!self.bag.creative && self.bag.count(id) == 0)
+        {
             return false;
         }
         match id {
@@ -176,6 +184,9 @@ impl Game {
     /// check at the time of the action and never trusts the guest's HUD.
     pub fn placement(&self, hit: Hit, id: u8) -> Placement {
         use crate::rail::{track, CARGO, CART};
+        if self.host_gear(id) {
+            return Placement::HostOnly;
+        }
         if self.life.equipped(id) {
             return Placement::Equipped;
         }
@@ -484,7 +495,7 @@ impl Game {
         self.life.hp = self.life.hp.saturating_sub(amount);
         self.life.cooldown = 5;
     }
-    fn clear_camp(&self, [x, y, z]: Cell) -> bool {
+    pub(crate) fn clear_camp(&self, [x, y, z]: Cell) -> bool {
         if self.block([x, y, z]) != CAMP {
             return false;
         }
@@ -505,7 +516,7 @@ impl Game {
     // Lava and its flow are dynamic nodes. Even at capacity there are
     // more columns in this square than there can be lava cells.
     #[inline(never)]
-    fn escape_lava(&self, [cx, _, cz]: Cell) -> Option<crate::simulation::Player> {
+    pub(crate) fn escape_lava(&self, [cx, _, cz]: Cell) -> Option<crate::simulation::Player> {
         use crate::terrain::{HEIGHT, LIMIT};
         const WIDTH: usize = 65;
         const WORDS: usize = (WIDTH * WIDTH).div_ceil(32);
@@ -573,6 +584,23 @@ impl Game {
         ))
     }
     fn die(&mut self) {
+        // The host owns the pack. Crew handles landing a visitor in the active area.
+        if !self.visitor {
+            self.drop_and_respawn();
+        }
+        self.sprint.end_flight();
+        self.life.hp = 20;
+        self.life.breath = 100;
+        self.life.food = 10;
+        self.life.cooldown = 25;
+        self.life.deaths = self.life.deaths.saturating_add(1);
+        self.hit = None;
+        self.building = false;
+        self.mining = None;
+        self.panel = false;
+        self.chest = None;
+    }
+    fn drop_and_respawn(&mut self) {
         if let Some(b) = self.rider() {
             self.board(b.cell);
         }
@@ -628,19 +656,11 @@ impl Game {
         }
         p.sensitivity = self.player.sensitivity;
         self.player = p;
-        self.sprint.end_flight();
-        self.life.hp = 20;
-        self.life.breath = 100;
-        self.life.food = 10;
-        self.life.cooldown = 25;
-        self.life.deaths = self.life.deaths.saturating_add(1);
-        self.hit = None;
-        self.building = false;
-        self.mining = None;
     }
-    pub(crate) fn vitals(&mut self) {
+    /// True on the tick that requires a fresh spawn, even at the death counter limit.
+    pub(crate) fn vitals(&mut self) -> bool {
         if self.bag.creative {
-            return;
+            return false;
         }
         self.life.cooldown = self.life.cooldown.saturating_sub(1);
         let p = self.player.xyz();
@@ -660,7 +680,7 @@ impl Game {
         }
         if self.life.hp == 0 {
             self.die();
-            return;
+            return true;
         }
         if self.ticks % 1800 == 0 {
             self.life.food = self.life.food.saturating_sub(1);
@@ -683,6 +703,7 @@ impl Game {
                 self.life.grave = [0; 3];
             }
         }
+        false
     }
 }
 #[cfg(test)]

@@ -1,0 +1,311 @@
+//! Survival visitors arrive on foot. Prefer a nearby clear floor at the host's
+//! elevation, then use the normal surface search when the host is airborne.
+use super::{arrival, Game, Player};
+use crate::{
+    dynamics::{above, awake, below, chunk, valid},
+    edit::Cell,
+    fluid::liquid,
+    simulation::Mode,
+};
+
+pub(super) fn relocate(g: &Game, v: &mut Game, id: usize, respawn: bool) {
+    if g.bag.creative {
+        v.player = arrival(g, id);
+        v.player.switch(Mode::Fly);
+    } else {
+        let home = v.life.home;
+        let camp =
+            respawn && home != [0; 3] && awake(chunk(home), g.player.base) && g.clear_camp(home);
+        let mut p =
+            if camp { landing(g, above(home)) } else { None }.unwrap_or_else(|| nearby(g, id));
+        p.sensitivity = v.player.sensitivity;
+        v.player = p;
+        v.panel = false;
+        v.building = false;
+        v.sprint.end_flight();
+    }
+    v.hit = None;
+    v.mining = None;
+}
+
+fn landing(g: &Game, feet: Cell) -> Option<Player> {
+    let floor = below(feet);
+    if !valid(floor) {
+        return None;
+    }
+    let m = g.block(floor);
+    if m == 0
+        || m == crate::motion::OPEN
+        || liquid(m)
+        || [feet, above(feet)]
+            .into_iter()
+            .any(|p| g.block(p) != 0 || g.occupied(p) || g.incoming_lava(p))
+    {
+        return None;
+    }
+    let [x, y, z] = feet;
+    Some(Player::on_ground(
+        chunk(feet),
+        [
+            x.rem_euclid(16) as f32 + 0.5,
+            y as f32,
+            z.rem_euclid(16) as f32 + 0.5,
+        ],
+    ))
+}
+
+fn nearby(g: &Game, id: usize) -> Player {
+    let [x, y, z] = g.player.xyz();
+    let offsets = [
+        (2, 0),
+        (-2, 0),
+        (0, 2),
+        (0, -2),
+        (2, 2),
+        (-2, 2),
+        (2, -2),
+        (-2, -2),
+    ];
+    for dy in [0, 1, -1, 2, -2] {
+        for i in 0..offsets.len() {
+            let (dx, dz) = offsets[(i + id) % offsets.len()];
+            if let Some(p) = landing(g, [x + dx, y + dy, z + dz]) {
+                return p;
+            }
+        }
+    }
+    let p = Player::spawn(
+        &crate::play::Local {
+            terrain: g.terrain,
+            tile: &g.tile,
+            edits: &g.edits,
+            origin: g.origin,
+        },
+        g.player.base,
+    );
+    let feet = p.xyz();
+    if crate::fluid::hot(g.block(below(feet)))
+        || g.incoming_lava(feet)
+        || g.incoming_lava(above(feet))
+    {
+        if let Some(safe) = g.escape_lava(feet).filter(|p| awake(p.base, g.player.base)) {
+            return safe;
+        }
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        crew::{Client, Host, TIMEOUT},
+        input::{Input, R, START},
+        life::{CAMP, GRAIN, PICK, RATION},
+        save,
+        terrain::Terrain,
+    };
+    fn island() -> Game {
+        let mut g = Game::new(Terrain::islands(7));
+        g.bag.creative = false;
+        g.player = Player::on_ground([-1, -1], [14.5, 81., 14.5]);
+        for x in -5..=2 {
+            for z in -5..=2 {
+                assert!(g.modify([x, 80, z], 3));
+            }
+        }
+        g
+    }
+    fn sync(h: &mut Host, g: &mut Game, c: &mut Client, view: &mut Game, id: usize, pad: u16) {
+        for _ in 0..100 {
+            let b = h
+                .reply(
+                    g,
+                    id,
+                    &c.request(Input {
+                        keys: pad,
+                        ..Input::default()
+                    }),
+                )
+                .unwrap();
+            if c.accept(view, &b).unwrap() {
+                return;
+            }
+        }
+        panic!("no complete team state");
+    }
+
+    #[test]
+    fn distinct_versions_and_snapshot_modes_survive_reconnect() {
+        let mut g = island();
+        let mut h = Host::team();
+        let mut c = Client::team();
+        let mut v = Game::new(Terrain::classic(42));
+        let mut classic = Host::packed(false);
+        let mut old = Client::packed();
+        let pad = Input::default();
+        assert!(h.reply(&mut g, 0, &old.request(pad)).is_none());
+        assert!(h
+            .reply(&mut g, 0, &Client::default().request(pad))
+            .is_none());
+        assert!(!h.active(0));
+        g.bag.creative = true;
+        assert!(classic.reply(&mut g, 0, &c.request(pad)).is_none());
+        assert!(h.reply(&mut g, 0, &c.request(pad)).is_none());
+        let mut reply = classic.reply(&mut g, 0, &old.request(pad)).unwrap();
+        assert!(c.accept(&mut v, &reply).is_err());
+        // Changing only the envelope must not let a creative save through.
+        let mut forged = Client::team();
+        forged.request(pad);
+        forged.request(pad);
+        loop {
+            reply[..4].copy_from_slice(b"FCT1");
+            match forged.accept(&mut v, &reply) {
+                Err(_) => break,
+                Ok(false) => {
+                    let mut req = forged.request(pad);
+                    req[..4].copy_from_slice(b"FCN1");
+                    reply = classic.reply(&mut g, 0, &req).unwrap();
+                }
+                Ok(true) => panic!("accepted a creative save"),
+            }
+        }
+        assert_eq!(v.terrain.seed, 42);
+        g.bag.creative = false;
+        c.reconnect_classic();
+        sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+        assert!(v.visitor && !v.bag.creative);
+        assert_eq!(v.player.mode, Mode::Walk);
+        assert_eq!(v.player.xyz(), [0, 81, -2]);
+    }
+
+    #[test]
+    fn death_and_timeout_keep_host_stock_and_recovery_site() {
+        for barrier in [true, false] {
+            lava_and_timeout(barrier);
+        }
+    }
+    fn lava_and_timeout(barrier: bool) {
+        let mut g = island();
+        let mut h = Host::team();
+        let mut c = Client::team();
+        let mut view = island();
+        assert!(g.bag.add(6, 18));
+        assert!(g.bag.add(PICK, 1));
+        g.life.grave = [1, 81, 2];
+        g.life.lost[6] = 14;
+        let home = [-4, 80, -4];
+        assert!(g.replace(home, CAMP, 0));
+        sync(&mut h, &mut g, &mut c, &mut view, 0, 0);
+        let v = h.seats[0].visitor.as_mut().unwrap();
+        let feet = v.player.xyz();
+        if barrier {
+            assert!(g.modify([-1, 81, -2], 3));
+        }
+        assert!(g.modify(feet, crate::fluid::LAVA));
+        v.life.home = home;
+        v.life.hp = 1;
+        v.bag.bar[0] = PICK;
+        v.building = true;
+        g.ticks = 5;
+        sync(&mut h, &mut g, &mut c, &mut view, 0, R);
+        h.tick(&mut g, Input::default());
+        sync(&mut h, &mut g, &mut c, &mut view, 0, 0);
+        assert_eq!(view.life.deaths, 1);
+        assert_eq!(view.life.hp, 20);
+        assert_eq!(view.life.wear, 0);
+        assert_eq!(view.player.xyz(), above(home));
+        assert_eq!(view.life.grave, g.life.grave);
+        assert_eq!(view.life.lost[6], 14);
+        assert_eq!(view.bag.counts, g.bag.counts);
+        assert_eq!(g.life.deaths, 0);
+        for _ in 0..=TIMEOUT {
+            h.tick(&mut g, Input::default());
+        }
+        assert!(!h.active(0));
+        // Without the barrier, the same stream reaches the host before timeout.
+        assert_eq!(g.life.deaths, u32::from(!barrier));
+        assert_eq!(g.bag.count(PICK), u16::from(barrier));
+        assert_eq!(g.life.lost[PICK as usize], u16::from(!barrier));
+        assert_eq!(g.bag.count(6), if barrier { 18 } else { 0 });
+        assert_eq!(g.life.lost[6], if barrier { 14 } else { 32 });
+        assert_eq!(g.life.grave, [1, 81, 2]);
+    }
+
+    #[test]
+    fn guest_can_recover_host_pack_exactly_once_across_save_and_rejoin() {
+        let mut g = island();
+        let mut h = Host::team();
+        let mut c = Client::team();
+        let mut view = island();
+        assert!(g.bag.add(6, 18));
+        g.life.home = [-5, 80, -5];
+        assert!(g.replace(g.life.home, CAMP, 0));
+        sync(&mut h, &mut g, &mut c, &mut view, 0, 0);
+        let old = g.player;
+        g.life.hp = 0;
+        g.ticks = 5;
+        h.tick(&mut g, Input::default());
+        sync(&mut h, &mut g, &mut c, &mut view, 0, 0);
+        assert_eq!(g.life.deaths, 1);
+        assert_eq!(view.life.deaths, 0);
+        assert_eq!(view.life.grave, old.xyz());
+        assert_eq!(view.bag.count(6), 0);
+        h.seats[0].visitor.as_mut().unwrap().player = old;
+        for _ in 0..6 {
+            h.tick(&mut g, Input::default());
+        }
+        h.leave(0);
+        assert_eq!(g.life.grave, [0; 3]);
+        assert_eq!(g.bag.count(6), 18);
+        let saved = save::encode(&g, 1);
+        save::decode(&saved).unwrap().restore(&mut g);
+        c.reconnect();
+        sync(&mut h, &mut g, &mut c, &mut view, 0, 0);
+        assert_eq!(view.bag.count(6), 18);
+        assert_eq!(view.life.lost[6], 0);
+    }
+
+    #[test]
+    fn simultaneous_actions_share_only_one_ration_and_one_clock() {
+        let mut g = island();
+        let mut h = Host::team();
+        let mut view = island();
+        let mut clients = [Client::team(), Client::team(), Client::team()];
+        g.bag.add(GRAIN, 2);
+        g.ticks = 1799;
+        g.building = true;
+        g.panel = true;
+        for (id, c) in clients.iter_mut().enumerate() {
+            sync(&mut h, &mut g, c, &mut view, id, START);
+            let v = h.seats[id].visitor.as_mut().unwrap();
+            v.building = true;
+            v.panel = true;
+            v.cursor = RATION as usize - 1;
+            v.bag.bar[0] = RATION;
+        }
+        h.tick(&mut g, Input::default());
+        assert_eq!(g.ticks, 1800);
+        assert_eq!(g.life.food, 11);
+        assert_eq!(g.bag.count(RATION), 1);
+        assert_eq!(g.bag.count(GRAIN), 0);
+        for (id, c) in clients.iter_mut().enumerate() {
+            sync(&mut h, &mut g, c, &mut view, id, R);
+            assert_eq!(view.life.food, 11);
+            h.seats[id].visitor.as_mut().unwrap().panel = false;
+        }
+        h.tick(&mut g, Input::default());
+        assert_eq!(g.bag.count(RATION), 0);
+        for (id, c) in clients.iter_mut().enumerate() {
+            sync(&mut h, &mut g, c, &mut view, id, 0);
+            assert_eq!(view.life.food, if id == 0 { 17 } else { 11 });
+            assert_eq!(view.bag.count(RATION), 0);
+        }
+        g.player.base = [8, 8];
+        h.tick(&mut g, Input::default());
+        for p in h.poses() {
+            assert!(awake(p.base, g.player.base));
+            assert_eq!(p.mode, Mode::Walk);
+        }
+    }
+}

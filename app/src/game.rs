@@ -315,6 +315,7 @@ unsafe fn outline(game: &Game) -> Option<&'static str> {
             None
         }
         Placement::Personal | Placement::Equipped => None,
+        Placement::HostOnly => None,
         Placement::Supply => Some("NOT A BLOCK\0"),
         Placement::Empty => Some("OUT OF STOCK\0"),
         Placement::NeedField => Some("PLANT ON FIELD\0"),
@@ -814,6 +815,8 @@ pub(crate) unsafe fn overlay(
             })
         {
             write!(line, "{}   SELECT CHEST\0", name(m)).unwrap();
+        } else if game.host_gear(m) {
+            write!(line, "{}  HOST ONLY  SELECT BAG\0", name(m)).unwrap();
         } else if game.life.equipped(m) {
             write!(line, "{} EQUIPPED  SELECT BAG\0", name(m)).unwrap();
         } else if farcraft::life::personal(m) && !game.bag.creative && game.bag.count(m) == 0 {
@@ -1058,7 +1061,6 @@ pub unsafe fn run() {
         if env!("PV_LINK") == "0"
             && game.paused
             && game.selected == 0
-            && game.bag.creative
             && pressed & (farcraft::input::SQUARE | farcraft::input::TRIANGLE) != 0
         {
             crate::adhoc::run(

@@ -1,4 +1,4 @@
-//! Optional creative sessions in the PBP only. Never entered by PSPLink builds.
+//! Optional local sessions in the PBP only. Never entered by PSPLink builds.
 use crate::{clock, emit, game, graphics as ge, scene::Scene};
 use alloc::{boxed::Box, string::String};
 use core::fmt::Write;
@@ -172,21 +172,35 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     let rows = ordinary || (reuse && option_env!("FC_ROOM_ROWS") == Some("1"));
     let mut far_load = farcraft::lod::HorizonLoad::default();
     let transfer = option_env!("FC_ROOM_TRANSFER").unwrap_or("classic");
-    let auto = tracing && transfer == "auto";
-    let packed = tracing && matches!(transfer, "packed" | "paced");
-    let mut host = if packed || auto {
+    let team = !g.bag.creative;
+    let (beacon, query) = if team {
+        (rooms::TEAM_BEACON, rooms::TEAM_QUERY)
+    } else {
+        (BEACON, QUERY)
+    };
+    let auto = !team && tracing && transfer == "auto";
+    let packed = !team && tracing && matches!(transfer, "packed" | "paced");
+    let mut host = if team {
+        Host::team()
+    } else if packed || auto {
         Host::packed(transfer == "paced")
     } else {
         Host::default()
     };
-    let mut client = if packed {
+    let mut client = if team {
+        Client::team()
+    } else if packed {
         Client::packed()
     } else {
         Client::default()
     };
     let mut deltas = 0u32;
     let mut addresses = [None; SEATS];
-    let mut lobby = rooms::Lobby::default();
+    let mut lobby = if team {
+        rooms::Lobby::team()
+    } else {
+        rooms::Lobby::default()
+    };
     let number = 1000 + ((clock() / 1000 + g.terrain.seed % 9000) % 9000) as u16;
     let mut found = None;
     let mut joined = false;
@@ -213,6 +227,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     let mut count = 0;
     let mut seen = 0;
     let mut meter = 0;
+    let mut last_pack = None;
     let (mut requests, mut wire, mut packed_pages) = (0u32, 0u64, 0u32);
     let mut traced = None;
     let mut guest_chunk = None;
@@ -234,7 +249,8 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         }
         let pressed = input.keys & !old;
         old = input.keys;
-        if pressed & START != 0 {
+        let crafting = team && !lost && !loading && guest.as_deref().unwrap_or(g).panel;
+        if pressed & START != 0 && !crafting {
             break;
         }
         let expired = !hosting && !joined && lobby.expire(now);
@@ -243,17 +259,20 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                 break;
             };
             if hosting {
-                if b == QUERY {
+                if b == query {
                     let players = 1 + host.poses().count();
                     if auto {
                         link.send(addr, &rooms::packed_details(number, players));
                     }
-                    link.send(addr, &rooms::details(number, players));
+                    let info = if team {
+                        rooms::team_details(number, players)
+                    } else {
+                        rooms::details(number, players)
+                    };
+                    link.send(addr, &info);
                     continue;
                 }
-                if b.len() != 18
-                    || !(b.starts_with(b"FCN1") || (packed || auto) && b.starts_with(b"FCN2"))
-                {
+                if b.len() != 18 || !host.accepts(b) {
                     continue;
                 }
                 let Some(id) = addresses
@@ -284,10 +303,10 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                 if lobby.observe(now, addr, b) && lobby.entries().len() > n {
                     emit("FC ROOM FOUND\n");
                 }
-            } else if b.starts_with(BEACON) {
+            } else if b.starts_with(beacon) {
                 // Never let a beacon from another island change the destination,
                 // or make a host that stopped answering appear responsive.
-                if b == BEACON && found.is_none() && preferred == Some(addr) {
+                if b == beacon && found.is_none() && preferred == Some(addr) {
                     found = Some(addr);
                     last_seen = now;
                 }
@@ -375,7 +394,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         }
         if hosting {
             if now.wrapping_sub(last_send) >= 300000 {
-                link.send([255; 6], BEACON);
+                link.send([255; 6], beacon);
                 last_send = now;
             }
             acc += us.min(250000) * 60;
@@ -449,7 +468,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         } else {
             if !joined {
                 if now.wrapping_sub(last_send) >= 300000 {
-                    link.send([255; 6], QUERY);
+                    link.send([255; 6], query);
                     last_send = now;
                 }
                 if pressed & (DOWN | UP) != 0 {
@@ -584,6 +603,22 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
             continue;
         }
         let players = 1 + view.visitors.len();
+        if team {
+            let stock: u32 = view.bag.counts.iter().map(|&n| n as u32).sum();
+            let lost_stock: u32 = view.life.lost.iter().map(|&n| n as u32).sum();
+            let state = (players, stock, lost_stock, view.life.food, view.life.deaths);
+            if last_pack != Some(state) {
+                line.clear();
+                writeln!(
+                    line,
+                    "FC TEAM {} {players} {stock} {lost_stock} {} {}",
+                    view.ticks, view.life.food, view.life.deaths
+                )
+                .unwrap();
+                emit(line);
+                last_pack = Some(state);
+            }
+        }
         if players > 1 && seen != view.edits.0.len() {
             seen = view.edits.0.len();
             line.clear();
@@ -625,10 +660,11 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         } else {
             "REJOIN"
         };
+        let kind = if team { "TEAM" } else { "ISLE" };
         if hosting {
-            write!(line, "ISLE {number}  {players}/4   START LEAVE\0").unwrap();
+            write!(line, "{kind} {number}  {players}/4   START LEAVE\0").unwrap();
         } else {
-            write!(line, "ISLE {name}  {players}/4   START LEAVE\0").unwrap();
+            write!(line, "{kind} {name}  {players}/4   START LEAVE\0").unwrap();
         }
         // Leave the target and timer rows of the ordinary HUD clear.
         let row = if view.building || view.player.mode == farcraft::simulation::Mode::Glide {
@@ -640,7 +676,9 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         } else {
             17
         };
-        game::label(232, row, line);
+        if !team || !view.panel || lost {
+            game::label(232, row, line);
+        }
         sceGuDebugFlush();
         sceDisplayWaitVblankStart();
         sceGuSwapBuffers();

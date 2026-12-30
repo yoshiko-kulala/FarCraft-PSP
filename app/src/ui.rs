@@ -85,7 +85,15 @@ pub unsafe fn islands(lobby: &farcraft::rooms::Lobby, line: &mut String) {
     sceGuEnable(GuState::DepthTest);
     sceGuFinish();
     ge::wait();
-    label(69, 47, "NEARBY ISLANDS\0");
+    label(
+        69,
+        47,
+        if lobby.shared_pack() {
+            "TEAM   SHARED PACK\0"
+        } else {
+            "NEARBY ISLANDS\0"
+        },
+    );
     label(313, 47, "PLAYERS\0");
     for (i, r) in lobby.entries().iter().enumerate() {
         line.clear();
@@ -191,6 +199,7 @@ pub unsafe fn text(g: &Game, line: &mut String) {
         label(252, 72, line);
     } else {
         let (title,body)=match g.selected{
+            0 if env!("PV_LINK") == "0" && !g.bag.creative=>("SURVIVAL TEAM\0","HOST SHARES PACK\nWITH ALL GUESTS\nTRUSTED PLAYERS ONLY\n\nSTART LEAVES TEAM\nHOST SAVES AFTERWARD\nX   RESUME SOLO\0"),
             0|1 if g.rider().is_some()=>("CART\0","FACE KEYS   LOOK\nUP          GET OUT\n\nLEAVE CART BEFORE\nCHANGING PLAY STYLE\0"),
             1=>("PLAY STYLE\0",if g.bag.creative {"CREATIVE\n\nTRIANGLE   SURVIVAL\nX   FLIGHT / WALK\0"}else{"SURVIVAL\n\nTRIANGLE   CREATIVE\nX   RESUME\0"}),
             2=>("CAMERA\0", if g.bag.invert {"TRIANGLE  INVERT Y\n\nY INVERTED\n\nR  DAY / NIGHT\0"}else{"TRIANGLE  INVERT Y\n\nY NORMAL\n\nR  DAY / NIGHT\0"}),
@@ -245,6 +254,9 @@ pub unsafe fn text(g: &Game, line: &mut String) {
             Some(Notice::Stopped) => "TEST CANCELLED\0",
             Some(Notice::Power) => "CHECK POWER AND TEMPERATURE\0",
             Some(Notice::Memory) => "NOT ENOUGH FREE MEMORY\0",
+            _ if env!("PV_LINK") == "0" && g.selected == 0 && !g.bag.creative => {
+                "TEAM   SQUARE HOST   TRIANGLE FIND\0"
+            }
             _ if env!("PV_LINK") == "0" && g.selected == 0 && g.bag.creative => {
                 "AD HOC   SQUARE HOST   TRIANGLE FIND\0"
             }

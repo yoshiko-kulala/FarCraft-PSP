@@ -1,4 +1,4 @@
-//! Host-authoritative creative expeditions. Transport binds each seat to a local endpoint.
+//! Host-authoritative creative and shared-pack expeditions. Transport binds each seat to a local endpoint.
 //! Visitors only submit controller snapshots. No file names or native structures cross the wire.
 use crate::{
     codec::Value,
@@ -14,6 +14,8 @@ use core::mem::swap;
 
 pub const SEATS: usize = 3;
 pub const PAGE: usize = 920;
+mod team;
+const TEAM: u32 = u32::from_le_bytes(*b"FCT1");
 const MAGIC: u32 = u32::from_le_bytes(*b"FCN1");
 const PACKED: u32 = u32::from_le_bytes(*b"FCN2");
 const MAX: usize = save::MAX_BYTES + 128;
@@ -62,6 +64,7 @@ pub struct Host {
     pub seats: [Seat; SEATS],
     pub frames: u32,
     pub skipped: usize,
+    team: bool,
     host_view: BuildView,
     allow_pack: bool,
     pace_large_updates: bool,
@@ -81,6 +84,13 @@ pub struct Seat {
     packed: bool,
 }
 fn share(g: &mut Game, guest: &mut Game) {
+    // Return ownership before another seat may act or a reply is sent.
+    // No stock or recovery site is ever stored in a disconnected seat.
+    if !g.bag.creative {
+        swap(&mut g.bag.counts, &mut guest.bag.counts);
+        swap(&mut g.life.lost, &mut guest.life.lost);
+        swap(&mut g.life.grave, &mut guest.life.grave);
+    }
     swap(&mut g.sim, &mut guest.sim);
     swap(&mut g.edits, &mut guest.edits);
     swap(&mut g.pending, &mut guest.pending);
@@ -140,6 +150,19 @@ fn arrival(g: &Game, id: usize) -> Player {
 }
 
 impl Host {
+    pub fn team() -> Self {
+        Self {
+            team: true,
+            ..Self::default()
+        }
+    }
+    pub fn accepts(&self, packet: &[u8]) -> bool {
+        if self.team {
+            packet.starts_with(b"FCT1")
+        } else {
+            packet.starts_with(b"FCN1") || self.allow_pack && packet.starts_with(b"FCN2")
+        }
+    }
     /// Local experiments only. Existing clients always get FCN1 replies.
     pub fn packed(paced: bool) -> Self {
         Self {
@@ -251,6 +274,10 @@ impl Host {
             .filter_map(|s| s.visitor.as_ref().map(|g| g.player))
     }
     pub fn tick(&mut self, g: &mut Game, pad: Input) {
+        if self.team == g.bag.creative {
+            return;
+        }
+        let previous = g.ticks;
         self.frames = self.frames.wrapping_add(1);
         g.visitors.clear();
         g.visitors.extend(self.poses().map(|p| p.xyz()));
@@ -261,11 +288,20 @@ impl Host {
         };
         g.tick_with_view(
             Input {
-                keys: pad.keys & !START,
+                keys: if self.team && g.panel {
+                    pad.keys
+                } else {
+                    pad.keys & !START
+                },
                 ..pad
             },
             local,
         );
+        // Opening a menu never freezes the other survivors or their machines.
+        if self.team && previous == g.ticks && !g.paused {
+            g.advance_world();
+        }
+        let check_life = self.team && previous != g.ticks && g.ticks % 6 == 0;
         self.host_view = BuildView::at(g, g.hit);
         for i in 0..SEATS {
             if !self.active(i) {
@@ -282,10 +318,7 @@ impl Host {
                 // The host can cross a boundary on this tick. Discard the old aim
                 // before handling any input that would edit a sleeping chunk.
                 if !crate::dynamics::awake(v.player.base, g.player.base) {
-                    v.player = arrival(g, i);
-                    v.player.switch(crate::simulation::Mode::Fly);
-                    v.hit = None;
-                    v.mining = None;
+                    team::relocate(g, v, i, false);
                     s.input = Input::default();
                     s.confirmed = None;
                     s.sent_view = BuildView::Remote(None);
@@ -295,11 +328,22 @@ impl Host {
                 let view = s
                     .confirmed
                     .map_or(BuildView::Remote(None), |(_, view)| view);
-                v.tick_with_view(if age > 15 { Input::default() } else { s.input }, view);
+                let mut input = if age > 15 { Input::default() } else { s.input };
+                if !self.team || !v.panel {
+                    input.keys &= !START;
+                }
+                v.tick_with_view(input, view);
                 if !crate::dynamics::awake(v.player.base, g.player.base) {
                     v.player = old;
                 }
+                let died = check_life && v.vitals();
                 share(g, v);
+                if died {
+                    team::relocate(g, v, i, true);
+                    s.input = Input::default();
+                    s.confirmed = None;
+                    s.sent_view = BuildView::Remote(None);
+                }
             }
         }
         g.visitors.clear();
@@ -321,24 +365,23 @@ impl Host {
         self.seats[i].visitor.as_mut().unwrap().visitors = other;
     }
     pub fn reply(&mut self, g: &mut Game, id: usize, mut r: &[u8]) -> Option<Vec<u8>> {
-        let version = u32::read(&mut r).ok()?;
-        if !g.bag.creative || !(version == MAGIC || self.allow_pack && version == PACKED) {
+        if self.team == g.bag.creative || !self.accepts(r) {
             return None;
         }
+        let version = u32::read(&mut r).ok()?;
         let seq = u32::read(&mut r).ok()?;
         let ack = u32::read(&mut r).ok()?;
         let page = u16::read(&mut r).ok()? as usize;
-        let mut pad = Input::unpack(r.try_into().ok()?);
+        let pad = Input::unpack(r.try_into().ok()?);
         if seq == 0 {
             return None;
         }
-        pad.keys &= !START;
         let s = self.seats.get_mut(id)?;
         if s.visitor.is_none() {
             let mut guest = Box::new(Game::new(g.terrain));
             guest.visitor = true;
-            guest.player = arrival(g, id);
-            guest.player.switch(crate::simulation::Mode::Fly);
+            guest.bag.creative = !self.team;
+            team::relocate(g, &mut guest, id, false);
             s.visitor = Some(guest);
         }
         if seq <= s.seq {
@@ -397,7 +440,14 @@ impl Host {
             return None;
         }
         let mut out = Vec::with_capacity(PAGE + 20);
-        (if s.packed { PACKED } else { MAGIC }).put(&mut out);
+        (if self.team {
+            TEAM
+        } else if s.packed {
+            PACKED
+        } else {
+            MAGIC
+        })
+        .put(&mut out);
         seq.put(&mut out);
         s.revision.put(&mut out);
         (page as u16).put(&mut out);
@@ -496,6 +546,7 @@ fn unpack(base: &[u8], mut data: &[u8], full: &mut Vec<u8>) -> Result<(), Error>
 }
 #[derive(Default)]
 pub struct Client {
+    team: bool,
     seq: u32,
     received: u32,
     pub revision: u32,
@@ -507,6 +558,12 @@ pub struct Client {
     base: Vec<u8>,
 }
 impl Client {
+    pub fn team() -> Self {
+        Self {
+            team: true,
+            ..Self::default()
+        }
+    }
     /// Both endpoints must opt in before the first page is requested.
     pub fn packed() -> Self {
         Self {
@@ -517,7 +574,14 @@ impl Client {
     pub fn request(&mut self, pad: Input) -> Vec<u8> {
         self.seq = self.seq.wrapping_add(1).max(1);
         let mut b = Vec::new();
-        (if self.allow_pack { PACKED } else { MAGIC }).put(&mut b);
+        (if self.team {
+            TEAM
+        } else if self.allow_pack {
+            PACKED
+        } else {
+            MAGIC
+        })
+        .put(&mut b);
         self.seq.put(&mut b);
         self.revision.put(&mut b);
         ((self.partial.len() / PAGE) as u16).put(&mut b);
@@ -550,7 +614,8 @@ impl Client {
     fn receive(&mut self, g: &mut Game, mut r: &[u8], cold: bool) -> Result<bool, Error> {
         use Error::Invalid;
         let packed = match u32::read(&mut r)? {
-            MAGIC => false,
+            TEAM if self.team => false,
+            MAGIC if !self.team => false,
             PACKED if self.allow_pack => true,
             _ => return Err(Invalid),
         };
@@ -638,7 +703,7 @@ impl Client {
             full.extend_from_slice(&r[cut..]);
         }
         let snap = save::decode_for(&full, Some(&visitors))?;
-        if snap.sequence != self.assembling || !snap.bag.creative {
+        if snap.sequence != self.assembling || snap.bag.creative == self.team {
             return Err(Invalid);
         }
         let prev = core::mem::take(&mut g.edits);

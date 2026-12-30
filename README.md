@@ -88,7 +88,9 @@ In survival, use a CAMP to set your return point. The game looks for another lan
 | Attack | Left while exploring |
 | Race 100 m | Highlight FLIGHT TEST and press △. Survival requires a SAIL and consumes one BOOST per burst |
 | Resume a race | Save during flight to keep your start point, time, remaining boost and best result for this world |
-| Local co-op in PPSSPP | In creative mode pause on RESUME. □ hosts, △ searches, up/down selects an island, × joins, START leaves |
+| Local co-op in PPSSPP | Pause on RESUME. Both players must use the same play style. □ hosts, △ searches, up/down selects an island, × joins, START leaves |
+
+**Survival co-op (TEAM)** shares the host’s pack with everyone who joins. Open a room only with trusted players nearby. Guests can spend resources, craft and eat. HP, hunger and the hotbar are personal. Only the host equips tools and armor. If the host dies, anyone can recover the pack. A guest’s death leaves the pack in place. The world keeps running while you browse the pack. START crafts in the pack. Close it with ○ before using START to leave. The host can save manually after leaving. Guest progress in the room is temporary.
 
 When you join a host on the same island, FarCraft can reuse nearby terrain that neither player has changed. It checks for updates between rows of distant terrain. Build with `FC_ROOM_LOAD=full ./tools/setup/demo.sh 7` to compare a full rebuild.
 

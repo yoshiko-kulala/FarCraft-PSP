@@ -704,9 +704,11 @@ impl Game {
         {
             self.hurt((falling_speed - 13.) as u8);
         }
-        if self.visitor {
-            return;
+        if !self.visitor {
+            self.advance_world();
         }
+    }
+    pub(crate) fn advance_world(&mut self) {
         self.ticks = self.ticks.wrapping_add(1);
         if self.ticks % 6 == 0 {
             self.dynamics();

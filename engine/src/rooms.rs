@@ -5,6 +5,8 @@ use alloc::vec::Vec;
 
 pub type Address = [u8; 6];
 pub const BEACON: &[u8] = b"FCN1 ISLE";
+pub const TEAM_BEACON: &[u8] = b"FCT1 ISLE";
+pub const TEAM_QUERY: &[u8] = b"FCT1 FIND";
 pub const QUERY: &[u8] = b"FCN1 FIND";
 pub const TIMEOUT_US: u32 = 3_000_000;
 const MAX_ROOMS: usize = 4;
@@ -30,6 +32,12 @@ pub fn details(number: u16, players: usize) -> [u8; 12] {
     packet
 }
 
+pub fn team_details(number: u16, players: usize) -> [u8; 12] {
+    let mut packet = details(number, players);
+    packet[..9].copy_from_slice(TEAM_BEACON);
+    packet
+}
+
 // Send this only alongside the original unicast reply. Older guests
 // ignore longer beacons and can still display the 12-byte room details.
 pub fn packed_details(number: u16, players: usize) -> [u8; 13] {
@@ -41,10 +49,20 @@ pub fn packed_details(number: u16, players: usize) -> [u8; 13] {
 
 #[derive(Default)]
 pub struct Lobby {
+    team: bool,
     rooms: Vec<Room>,
     selected: usize,
 }
 impl Lobby {
+    pub fn team() -> Self {
+        Self {
+            team: true,
+            ..Self::default()
+        }
+    }
+    pub fn shared_pack(&self) -> bool {
+        self.team
+    }
     pub fn entries(&self) -> &[Room] {
         &self.rooms
     }
@@ -72,7 +90,11 @@ impl Lobby {
         previous.is_some() && kept.is_none()
     }
     pub fn observe(&mut self, now: u32, address: Address, packet: &[u8]) -> bool {
-        let Some(body) = packet.strip_prefix(BEACON) else {
+        let beacon = if self.team { TEAM_BEACON } else { BEACON };
+        if self.team && packet.len() > 12 {
+            return false;
+        }
+        let Some(body) = packet.strip_prefix(beacon) else {
             return false;
         };
         let (number, players) = match body {
@@ -112,6 +134,23 @@ impl Lobby {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn team_islands_do_not_mix_modes_or_negotiate_packing() {
+        let mut lobby = Lobby::team();
+        let address = [3; 6];
+        assert!(!lobby.observe(1, address, BEACON));
+        assert!(!lobby.observe(1, address, &packed_details(1001, 2)));
+        assert!(lobby.observe(1, address, TEAM_BEACON));
+        let msg = team_details(1001, 3);
+        assert!(!Lobby::default().observe(1, address, &msg));
+        assert!(lobby.observe(2, address, &msg));
+        let mut ext = msg.to_vec();
+        ext.push(2);
+        assert!(!lobby.observe(3, address, &ext));
+        assert_eq!(lobby.current().unwrap().players, 3);
+        assert!(!lobby.current().unwrap().packed);
+    }
+
     #[test]
     fn discovery_is_bounded_and_keeps_the_selected_host_across_wrap() {
         let mut b = Lobby::default();

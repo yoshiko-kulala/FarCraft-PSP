@@ -401,9 +401,28 @@ def stride_holds(log, host):
     return plan
 
 
+def check_team(log, players, host):
+    rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
+            if line.startswith("FC TEAM ")]
+    if not rows or any(len(row) != 6 for row in rows) or "FC ROOM LOST" in log:
+        raise RuntimeError("incomplete survival session")
+    if any(row[3] or row[5] or not 1 <= row[1] <= players for row in rows):
+        raise RuntimeError("unexpected recovery site, death or participant count")
+    full = [row for row in rows if row[1] == players]
+    if [row[2] for row in full] != [2, 1, 0] or any(row[4] != 12 for row in full[:2]):
+        raise RuntimeError(f"shared pack did not pass through grain, ration, empty: {rows}")
+    if any(b[0] <= a[0] for a, b in zip(full, full[1:])) or rows[-1][2] != 0:
+        raise RuntimeError("stock reappeared or actions were out of order")
+    food = full[-1][4]
+    if food not in (12, 18) or (host and food != 12):
+        raise RuntimeError("unexpected food gain")
+    return int(food == 18)
+
+
 def main():
     parser = argparse.ArgumentParser()
     layouts = parser.add_mutually_exclusive_group()
+    layouts.add_argument("--team", action="store_true", help="craft and consume one shared ration")
     layouts.add_argument("--foundry", action="store_true")
     layouts.add_argument("--joint", action="store_true", help="four builders work on the same wall")
     layouts.add_argument("--stride", action="store_true", help="move and turn through two-layer builds")
@@ -437,6 +456,8 @@ def main():
                         help="observe at least 3600 common ticks in the four-player foundry")
     parser.add_argument("--exact", action="store_true", help="compare all edited cells and simulation bytes")
     options = parser.parse_args()
+    if options.team and options.exact:
+        parser.error("--team uses the ordinary PBP and a manual save")
     if options.rows and not options.reuse:
         parser.error("--rows requires --reuse")
     if options.reuse and not (options.transfer or (options.cancel and options.rows)):
@@ -464,6 +485,8 @@ def main():
         fixture = "joint"
     if options.stock:
         fixture = "stock"
+    if options.team:
+        fixture = "team"
     if options.cart_frames and not options.cart_motion:
         parser.error("--cart-frames requires --cart-motion")
     if options.cart_motion and not options.ride:
@@ -557,7 +580,8 @@ def main():
                                      "20.4:256:0.11,21.2:32:0.12,22.0:512:0.11")
                         else:
                             keys += ",17.3:64:0.12,18.3:512:0.11,19.5:256:0.11,20.5:32:0.12,21.5:512:0.11"
-                    keys += f",{24+extra}:8:0.1,{28+extra}:16:0.1,{28+extra}.4:16384:0.1"
+                    if not options.team:
+                        keys += f",{24+extra}:8:0.1,{28+extra}:16:0.1,{28+extra}.4:16384:0.1"
                     moments = [16, 19, 20, 23] if options.joint else [13, 15, 19, 23]
                     if options.cart_long:
                         moments = [17, 19, 20, 21, 22, 23]
@@ -567,6 +591,20 @@ def main():
                         moments = [13, 19, 43, 63, 83]
                     if options.turn:
                         moments = [18, 19, 20, 21, 23]
+                    screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
+                if options.team:
+                    # All visitors enter survival through the ordinary menu,
+                    # page from EMBER to RATION, craft, assign and eat.
+                    if role == "host":
+                        keys += (",24:8:0.1,24.5:64:0.1,24.8:64:0.1,25.1:64:0.1,"
+                                 "25.5:16384:0.1,26.5:8:0.1,27:8:0.1")
+                    else:
+                        keys = ("7.5:8:0.1,7.8:64:0.1,8.1:4096:0.1,8.4:16:0.1,9.2:4096:0.1,"
+                                "14:16384:0.15,17:64:0.12,17.5:1:0.12,18:256:0.12,18.4:512:0.12,"
+                                "18.8:512:0.12,19.2:512:0.12,19.6:64:0.12,20:8:0.12,"
+                                "21:16384:0.12,22:512:0.12,24:8:0.1")
+                    keys += ",28:16:0.1,28.4:16384:0.1"
+                    moments = [9, 13, 16, 19.9, 20.5, 23, 26]
                     screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
                 if options.cart_frames and role == "guest":
                     # Offset from the four existing screenshots, including t=19.
@@ -609,6 +647,7 @@ def main():
                     process.wait(timeout=10)
         flows, worlds, plan = [], [], []
         rides = []
+        meals = 0
         for role in roles:
             log = (dest / f"{role}.log").read_text(errors="replace")
             if "TIMEOUT" in log.splitlines():
@@ -680,6 +719,15 @@ def main():
             co_build = not fixture and not options.cancel
             if "FC EXIT" not in log or "FC ROOM END" not in log or (co_build and "FC ROOM EDITS 2" not in log):
                 raise RuntimeError("room or co-build not confirmed")
+            if options.team:
+                meals += check_team(log, len(roles), role == "host")
+                directory = Path(tmp) / role / "PSP/FARCRAFT_DEV"
+                if role == "host":
+                    subprocess.run([ROOT / "engine/target/release/examples/team",
+                                    directory / "C.FCS", directory / "D.FCS"], check=True)
+                elif list(directory.glob("*.FCS")):
+                    raise RuntimeError("guest saved a visiting world")
+                continue
             if options.minute:
                 if role != "host":
                     check_initial_load(log)
@@ -718,6 +766,10 @@ def main():
                         for tick, n in flows[-1]:
                             if int.from_bytes(worlds[-1][tick][13:17], "little") != n:
                                 raise RuntimeError("wrong wall size in trace")
+        if options.team:
+            if meals != 1:
+                raise RuntimeError(f"one ration fed {meals} players")
+            print("One ration consumed by one guest, no guest saves")
         if options.foundry:
             validate_flows(flows)
         if options.exact:

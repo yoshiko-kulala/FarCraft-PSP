@@ -112,6 +112,20 @@ class AutomationTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, f"byte {i}"):
                     validate_worlds([state, damaged])
 
+    def test_team_requires_one_meal_and_host_owned_stock(self):
+        from check_adhoc import check_team
+        log = ("FC TEAM 101 4 2 0 12 0\nFC TEAM 145 4 1 0 12 0\n"
+               "FC TEAM 192 4 0 0 18 0\n")
+        self.assertEqual(check_team(log, 4, False), 1)
+        self.assertEqual(check_team(log.replace("18", "12"), 4, True), 0)
+        with self.assertRaises(RuntimeError):
+            check_team(log, 4, True)
+        for bad in (log.replace("145", "101"), log.replace("4 1", "4 2"),
+                    log.replace("18 0", "18 1"), log.replace("0 18", "1 18"),
+                    log + "FC ROOM LOST\n", log + "FC TEAM 224 3 1 0 18 0\n"):
+            with self.assertRaises(RuntimeError):
+                check_team(bad, 4, False)
+
     def test_stock_attempts_require_each_guest_on_a_confirmed_target(self):
         from check_adhoc import check_stock_presses
         log = "FC STOCK 100 6\nFC STOCK 101 8\nFC PRESS 120 14\n"
