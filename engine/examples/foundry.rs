@@ -638,6 +638,15 @@ fn full_stone_bins_resume_independently_while_the_tower_keeps_collecting() {
 #[cfg(all(feature = "mesh-bank", feature = "fair-edits"))]
 #[test]
 fn group_completed_meshes_only_and_keep_every_cutter_visible() {
+    for yield_after_build in [false, true] {
+        grouped_edits(yield_after_build);
+    }
+}
+
+// The step cap is deterministic. Model a frame with enough time left
+// after a new mesh and one that exhausts its allowance on that build.
+#[cfg(all(test, feature = "mesh-bank", feature = "fair-edits"))]
+fn grouped_edits(yield_after_build: bool) {
     use farcraft::stream::{Stream, DETAIL_LIMIT};
     let mut g = start_lines(&[0, 16, 32]);
     tower_view(&mut g);
@@ -685,6 +694,9 @@ fn group_completed_meshes_only_and_keep_every_cutter_visible() {
                 let m = g.block([4 + 16 * x, 82, 10]);
                 assert!(matches!(m, 0 | 12));
                 seen[x as usize][usize::from(m == 12)] += 1;
+                if yield_after_build && s.stats.recalled == before {
+                    break;
+                }
             }
         }
         max_updates = max_updates.max(updates);
@@ -693,8 +705,14 @@ fn group_completed_meshes_only_and_keep_every_cutter_visible() {
     println!("grouped={grouped} pending={pending} published={} reused={} maximum={max_updates} states={seen:?}",s.stats.generated-9,s.stats.recalled);
     assert_eq!(chests(&g), [7, 7]);
     assert_eq!(g.total(12), 555);
-    assert_eq!((grouped, max_updates, pending), (73, 3, 5));
-    assert_eq!((s.stats.generated - 9, s.stats.recalled), (115, 108));
-    assert!(seen.iter().flatten().all(|&n| n >= 18));
+    if yield_after_build {
+        assert_eq!((grouped, max_updates, pending), (1, 2, 58));
+        assert_eq!((s.stats.generated - 9, s.stats.recalled), (60, 18));
+        assert!(seen.iter().flatten().all(|&n| n >= 6));
+    } else {
+        assert_eq!((grouped, max_updates, pending), (73, 3, 5));
+        assert_eq!((s.stats.generated - 9, s.stats.recalled), (115, 108));
+        assert!(seen.iter().flatten().all(|&n| n >= 18));
+    }
     assert_eq!(s.stats.rejected, 0);
 }
