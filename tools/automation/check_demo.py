@@ -341,7 +341,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "refill")
     packs = parser.add_mutually_exclusive_group()
     packs.add_argument("--natural-pack", action="store_true",
                        help="verify and export the night and day platforms and underground outlet")
@@ -471,6 +471,37 @@ def main():
                 raise ValueError("unexpected timing instrumentation")
             print(name, "ok", flush=True)
 
+        if "refill" in groups:
+            root = Path(tmp) / "refill/PSP"
+            base = root / save_folder
+            base.mkdir(parents=True)
+            probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                     str(ROOT / "engine/Cargo.toml"), "--example", "shallows", "--", "refill"]
+            first, second = base / "C.FCS", base / "D.FCS"
+            original = Path(tmp) / "channel.fcs"
+            subprocess.run([*probe, original], cwd=ROOT, check=True)
+            first.write_bytes(original.read_bytes())
+            for name, action, source, target in (("drain", (9.25, L, .5), first, second),
+                                                 ("refill", (9.25, R), second, first)):
+                before = source.read_bytes()
+                shots = [(8.9, name+"-before"), (9.55, name+"-action"),
+                         (10.5, name+"-after"), (12.6, name+"-end"), (14.6, name+"-save")]
+                shots += [(8.71+i/20, f"{name}-{i:03}") for i in range(80)]
+                run(name, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                           (4.3, 32), (4.6, CROSS), (4.9, CROSS), (8.4, START), action,
+                           (13, START), (13.3, DOWN), (13.6, DOWN), (13.9, DOWN), (14.2, CROSS),
+                           (14.8, START), (15.1, START), (15.4, UP), (15.7, CROSS)],
+                    sorted(shots), 17)
+                if source.read_bytes() != before or set(base.glob("*.FCS")) != {first, second}:
+                    raise ValueError("channel save wrote outside its alternate generation")
+                subprocess.run([*probe, original, "--generations", second,
+                                *([target] if name == "refill" else [])], cwd=ROOT, check=True)
+            wet, dry, loaded, restored = [
+                (dest / (name+".png")).read_bytes()
+                for name in ("drain-before", "drain-end", "refill-before", "refill-end")]
+            if wet == dry or loaded != dry or restored != wet:
+                raise ValueError("loaded channel or refill differs from the original view")
+            root = Path(tmp) / "PSP"
         for location in ("archive", "workshop"):
             if location not in groups:
                 continue

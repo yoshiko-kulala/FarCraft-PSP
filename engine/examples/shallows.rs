@@ -92,6 +92,14 @@ fn main() {
         return;
     };
     assert_eq!(std::fs::read(&args[2]).unwrap(), initial);
+    if args[1] == "refill" && path == "--generations" {
+        let dry = std::fs::read(&args[4]).unwrap();
+        check_generation(&initial, &dry, false);
+        if let Some(last) = args.get(5) {
+            check_generation(&dry, &std::fs::read(last).unwrap(), true);
+        }
+        return;
+    }
     let bytes = std::fs::read(path).unwrap();
     let result = save::decode(&bytes).unwrap();
     let dt = result.ticks - g.ticks;
@@ -153,6 +161,58 @@ fn main() {
         assert_eq!(actual.player.xyz(), g.player.xyz());
     }
     assert!(save::encode(&sim, 2) == bytes, "complete save differs");
+}
+
+// The normal PBP has no input timeline. Check both complete saves
+// against the small window around the scheduled press, including the
+// inventory count and fluid queue. No state is taken from the result
+// except the actual tick on which the player paused.
+fn check_generation(input: &[u8], output: &[u8], place: bool) {
+    let before = save::decode(input).unwrap();
+    let after = save::decode(output).unwrap();
+    let dt = after.ticks - before.ticks;
+    let seq = if place { 3 } else { 2 };
+    assert_eq!((before.sequence, after.sequence), (seq - 1, seq));
+    assert!((260..=290).contains(&dt));
+    let (keys, length) = if place { (R, 6) } else { (L, 30) };
+    let mut matches = 0;
+    for start in 47..=55 {
+        let mut sim = Game::new(Terrain::islands(7));
+        save::decode(input).unwrap().restore(&mut sim);
+        sim.paused = false;
+        for t in 0..dt {
+            sim.tick(Input {
+                keys: if (start..start + length).contains(&t) {
+                    keys
+                } else {
+                    0
+                },
+                ..Input::default()
+            });
+        }
+        if save::encode(&sim, seq) != output {
+            continue;
+        }
+        assert_eq!(sim.edit_count, 1);
+        assert_eq!(sim.bag.count(WATER), u16::from(!place));
+        assert_eq!(sim.block([13, 81, 8]), if place { WATER } else { 0 });
+        for x in 14..=19 {
+            let p = [x, 81, 8];
+            if place {
+                let n = sim.sim.node(p).unwrap();
+                assert_eq!((n.kind, n.level), (STREAM, (20 - x) as u8));
+            } else {
+                assert_eq!(sim.block(p), 0);
+                assert!(sim.sim.node(p).is_none());
+            }
+        }
+        matches += 1;
+    }
+    assert!(matches > 0, "no complete save match at generation {seq}");
+    println!(
+        "refill seq={seq} dt={dt} bytes={} matching starts={matches}",
+        output.len()
+    );
 }
 
 fn refill(sim: &mut Game, inputs: &[u8]) {
