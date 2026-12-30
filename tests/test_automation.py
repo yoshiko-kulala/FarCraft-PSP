@@ -25,6 +25,22 @@ def sfo(keys):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_reuse_requires_exact_package_before_launch(self):
+        import check_demo
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        argv = ["check_demo.py", "--group", "survival", "--reuse-pbp", "0"*64]
+        with tempfile.TemporaryDirectory() as tmp:
+            pbp = Path(tmp) / "build/demo/EBOOT.PBP"
+            pbp.parent.mkdir(parents=True)
+            pbp.write_bytes(b"different package")
+            with patch.object(check_demo, "ROOT", Path(tmp)), patch.object(sys, "argv", argv), \
+                    patch.object(check_demo.subprocess, "run") as run, patch.object(check_demo.os, "umask"), \
+                    redirect_stderr(StringIO()), redirect_stdout(StringIO()), self.assertRaises(SystemExit) as err:
+                check_demo.main()
+            self.assertEqual(err.exception.code, 2)
+            run.assert_not_called()
+
     def test_shared_world_trace_is_complete_and_checks_payload_not_just_counts(self):
         from check_adhoc import read_worlds, validate_worlds
         from contextlib import redirect_stdout

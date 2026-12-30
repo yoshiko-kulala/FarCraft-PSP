@@ -137,7 +137,10 @@ def main():
                "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln", "sorting")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
-    groups = set(parser.parse_args().group or ["all"])
+    parser.add_argument("--reuse-pbp", metavar="SHA256",
+                        help="test the existing normal PBP only if it matches this SHA-256")
+    args = parser.parse_args()
+    groups = set(args.group or ["all"])
     if "all" in groups:
         groups = set(choices)
     if os.environ.get("FC_DEPOT_POLICY") == "poll" and groups - {"warehouse", "sorting"}:
@@ -146,14 +149,22 @@ def main():
     dest = ROOT / "results/screenshots" / f"demo-{secrets.token_hex(4)}"
     dest.mkdir(parents=True)
     print(dest, flush=True)
-    with (dest / "build.log").open("wb") as log:
-        subprocess.run([ROOT / "tools/setup/demo.sh", "7"], check=True, stdout=log, stderr=subprocess.STDOUT)
-    pbp = ROOT / "build/demo/EBOOT.PBP"
-    verify(pbp.parent.parent / "demo-ppsspp", "farcraft-psp.prx")
-    if pbp.read_bytes() != (pbp.parent.parent / "demo-ppsspp/EBOOT.PBP").read_bytes():
+    if args.reuse_pbp is None:
+        with (dest / "build.log").open("wb") as log:
+            subprocess.run([ROOT / "tools/setup/demo.sh", "7"], check=True, stdout=log, stderr=subprocess.STDOUT)
+    package = (ROOT / "build/demo/EBOOT.PBP").read_bytes()
+    digest = hashlib.sha256(package).hexdigest()
+    if args.reuse_pbp is not None and digest != args.reuse_pbp:
+        parser.error("the existing PBP does not match --reuse-pbp")
+    folder = ROOT / "build/demo-ppsspp"
+    verify(folder, "farcraft-psp.prx")
+    if package != (folder / "EBOOT.PBP").read_bytes():
         raise ValueError("copied PBP differs")
-    print("PBP", hashlib.sha256(pbp.read_bytes()).hexdigest(), flush=True)
+    print("PBP", digest, flush=True)
     with TemporaryDirectory(dir=LOCAL) as tmp:
+        # Keep all launches on the checked bytes, even during a rebuild.
+        pbp = Path(tmp) / "EBOOT.PBP"
+        pbp.write_bytes(package)
         root = Path(tmp) / "PSP"
         root.mkdir()
 
