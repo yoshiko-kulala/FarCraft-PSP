@@ -6,16 +6,16 @@ import os
 from time import sleep
 
 from metrics import check_power, memory_snapshot
-from run_benchmark import ROOT, Link, check_idle, mode, modules
+from run_benchmark import ROOT, Link, check_idle, mode
 
 
 def observe(link, history, expected):
-    check_idle(link)
+    snapshot = check_idle(link)
     power = link.call("psp_device_info")
     check_power(power, history)
     size, free, largest = memory_snapshot(link.call("psp_memory_info"), expected)
     return dict(utc=datetime.now(timezone.utc).isoformat(), partition_bytes=size,
-                free_bytes=free, largest_bytes=largest, module_count=len(modules(link)),
+                free_bytes=free, largest_bytes=largest, module_count=len(snapshot),
                 **{k: power[k] for k in ("cpuMHz", "busMHz", "externalPower", "charging",
                                         "batteryPercent", "batteryMillivolts", "batteryCelsius")})
 

@@ -7,8 +7,8 @@ import os
 from time import monotonic, sleep
 
 from metrics import check_power, memory_snapshot
-from run_benchmark import (LOCAL, ROOT, Link, check_idle, mode, modules, snapshot,
-                           stage, verify)
+from run_benchmark import (LOCAL, ROOT, Link, check_idle, mode, snapshot,
+                           stage, verify, verify_release)
 
 
 def play(link, out, result, capture=False):
@@ -54,17 +54,9 @@ def play(link, out, result, capture=False):
             break
         sleep(.2)
     result["phase"] = "release"
-    deadline = monotonic() + 6
-    while True:
-        _, final, block = memory_snapshot(link.call("psp_memory_info"), size)
-        if uid not in modules(link) and final >= free and block >= largest:
-            break
-        if monotonic() >= deadline:
-            raise RuntimeError("module or memory not released")
-        sleep(.2)
-    check_idle(link)
+    verify_release(link, uid, result)
     check_power(link.call("psp_device_info"), history)
-    result.update(phase="complete", free_after=final, largest_after=block, battery=history)
+    result.update(phase="complete", battery=history)
 
 
 def main():

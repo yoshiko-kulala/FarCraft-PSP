@@ -82,9 +82,13 @@ def stage(prx, *, demo=False):
 
 def modules(link):
     result = link.call("psp_list_modules")
-    if result["partial"]:
+    if result.get("partial") is not False:
         raise RuntimeError("partial module list")
-    return {m["uid"]: m["name"].strip() for m in result["modules"]}
+    entries = result["modules"]
+    table = {m["uid"]: m["name"].strip() for m in entries}
+    if len(table) != len(entries) or result.get("reportedCount", len(entries)) != len(entries):
+        raise RuntimeError("inconsistent module list")
+    return table
 
 
 def check_idle(link, snapshot=None):
@@ -93,6 +97,29 @@ def check_idle(link, snapshot=None):
     active = {name.strip('"') for name in snapshot.values()}
     if active & {"PVHello", "FarCraft", "RemoteJoy", "PVLifecycle"} or link.call("psp_get_exceptions")["exceptions"]:
         raise RuntimeError("device not idle or exception pending")
+    return snapshot
+
+
+def verify_release(link, uid, row):
+    # END and FC EXIT both precede self-unload. Avoid reading the module
+    # table while either memory counter still shows an allocation.
+    row["release_confirmed"] = False
+    deadline = monotonic() + 6
+    while True:
+        data = link.call("psp_memory_info")
+        _, free, largest = memory_snapshot(data, row["partition_bytes"])
+        row.update(free_after=free, largest_after=largest)
+        if free >= row["free_before"] and largest >= row["largest_before"]:
+            break
+        if monotonic() >= deadline:
+            raise RuntimeError("memory not released")
+        sleep(.15)
+
+    table = modules(link)
+    if uid in table:
+        raise RuntimeError("module still present after memory recovery")
+    check_idle(link, table)
+    row["release_confirmed"] = True
 
 
 def snapshot(link, path):
@@ -154,20 +181,7 @@ def device(row, folder, prx, history):
             if not chunk["text"]:
                 sleep(0.08)
         row["phase"] = "shutdown"
-        deadline = monotonic() + 6
-        while True:
-            after = link.call("psp_memory_info")
-            _, row["free_after"], row["largest_after"] = memory_snapshot(after, row["partition_bytes"])
-            # END precedes self-unload. Avoid listing a changing module
-            # table while the allocation is still visibly outstanding.
-            if row["free_after"] >= row["free_before"] and row["largest_after"] >= row["largest_before"]:
-                snapshot_after = modules(link)
-                if row["uid"] not in snapshot_after:
-                    check_idle(link, snapshot_after)
-                    break
-            if monotonic() > deadline:
-                raise RuntimeError("module or memory not released")
-            sleep(.15)
+        verify_release(link, row["uid"], row)
         power = link.call("psp_device_info")
         row.update(battery_after=power["batteryPercent"], voltage_after_mv=power["batteryMillivolts"],
                    power_after=power["externalPower"], charging_after=power["charging"],
