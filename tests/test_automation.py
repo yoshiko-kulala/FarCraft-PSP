@@ -25,6 +25,21 @@ def sfo(keys):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_crop_icons_require_distinct_shapes_and_matching_hotbar(self):
+        from check_harvest import check_meal_icons
+        def tile(color, size):
+            return bytes.fromhex(color)*size + bytes.fromhex("162130")*(256-size)
+
+        shades = ("f3c37b", "c4ef7b", "ffe480", "ffefae", "223245")
+        pack = [tile(color, 90+i) for i, color in enumerate(shades)]
+        selected = (pack[1], pack[3], pack[4])
+        check_meal_icons(pack, selected)
+        for first in (bytes(768), pack[0][:-1], tile(shades[0], 92), tile(shades[1], 90)):
+            with self.assertRaises(ValueError):
+                check_meal_icons([first, *pack[1:]], selected)
+        with self.assertRaises(ValueError):
+            check_meal_icons(pack, selected[::-1])
+
     def test_food_change_requires_all_four_rows(self):
         from check_harvest import check_meal_food
         for food in [0, 10, 16, 20]:

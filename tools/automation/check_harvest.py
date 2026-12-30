@@ -50,6 +50,23 @@ def check_meal_food(raw, food):
         raise ValueError(f"expected food {food}/20")
 
 
+def check_meal_icons(pack, selected):
+    """Compare the silhouettes and placement of four crops and the empty pail."""
+    if len(pack) != 5 or len(selected) != 3:
+        raise ValueError("missing item tile")
+    background = bytes.fromhex("162130")
+    shapes = set()
+    for tile, highlight in zip(pack, ("f3c37b", "c4ef7b", "ffe480", "ffefae", "223245")):
+        pixels = [tile[i:i+3] for i in range(0, len(tile), 3)]
+        mask = tuple(rgb != background for rgb in pixels)
+        if (len(tile) != 16*16*3 or not 80 <= sum(mask) <= 180
+                or pixels.count(bytes.fromhex(highlight)) < 8 or mask in shapes):
+            raise ValueError("incorrect or indistinguishable farming icon")
+        shapes.add(mask)
+    if tuple(selected) != (pack[1], pack[3], pack[4]):
+        raise ValueError("hotbar and inventory icons disagree")
+
+
 def check_crop_images(dest, case):
     def sample(label, area):
         return subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
@@ -60,6 +77,10 @@ def check_crop_images(dest, case):
         return sample(label, "294:18:174:12")
 
     if case == "meal":
+        pack = [sample("recipe", f"16:16:{x}:{y}")
+                for x, y in ((36, 60), (179, 60), (322, 60), (36, 91), (322, 184))]
+        check_meal_icons(pack, (sample("seeds", "16:16:48:237"), sample("serve", "16:16:48:237"),
+                                sample("eat", "16:16:24:237")))
         # 0.9 s is the jump apex, before the separate R press plants the seed.
         check_crop_strip(strip("009"), green=False, wet_field=True)
         check_growth(strip("sprout"), strip("progress"), strip("ripe"))
