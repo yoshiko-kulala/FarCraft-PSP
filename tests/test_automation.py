@@ -88,6 +88,21 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_coverage(row, True)
 
+    def test_sea_pail_message_replaces_the_placement_hint_only_while_mining(self):
+        from check_shore import check_pail_hint
+        row = bytes.fromhex("ffdc80")*4 + bytes.fromhex("182332")*134
+        raw = bytearray(row*19)
+        for i, c in enumerate("USE EMPTY PAIL"):
+            if c != " ":
+                x = (138*8 + 12 + 8*i)*3
+                raw[x:x+3] = b"\xff"*3
+        check_pail_hint(raw, "USE EMPTY PAIL")
+        with self.assertRaises(ValueError):
+            check_pail_hint(raw, "AIM AT LAND")
+        raw[-3:] = b"\xff"*3
+        with self.assertRaises(ValueError):
+            check_pail_hint(raw, "USE EMPTY PAIL")
+
     def test_shore_replay_requires_the_chosen_water_renderer(self):
         from check_shore import check_stage
         base = "FC SHORE\nFC EXIT\n"
@@ -95,6 +110,14 @@ class AutomationTest(unittest.TestCase):
         self.assertEqual(check_stage(base, 0), 0)
         trial = base + surf + "FC SEA REFILL\n"
         self.assertEqual(check_stage(trial, 4, True), 49368)
+        pail = trial + "FC SEA PAIL\n"
+        self.assertEqual(check_stage(pail, 4, True, True), 49368)
+        with self.assertRaises(ValueError):
+            check_stage(pail, 4, True)
+        with self.assertRaises(ValueError):
+            check_stage(trial, 4, True, True)
+        with self.assertRaises(ValueError):
+            check_stage(base + surf + "FC SEA PAIL\n", 4, False, True)
         with self.assertRaises(ValueError):
             check_stage(trial, 4)
         with self.assertRaises(ValueError):

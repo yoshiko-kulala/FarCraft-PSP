@@ -318,6 +318,10 @@ unsafe fn outline(game: &Game) -> Option<PlacementHint> {
     }
     if game.digging() {
         let m = game.block(hit.cell);
+        #[cfg(feature = "sea-pail")]
+        if m == farcraft::fluid::WATER && game.needs_sea_pail(hit.cell) {
+            return Some(PlacementHint::Message("USE EMPTY PAIL\0"));
+        }
         if let Some(full) = game.full_drop(m) {
             return Some(PlacementHint::FullStack(full));
         }
@@ -1809,6 +1813,8 @@ pub unsafe fn run() {
     crate::emit("FC SHORE\n");
     #[cfg(feature = "sea-refill")]
     crate::emit("FC SEA REFILL\n");
+    #[cfg(feature = "sea-pail")]
+    crate::emit("FC SEA PAIL\n");
     #[cfg(feature = "shallows")]
     {
         line.clear();

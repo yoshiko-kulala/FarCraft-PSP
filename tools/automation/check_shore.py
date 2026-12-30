@@ -15,12 +15,14 @@ LOAD = ("2.8:8:0.1,3.1:64:0.1,3.4:64:0.1,3.7:64:0.1,4:64:0.1,"
         "4.3:16384:0.1,4.6:16384:0.1,8.4:8:0.1")
 
 
-def check_stage(log, radius, refill=False):
+def check_stage(log, radius, refill=False, pail=False):
     lines = log.splitlines()
     if lines.count("FC SHORE") != 1 or "FC EXIT" not in lines:
         raise ValueError("missing shore controller or clean exit")
     if lines.count("FC SEA REFILL") != int(refill) or (refill and radius != 4):
         raise ValueError("unexpected sea refill mode")
+    if lines.count("FC SEA PAIL") != int(pail) or (pail and not refill):
+        raise ValueError("unexpected sea collection rule")
     if any(key in lines for key in ("FC WADE", "FC RENEW", "FC RIPPLES", "FC GRADE", "FC FALLS")):
         raise ValueError("unexpected controller or surface variant")
     pool = [line.split()[2:] for line in lines if line.startswith("FC SHALLOWS ")]
@@ -76,7 +78,7 @@ def check_dig(rows):
         raise ValueError(f"unexpected mining steps {held}")
 
 
-def leg(mem, dest, returning, radius, digest, refill, dig):
+def leg(mem, dest, returning, radius, digest, refill, dig, pail):
     name = "pour" if returning else "fill"
     # SELECT is never injected. Resume, save and leave through the real menus.
     seconds = 4 if returning else 6.5
@@ -96,7 +98,7 @@ def leg(mem, dest, returning, radius, digest, refill, dig):
                        stdout=log, stderr=subprocess.STDOUT, check=True)
     trace = (dest / f"{name}.log").read_bytes()
     text = trace.decode()
-    size = check_stage(text, radius, refill)
+    size = check_stage(text, radius, refill, pail)
     if (mem / "PSP/FARCRAFT_DEV").exists() or any(
             not (dest / f"{name}-{i:03}.png").is_file() for i in range(frames)):
         raise RuntimeError("unexpected storage or missing captures")
@@ -111,7 +113,7 @@ def leg(mem, dest, returning, radius, digest, refill, dig):
     totals["covered_frames"] = check_coverage(motion, returning)
     if abs(totals["elapsed_us"]/1e6-seconds) > 0.25:
         raise ValueError("interrupted playback")
-    totals.update(surface_bytes=size, radius=radius, sha256=digest, refill=refill, dig=dig)
+    totals.update(surface_bytes=size, radius=radius, sha256=digest, refill=refill, dig=dig, pail=pail)
     (dest / f"{name}-active.json").write_text(json.dumps(totals, indent=2)+"\n")
     print(name, totals["frames"], "exchanges", round(totals["fps"], 2), "fps", size, "B", flush=True)
 
@@ -130,25 +132,48 @@ def check_water_patch(before, after, reload, refill):
         raise ValueError("the withdrawn water did not leave a visible gap")
 
 
-def check_shore_images(dest, refill, dig=False):
-    def sample(label):
+def check_pail_hint(raw, text):
+    """Check word spacing, label backing and right margin at 480 x 272."""
+    if len(raw) != 138*19*3:
+        raise ValueError("incomplete bucket hint")
+    stripe, blue = bytes.fromhex("ffdc80"), bytes.fromhex("182332")
+    slots = set()
+    for i in range(0, len(raw), 3):
+        x = i//3 % 138
+        color = raw[i:i+3]
+        if color == b"\xff"*3 and 12 <= x < 124:
+            slots.add((x-12)//8)
+        elif color != (stripe if x < 4 else blue):
+            raise ValueError("bucket hint exceeds its backing")
+    if slots != {i for i, c in enumerate(text) if c != " "}:
+        raise ValueError("unexpected bucket instruction")
+
+
+def check_shore_images(dest, refill, dig=False, pail=False):
+    def sample(label, crop="36:12:228:142"):
         return subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
-                                        "-i", dest / f"{label}.png", "-vf", "crop=36:12:228:142",
+                                        "-i", dest / f"{label}.png", "-vf", "crop="+crop,
                                         "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=30)
     if dig:
         before = sample("fill-093")
         if before != sample("fill-110"):
             raise ValueError("water lost before direct mining")
-        check_water_patch(before, sample("fill-126"), sample("pour-002"), False)
+        check_water_patch(before, sample("fill-126"), sample("pour-002"), pail)
+        if pail:
+            for frame in (113, 116, 122, 126):
+                check_pail_hint(sample(f"fill-{frame}", "138:19:326:205"),
+                                "USE EMPTY PAIL" if 116 <= frame <= 122 else "AIM AT LAND")
     else:
         check_water_patch(sample("fill-093"), sample("fill-118"), sample("pour-002"), refill)
 
 
-def run(source, radius, dest, refill, dig):
+def run(source, radius, dest, refill, dig, pail):
     variant = f"shallows-{radius}" if radius else "stable"
     folder = ROOT / f"build/timing-ppsspp-{variant}-shore"
     if refill:
         folder = folder.with_name(folder.name + "-refill")
+    if pail:
+        folder = folder.with_name(folder.name + "-pail")
     verify(folder, "farcraft-psp.prx")
     package = (folder / "EBOOT.PBP").read_bytes()
     digest = hashlib.sha256(package).hexdigest()
@@ -164,13 +189,13 @@ def run(source, radius, dest, refill, dig):
         for returning in [False, True]:
             previous, current = (second, first) if returning else (first, second)
             original = previous.read_bytes()
-            leg(mem, dest, returning, radius, digest, refill, dig)
+            leg(mem, dest, returning, radius, digest, refill, dig, pail)
             if previous.read_bytes() != original or set(saves.glob("*.FCS")) != {first, second}:
                 raise ValueError("overwrote previous generation or another world")
             (dest / ("flow.fcs" if returning else "sea.fcs")).write_bytes(current.read_bytes())
-    check_shore_images(dest, refill, dig)
+    check_shore_images(dest, refill, dig, pail)
     extra = ["--dig"] if dig else []
-    flags = ["--features", "sea-refill"] if refill else []
+    flags = ["--features", "sea-pail" if pail else "sea-refill"] if refill else []
     subprocess.run(["cargo", "run", *flags, "--quiet", "--locked", "--manifest-path",
                     ROOT / "engine/Cargo.toml", "--example", "first_tools", "--", "--shore",
                     source, dest / "sea.fcs", dest / "flow.fcs", *extra], check=True)
@@ -182,9 +207,10 @@ def main():
     parser.add_argument("--radius", type=int, choices=(0, 4, 8), action="append")
     parser.add_argument("--refill", action="store_true", help="isolated reservoir experiment at 4 m")
     parser.add_argument("--dig", action="store_true", help="mine the replenished source with L")
+    parser.add_argument("--pail", action="store_true", help="require a bucket for natural seawater")
     args = parser.parse_args()
-    if args.dig and not args.refill:
-        parser.error("--dig requires --refill")
+    if (args.dig or args.pail) and not args.refill:
+        parser.error("--dig and --pail require --refill")
     if args.refill:
         if args.radius:
             parser.error("--refill already selects 4 m")
@@ -197,7 +223,7 @@ def main():
     print(root, flush=True)
     reference = None
     for radius in dict.fromkeys(args.radius or (0, 4, 8)):
-        run(source, radius, root / str(radius), args.refill, args.dig)
+        run(source, radius, root / str(radius), args.refill, args.dig, args.pail)
         current = [(root / str(radius) / f).read_bytes() for f in ("sea.fcs", "flow.fcs")]
         if reference is not None and current != reference:
             raise ValueError("renderer changed the saved world or elapsed ticks")

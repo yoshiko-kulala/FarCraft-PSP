@@ -9,6 +9,16 @@ use crate::{
 };
 
 impl Game {
+    // Keep the reservoir test independent of the legacy mining rules for
+    // placed blocks. Even a source placed back at sea level has a node.
+    #[cfg(feature = "sea-pail")]
+    pub fn needs_sea_pail(&self, cell: crate::edit::Cell) -> bool {
+        !self.bag.creative
+            && self.block(cell) == WATER
+            && self.sim.node(cell).is_none()
+            && self.edits.get(cell).is_none()
+    }
+
     // A bucket may draw from an open sea surface without creating a hole.
     // Never treat placed water (even at the original sea height) as an
     // infinite reservoir or schedule a flood across the unloaded ocean.
@@ -294,6 +304,94 @@ mod tests {
         assert!(g.bag.add(BUCKET, 1));
         assert!(g.build_action(hit(p), BUCKET));
         assert_eq!(g.block(p), 0);
+    }
+
+    #[cfg(feature = "sea-pail")]
+    #[test]
+    fn only_unedited_sea_requires_a_pail_in_survival() {
+        let p = [24, 22, 8];
+        let mut g = Game::new(Terrain::islands(8111));
+        g.bag.creative = false;
+        g.life.wear = 7;
+        assert!(g.bag.add(WATER, 2));
+        assert!(g.bag.add(BUCKET, 1));
+        assert!(g.needs_sea_pail(p));
+        // A covered cell cannot refill, but is still part of the natural sea.
+        assert!(g.modify(above(p), 3));
+        assert!(!g.replenished_sea(p));
+        let before = save::encode(&g, 1);
+        assert!(!g.build_action(hit(p), 0));
+        assert_eq!(g.life.wear, 7);
+        assert!(save::encode(&g, 1) == before);
+        assert!(g.build_action(hit(p), BUCKET));
+        assert_eq!(g.block(p), 0);
+        assert!(g.build_action(hit(below(p)), WATER_BUCKET));
+        assert_eq!(g.edits.get(p), None);
+        let bytes = save::encode(&g, 2);
+        save::decode(&bytes).unwrap().restore(&mut g);
+        assert!(!g.needs_sea_pail(p));
+        assert!(g.build_action(hit(p), 0));
+        assert_eq!(g.bag.count(WATER), 3);
+        assert_eq!(g.bag.count(BUCKET), 1);
+        assert_eq!(g.life.wear, 6);
+        assert_eq!(g.block(p), 0);
+        let mut creative = Game::new(Terrain::islands(8111));
+        creative.bag.creative = true;
+        assert!(!creative.needs_sea_pail(p));
+        assert!(creative.build_action(hit(p), 0));
+        assert_eq!(creative.block(p), 0);
+    }
+
+    #[cfg(feature = "sea-refill")]
+    #[test]
+    fn carry_refilled_water_to_a_walled_basin_and_mine_it_after_loading() {
+        let mut g = Game::new(Terrain::islands(8111));
+        g.bag.creative = false;
+        g.building = true;
+        let sea = [24, 22, 8];
+        let basin = [22, 31, 8];
+        for cell in [
+            [22, 23, 8],
+            below(basin),
+            [21, 31, 8],
+            [23, 31, 8],
+            [22, 31, 7],
+            [22, 31, 9],
+        ] {
+            assert!(g.modify(cell, 3) || g.block(cell) == 3);
+        }
+        assert!(g.bag.add(BUCKET, 1));
+        g.bag.bar[g.material] = BUCKET;
+        for n in 1..=2 {
+            // Move between the two fixtures directly. Use normal button
+            // inputs for collection, pouring and the entire mining action.
+            g.player = Player::on_ground([1, 0], [6.5, 24., 8.5]);
+            g.player.yaw = core::f32::consts::FRAC_PI_2;
+            g.player.pitch = -0.91;
+            g.tick(pad(0));
+            assert_eq!(g.hit.unwrap().cell, sea);
+            press(&mut g, R);
+            assert_eq!(g.block(sea), WATER);
+            assert_eq!(g.bag.count(WATER_BUCKET), 1);
+            g.player = Player::on_ground([1, 0], [6.5, 32., 9.5]);
+            g.player.pitch = -1.14;
+            g.tick(pad(0));
+            assert_eq!(g.hit.unwrap().adjacent, basin);
+            press(&mut g, R);
+            assert_eq!(g.sim.node(basin).unwrap().kind, WATER);
+            assert_eq!(g.bag.count(BUCKET), 1);
+            let bytes = save::encode(&g, n);
+            save::decode(&bytes).unwrap().restore(&mut g);
+            press(&mut g, START);
+            assert_eq!(g.hit.unwrap().cell, basin);
+            for _ in 0..24 {
+                g.tick(pad(crate::input::L));
+            }
+            assert_eq!(g.block(basin), 0);
+            assert_eq!(g.bag.count(WATER), n as u16);
+            assert_eq!(g.bag.count(WATER_BUCKET), 0);
+            assert_eq!(g.bag.count(BUCKET), 1);
+        }
     }
 
     #[test]

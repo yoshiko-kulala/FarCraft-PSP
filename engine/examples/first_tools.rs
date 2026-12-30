@@ -272,14 +272,15 @@ fn shore_leg(before: &[u8], elapsed: u32, returning: bool, dig: bool) -> Vec<u8>
         assert!(!g.sim.blocked && g.sim.deferred == 0);
     }
     assert_eq!(g.ticks, start + elapsed);
-    assert_eq!(g.bag.count(WATER), u16::from(dig));
+    let mined = dig && !cfg!(feature = "sea-pail");
+    assert_eq!(g.bag.count(WATER), u16::from(mined));
     if let Some(cell) = source {
         assert_eq!(g.sim.node(cell).unwrap().kind, WATER);
         assert_eq!(g.block(sand), STREAM);
     } else {
         assert_eq!(
             g.block(sea),
-            if cfg!(feature = "sea-refill") && !dig {
+            if cfg!(feature = "sea-refill") && !mined {
                 WATER
             } else {
                 0
@@ -300,7 +301,7 @@ fn replay_the_forged_bucket_after_two_cold_starts() {
     shore_leg(&full, 235, true, false);
     if cfg!(feature = "sea-refill") {
         let mined = shore_leg(&bytes, 390, false, true);
-        assert!(mined != full);
+        assert_eq!(mined == full, cfg!(feature = "sea-pail"));
         shore_leg(&mined, 235, true, true);
     }
 }

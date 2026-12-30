@@ -219,6 +219,8 @@ export FC_SEA_REFILL=${FC_SEA_REFILL:-0}
 if [[ $FC_SEA_REFILL == 1 ]]; then
     [[ $FC_SHORE == 1 && $FC_SHALLOWS == 4 && $FC_RIPPLES == 0 ]] || exit 2
 fi
+export FC_SEA_PAIL=${FC_SEA_PAIL:-0}
+[[ $FC_SEA_PAIL == 0 || ( $FC_SEA_PAIL == 1 && $FC_SEA_REFILL == 1 ) ]] || exit 2
 export FC_POOL=${FC_POOL:-auto}
 [[ $FC_POOL == auto || ( $FC_POOL =~ ^(off|walls)$ && $target == ppsspp && $FC_SCENE == play && $language == rust ) ]] || exit 2
 export FC_ITEMS=${FC_ITEMS:-parcels}
@@ -405,6 +407,10 @@ else
                 if [[ $FC_SEA_REFILL == 1 ]]; then
                     features+=(--features sea-refill)
                     out=$out-refill
+                    if [[ $FC_SEA_PAIL == 1 ]]; then
+                        features+=(--features sea-pail)
+                        out=$out-pail
+                    fi
                 fi
                 mkdir -p "$out"
             fi

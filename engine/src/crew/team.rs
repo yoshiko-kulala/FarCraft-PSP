@@ -607,15 +607,24 @@ mod tests {
                     } else {
                         &g
                     };
-                    assert_eq!(miner.mining.unwrap().ticks, t);
+                    if cfg!(feature = "sea-pail") {
+                        assert!(miner.mining.is_none());
+                    } else {
+                        assert_eq!(miner.mining.unwrap().ticks, t);
+                    }
                 }
             }
             // The host is processed first. The optional natural refill can leave
             // water at the same target for the guest to finish mining.
             let loose = u16::from(!host_fills || cfg!(feature = "sea-refill"));
             let counts = |world: &Game| [WATER, BUCKET, WATER_BUCKET].map(|id| world.bag.count(id));
-            let expected = [loose, u16::from(!host_fills), u16::from(host_fills)];
-            assert_eq!(g.block(target), 0);
+            let (expected, block) = if cfg!(feature = "sea-pail") {
+                // Either role can fill. A held L cannot earn a second drop.
+                ([0, 0, 1], WATER)
+            } else {
+                ([loose, u16::from(!host_fills), u16::from(host_fills)], 0)
+            };
+            assert_eq!(g.block(target), block);
             assert_eq!(counts(&g), expected);
             for _ in 0..12 {
                 h.tick(
@@ -629,6 +638,7 @@ mod tests {
             }
             sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
             assert_eq!(counts(&v), expected);
+            assert_eq!(v.block(target), block);
             h.leave(0);
             let data = save::encode(&g, 1);
             save::decode(&data).unwrap().restore(&mut g);
