@@ -129,7 +129,7 @@ class CoverageTest(unittest.TestCase):
     def test_frame_trace_is_opt_in_and_rechecked_when_reading_a_run(self):
         import csv
         from tempfile import TemporaryDirectory
-        from metrics import parse
+        from metrics import CROSSING_MODES, parse
         from render_baseline import trial
         log = ("PV id START build head\n"
                "PV id GE glide turn 120 60 30 4 2048 0 200 40 512 100 4 12500 5000 15800\n"
@@ -184,7 +184,7 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(lead["total_horizon_us"], 510)
         self.assertEqual(lead["guard_used"], 0)
         for text in (guarded, guarded.replace("18 100", "0 100")):
-            for mode in ("splice-cross", "splice-fused", "splice-crest", "splice-arrival"):
+            for mode in CROSSING_MODES:
                 cross = parse(text, *args, renderer=mode, timeline=[])
                 self.assertEqual(cross["total_horizon_us"], 510)
         with self.assertRaises(ValueError):

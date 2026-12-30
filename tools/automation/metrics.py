@@ -2,6 +2,10 @@
 import math
 from statistics import median
 
+# These experiments can predict a first patch or a queued patch.
+CROSSING_MODES = ("splice-cross", "splice-fused", "splice-crest", "splice-arrival",
+                  "splice-next", "splice-arrival-crest", "splice-next-crest")
+
 FIELDS = ("frames", "elapsed_us", "free_bytes", "largest_bytes", "cpu_mhz", "bus_mhz",
           "battery_pct", "external_power", "charging", "temperature_c")
 
@@ -111,7 +115,7 @@ def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
 def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7, view="full",
           radius=6, far=512, renderer="stable", *, timeline=None):
     anticipatory = renderer in ("splice-lead", "splice-lead-strips")
-    crossing = renderer in ("splice-cross", "splice-fused", "splice-crest", "splice-arrival")
+    crossing = renderer in CROSSING_MODES
     guard = anticipatory or crossing or renderer in ("guard", "splice-prepare")
     replay = renderer in ("paced", "staged", "ahead")
     prefix = f"PV {run} "

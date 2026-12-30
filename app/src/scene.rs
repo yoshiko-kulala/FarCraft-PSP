@@ -320,7 +320,9 @@ impl Scene {
             "patchbits" => farcraft::stream::Path::PatchBits,
             "materials" => farcraft::stream::Path::Materials,
             "masks" | "splice-fused" => farcraft::stream::Path::Masked,
-            "splice-crest" => farcraft::stream::Path::Crest,
+            "splice-crest" | "splice-arrival-crest" | "splice-next-crest" => {
+                farcraft::stream::Path::Crest
+            }
             "buried" => farcraft::stream::Path::Buried,
             "slices" | "adaptive" | "carry" => farcraft::stream::Path::Sliced,
             _ => farcraft::stream::Path::Standard,
@@ -431,7 +433,10 @@ impl Scene {
             ) {
                 h.enable_scroll_reuse(horizon_mode != "splice-scroll");
                 #[cfg(feature = "splice-arrival")]
-                if crate::RENDER == "splice-arrival" {
+                if matches!(
+                    crate::RENDER,
+                    "splice-arrival" | "splice-next" | "splice-arrival-crest" | "splice-next-crest"
+                ) {
                     h.enable_arrival();
                 }
             }
@@ -649,7 +654,9 @@ impl Scene {
                     if lead {
                         // Include even the checks that predict no crossing.
                         #[cfg(feature = "splice-lead")]
-                        if horizon_mode == "splice-cross" && h.deferred > 0 {
+                        if matches!(crate::RENDER, "splice-next" | "splice-next-crest") {
+                            h.predict_next_tick(g.terrain, g.player);
+                        } else if horizon_mode == "splice-cross" && h.deferred > 0 {
                             h.prepare_crossing(g.terrain, g.player);
                         } else {
                             h.anticipate(g.terrain, g.player);

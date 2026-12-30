@@ -804,7 +804,8 @@ class AutomationTest(unittest.TestCase):
         self.assertIn("splice-lead", runner.SEAM_TRACES)
         self.assertIn("splice-strips", runner.SEAM_TRACES)
         self.assertIn("splice-lead-strips", runner.SEAM_TRACES)
-        for mode in ("splice-cross", "splice-fused", "splice-crest", "splice-arrival"):
+        for mode in ("splice-cross", "splice-fused", "splice-crest", "splice-arrival",
+                     "splice-next", "splice-arrival-crest", "splice-next-crest"):
             self.assertIn(mode, runner.SEAM_TRACES)
 
     def test_replays_are_rejected_before_device_access(self):

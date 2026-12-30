@@ -699,10 +699,26 @@ impl Horizon {
     /// being drained. Move the next queued sample ahead only near that crossing.
     #[cfg(any(test, feature = "splice-columns"))]
     pub fn prepare_crossing(&mut self, t: Terrain, p: crate::simulation::Player) {
+        self.crossing_in(t, p, 2. * crate::simulation::DT);
+    }
+
+    /// Limit lookahead to one tick when the two axes cross in quick succession.
+    /// This may avoid preparing a sample on the first axis's scroll frame.
+    #[cfg(any(test, feature = "splice-columns"))]
+    pub fn predict_next_tick(&mut self, t: Terrain, p: crate::simulation::Player) {
+        if self.deferred > 0 {
+            self.crossing_in(t, p, crate::simulation::DT);
+        } else {
+            self.anticipate_in(t, p, crate::simulation::DT);
+        }
+    }
+
+    #[cfg(any(test, feature = "splice-columns"))]
+    fn crossing_in(&mut self, t: Terrain, p: crate::simulation::Player, seconds: f32) {
         if self.terrain == Some(t)
             && self.deferred > 0
             && [0, 2].into_iter().any(|a| {
-                let next = p.pos[a] + p.velocity[a] * (2. * crate::simulation::DT);
+                let next = p.pos[a] + p.velocity[a] * seconds;
                 !(0.0..16.0).contains(&next)
             })
         {
@@ -715,6 +731,11 @@ impl Horizon {
     /// edits, visibility, publication and all GE storage to the normal sync.
     #[cfg(any(test, feature = "splice-columns"))]
     pub fn anticipate(&mut self, t: Terrain, p: crate::simulation::Player) {
+        self.anticipate_in(t, p, 2. * crate::simulation::DT);
+    }
+
+    #[cfg(any(test, feature = "splice-columns"))]
+    fn anticipate_in(&mut self, t: Terrain, p: crate::simulation::Player, seconds: f32) {
         if self.deferred != 0
             || self.terrain != Some(t)
             || !self.columns
@@ -726,7 +747,7 @@ impl Horizon {
         for (i, axis) in [(0, 0), (1, 2)] {
             // Work in local space so a sub-metre movement near LIMIT survives.
             let local = (p.base[i].rem_euclid(4) * 16) as f32 + p.pos[axis];
-            let future = local + p.velocity[axis] * (2. * crate::simulation::DT);
+            let future = local + p.velocity[axis] * seconds;
             if future < 0. {
                 next[i] -= 1;
             }
@@ -3182,13 +3203,23 @@ fn first_strip_prediction_matches_all_directions_and_rejects_stale_samples() {
             lead.anticipate(t, still);
             lead.anticipate(Terrain::islands(8), p);
             assert_eq!(lead.predictions, before);
+            let mut two_ticks = p;
+            for axis in [0, 2] {
+                two_ticks.pos[axis] = if p.velocity[axis] > 0. { 15.5 } else { 0.5 };
+            }
+            lead.predict_next_tick(t, two_ticks);
+            assert_eq!(lead.predictions, before);
             // Last crossing takes a different axis after the prediction.
             let changed_course = index == 8;
             let mut forecast = p;
             if changed_course {
                 forecast.velocity = [-20., 0., 0.];
             }
-            lead.anticipate(t, forecast);
+            if index % 2 == 0 {
+                lead.predict_next_tick(t, forecast);
+            } else {
+                lead.anticipate(t, forecast);
+            }
             lead.anticipate(t, forecast);
             assert_eq!(lead.predictions, before + 1);
             assert_eq!(normal.geometry, lead.geometry);
@@ -3208,8 +3239,13 @@ fn first_strip_prediction_matches_all_directions_and_rejects_stale_samples() {
             assert_eq!(normal.skirts, lead.skirts);
             let n = lead.predictions;
             lead.prepare_crossing(t, still);
+            lead.predict_next_tick(t, two_ticks);
             assert_eq!(lead.predictions, n);
-            lead.prepare_crossing(t, p);
+            if index % 2 == 0 {
+                lead.predict_next_tick(t, p);
+            } else {
+                lead.prepare_crossing(t, p);
+            }
             assert_eq!(lead.predictions, n + 1);
             a.clear();
             b.clear();
