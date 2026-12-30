@@ -1606,3 +1606,13 @@ python3 tools/automation/check_restore.py --early --scatter --compare-runs 256 -
 python3 tools/automation/check_restore.py --early --scatter --compare-runs 224 --turn
 cargo test --locked --release --manifest-path engine/Cargo.toml --example mesh_pressure --features span-five
 ```
+
+## 造石機が下の地形を何度も作り直す場合
+
+PSP go で両階の回収が進むのに地形が 1 件も差し替わらない事例を発見。造石機の (4,82,10) が 6 tick ごとに変わり、以前は地表から 6 区間を毎回無効にしていた。短い間隔で再編集され、前の仕事が完了前に取り消される。実機に近い 61 枚の刻みで 1 枚 3 工程を進める PC 試験で 39 回の変更に対して公開 0 回を再現した。
+
+1. `sky-limit` は同じ列の下に既知の遮光ブロックがある場合、最高点の頂点とその 1 マス上の標本が両方とも遮られる区間を除く。空気、隣の列、複数セルを受信するゲストにはこの短縮を適用しない。光源の影響範囲は別途保持。今回の更新対象は y=64〜95 の 2 区間。
+2. `sky-copy` は上記に加えて標準経路で既存メッシュの先頭の未変更区間を調査時に作業バッファへコピーする。4,096 面以下で、上部の別メッシュを持たない場合に限定。GE が参照する領域は書き換えず、完了待ち後に差し替える。
+3. `sky-merge` はさらに既存の天井標本の一括取得を使う。PPSSPP で平均 fps は 2 と同じだがメッシュ生成の平均と最大更新時間が小さいため、実機での比較に選んだ。
+
+`cargo test --manifest-path engine/Cargo.toml --release --locked --features poll-depots,lamp-prefix --example foundry tower_replacements` で 39 回とも公開され、毎回新規生成した頂点列と周縁に一致した。実機でも差し替えが進み、[時間内訳](60fps.md#トラップタワーと造石機)では同期待ちがなお大きい。実験版のみ。
