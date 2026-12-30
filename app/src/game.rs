@@ -1528,6 +1528,7 @@ pub unsafe fn movie() {
         crate::MODE,
         "geology"
             | "tower"
+            | "tower-pass"
             | "underground"
             | "rail"
             | "railstep"
@@ -1554,7 +1555,7 @@ pub unsafe fn movie() {
     };
     match crate::MODE {
         #[cfg(feature = "tower")]
-        "tower" => {}
+        "tower" | "tower-pass" => {}
         "underground" => underground(&mut g),
         "rail" | "railstep" => rail_course(&mut g),
         "depot" => depot_course(&mut g),
@@ -1602,6 +1603,8 @@ pub unsafe fn movie() {
             replay.complete(&mut scene);
         } else {
             g.advance(dt, |tick| match crate::MODE {
+                #[cfg(feature = "tower")]
+                "tower" | "tower-pass" => trial.input(tick),
                 "walk" | "geology" => Input::demo(tick),
                 "build" | "archive" | "workshop" => Input::build(tick),
                 "relamp" => farcraft::benchmark::lamp_input(tick),

@@ -51,6 +51,14 @@ impl Trial {
         Some(trial)
     }
 
+    pub(super) fn input(&self, tick: u32) -> farcraft::input::Input {
+        if crate::VIEW == "tower-pass" {
+            farcraft::benchmark::tower_pass(tick - self.start)
+        } else {
+            farcraft::input::Input::default()
+        }
+    }
+
     pub(super) fn observe(&mut self, g: &Game) {
         // Physical updates happen every sixth tick. Read only the four
         // destination boxes and the active bodies once per observed step.

@@ -261,7 +261,7 @@ fn tower_view(g: &mut Game) {
     g.player.pitch = -0.37;
 }
 
-fn tower_reference(path: &str, mut continuous: Game) {
+fn tower_reference(path: &str, mut continuous: Game, moving: bool) {
     let input = save::encode(&continuous, 1);
     std::fs::write(path, &input).unwrap();
     let mut loaded = Game::new(continuous.terrain);
@@ -284,8 +284,20 @@ fn tower_reference(path: &str, mut continuous: Game) {
             loaded.sim.deferred,
             bytes.len()
         );
-        loaded.tick(Input::default());
-        continuous.tick(Input::default());
+        let pad = if moving {
+            farcraft::benchmark::tower_pass(dt)
+        } else {
+            Input::default()
+        };
+        loaded.tick(pad);
+        continuous.tick(pad);
+        if moving {
+            assert_eq!(continuous.player.base, [1, 1]);
+            if dt == 240 {
+                assert_eq!(continuous.player.xyz(), [17, 60, 17]);
+                assert_eq!(chests(&continuous), [7, 7]);
+            }
+        }
     }
 }
 
@@ -306,9 +318,9 @@ fn main() {
         let mut g = start();
         g.player.pos = [8.5, 83., 14.5];
         g.player.pitch = -0.24;
-        if path == "--tower" {
+        if matches!(path.as_str(), "--tower" | "--tower-pass") {
             tower_view(&mut g);
-            tower_reference(&args[2], g);
+            tower_reference(&args[2], g, path == "--tower-pass");
             return;
         }
         if matches!(path.as_str(), "--trace" | "--world-trace") {

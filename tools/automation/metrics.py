@@ -112,6 +112,7 @@ def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
     return trace
 
 
+TOWER_VIEWS = ("tower", "tower-pass")
 TOWER_FIELDS = ("tower_ticks", "tower_end", "upper", "lower", "plume", "grain", "basalt",
                 "nodes", "bodies", "blocked", "deferred", "ram_save_bytes", "tower_crc32")
 
@@ -198,12 +199,15 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 or not 0 <= state["player_y"] <= 384):
             raise ValueError("unexpected simulation state")
         result.update(state)
-    if view == "tower":
+    if view in TOWER_VIEWS:
         if rows[1][:1] != ["TOWER"] or scenario != "walk" or seconds != 4:
             raise ValueError("missing tower measurements")
         t = tower_metrics(rows.pop(1)[1:])
         if t["tower_end"] != state["ticks"] or result["rejected"] or result["center_misses"]:
             raise ValueError("invalid tower terrain or tick")
+        if view == "tower-pass" and (
+                t["tower_ticks"] < 202 or (state["player_x"], state["player_y"], state["player_z"]) != (17, 60, 17)):
+            raise ValueError("tower descent did not reach the boxes")
         result.update(t)
         if renderer == "sky-cycle":
             if rows[1][:1] != ["RECALL"] or len(rows[1]) != 2:

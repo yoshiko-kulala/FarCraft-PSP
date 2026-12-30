@@ -124,7 +124,7 @@ unsafe fn benchmark() {
     let seed = env!("FC_SEED").parse::<u32>().unwrap();
     let world = if matches!(
         VIEW,
-        "geology" | "underground" | "workshop" | "relamp" | "tower"
+        "geology" | "underground" | "workshop" | "relamp" | "tower" | "tower-pass"
     ) {
         farcraft::terrain::Terrain::islands(seed)
     } else {
@@ -170,7 +170,7 @@ unsafe fn benchmark() {
     let mut sim_us = 0;
     if stream {
         let scene = landscape.as_mut().unwrap();
-        if matches!(VIEW, "workshop" | "relamp" | "tower") {
+        if matches!(VIEW, "workshop" | "relamp" | "tower" | "tower-pass") {
             let g = session.as_ref().unwrap();
             scene.preload_with(
                 world,
@@ -343,12 +343,16 @@ unsafe fn benchmark() {
                 g.paused = true;
             }
             g.advance(elapsed - last_us, |tick| {
+                #[cfg(feature = "tower")]
+                if matches!(VIEW, "tower" | "tower-pass") {
+                    return tower.input(tick);
+                }
                 if VIEW == "relamp" {
                     farcraft::benchmark::lamp_input(tick)
                 } else if SCENE == "build" {
                     farcraft::input::Input::build(tick)
                 } else if SCENE == "glide"
-                    || matches!(VIEW, "still" | "spin" | "underground" | "fixed" | "tower")
+                    || matches!(VIEW, "still" | "spin" | "underground" | "fixed")
                 {
                     farcraft::input::Input::default()
                 } else {

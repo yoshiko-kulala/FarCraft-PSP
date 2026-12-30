@@ -7,6 +7,21 @@ pub const MODES: [&str; 15] = [
     "baseline", "rgb565", "i8", "i16", "indexed", "strip", "small", "reuse", "overlap", "rgba",
     "clut4", "clut8", "swizzle", "vram", "flush",
 ];
+/// Four seconds of ordinary free-flight controls. Climb past the roof,
+/// approach both shafts and descend to the collection boxes.
+pub fn tower_pass(elapsed: u32) -> crate::input::Input {
+    use crate::input::{Input, L, R};
+    Input {
+        x: 0,
+        y: if elapsed < 155 { -64 } else { 0 },
+        keys: match elapsed {
+            0..30 => R,
+            70..202 => L,
+            _ => 0,
+        },
+    }
+}
+
 pub const N: i16 = 12;
 pub fn voxel(scene: &str, [x, y, z]: [i16; 3]) -> bool {
     if [x, y, z].iter().any(|v| !(0..N).contains(v)) {

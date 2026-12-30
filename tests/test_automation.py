@@ -762,6 +762,12 @@ class AutomationTest(unittest.TestCase):
             log = raw.replace("169 0 0", "208 0 0").replace("PV abc US", f"PV abc RECALL {n}\nPV abc US")
             return parse(log, "abc", "build", "head", 4, "walk", view="tower", renderer="sky-cycle")
 
+        def approach(log):
+            return parse(log, "abc", "build", "head", 4, "walk", view="tower-pass")
+
+        with self.assertRaises(ValueError):
+            approach(raw)
+        self.assertEqual(approach(raw.replace("25 84 29", "17 60 17"))["player_y"], 60)
         self.assertEqual(recall(37)["mesh_recalled"], 37)
         for n in (-1, 0, 40):
             with self.assertRaises(ValueError):
@@ -783,9 +789,13 @@ class AutomationTest(unittest.TestCase):
                 check_tower_reference(row, bad)
 
     def test_tower_cannot_repeat_or_change_load_on_psp(self):
+        for view in ("tower", "tower-pass"):
+            self.check_tower_args(view)
+
+    def check_tower_args(self, view):
         from contextlib import redirect_stderr
         from io import StringIO
-        argv = ["run_benchmark.py", "--target", "psp", "--scenario", "walk", "--view", "tower",
+        argv = ["run_benchmark.py", "--target", "psp", "--scenario", "walk", "--view", view,
                 "--duration", "4", "--partition-mib", "55"]
         for flags in (["--repeat", "2"], ["--capture"], ["--seed", "8"], ["--duration", "10"],
                       ["--partition-mib", "24"], ["--terrain", "quality"], ["--scenario", "build"]):
