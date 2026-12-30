@@ -10,7 +10,7 @@ const RENDER: &str = env!("FC_RENDER");
 /// Isolate the detail mesher while holding all horizon choices fixed.
 fn horizon_renderer() -> &'static str {
     match RENDER {
-        "splice-fused" | "splice-crest" => "splice-cross",
+        "splice-fused" | "splice-crest" | "splice-arrival" => "splice-cross",
         other => other,
     }
 }

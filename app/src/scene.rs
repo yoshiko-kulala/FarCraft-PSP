@@ -430,6 +430,10 @@ impl Scene {
                     | "splice-cross"
             ) {
                 h.enable_scroll_reuse(horizon_mode != "splice-scroll");
+                #[cfg(feature = "splice-arrival")]
+                if crate::RENDER == "splice-arrival" {
+                    h.enable_arrival();
+                }
             }
             #[cfg(feature = "splice-lattice")]
             if matches!(

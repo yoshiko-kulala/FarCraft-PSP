@@ -377,6 +377,8 @@ pub struct Horizon {
     spare_edges: Option<Vec<Edge>>,
     #[cfg(any(test, feature = "splice-scroll"))]
     retire_missing: bool,
+    #[cfg(any(test, feature = "splice-arrival"))]
+    allow_arrival: bool,
     pub count: usize,
     pub changes: u32,
     pub fallback: usize,
@@ -601,6 +603,8 @@ impl Horizon {
             spare_edges: None,
             #[cfg(any(test, feature = "splice-scroll"))]
             retire_missing: false,
+            #[cfg(any(test, feature = "splice-arrival"))]
+            allow_arrival: false,
             changes: 0,
             fallback: 0,
             updates: 0,
@@ -1225,19 +1229,33 @@ impl Horizon {
         self.retire_missing = retire_missing;
     }
 
-    // Without a publication each missing slot either stayed empty or
+    /// A single publication at a crossing changes the rim of at most one
+    /// owner. Its four neighbours may have lost an opening to that owner.
+    #[cfg(any(test, feature = "splice-arrival"))]
+    pub fn enable_arrival(&mut self) {
+        assert!(self.last.is_none() && self.retire_missing);
+        self.allow_arrival = true;
+    }
+
+    // Each missing slot either stayed empty or
     // lost its old owner. Invert the ring index in the *previous* square
     // to find that owner, including when several focus calls intervened.
     #[cfg(any(test, feature = "splice-scroll"))]
-    fn retire_masks(&mut self, s: &Stream, prev: Key) {
+    fn retire_masks(&mut self, s: &Stream, prev: Key, arrival: Option<Key>) {
         let side = 2 * s.radius + 1;
         let [x0, z0] = prev.map(|v| v - s.radius);
         for (i, slot) in s.slots.iter().enumerate() {
-            if slot.key.is_some() {
+            let replacing = arrival.is_some() && i == s.last_slot;
+            if slot.key.is_some() && !replacing {
                 continue;
             }
             let x = x0 + (i as i32 % side - x0).rem_euclid(side);
             let z = z0 + (i as i32 / side - z0).rem_euclid(side);
+            // Same-key edits keep their previous coverage. A newly filled
+            // hole at this key is marked below, after all evictions.
+            if replacing && arrival == Some([x, z]) {
+                continue;
+            }
             let k = [x.div_euclid(4), z.div_euclid(4)];
             let patch = self.patch_index(k);
             debug_assert_eq!(self.patches[patch].key, Some(k));
@@ -1249,18 +1267,30 @@ impl Horizon {
                 self.changes += 1;
             }
         }
+        if let Some([x, z]) = arrival {
+            let k = [x.div_euclid(4), z.div_euclid(4)];
+            let patch = self.patch_index(k);
+            debug_assert_eq!(self.patches[patch].key, Some(k));
+            let mask = &mut self.patches[patch].mask;
+            let bit = 1 << (x.rem_euclid(4) + 4 * z.rem_euclid(4));
+            if *mask & bit == 0 {
+                *mask |= bit;
+                self.fallback -= 1;
+                self.changes += 1;
+            }
+        }
     }
 
     #[cfg(any(test, feature = "splice-scroll"))]
-    fn reuse_scroll(&mut self, s: &Stream, prev: Key) {
+    fn reuse_scroll(&mut self, s: &Stream, prev: Key, arrival: Option<Key>) {
         let mut out = self.replacement.take().unwrap();
         let mut edges = self.spare_edges.take().unwrap();
         out.clear();
         edges.clear();
         let [dx, dz] = [0, 1].map(|a| ((prev[a] - s.center[a]) * 256) as i16);
 
-        // With no publications, focus can only remove owners. Each surviving
-        // key keeps its ring slot and voxel rim. An opening is new exactly
+        // Apart from the optional publication, focus can only remove owners.
+        // Surviving keys keep their slots and rims. An opening is new exactly
         // when the old patch mask still contains its missing neighbour.
         let mut old = self
             .edges
@@ -1280,18 +1310,20 @@ impl Horizon {
             }
             while old.next_if(|(j, _)| *j < i).is_some() {}
             let original = old.next_if(|(j, _)| *j == i);
-            let changed = [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
-                .into_iter()
-                .enumerate()
-                .any(|(side, [a, b])| {
-                    if open & (1 << side) == 0 {
-                        return false;
-                    }
-                    let k = [a.div_euclid(4), b.div_euclid(4)];
-                    let patch = &self.patches[self.patch_index(k)];
-                    debug_assert_eq!(patch.key, Some(k));
-                    patch.mask & (1 << (a.rem_euclid(4) + 4 * b.rem_euclid(4))) != 0
-                });
+            let touches = arrival.is_some_and(|[a, b]| x.abs_diff(a) + z.abs_diff(b) <= 1);
+            let changed = touches
+                || [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
+                    .into_iter()
+                    .enumerate()
+                    .any(|(side, [a, b])| {
+                        if open & (1 << side) == 0 {
+                            return false;
+                        }
+                        let k = [a.div_euclid(4), b.div_euclid(4)];
+                        let patch = &self.patches[self.patch_index(k)];
+                        debug_assert_eq!(patch.key, Some(k));
+                        patch.mask & (1 << (a.rem_euclid(4) + 4 * b.rem_euclid(4))) != 0
+                    });
             let start = out.len();
             if changed {
                 self.stitch(s, s.center, i, open, &mut out);
@@ -1689,17 +1721,27 @@ impl Horizon {
             self.publish_tile(stream, &mut upload);
             return;
         }
+        #[cfg(any(test, feature = "splice-arrival"))]
+        let arrivals = self.allow_arrival;
+        #[cfg(all(feature = "splice-scroll", not(any(test, feature = "splice-arrival"))))]
+        let arrivals = false;
         #[cfg(any(test, feature = "splice-scroll"))]
-        if let Some((prev, _)) = old.filter(|(prev, n)| {
+        if let Some((prev, n)) = old.filter(|(prev, n)| {
             self.spare_edges.is_some()
-                && tag.1 == *n
+                && (tag.1 == *n || (arrivals && tag.1.wrapping_sub(*n) == 1 && *prev != center))
                 && (0..2).all(|a| prev[a].abs_diff(center[a]) <= 1)
         }) {
             // Read the prior coverage before updating it. Guard band writes
             // above are disjoint from the ring and its immediate neighbours.
-            self.reuse_scroll(stream, prev);
+            // A pre-scroll publication can itself have been evicted.
+            let arrival = if n == tag.1 {
+                None
+            } else {
+                stream.slots[stream.last_slot].key
+            };
+            self.reuse_scroll(stream, prev, arrival);
             if self.retire_missing {
-                self.retire_masks(stream, prev);
+                self.retire_masks(stream, prev, arrival);
             } else {
                 self.update_masks(stream, old);
             }
@@ -2513,6 +2555,15 @@ fn focus_round_trips_cannot_leave_evicted_detail_in_far_masks() {
 }
 
 #[test]
+fn moving_and_publishing_together_preserves_order_counters_and_ge_bytes() {
+    verify_splices(Some(|h| {
+        h.enable_packing();
+        h.enable_scroll_reuse(true);
+        h.enable_arrival();
+    }));
+}
+
+#[test]
 fn complete_strips_preserve_uploads_through_interruptions() {
     verify_splices(Some(|h| {
         h.enable_packing();
@@ -2624,7 +2675,7 @@ fn retiring_aliases_handles_all_ring_sizes_and_previous_holes() {
                 s.focus([prev[0] - dx, prev[1] - dz], [0., -1.], [0.; 2]);
                 s.focus([prev[0] + dx, prev[1] + dz], [0., -1.], [0.; 2]);
                 full.update_masks(&s, None);
-                fast.retire_masks(&s, prev);
+                fast.retire_masks(&s, prev, None);
                 assert_eq!((fast.changes, fast.fallback), (full.changes, full.fallback));
                 assert!(fast
                     .patches
@@ -2671,7 +2722,8 @@ fn verify_splices(extra: Option<fn(&mut Horizon)>) {
                 && s.focus_epoch.wrapping_sub(fast.focus_epoch) == 1
                 && fast.last.is_some_and(|(last, n)| {
                     last != s.center
-                        && n == s.stats.generated
+                        && (n == s.stats.generated
+                            || (fast.allow_arrival && s.stats.generated.wrapping_sub(n) == 1))
                         && (0..2).all(|i| last[i].abs_diff(s.center[i]) <= 1)
                         && fast.terrain == Some(s.terrain)
                 });
@@ -3439,4 +3491,65 @@ fn cropped_groups_keep_every_quad_not_separated_by_a_frustum_plane() {
     assert!(after > 0 && before > after && old_calls > 0 && new_calls > 0);
     extern crate std;
     std::println!("submitted quads {before} -> {after}, draws {old_calls} -> {new_calls}");
+}
+
+#[test]
+fn publication_before_or_after_a_crossing_updates_only_the_surviving_owner() {
+    use crate::edit::Edits;
+    let t = Terrain::islands(7);
+    let edits = Edits::default();
+    let mut s = Stream::new(t, 2, 8 << 20);
+    s.focus([0, 0], [0., 1.], [0.; 2]);
+    s.preload_batch(&edits, 25, |_, _| {});
+    let mut full = Horizon::new(256);
+    let mut fast = Horizon::new(256);
+    fast.enable_splice();
+    fast.enable_packing();
+    fast.enable_scroll_reuse(true);
+    fast.enable_arrival();
+    let mut check = |s: &Stream, swapped: bool| {
+        let ptr = fast.skirts.as_ptr();
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        full.sync(s, |v| first.push(v.to_vec()));
+        fast.sync(s, |v| second.push(v.to_vec()));
+        if swapped {
+            assert_ne!(ptr, fast.skirts.as_ptr());
+        }
+        assert_eq!(fast.geometry, full.geometry);
+        assert_eq!(fast.skirts, full.skirts);
+        assert_eq!(first, second);
+        assert_eq!((fast.fallback, fast.changes), (full.fallback, full.changes));
+        assert!(fast
+            .patches
+            .iter()
+            .zip(&full.patches)
+            .all(|(a, b)| (a.mask, a.key) == (b.mask, b.key)));
+    };
+    check(&s, false);
+    // Emulate a replacement on the outgoing side of the old square. The
+    // slot is already empty when sync runs, so it cannot add any mask bit.
+    s.last_slot = s.index([-2, 0]);
+    s.stats.generated += 1;
+    s.focus([1, 0], [0., 1.], [0.; 2]);
+    assert!(s.slots[s.last_slot].key.is_none());
+    check(&s, true);
+    s.preload_batch(&edits, 25, |_, _| {});
+    check(&s, false);
+    // A rim edit that stays covered must not change the bit count.
+    s.last_slot = s.index([0, 2]);
+    s.slots[s.last_slot].rim[3] = [(89, 10); 16];
+    s.stats.generated += 1;
+    s.focus([0, 0], [0., 1.], [0.; 2]);
+    check(&s, true);
+    s.preload_batch(&edits, 25, |_, _| {});
+    check(&s, false);
+    // New key replaces another owner in the same ring slot.
+    s.focus([-1, 0], [0., 1.], [0.; 2]);
+    s.preload_batch(&edits, 1, |_, _| {});
+    check(&s, true);
+    // More than one publication invalidates the shortcut.
+    s.focus([-1, -1], [0., 1.], [0.; 2]);
+    s.preload_batch(&edits, 2, |_, _| {});
+    check(&s, false);
 }

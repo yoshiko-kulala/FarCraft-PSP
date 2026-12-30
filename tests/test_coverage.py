@@ -184,7 +184,7 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(lead["total_horizon_us"], 510)
         self.assertEqual(lead["guard_used"], 0)
         for text in (guarded, guarded.replace("18 100", "0 100")):
-            for mode in ("splice-cross", "splice-fused", "splice-crest"):
+            for mode in ("splice-cross", "splice-fused", "splice-crest", "splice-arrival"):
                 cross = parse(text, *args, renderer=mode, timeline=[])
                 self.assertEqual(cross["total_horizon_us"], 510)
         with self.assertRaises(ValueError):
