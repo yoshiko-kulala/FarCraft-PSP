@@ -938,3 +938,15 @@ PC 上で `python3 -m unittest discover -s tests -p test_release.py` を実行�
 - PC で半径 1〜8、負座標の 16 通りの位置合わせ、空・部分・全体の 384 状態で登録済みチャンクの開いた方角を総当たりと照合。256 / 512 / 1024 m の移動と複数確定、編集、復元で接続面の頂点順と転送範囲を検査。時間比較は `cargo run --release --locked --manifest-path engine/Cargo.toml --features splice-rows --example horizon -- --splice-rows`。
 - PPSSPP は `run_benchmark.py --target ppsspp --scenario glide --mode high --renderer splice-rows --duration 3 --capture` と `splice` を比較。沿岸、沿岸の Extreme、建築も実施し、`compare.py --check-same-draws` と静止画 4 組で一致。実機指定はビルドと実行の両方で拒否する。
 - 録画は `record.py high --renderer splice-rows --duration 3 --keep-source` と同様に 4 組を別に取得し、`frame_diff.py --check-terrain --require-identical` で各 90 組、合計 360 組が全画素一致。実行時の詳細は 169、遠景は 361 または 1,225 パッチ。両方式の最終補完数は高空 12、沿岸 4、沿岸 Extreme 4、建築 0。両方式で同じ箇所の欠落が起きないことまでは保証しない。
+
+## 補完が続いた場所を特定する
+
+```sh
+python3 tools/automation/record.py high --duration 6 --coverage --budget-ms 14 --keep-source
+python3 tools/automation/record.py high --duration 6 --coverage --budget-ms 8 --keep-source
+python3 tools/automation/frame_diff.py "$REFERENCE" "$TRIAL" --check-coverage --motion
+```
+
+REFERENCE と TRIAL は順に上の実行が出力する録画ディレクトリ。FFmpeg が必要。`--check-coverage` で記録時の設定、表示範囲、経路、シード、長さを検査し、両方のログから[補完の区間](../research/psp-rendering.md#同じチャンクの補完を追跡する)を再集計する。各フレームで中心チャンクの座標列を照合する。2 / 4 / 6 / 8 / 14 ms の高空のほか、14 ms の沿岸と旋回、予算の動的調整、処理分割、先読みの録画を比較した。
+
+記録の有無による変化は高空 `splice-rows` の 3 秒で確認。全 90 枚の RGB が一致し、中央領域の連続重複は双方 0 / 89。PC では負座標の移動、範囲外、復帰、打ち切り、欠けた行・フレーム、範囲外のビット、集計の不一致などを検査した。PPSSPP の通常版も別に 7 回起動して仕分け、箱の部分移動、精錬の再開、7 設備を PC と照合。Phase 0 の Rust と C++ の 2 秒試験はいずれも PPSSPP で 59.94 fps。

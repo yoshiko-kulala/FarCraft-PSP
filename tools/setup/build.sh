@@ -34,6 +34,11 @@ if [[ $FC_RENDER =~ ^(paced|staged|ahead)$ ]]; then
     [[ $target == ppsspp && $FC_VIEW == full && ${FC_SCENE:-} =~ ^(glide|build|walk|movie)$ &&
        $FC_RADIUS == 6 && $FC_FAR == 512 && $FC_BUDGET == 14 ]] || exit 2
 fi
+FC_COVERAGE=${FC_COVERAGE:-0}
+if [[ $FC_COVERAGE != 0 ]]; then
+    [[ $FC_COVERAGE == 1 && $target == ppsspp && $language == rust && ${FC_SCENE:-} == movie &&
+       ${FC_MODE:-} =~ ^(summit|high|forest|dive|turn|coast|frontier)$ && ! $FC_RENDER =~ ^(paced|staged|ahead)$ ]] || exit 2
+fi
 export FC_SEED=${FC_SEED:-7}
 export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
 if [[ $FC_VIEW =~ ^(workshop|relamp)$ || $FC_RENDER =~ ^(lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight)$ || ( $FC_SCENE == movie && $FC_MODE =~ ^(workshop|relamp)$ ) ]]; then
@@ -170,6 +175,9 @@ else
         fi
         if [[ $target == psp || $FC_DEPOT_POLICY == poll ]]; then
             features+=(--features farcraft/poll-depots)
+        fi
+        if [[ $FC_COVERAGE == 1 ]]; then
+            features+=(--features movie-coverage)
         fi
         if [[ $FC_RENDER =~ ^(splice|fringe|footprint|splice-mask|splice-rows)$ ]]; then
             features+=(--features "$FC_RENDER")

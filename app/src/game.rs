@@ -1403,6 +1403,36 @@ fn depot_course(g: &mut Game) {
     g.pending.clear();
 }
 
+/// After the GE fence, inspect the exact detail grid used for this movie
+/// frame. Private work in prepare_next is not resident until publication.
+#[cfg(feature = "movie-coverage")]
+fn trace_coverage(scene: &Scene, frame: usize, tick: u32, line: &mut String) {
+    let stream = scene.stream.as_ref().unwrap();
+    let [x, z] = stream.center;
+    let r = stream.radius;
+    let count = scene.horizon.as_ref().unwrap().fallback;
+    line.clear();
+    write!(
+        line,
+        "FC COVER {frame} {tick} {x} {z} {} {count} {}",
+        stream.pending(),
+        env!("FC_BUDGET")
+    )
+    .unwrap();
+    for j in z - r..=z + r {
+        let mut bits = 0u32;
+        for i in 0..=2 * r {
+            if !stream.has([x - r + i, j]) {
+                bits |= 1 << i;
+            }
+        }
+        write!(line, " {bits:x}").unwrap();
+    }
+    line.push('\n');
+    crate::emit(line);
+    line.clear();
+}
+
 // Headless PPSSPP only. A fixed step per frame keeps file I/O out of timing trials.
 pub unsafe fn movie() {
     let path = c"ms0:/FCFRAMES.RAW";
@@ -1521,6 +1551,8 @@ pub unsafe fn movie() {
                 crate::emit(&line);
                 line.clear();
             }
+            #[cfg(feature = "movie-coverage")]
+            trace_coverage(&scene, i, g.ticks, &mut line);
             hud(&g, 33334, faces, &mut line);
         }
         sceDisplayWaitVblankStart();

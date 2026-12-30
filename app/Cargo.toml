@@ -6,6 +6,7 @@ publish = false
 license = "MIT"
 
 [features]
+movie-coverage = []
 splice = ["farcraft/splice"]
 fringe = ["farcraft/fringe"]
 footprint = ["farcraft/footprint"]

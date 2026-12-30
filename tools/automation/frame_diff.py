@@ -26,6 +26,23 @@ def check_terrain(a, b):
         reference = conditions
 
 
+def check_coverage(a, b):
+    """Allow a different budget but verify every reported chunk and center."""
+    from record import coverage_metrics
+    check_terrain(a, b)
+    reference = None
+    for folder in (a, b):
+        info = json.loads((folder / "terrain.json").read_text())
+        coverage = json.loads((folder / "coverage.json").read_text())
+        actual = coverage_metrics((folder / "run.log").read_text(errors="replace"), info, info["budget_ms"])
+        if coverage != actual:
+            raise ValueError("coverage summary differs from the recorded game")
+        centers = [s["center"] for s in actual["samples"]]
+        if reference is not None and reference != centers:
+            raise ValueError("different detail center trajectory")
+        reference = centers
+
+
 def compare(a, b):
     left, right = a / "frames.rgba", b / "frames.rgba"
     size = left.stat().st_size
@@ -110,8 +127,12 @@ if __name__ == "__main__":
                         help="check the order of all distinct views of a stationary scene")
     parser.add_argument("--check-terrain", action="store_true",
                         help="verify the terrain logs and match route, seed, clipping and duration")
+    parser.add_argument("--check-coverage", action="store_true",
+                        help="also verify both coverage traces and match the detail center trajectory")
     args = parser.parse_args()
-    if args.check_terrain:
+    if args.check_coverage:
+        check_coverage(args.before, args.after)
+    elif args.check_terrain:
         check_terrain(args.before, args.after)
     values = compare(args.before, args.after)
     counts, errors, peaks = zip(*values)

@@ -28,6 +28,58 @@ def terrain_metrics(log, profile):
                 peak_fallback=peak, final_fallback=final)
 
 
+def coverage_metrics(log, terrain, budget_ms):
+    """Track missing detail by world position, including right-censored runs."""
+    if budget_ms not in (2, 4, 6, 8, 14):
+        raise ValueError("unexpected terrain budget")
+    rows = [line.split()[2:] for line in log.splitlines() if line.startswith("FC COVER ")]
+    frames, radius = terrain["frames"], terrain["detail_radius"]
+    side = radius * 2 + 1
+    if not frames or len(rows) != frames or terrain["capture_hz"] != 30:
+        raise ValueError("missing coverage samples")
+    intervals, samples, active = [], [], {}
+    streak = longest = 0
+    center_missing = 0
+
+    def close(key, end, reason):
+        first = active.pop(key)
+        intervals.append(dict(chunk=list(key), start=first, end=end, frames=end-first, reason=reason))
+
+    for frame, row in enumerate(rows):
+        if len(row) != 7 + side:
+            raise ValueError("wrong coverage row length")
+        index, tick, x, z, pending, fallback, budget = map(int, row[:7])
+        masks = [int(value, 16) for value in row[7:]]
+        if (index != frame or tick != 2 * (frame + 1) or budget != budget_ms
+                or not 0 <= pending <= side * side or any(not 0 <= m < 1 << side for m in masks)):
+            raise ValueError(f"invalid coverage sample at frame {frame}")
+        missing = {(x - radius + dx, z - radius + dz)
+                   for dz, mask in enumerate(masks) for dx in range(side) if mask & (1 << dx)}
+        if len(missing) != fallback:
+            raise ValueError(f"coverage differs from horizon at frame {frame}")
+        for key in sorted(active.keys() - missing):
+            inside = abs(key[0] - x) <= radius and abs(key[1] - z) <= radius
+            close(key, frame, "resident" if inside else "evicted")
+        for key in missing:
+            active.setdefault(key, frame)
+        center_missing += (x, z) in missing
+        streak = streak + 1 if missing else 0
+        longest = max(longest, streak)
+        samples.append(dict(frame=frame, tick=tick, center=[x, z], pending=pending, fallback=fallback))
+    for key in sorted(active):
+        close(key, frames, "end")
+    counts = [s["fallback"] for s in samples]
+    if sum(r["frames"] for r in intervals) != sum(counts):
+        raise ValueError("coverage intervals do not match per-frame totals")
+    if (max(counts), counts[-1]) != (terrain["peak_fallback"], terrain["final_fallback"]):
+        raise ValueError("coverage differs from movie summary")
+    return dict(frames=frames, capture_hz=30, budget_ms=budget_ms, detail_radius=radius,
+                frames_with_fallback=sum(bool(n) for n in counts), longest_run=longest,
+                peak_pending=max(s["pending"] for s in samples), center_missing=center_missing,
+                chunk_frames=sum(counts), longest_chunk_run=max((r["frames"] for r in intervals), default=0),
+                samples=samples, intervals=intervals)
+
+
 def herd_metrics(log, count, frames, renderer, yard=False):
     """Measure CPU submission separately from emulation and video I/O."""
     tag = "FC YARD " if yard else "FC HERD "
@@ -112,7 +164,15 @@ def main():
                         help="PPSSPP experiment for the near clipping correction")
     parser.add_argument("--renderer", choices=("stable", *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "tileedges", "gridfar", "splice", "fringe", "footprint", "splice-mask", "splice-rows", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
+    parser.add_argument("--coverage", action="store_true", help="track missing detail chunks for each flight frame")
+    parser.add_argument("--budget-ms", type=int, choices=(2, 4, 6, 8, 14),
+                        default=os.environ.get("FC_BUDGET", "14"), help="terrain preparation target per frame")
     args = parser.parse_args()
+    if args.coverage and (
+            args.route not in FLIGHTS or args.renderer in ("paced", "staged", "ahead")):
+        parser.error("coverage requires a flight without list replay")
+    if args.budget_ms != 14 and args.renderer in ("paced", "staged", "ahead"):
+        parser.error("list replay requires the default terrain budget")
     radius, far = TERRAIN_PROFILES[args.terrain]
     if args.terrain != "balanced" and (args.route not in (*FLIGHTS, "walk", "build")
                                        or args.renderer in ("paced", "staged", "ahead")):
@@ -155,6 +215,7 @@ def main():
     with (dest / "build.log").open("wb") as log:
         subprocess.run([ROOT / "tools/setup/build.sh", "rust", "ppsspp", str(args.duration)],
                        env=dict(os.environ, FC_MODE=args.route, FC_CLIP=args.clip, FC_RENDER=args.renderer,
+                                FC_COVERAGE=str(int(args.coverage)), FC_BUDGET=str(args.budget_ms),
                                 FC_RADIUS=str(radius), FC_FAR=str(far), FC_SCENE="movie", FC_SEED=str(args.seed)),
                        stdout=log, stderr=subprocess.STDOUT, check=True)
     verify(folder, "farcraft-psp.prx")
@@ -165,9 +226,13 @@ def main():
         raw = Path(tmp) / "FCFRAMES.RAW"
         if raw.stat().st_size != 512*272*4*30*args.duration:
             raise ValueError("incomplete recording")
-        metrics = terrain_metrics((dest / "run.log").read_text(errors="replace"), args.terrain)
+        raw_log = (dest / "run.log").read_text(errors="replace")
+        metrics = terrain_metrics(raw_log, args.terrain)
         metrics.update(route=args.route, renderer=args.renderer, seed=args.seed, frames=args.duration * 30,
-                       capture_hz=30, clip=args.clip)
+                       capture_hz=30, clip=args.clip, budget_ms=args.budget_ms)
+        if args.coverage:
+            summary = coverage_metrics(raw_log, metrics, args.budget_ms)
+            (dest / "coverage.json").write_text(json.dumps(summary, indent=2) + "\n")
         (dest / "terrain.json").write_text(json.dumps(metrics, indent=2) + "\n")
         if args.keep_source:
             shutil.copyfile(raw, dest / "frames.rgba")
