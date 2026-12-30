@@ -402,11 +402,26 @@ impl Projection<'_> {
         if out.len() + 21 > LIMIT {
             return false;
         }
-        if self.direct {
-            out.extend([0, 1, 2, 0, 2, 3].map(|i| points[i]));
-        } else {
-            polygon::<false, true>(points, out, self.near);
+        if !self.direct {
+            // A quad on one side of each plane never needs intersections.
+            // Leave near-tangencies to the full clipper to preserve rounding.
+            let mut outside = 31u32;
+            let mut clipped = false;
+            for point in &points[..4] {
+                for (bit, d) in point.distances(self.near).into_iter().enumerate() {
+                    clipped |= d < 0.;
+                    outside &= !(u32::from(d >= -0.0001) << bit);
+                }
+            }
+            if outside != 0 {
+                return true;
+            }
+            if clipped {
+                polygon::<false, true>(points, out, self.near);
+                return true;
+            }
         }
+        out.extend([0, 1, 2, 0, 2, 3].map(|i| points[i]));
         true
     }
     fn face(&self, origin: Cell, dir: u8, material: u8, out: &mut Vec<Near>) -> bool {
@@ -567,6 +582,58 @@ mod tests {
         s.begin(&g, [-1, -1], other_eye, 8);
         assert_eq!(submit(&mut s, &v, 0, 0, 0.), v);
         assert!(s.surfaces.is_empty());
+    }
+
+    #[test]
+    fn simple_quad_paths_match_the_clipped_triangle_stream() {
+        let mut actual = Vec::new();
+        let mut expected = Vec::new();
+        let mut counts = [0usize; 3];
+        for i in 0..64 {
+            let yaw = (i as f32 - 32.) * 0.093;
+            let pitch = (i % 7) as f32 * 0.45 - 1.35;
+            let eye = [-2.25, 83. + (i % 5) as f32 * 0.11, -0.0625];
+            let view = camera::ge_view(camera::view(eye, yaw, pitch));
+            for near in [0.10, 0.30] {
+                let p = Projection {
+                    view: &view,
+                    near,
+                    direct: false,
+                };
+                for x in -9..9 {
+                    for z in -9..9 {
+                        let mut points = [Near::default(); 10];
+                        for k in 0..4 {
+                            let a = i32::from(k >= 2);
+                            let b = i32::from(k == 1 || k == 2);
+                            let dy = if i % 2 == 0 { 0 } else { b };
+                            let span = if i % 3 == 0 { 9 } else { 1 };
+                            points[k] = p.point(
+                                [x + a * span, 82 + dy, z + b - dy],
+                                [a as f32 * 0.75, b as f32 / 8.],
+                                [0x46b28810, 0x7278b33f, 0xf04ab964, 0xff54bb8a][k],
+                            );
+                        }
+                        actual.clear();
+                        expected.clear();
+                        assert!(p.append(points, &mut actual));
+                        polygon::<false, true>(points, &mut expected, near);
+                        counts[match expected.len() {
+                            0 => 0,
+                            6 => 1,
+                            _ => 2,
+                        }] += 1;
+                        assert_eq!(actual.len(), expected.len());
+                        for (a, b) in actual.iter().zip(&expected) {
+                            assert_eq!(a.xyz.map(f32::to_bits), b.xyz.map(f32::to_bits));
+                            assert_eq!(a.uv.map(f32::to_bits), b.uv.map(f32::to_bits));
+                            assert_eq!(a.color, b.color);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(counts.iter().all(|&n| n > 100));
     }
 
     #[test]
