@@ -372,7 +372,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "first_bucket", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "bend", "elbow", "refill", "bucket", "bucket_backup")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "bend", "elbow", "bottleneck", "crowd", "refill", "bucket", "bucket_backup")
     packs = parser.add_mutually_exclusive_group()
     packs.add_argument("--natural-pack", action="store_true",
                        help="verify and export the night and day platforms and underground outlet")
@@ -539,24 +539,27 @@ def main():
                 if wet == dry or loaded != dry or restored != wet:
                     raise ValueError(f"{liquid} channel or bucket did not round trip")
             root = Path(tmp) / "PSP"
-        for name in ("bend", "elbow"):
+        for name in ("bend", "elbow", "bottleneck", "crowd"):
             if name not in groups:
                 continue
             root = Path(tmp) / name / "PSP"
             base = root / save_folder
             base.mkdir(parents=True)
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
-                     str(ROOT / "engine/Cargo.toml"), "--example", "shallows", "--", name]
+                     str(ROOT / "engine/Cargo.toml"), "--example",
+                     "bottleneck" if name in ("bottleneck", "crowd") else "shallows", "--", name]
             first, second = base / "C.FCS", base / "D.FCS"
             subprocess.run([*probe, first], cwd=ROOT, check=True)
             original = first.read_bytes()
-            shots = [(8.71 + i / 20, f"{name}-{i:03}") for i in range(80)]
+            start = 8.41 if name == "crowd" else 8.71
+            shots = [(start + i / 20, f"{name}-{i:03}") for i in range(80)]
             run(name, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                        (4.3, 32), (4.6, CROSS), (4.9, CROSS), (8.4, START),
+                       *([(11.4, UP)] if name == "bottleneck" else []),
                        (13, START), (13.3, DOWN), (13.6, DOWN), (13.9, DOWN), (14.2, CROSS),
                        (14.8, START), (15.1, START), (15.4, UP), (15.7, CROSS)], shots, 17)
             if first.read_bytes() != original or set(base.glob("*.FCS")) != {first, second}:
-                raise ValueError("bend save wrote outside its alternate generation")
+                raise ValueError(f"{name} save wrote outside its alternate generation")
             subprocess.run([*probe, first, second, dest / f"{name}.txt"], cwd=ROOT, check=True)
             root = Path(tmp) / "PSP"
         if "refill" in groups:

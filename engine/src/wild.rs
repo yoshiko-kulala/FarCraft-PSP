@@ -189,7 +189,7 @@ impl Game {
                 }
                 if !valid(p)
                     || queue.iter().any(|(q, _)| *q == p)
-                    || self.occupied(p)
+                    || self.blocks_creature(p)
                     || !matches!(self.block(p), 0 | 62 | 61)
                     || self.block(below(p)) == 0
                 {
@@ -225,24 +225,32 @@ impl Game {
             b.hp = b.hp.saturating_sub(3);
         }
         let under = below(p);
-        if let Some(q) = self.current(p).filter(|q| valid(*q) && !self.occupied(*q)) {
-            if q[1] < p[1] {
+        let current = self.current(p).filter(|q| valid(*q));
+        if current == Some(under)
+            || (valid(under)
+                && matches!(
+                    self.block(under),
+                    0 | crate::fluid::STREAM | crate::motion::OPEN
+                ))
+        {
+            // A busy shaft delays the fall. Only a floor ends it.
+            if !self.blocks_creature(under) {
+                b.cell = under;
                 b.fall = b.fall.saturating_add(1);
             }
-            b.cell = q;
             return true;
         }
-        if matches!(self.block(under), 0 | 62 | 61) && valid(under) && !self.occupied(under) {
-            b.cell = under;
-            b.fall = b.fall.saturating_add(1);
-            return true;
-        }
+        // Settle each landing before the channel can carry us over another lip.
         if b.fall > 3 {
             b.hp = b.hp.saturating_sub(b.fall - 3);
         }
         b.fall = 0;
         if b.hp == 0 {
             return !self.drop_stack(b.cell, rule.drop.0, rule.drop.1);
+        }
+        if let Some(q) = current.filter(|&q| !self.blocks_creature(q)) {
+            b.cell = q;
+            return true;
         }
         if b.wait > 0 {
             b.wait -= 1;
@@ -255,6 +263,10 @@ impl Game {
                 b.wait = recovery;
                 return true;
             }
+        }
+        // Keep close attacks, but do not climb out to bypass the queue.
+        if current.is_some() {
+            return true;
         }
         if let Some(next) = self.path_step(*b, target, rule) {
             b.face = (0..4)

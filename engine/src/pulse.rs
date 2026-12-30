@@ -81,13 +81,20 @@ impl Game {
         self.visitors.iter().any(|&v| p == v || p == above(v))
     }
     pub fn occupied(&self, p: Cell) -> bool {
+        self.occupied_by(p, |_| true)
+    }
+    // A stack can trigger a plate without supporting a falling creature.
+    pub(crate) fn blocks_creature(&self, p: Cell) -> bool {
+        self.occupied_by(p, |b| b.kind != crate::depot::DROP)
+    }
+    fn occupied_by(&self, p: Cell, blocks: impl Fn(&Body) -> bool) -> bool {
         self.player.overlaps(p)
             || self.other_at(p)
             || self
                 .sim
                 .regions
                 .get(&chunk(p))
-                .is_some_and(|r| r.bodies.values().any(|b| b.cell == p))
+                .is_some_and(|r| r.bodies.values().any(|b| b.cell == p && blocks(b)))
     }
     fn sample(&self, p: Cell, mut n: Node) -> (Node, bool) {
         let f = n.face;
