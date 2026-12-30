@@ -331,6 +331,10 @@ unsafe fn outline(game: &Game) -> Option<PlacementHint> {
     }
     let selected = game.bag.bar[game.material];
     let message = match game.placement(hit, selected) {
+        #[cfg(feature = "water-pail")]
+        Placement::Block(cell) if cell == hit.cell => {
+            return Some(PlacementHint::Message("R REPLACE WATER\0"));
+        }
         Placement::Vehicle(cell) | Placement::Block(cell) => {
             wire(game, cell, 0xffabea67);
             return None;

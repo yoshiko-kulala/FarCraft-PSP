@@ -19,6 +19,12 @@ impl Game {
                 || (self.sim.node(cell).is_none() && self.edits.get(cell).is_none()))
     }
 
+    // Restrict the recovery path to common, inert building blocks. Do not
+    // displace a stream, a lava source or the cell beyond a changed target.
+    pub(crate) fn can_plug_water(&self, item: u8) -> bool {
+        cfg!(feature = "water-pail") && !self.bag.creative && matches!(item, 1..=3 | 12)
+    }
+
     // A bucket may draw from an open sea surface without creating a hole.
     // Never treat placed water (even at the original sea height) as an
     // infinite reservoir or schedule a flood across the unloaded ocean.
@@ -72,7 +78,7 @@ impl Game {
                 return Placement::Blocked;
             }
             let material = if id == WATER_BUCKET { WATER } else { LAVA };
-            match self.block_placement(hit.adjacent, material) {
+            match self.block_placement(hit.adjacent, material, 0) {
                 Placement::Block(cell) => (cell, material, BUCKET),
                 reason => return reason,
             }
@@ -226,6 +232,67 @@ mod tests {
             assert_eq!(g.bag.count(BUCKET), 1);
         }
     }
+    #[cfg(feature = "water-pail")]
+    #[test]
+    fn plug_a_source_only_on_a_fresh_press_and_recover_the_earth() {
+        let mut g = pool(WATER);
+        g.bag.bar[g.material] = 2;
+        assert_eq!(g.placement(hit(SOURCE), 2), Placement::Empty);
+        assert!(g.bag.add(2, 3));
+        g.tick(pad(0));
+        assert_eq!(g.placement(g.hit.unwrap(), 2), Placement::Block(SOURCE));
+        for _ in 0..60 {
+            g.tick(pad(R));
+        }
+        assert_eq!(g.block(SOURCE), 2);
+        assert_eq!(g.block(above(SOURCE)), 0);
+        assert_eq!(g.sim.node(SOURCE), None);
+        assert_eq!(g.edit_count, 1);
+        assert_eq!(g.bag.count(2), 2);
+        let bytes = save::encode(&g, 1);
+        save::decode(&bytes).unwrap().restore(&mut g);
+        press(&mut g, START);
+        for _ in 0..12 {
+            g.tick(pad(crate::input::L));
+        }
+        assert_eq!(g.block(SOURCE), 0);
+        assert_eq!(g.bag.count(2), 3);
+        for id in [WATER, BUCKET, WATER_BUCKET] {
+            assert_eq!(g.bag.count(id), 0);
+        }
+    }
+
+    #[cfg(feature = "water-pail")]
+    #[test]
+    fn plugging_a_source_cannot_bury_a_player_or_drop_or_follow_a_stale_target() {
+        for occupant in 0..3 {
+            let mut g = pool(WATER);
+            assert!(g.bag.add(3, 1));
+            match occupant {
+                0 => g.player.pos = [13.5, 81., 8.5],
+                1 => g.visitors.push(SOURCE),
+                _ => assert!(g.drop_stack(SOURCE, 1, 1)),
+            }
+            assert_eq!(g.placement(hit(SOURCE), 3), Placement::Blocked);
+            assert!(!g.build_action(hit(SOURCE), 3));
+            assert_eq!(g.block(SOURCE), WATER);
+            assert_eq!(g.bag.count(3), 1);
+        }
+        let mut g = pool(WATER);
+        g.bag.bar[g.material] = 12;
+        assert!(g.bag.add(12, 1));
+        g.tick(pad(0));
+        let view = BuildView::at(&g, g.hit);
+        assert!(g.modify(SOURCE, LAVA));
+        g.tick_with_view(pad(R), view);
+        for _ in 0..30 {
+            g.tick(pad(R));
+        }
+        assert_eq!(g.block(SOURCE), LAVA);
+        assert_eq!(g.block(above(SOURCE)), 0);
+        assert_eq!(g.bag.count(12), 1);
+    }
+
     #[test]
     fn a_changed_source_requires_a_fresh_press() {
         let mut g = pool(WATER);

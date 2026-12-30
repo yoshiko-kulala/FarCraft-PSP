@@ -142,7 +142,7 @@ def check_pail_hint(raw, text):
     for i in range(0, len(raw), 3):
         x = i//3 % 138
         color = raw[i:i+3]
-        if color == b"\xff"*3 and 12 <= x < 124:
+        if color == b"\xff"*3 and 12 <= x < 12+8*len(text):
             slots.add((x-12)//8)
         elif color != (stripe if x < 4 else blue):
             raise ValueError("bucket hint exceeds its backing")

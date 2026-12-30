@@ -111,26 +111,44 @@ fn poured_channel() -> Vec<u8> {
     replay(&filled, WATER, true, 276, 51)
 }
 
-fn recover_poured(before: &[u8], dt: u32, left: u32, right: u32) -> Vec<u8> {
+fn legacy_channel() -> Vec<u8> {
+    let mut g = channel(WATER);
+    assert!(g.bag.take(ALLOY, 3));
+    assert!(g.bag.add(2, 3));
+    g.bag.bar[g.material] = 2;
+    let bytes = save::encode(&g, 1);
+    assert_eq!(bytes[4], 2);
+    bytes
+}
+
+fn recover_poured(before: &[u8], dt: u32, first: u32, second: u32, plug: bool) -> Vec<u8> {
     use farcraft::input::L;
     let guarded = cfg!(feature = "water-pail");
     let mut g = Game::new(Terrain::islands(7));
     save::decode(before).unwrap().restore(&mut g);
     g.paused = false;
-    assert_eq!(g.bag.bar[g.material], BUCKET);
+    let (first_key, second_key) = if plug { (R, L) } else { (L, R) };
+    assert_eq!(g.bag.bar[g.material], if plug { 2 } else { BUCKET });
     check_flow(&g, WATER);
     for t in 0..dt {
-        if t == left {
+        if t == first {
             assert_eq!(g.hit.unwrap().cell, SOURCE);
         }
-        if t == right {
-            assert_eq!(g.block(SOURCE), if guarded { WATER } else { 0 });
-            assert_eq!(g.bag.count(WATER), u16::from(!guarded));
+        if t == second {
+            if plug {
+                assert_eq!(g.block(SOURCE), 2);
+                assert_eq!(g.bag.count(2), 2);
+                assert_eq!(g.hit.unwrap().cell, SOURCE);
+                assert!((14..=19).all(|x| g.block([x, 81, 8]) == 0));
+            } else {
+                assert_eq!(g.block(SOURCE), if guarded { WATER } else { 0 });
+                assert_eq!(g.bag.count(WATER), u16::from(!guarded));
+            }
         }
-        let keys = if (left..left + 36).contains(&t) {
-            L
-        } else if (right..right + 36).contains(&t) {
-            R
+        let keys = if (first..first + 36).contains(&t) {
+            first_key
+        } else if (second..second + 36).contains(&t) {
+            second_key
         } else {
             0
         };
@@ -138,11 +156,21 @@ fn recover_poured(before: &[u8], dt: u32, left: u32, right: u32) -> Vec<u8> {
             keys,
             ..Input::default()
         });
-        if guarded && keys == L {
+        if guarded && !plug && keys == L {
             assert!(g.mining.is_none());
         }
     }
     check_flow(&g, 0);
+    if plug {
+        assert_eq!(g.edit_count, 2);
+        assert_eq!(g.bag.count(2), 3);
+        for id in [WATER, BUCKET, WATER_BUCKET] {
+            assert_eq!(g.bag.count(id), 0);
+        }
+        let bytes = save::encode(&g, 2);
+        assert_eq!(bytes[4], 2);
+        return bytes;
+    }
     assert_eq!(g.edit_count, 1);
     assert_eq!(g.bag.count(WATER_BUCKET), u16::from(guarded));
     assert_eq!(g.bag.count(BUCKET), u16::from(!guarded));
@@ -152,16 +180,31 @@ fn recover_poured(before: &[u8], dt: u32, left: u32, right: u32) -> Vec<u8> {
 
 #[test]
 fn mining_then_scooping_a_returned_source_only_gives_one_drop() {
-    let bytes = recover_poured(&poured_channel(), 276, 45, 135);
+    let bytes = recover_poured(&poured_channel(), 276, 45, 135, false);
     let mut game = Game::new(Terrain::islands(7));
     save::decode(&bytes).unwrap().restore(&mut game);
     assert!(save::encode(&game, 4) == bytes);
 }
 
+#[cfg(feature = "water-pail")]
+#[test]
+fn stop_a_legacy_water_channel_without_a_bucket_or_alloy() {
+    let bytes = recover_poured(&legacy_channel(), 276, 48, 135, true);
+    let mut game = Game::new(Terrain::islands(7));
+    save::decode(&bytes).unwrap().restore(&mut game);
+    assert!(save::encode(&game, 2) == bytes);
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if args[0] == "--placed" {
-        let original = poured_channel();
+    if matches!(args[0].as_str(), "--placed" | "--plug") {
+        let plug = args[0] == "--plug";
+        assert!(!plug || cfg!(feature = "water-pail"));
+        let original = if plug {
+            legacy_channel()
+        } else {
+            poured_channel()
+        };
         if args.len() == 2 {
             let mut file = std::fs::File::create_new(&args[1]).unwrap();
             std::io::Write::write_all(&mut file, &original).unwrap();
@@ -176,6 +219,7 @@ fn main() {
                 dt,
                 args[3].parse().unwrap(),
                 args[4].parse().unwrap(),
+                plug,
             );
             assert!(expected == stored);
             println!("placed source, {dt} ticks, exact {} bytes", stored.len());

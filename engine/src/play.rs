@@ -807,10 +807,18 @@ impl Game {
                     matches!(keys, L | R) && (pressed & keys != 0 || self.repeat == 0)
                 };
                 let selected = self.bag.bar[self.material];
-                let using_bucket = keys == R && crate::inventory::bucket(selected);
-                if using_bucket {
-                    // The returned container replaces the selected item. A
-                    // held button must never perform the inverse operation.
+                let single_press = keys == R
+                    && (crate::inventory::bucket(selected)
+                        || self.can_plug_water(selected)
+                            && (matches!(
+                                view,
+                                BuildView::Remote(Some((_, crate::fluid::WATER, _)))
+                            ) || self
+                                .hit
+                                .is_some_and(|h| self.block(h.cell) == crate::fluid::WATER)));
+                if single_press {
+                    // A held R must not undo a bucket exchange or build
+                    // a second block above a newly stopped water source.
                     self.consumed_buttons |= R;
                 }
                 if keys == R && crate::life::personal(selected) {
@@ -818,7 +826,7 @@ impl Game {
                     if pressed & R != 0 {
                         self.use_item(selected);
                     }
-                } else if ready && (!using_bucket || pressed & R != 0) {
+                } else if ready && (!single_press || pressed & R != 0) {
                     self.repeat = 11;
                     // Consume the press even when another builder has
                     // changed the target. Never retarget it through the wall.

@@ -241,10 +241,13 @@ impl Game {
             }
             return Placement::Vehicle(p);
         }
-        self.block_placement(hit.adjacent, id)
+        if self.can_plug_water(id) && self.block(hit.cell) == crate::fluid::WATER {
+            return self.block_placement(hit.cell, id, crate::fluid::WATER);
+        }
+        self.block_placement(hit.adjacent, id, 0)
     }
-    fn block_placement(&self, p: Cell, id: u8) -> Placement {
-        if !valid(p) || self.occupied(p) || self.block(p) != 0 {
+    fn block_placement(&self, p: Cell, id: u8, expected: u8) -> Placement {
+        if !valid(p) || self.occupied(p) || self.block(p) != expected {
             return Placement::Blocked;
         }
         if id == SEED && self.block(below(p)) != FIELD {

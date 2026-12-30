@@ -88,11 +88,29 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_coverage(row, True)
 
+    def test_water_stops_before_the_earth_can_be_recovered(self):
+        from check_intake import check_plug_colors
+        water = bytes.fromhex("60a1bd")
+        earth = bytes.fromhex("997c4c")
+        slate = bytes.fromhex("797a7f")
+        for a, b, first, second in ((water, water, "water", "water"), (earth, water, "earth", "water"),
+                                    (earth, slate, "earth", "slate"), (slate, slate, "slate", "slate")):
+            raw = (a*8 + bytes(104*3) + b*8 + bytes(24))*8
+            check_plug_colors(raw, first, second)
+            with self.assertRaises(ValueError):
+                check_plug_colors(raw, first, "earth")
+            with self.assertRaises(ValueError):
+                check_plug_colors(raw[:-1], first, second)
+
     def test_channel_requires_two_separate_held_buttons(self):
         from check_intake import stroke_starts
         rows = [dict(tick=660+t, buttons=256 if 48 < t <= 84 else 512 if 135 < t <= 171 else 0)
                 for t in range(277)]
         self.assertEqual(stroke_starts(rows), [48, 135])
+        plug = [dict(tick=r["tick"]-480, buttons={256: 512, 512: 256, 0: 0}[r["buttons"]]) for r in rows]
+        self.assertEqual(stroke_starts(plug, True), [48, 135])
+        with self.assertRaises(ValueError):
+            stroke_starts(plug)
         # A missing swap carries the next input over two ticks.
         self.assertEqual(stroke_starts(rows[:50] + rows[51:]), [48, 135])
         for t, key in [(50, 0), (90, 768), (137, 256), (172, 512)]:
