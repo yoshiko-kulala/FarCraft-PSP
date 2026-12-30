@@ -25,6 +25,33 @@ def sfo(keys):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_shore_coverage_needs_one_crossing_and_an_empty_queue(self):
+        from check_shore import check_coverage
+        start = dict(chunk_x=0, chunk_z=0, center_miss=0, rejected=0, fallback=0, pending=0)
+        end = dict(start, chunk_x=1)
+        row = [dict(end, fallback=i, pending=i) for i in range(13, -1, -1)]
+        self.assertEqual(check_coverage([start, *row], False), 13)
+        self.assertEqual(check_coverage([end], True), 0)
+        for rows in ([start], [start, *row[:-1]], [start, row[0], *row],
+                     [start, dict(end, fallback=14), *row], [start, *row, dict(end, pending=1)],
+                     [dict(start, center_miss=1), end], [start, dict(end, rejected=1)]):
+            with self.assertRaises(ValueError):
+                check_coverage(rows, False)
+        with self.assertRaises(ValueError):
+            check_coverage(row, True)
+
+    def test_shore_replay_requires_the_chosen_water_renderer(self):
+        from check_shore import check_stage
+        base = "FC SHORE\nFC EXIT\n"
+        surf = "FC SHALLOWS 4 49368 0\n"
+        self.assertEqual(check_stage(base, 0), 0)
+        self.assertEqual(check_stage(base + surf, 4), 49368)
+        for bad, radius in ((base, 4), (base + surf, 8), (base + surf, 0),
+                            (base + surf + surf, 4), (base + surf.replace(" 0", " 1"), 4),
+                            (base + "FC WADE\n", 0), (base + "FC RENEW\n", 0), (surf, 4)):
+            with self.assertRaises(ValueError):
+                check_stage(bad, radius)
+
     def test_open_lane_requires_the_nighttime_crossing(self):
         from check_demo import check_deck_pixels
         empty = bytes(148 * 40 * 3)

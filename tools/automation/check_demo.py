@@ -1659,6 +1659,10 @@ def main():
                 raise ValueError("restoring changed the survival save")
             if (dest / f"{prefix}-surface.png").read_bytes() != (dest / f"{prefix}-restored.png").read_bytes():
                 raise ValueError("restoring changed the survival view")
+            if bucket and not isolated:
+                # Only this test's new world, never a player's memory stick.
+                with (dest / "forged.fcs").open("xb") as out:
+                    out.write(original)
         if "survival" in groups:
             root = Path(tmp) / "survival/PSP"
             root.mkdir(parents=True)

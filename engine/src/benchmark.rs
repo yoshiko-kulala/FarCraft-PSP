@@ -55,6 +55,26 @@ pub fn wade(tick: u32) -> crate::input::Input {
     }
 }
 
+/// From the completed workshop on island 8111. The first 30 ticks
+/// leave time to release START after loading. Both legs use only a pad.
+pub fn shore(tick: u32, returning: bool) -> crate::input::Input {
+    use crate::input::{Input, CIRCLE, CROSS, R};
+    Input {
+        x: 0,
+        y: if !returning && (103..260).contains(&tick) {
+            -127
+        } else {
+            0
+        },
+        keys: match (returning, tick) {
+            (false, 30..70) | (true, 30..110) => CIRCLE,
+            (false, 77..96) => CROSS,
+            (false, 302..307) | (true, 139..144) => R,
+            _ => 0,
+        },
+    }
+}
+
 pub const N: i16 = 12;
 pub fn voxel(scene: &str, [x, y, z]: [i16; 3]) -> bool {
     if [x, y, z].iter().any(|v| !(0..N).contains(v)) {

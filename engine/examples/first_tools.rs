@@ -193,7 +193,119 @@ fn check(bytes: &[u8], expected: &Game) {
     assert_eq!(g.edits, expected.edits);
 }
 
+// Verify both legs against the *actual* previous generation, including the
+// clock and orientation left by the ordinary PBP's workshop playthrough.
+fn shore_leg(before: &[u8], elapsed: u32, returning: bool) -> Vec<u8> {
+    use farcraft::{
+        benchmark::shore,
+        fluid::{STREAM, WATER},
+        inventory::WATER_BUCKET,
+    };
+    let previous = save::decode(before).unwrap();
+    assert_eq!(previous.sequence, if returning { 2 } else { 1 });
+    let mut g = Game::new(Terrain::islands(7));
+    let seq = previous.sequence + 1;
+    previous.restore(&mut g);
+    assert_eq!(g.terrain, Terrain::islands(8111));
+    assert!(g.paused && g.building && !g.bag.creative);
+    assert_eq!(g.bag.count(BUCKET), u16::from(!returning));
+    assert_eq!(g.bag.count(WATER_BUCKET), u16::from(returning));
+    let start = g.ticks;
+    g.tick(Input {
+        keys: START,
+        ..Input::default()
+    });
+    let action = if returning { 139 } else { 302 };
+    assert!((action + 40..=action + 180).contains(&elapsed));
+    let sea = [24, 22, 8];
+    let sand = [20, 24, 8];
+    let mut source = None;
+    println!(
+        "resuming at {start} eye {:?} yaw {} pitch {}",
+        g.player.eye(),
+        g.player.yaw,
+        g.player.pitch
+    );
+    for t in 0..elapsed {
+        if t == action {
+            let h = g.hit.expect("expected shoreline in reach");
+            println!(
+                "tick {t} eye {:?} aiming {:?} adjacent {:?} block {}",
+                g.player.eye(),
+                h.cell,
+                h.adjacent,
+                g.block(h.cell)
+            );
+            if returning {
+                assert_eq!(g.block(h.cell), 4);
+                assert_eq!(g.block(h.adjacent), 0);
+                source = Some(h.adjacent);
+            } else {
+                assert_eq!(h.cell, sea);
+                assert!(g.sim.node(sea).is_none());
+                assert_eq!(g.block(sea), WATER);
+            }
+        }
+        g.tick(shore(t, returning));
+        if t >= action {
+            assert_eq!(g.bag.count(BUCKET), u16::from(returning));
+            assert_eq!(g.bag.count(WATER_BUCKET), u16::from(!returning));
+        }
+        assert_eq!(g.life.deaths, 0);
+        assert!(!g.sim.blocked && g.sim.deferred == 0);
+    }
+    assert_eq!(g.ticks, start + elapsed);
+    if let Some(cell) = source {
+        assert_eq!(g.sim.node(cell).unwrap().kind, WATER);
+        assert_eq!(g.block(sand), STREAM);
+    } else {
+        assert_eq!(g.block(sea), 0);
+    }
+    let result = save::encode(&g, seq);
+    save::decode(&result).unwrap().restore(&mut g);
+    assert!(save::encode(&g, seq) == result);
+    result
+}
+
+#[test]
+fn replay_the_forged_bucket_after_two_cold_starts() {
+    let bytes = save::encode(&play(false, Some("--bucket")), 1);
+    let full = shore_leg(&bytes, 390, false);
+    shore_leg(&full, 235, true);
+}
+
+fn compare_shore() {
+    let mut args = std::env::args().skip(2);
+    let initial = std::fs::read(args.next().unwrap()).unwrap();
+    check(&initial, &play(false, Some("--bucket")));
+    let mut before = initial;
+    for returning in [false, true] {
+        let actual = std::fs::read(args.next().unwrap()).unwrap();
+        let end = save::decode(&actual).unwrap();
+        let elapsed = end.ticks - save::decode(&before).unwrap().ticks;
+        let expected = shore_leg(&before, elapsed, returning);
+        if expected != actual {
+            let first = expected.iter().zip(&actual).position(|(a, b)| a != b);
+            panic!(
+                "first differing byte {first:?}, {} vs {} bytes",
+                expected.len(),
+                actual.len()
+            );
+        }
+        println!(
+            "exact shore save {} ticks +{} bytes {}",
+            end.ticks,
+            elapsed,
+            actual.len()
+        );
+        before = actual;
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--shore") {
+        return compare_shore();
+    }
     let arg = std::env::args().nth(1);
     if matches!(arg.as_deref(), Some("--tunnel" | "--alloy")) {
         use std::io::Write;

@@ -1377,6 +1377,8 @@ pub unsafe fn run() {
     }
     #[cfg(feature = "play-timing")]
     let mut timing = pace::Trace::new();
+    #[cfg(feature = "shore-route")]
+    let mut shore = None;
     let start = clock();
     let mut previous = start.wrapping_sub(16667);
     while !game.quit {
@@ -1437,7 +1439,17 @@ pub unsafe fn run() {
                 }
             });
         }
-        #[cfg(not(feature = "wade"))]
+        #[cfg(all(feature = "shore-route", not(feature = "wade")))]
+        {
+            let playing = !game.paused && !game.panel && input.keys == 0;
+            game.advance(us, |tick| match shore {
+                Some((start, returning)) if playing => {
+                    farcraft::benchmark::shore(tick.wrapping_sub(start), returning)
+                }
+                _ => input,
+            });
+        }
+        #[cfg(not(any(feature = "wade", feature = "shore-route")))]
         game.advance(us, |_| input);
         #[cfg(feature = "play-timing")]
         if game.paused || game.panel || game.action.is_some() {
@@ -1478,6 +1490,10 @@ pub unsafe fn run() {
                         let t = Terrain::islands(game.seed());
                         crate::ui::loading("GENERATING ISLANDS...\0");
                         game = Game::new(t);
+                        #[cfg(feature = "shore-route")]
+                        {
+                            shore = None;
+                        }
                         revision = None;
                         game.bind(world);
                         game.old = input.keys;
@@ -1519,6 +1535,15 @@ pub unsafe fn run() {
                             None
                         };
                         s.restore(&mut game);
+                        #[cfg(feature = "shore-route")]
+                        {
+                            use farcraft::inventory::{BUCKET, WATER_BUCKET};
+                            let pails = (game.bag.count(BUCKET), game.bag.count(WATER_BUCKET));
+                            shore = (world == 0
+                                && game.terrain == Terrain::islands(8111)
+                                && matches!(pails, (1, 0) | (0, 1)))
+                            .then_some((game.ticks, pails.1 == 1));
+                        }
                         game.bind(world);
                         game.old = input.keys;
                         if kept.is_some() {
@@ -1712,6 +1737,8 @@ pub unsafe fn run() {
     crate::emit("FC RENEW\n");
     #[cfg(feature = "wade")]
     crate::emit("FC WADE\n");
+    #[cfg(feature = "shore-route")]
+    crate::emit("FC SHORE\n");
     #[cfg(feature = "shallows")]
     {
         line.clear();

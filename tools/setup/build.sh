@@ -201,6 +201,13 @@ if [[ $FC_SHALLOWS != 0 || $FC_WADE == 1 ]]; then
     [[ $FC_SHALLOWS =~ ^(0|4|8)$ && $target == ppsspp && $language == rust &&
        $FC_SCENE == play && $FC_TIMELINE == 1 && $FC_RENDER == stable && $FC_LIGHTING == local ]] || exit 2
 fi
+export FC_SHORE=${FC_SHORE:-0}
+[[ $FC_SHORE =~ ^[01]$ ]] || exit 2
+if [[ $FC_SHORE == 1 ]]; then
+    [[ $target == ppsspp && $language == rust && $FC_SCENE == play &&
+       $FC_TIMELINE == 1 && $FC_RENDER == stable && $FC_LIGHTING == local &&
+       $FC_WADE == 0 && $FC_WATER_RENEW == 0 && $FC_LOCAL_TILES == 0 ]] || exit 2
+fi
 export FC_POOL=${FC_POOL:-auto}
 [[ $FC_POOL == auto || ( $FC_POOL =~ ^(off|walls)$ && $target == ppsspp && $FC_SCENE == play && $language == rust ) ]] || exit 2
 export FC_ITEMS=${FC_ITEMS:-parcels}
@@ -379,6 +386,11 @@ else
                     features+=(--features local-tiles)
                     out=$out-tiles
                 fi
+                mkdir -p "$out"
+            fi
+            if [[ $FC_SHORE == 1 ]]; then
+                features+=(--features shore-route)
+                out=$out-shore
                 mkdir -p "$out"
             fi
             if [[ $FC_WADE == 1 ]]; then
