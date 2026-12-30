@@ -46,7 +46,18 @@ impl Planes {
             self.rows[..skip].fill(0x3ffff);
             s.0[..skip * 18].fill(3);
         }
-        for (i, row) in s.0.chunks_exact_mut(18).enumerate().skip(skip) {
+        // The halo includes the top face of the previous section. Only
+        // skip natural air. Edits in any of the nine chunks still get
+        // overlaid afterwards, including edits one level above the core.
+        let end = if path == Path::Crest {
+            let n = (t.max_height() + 2 - y).clamp(0, 18) as usize * 18;
+            self.rows[n..].fill(0);
+            s.0[18 * n..].fill(0);
+            n
+        } else {
+            self.rows.len()
+        };
+        for (i, row) in s.0[..18 * end].chunks_exact_mut(18).enumerate().skip(skip) {
             let z = i % 18;
             let h = y + (i / 18) as i32 - 1;
             let mut bits = 0;
@@ -236,4 +247,55 @@ fn buried_floor_is_bounded_by_every_column_of_the_halo() {
     assert_eq!(covered, [true; 3]);
     extern crate std;
     std::println!("skipped {n} planes in 338 bottom sections");
+}
+
+#[test]
+fn skipping_air_above_a_tile_matches_all_faces_even_for_edited_halos() {
+    use crate::meshing::{mesh, Method};
+    use crate::terrain::Terrain;
+    let mut tile = Tile::default();
+    let mut expected = Section::default();
+    let mut actual = Section::default();
+    let mut planes = Planes::default();
+    let mut nonempty = 0;
+    for terrain in [Terrain::classic(7), Terrain::islands(73)] {
+        for k in [[-1, -1], [0, 0], [12, -5], [-11, 41]] {
+            let [x, z] = k.map(|v| v * 16);
+            tile.generate(terrain, x, z);
+            let mut edits = Edits::default();
+            for [dx, y, dz, id] in [
+                [-1, 80, 4, 3],
+                [0, 80, 4, 5],
+                [15, 79, 0, 11],
+                [16, 79, 0, 3],
+                [2, 95, 15, 17],
+                [2, 95, 16, 3],
+                [3, 48, -1, 7],
+                [3, 47, 0, 63],
+            ] {
+                edits.set(terrain, [x + dx, y, z + dz], id as u8);
+            }
+            for changes in [&Edits::default(), &edits] {
+                for y in [16, 32, 48, 80, 0, 64] {
+                    tile.fill(&mut expected, y);
+                    changes.overlay(&mut expected, k, y);
+                    // Simulate stale cells from a taller or denser section.
+                    actual.0.fill(255);
+                    planes.generate(&tile, &mut actual, y, k, changes, Path::Crest);
+                    assert!(actual.0 == expected.0);
+                    let mut a = Vec::new();
+                    let mut b = Vec::new();
+                    mesh(&expected, Method::Binary, |q| a.push(q));
+                    for d in 0..6 {
+                        planes.emit(&actual, d, false, |q| b.push(q))
+                    }
+                    assert_eq!(a, b);
+                    if y == 80 && !b.is_empty() {
+                        nonempty += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(nonempty, 8);
 }

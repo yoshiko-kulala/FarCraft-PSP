@@ -29,6 +29,8 @@ splice-lead = ["splice-columns", "splice-prepare"]
 splice-strips = ["splice-columns","farcraft/splice-strips"]
 splice-lead-strips = ["splice-strips", "splice-lead"]
 splice-cross = ["splice-lead-strips"]
+splice-fused = ["splice-cross"]
+splice-crest = ["splice-fused"]
 splice-rows = ["splice", "farcraft/splice-rows"]
 spans = ["farcraft/spans"]
 

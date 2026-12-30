@@ -319,7 +319,8 @@ impl Scene {
             "portals" => farcraft::stream::Path::Portals,
             "patchbits" => farcraft::stream::Path::PatchBits,
             "materials" => farcraft::stream::Path::Materials,
-            "masks" => farcraft::stream::Path::Masked,
+            "masks" | "splice-fused" => farcraft::stream::Path::Masked,
+            "splice-crest" => farcraft::stream::Path::Crest,
             "buried" => farcraft::stream::Path::Buried,
             "slices" | "adaptive" | "carry" => farcraft::stream::Path::Sliced,
             _ => farcraft::stream::Path::Standard,
@@ -385,9 +386,11 @@ impl Scene {
         if matches!(crate::RENDER, "footprint" | "splice-mask") && cull {
             h.enable_footprint();
         }
+        #[cfg(any(feature = "fringe", feature = "splice"))]
+        let horizon_mode = crate::horizon_renderer();
         #[cfg(feature = "fringe")]
         if matches!(
-            crate::RENDER,
+            horizon_mode,
             "fringe"
                 | "splice-fringe"
                 | "splice-queue"
@@ -402,18 +405,18 @@ impl Scene {
             h.enable_fringe();
         }
         #[cfg(feature = "splice")]
-        if cull && (crate::RENDER == "splice" || crate::RENDER.starts_with("splice-")) {
+        if cull && (horizon_mode == "splice" || horizon_mode.starts_with("splice-")) {
             h.enable_splice();
             #[cfg(feature = "splice-pack")]
             if !matches!(
-                crate::RENDER,
+                horizon_mode,
                 "splice" | "splice-mask" | "splice-rows" | "splice-fringe"
             ) {
                 h.enable_packing();
             }
             #[cfg(feature = "splice-scroll")]
             if matches!(
-                crate::RENDER,
+                horizon_mode,
                 "splice-scroll"
                     | "splice-retire"
                     | "splice-lattice"
@@ -426,11 +429,11 @@ impl Scene {
                     | "splice-lead-strips"
                     | "splice-cross"
             ) {
-                h.enable_scroll_reuse(crate::RENDER != "splice-scroll");
+                h.enable_scroll_reuse(horizon_mode != "splice-scroll");
             }
             #[cfg(feature = "splice-lattice")]
             if matches!(
-                crate::RENDER,
+                horizon_mode,
                 "splice-lattice"
                     | "splice-shade"
                     | "splice-queue"
@@ -441,11 +444,11 @@ impl Scene {
                     | "splice-lead-strips"
                     | "splice-cross"
             ) {
-                h.enable_patch_sampling(crate::RENDER != "splice-lattice");
+                h.enable_patch_sampling(horizon_mode != "splice-lattice");
             }
             #[cfg(feature = "splice-columns")]
             if matches!(
-                crate::RENDER,
+                horizon_mode,
                 "splice-columns"
                     | "splice-lead"
                     | "splice-strips"
@@ -455,14 +458,14 @@ impl Scene {
                 h.enable_columns();
                 #[cfg(feature = "splice-strips")]
                 if matches!(
-                    crate::RENDER,
+                    horizon_mode,
                     "splice-strips" | "splice-lead-strips" | "splice-cross"
                 ) {
                     h.enable_strips();
                 }
             }
             #[cfg(feature = "splice-rows")]
-            if crate::RENDER == "splice-rows" {
+            if horizon_mode == "splice-rows" {
                 h.enable_seam_rows();
             }
         }
@@ -610,16 +613,17 @@ impl Scene {
                 return;
             }
         }
+        let horizon_mode = crate::horizon_renderer();
         let lead = matches!(
-            crate::RENDER,
+            horizon_mode,
             "splice-lead" | "splice-lead-strips" | "splice-cross"
         );
-        let guard = lead || matches!(crate::RENDER, "guard" | "splice-prepare");
+        let guard = lead || matches!(horizon_mode, "guard" | "splice-prepare");
         let begin = if guard { crate::clock() } else { 0 };
         self.prepare_step(&g.edits, Some((g.origin, &g.tile)));
         if guard && self.edit_started.is_none() {
             if let Some(h) = self.horizon.as_mut().filter(|h| {
-                if crate::RENDER == "splice-cross" {
+                if horizon_mode == "splice-cross" {
                     true
                 } else if lead {
                     h.deferred == 0
@@ -632,7 +636,7 @@ impl Scene {
                 // Prioritize detail. The queued lattice experiment may spend
                 // spare time only when both budgets have a millisecond left.
                 let room = budget.saturating_sub(t.wrapping_sub(begin));
-                let allowed = if lead || crate::RENDER == "splice-prepare" {
+                let allowed = if lead || horizon_mode == "splice-prepare" {
                     room >= 1_000 && t.wrapping_sub(self.frame_start) <= 14_500
                 } else {
                     room >= 3_000
@@ -641,7 +645,7 @@ impl Scene {
                     if lead {
                         // Include even the checks that predict no crossing.
                         #[cfg(feature = "splice-lead")]
-                        if crate::RENDER == "splice-cross" && h.deferred > 0 {
+                        if horizon_mode == "splice-cross" && h.deferred > 0 {
                             h.prepare_crossing(g.terrain, g.player);
                         } else {
                             h.anticipate(g.terrain, g.player);

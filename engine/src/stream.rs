@@ -109,6 +109,7 @@ pub enum Path {
     Standard,
     Portals,
     Masked,
+    Crest,
     Buried,
     Materials,
     PatchBits,
@@ -633,7 +634,12 @@ impl Stream {
             }
         } else if matches!(
             self.path,
-            Path::Masked | Path::Buried | Path::Materials | Path::PatchBits | Path::Sliced
+            Path::Masked
+                | Path::Crest
+                | Path::Buried
+                | Path::Materials
+                | Path::PatchBits
+                | Path::Sliced
         ) {
             let w = &mut self.work;
             let mut ok = true;

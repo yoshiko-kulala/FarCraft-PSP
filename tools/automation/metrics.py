@@ -111,7 +111,8 @@ def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
 def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7, view="full",
           radius=6, far=512, renderer="stable", *, timeline=None):
     anticipatory = renderer in ("splice-lead", "splice-lead-strips")
-    guard = anticipatory or renderer in ("guard", "splice-prepare", "splice-cross")
+    crossing = renderer in ("splice-cross", "splice-fused", "splice-crest")
+    guard = anticipatory or crossing or renderer in ("guard", "splice-prepare")
     replay = renderer in ("paced", "staged", "ahead")
     prefix = f"PV {run} "
     rows = [s[len(prefix):].split() for s in text.splitlines() if s.startswith(prefix)]
@@ -274,7 +275,7 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         if scenario != "glide" or view != "full":
             raise ValueError("timeline requires a full flight")
         records = frame_timeline(timings, samples, result, preload=preload,
-                                 anticipatory=None if renderer == "splice-cross" else anticipatory)
+                                 anticipatory=None if crossing else anticipatory)
         if preload is not None:
             horizon = [r["horizon_us"] for r in records]
             result.update(horizon_us=sum(horizon), marks_us=result["lod_us"] - sum(horizon),

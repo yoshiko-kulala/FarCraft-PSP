@@ -7,6 +7,13 @@ mod graphics;
 mod replay;
 mod scene;
 const RENDER: &str = env!("FC_RENDER");
+/// Isolate the detail mesher while holding all horizon choices fixed.
+fn horizon_renderer() -> &'static str {
+    match RENDER {
+        "splice-fused" | "splice-crest" => "splice-cross",
+        other => other,
+    }
+}
 const VIEW: &str = env!("FC_VIEW");
 mod sky;
 mod storage;
@@ -569,7 +576,7 @@ unsafe fn benchmark() {
         emit(&line);
     }
     if matches!(
-        RENDER,
+        horizon_renderer(),
         "guard" | "splice-prepare" | "splice-lead" | "splice-lead-strips" | "splice-cross"
     ) {
         let land = landscape.as_ref().unwrap();
