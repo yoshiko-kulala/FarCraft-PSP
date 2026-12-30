@@ -29,6 +29,8 @@ struct Column {
     flow: [i8; 2],
     #[cfg(feature = "water-grade")]
     drop_eighths: u8,
+    #[cfg(feature = "water-grade")]
+    held: bool,
 }
 impl Column {
     fn sample(mut get: impl FnMut(i32) -> u8) -> Self {
@@ -84,6 +86,7 @@ pub struct Shallows {
     splits: usize,
     #[cfg(feature = "ripples")]
     phase: u8,
+    waiting: bool,
     cached: Vec<Cached>,
     pub direct: bool,
     pub dirty: bool,
@@ -95,8 +98,25 @@ pub struct Shallows {
 impl Shallows {
     // Call after the previous GE fence and before draining edited sections.
     pub fn begin(&mut self, g: &Game, base: [i32; 2], eye: [f32; 3], radius: i32) {
-        self.sample(g, base, eye, radius);
+        self.sample(g, base, eye, radius, None);
         #[cfg(feature = "ripples")]
+        self.refresh_currents(g, base);
+    }
+
+    // After dirty sections have been marked and any replacements
+    // published, keep the water and the bank on the same mesh revision.
+    #[cfg(feature = "water-grade")]
+    pub fn begin_resident(
+        &mut self,
+        g: &Game,
+        base: [i32; 2],
+        eye: [f32; 3],
+        radius: i32,
+        stream: &crate::stream::Stream,
+        edited: bool,
+    ) {
+        self.waiting |= edited;
+        self.sample(g, base, eye, radius, Some(stream));
         self.refresh_currents(g, base);
     }
 
@@ -113,6 +133,10 @@ impl Shallows {
         let mut changed = false;
         for (index, c) in self.columns.iter_mut().enumerate() {
             if c.depth == 0 || c.blocks[c.start] != STREAM {
+                continue;
+            }
+            #[cfg(feature = "water-grade")]
+            if c.held {
                 continue;
             }
             // A pressure update can reverse the flow without changing
@@ -153,7 +177,14 @@ impl Shallows {
         }
     }
 
-    fn sample(&mut self, g: &Game, base: [i32; 2], eye: [f32; 3], radius: i32) {
+    fn sample(
+        &mut self,
+        g: &Game,
+        base: [i32; 2],
+        eye: [f32; 3],
+        radius: i32,
+        resident: Option<&crate::stream::Stream>,
+    ) {
         let stationary = self.eye == eye;
         self.splits = 0;
         self.eye = eye;
@@ -162,7 +193,8 @@ impl Shallows {
         let x = u + 16 * base[0];
         let z = v + 16 * base[1];
         let key = (g.terrain, [x, y, z], radius);
-        let fresh = self.key == Some(key) && g.pending.is_empty();
+        let same = self.key == Some(key);
+        let fresh = same && g.pending.is_empty() && !self.waiting;
         self.dirty = false;
         if fresh && stationary && self.direct {
             return;
@@ -176,8 +208,10 @@ impl Shallows {
         }
         self.key = Some(key);
         self.radius = 0;
-        self.columns.clear();
+        self.waiting = false;
         if !matches!(radius, 4 | 8) || !(2..=HEIGHT + DROP as i32).contains(&y) {
+            self.columns.clear();
+            self.side = 0;
             return;
         }
         // The last stream cell is six steps from a source. Extending
@@ -186,14 +220,36 @@ impl Shallows {
         // transparency radius stays unchanged, as do seas without nodes.
         let span = if cfg!(feature = "water-grade") && g.sim.nodes != 0 {
             radius.max(6)
+        } else if same && resident.is_some() {
+            // Removing the last node can still leave its mesh on screen.
+            self.side / 2 - 1
         } else {
             radius
         };
         let edge = span + 1;
+        let previous = resident.filter(|_| same && self.side == edge * 2 + 1);
         self.side = edge * 2 + 1;
-        self.columns.reserve((self.side * self.side) as usize);
+        if previous.is_none() {
+            self.columns.clear();
+            self.columns.reserve((self.side * self.side) as usize);
+        }
         for wz in z - edge..=z + edge {
             for wx in x - edge..=x + edge {
+                let i = ((wz - z + edge) * self.side + wx - x + edge) as usize;
+                #[cfg(feature = "water-grade")]
+                if let Some(stream) = previous {
+                    let key = crate::stream::key(wx, wz);
+                    let slot = &stream.slots[stream.index(key)];
+                    if slot.key == Some(key) && slot.dirty_sections != 0 {
+                        let c = &mut self.columns[i];
+                        c.held = true;
+                        self.waiting = true;
+                        if c.depth != 0 {
+                            self.radius = radius;
+                        }
+                        continue;
+                    }
+                }
                 let [u, v] = [wx - g.origin[0], wz - g.origin[1]];
                 let c = if (-1..=16).contains(&u) && (-1..=16).contains(&v) {
                     g.tile.col(u, v)
@@ -207,7 +263,11 @@ impl Shallows {
                 if col.depth != 0 {
                     self.radius = radius;
                 }
-                self.columns.push(col);
+                if previous.is_some() {
+                    self.columns[i] = col;
+                } else {
+                    self.columns.push(col);
+                }
             }
         }
         self.direct = self.clearance();
@@ -759,6 +819,49 @@ mod tests {
         assert!(s.dirty && g.pending.is_empty());
         assert_eq!(changed.last().unwrap()[1], 81.75);
         assert_eq!(&changed[..24], &original[..24]);
+    }
+
+    #[cfg(feature = "water-grade")]
+    #[test]
+    fn pending_removal_keeps_the_previous_bed_until_its_chunk_is_published() {
+        use crate::stream::{Stream, DETAIL_LIMIT};
+        let mut g = Game::new(Terrain::islands(7));
+        let mut stream = Stream::new(g.terrain, 1, DETAIL_LIMIT);
+        let a = [-1, 81, -1];
+        let b = [0, 81, -1];
+        let slot = stream.index([-1, -1]);
+        stream.slots[slot].key = Some([-1, -1]);
+        for p in [a, b] {
+            assert!(g.replace(crate::dynamics::below(p), 3, 0));
+            assert!(g.replace(p, WATER, 0));
+        }
+        let mut s = Shallows::default();
+        let eye = [0.5, 83.59, 0.5];
+        let top_a = top(15, 15, 1, 1, 3, WATER);
+        let top_b = top(0, 15, 1, 1, 3, WATER);
+        g.pending.clear();
+        s.begin_resident(&g, [0, 0], eye, 4, &stream, false);
+        assert!(submit(&mut s, &top_a, -16, -16, 0.).is_empty());
+        assert!(submit(&mut s, &top_b, 0, -16, 0.).is_empty());
+        s.finish();
+        assert!(g.replace(a, 0, 0));
+        assert!(g.replace(b, 0, 0));
+        g.pending.clear();
+        stream.dirty_sections([-1, -1], 1 << 5);
+        // Only A still uses the old water mesh. B must not keep the
+        // stale top even though the two columns used to touch.
+        for edited in [true, false] {
+            s.begin_resident(&g, [0, 0], eye, 4, &stream, edited);
+            assert!(submit(&mut s, &top_a, -16, -16, 0.).is_empty());
+            assert!(s.eligible(0, 82, -1, WATER).is_none());
+            s.finish();
+            assert!(s.waiting && s.surfaces.iter().any(|p| p.color >> 24 < 255));
+        }
+        stream.slots[slot].dirty_sections = 0;
+        s.begin_resident(&g, [0, 0], eye, 4, &stream, false);
+        s.finish();
+        assert!(!s.waiting && s.surfaces.is_empty() && s.beds.is_empty());
+        assert!(s.eligible(-1, 82, -1, WATER).is_none());
     }
 
     #[cfg(feature = "water-grade")]

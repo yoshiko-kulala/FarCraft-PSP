@@ -370,7 +370,9 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     if crate::scene::pool_walls_enabled() {
         scene.pool.refresh(game, p.base, p.eye());
     }
-    #[cfg(feature = "shallows")]
+    #[cfg(feature = "water-grade")]
+    let edited = !game.pending.is_empty();
+    #[cfg(all(feature = "shallows", not(feature = "water-grade")))]
     scene.shallows.begin(
         game,
         p.base,
@@ -399,6 +401,15 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             Some((game.origin, &game.tile)),
         );
     }
+    #[cfg(feature = "water-grade")]
+    scene.shallows.begin_resident(
+        game,
+        p.base,
+        p.eye(),
+        4,
+        scene.stream.as_ref().unwrap(),
+        edited,
+    );
     if crate::SCENE == "play"
         || matches!(
             crate::VIEW,
