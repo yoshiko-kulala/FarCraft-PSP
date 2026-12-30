@@ -22,6 +22,8 @@ Open **`build/demo/EBOOT.PBP`** in PPSSPP, or copy it into a new `PSP/GAME/FARCR
 
 For the optional PPSSPP terrain preview, run `FC_SCENE=play FC_RENDER=splice-quads ./tools/setup/build.sh rust ppsspp 1` and open `build/preview-ppsspp/EBOOT.PBP` in PPSSPP. This build keeps 13×13 detailed chunks and a 512 m horizon. It uses its own three islands under `ms0:/PSP/FARCRAFT_PREVIEW`. To return to the standard renderer and saves, open `build/demo/EBOOT.PBP`. [Timed comparisons (ja)](docs/benchmarks/60fps.md#操作中の画面交換と同じ視点の比較) include missed refreshes while building. The preview is for PPSSPP only.
 
+To try scheduling edits while the GE draws, run `FC_SCENE=play FC_RENDER=splice-quads FC_LIGHTING=deferred FC_EDIT_MS=auto ./tools/setup/build.sh rust ppsspp 1`. Open `build/preview-ppsspp-auto/EBOOT.PBP` in PPSSPP. Both previews share the same three test islands. The target outline may move before the new surface appears. The [edit tests (ja)](docs/benchmarks/optimization-history.md#床の編集と次の区画の再計算) compare the two effects.
+
 The PBP adds 15 original patterns to distinguish rails, crates and machinery. Run `FC_EQUIPMENT=classic ./tools/setup/demo.sh 7` to build it with the earlier textures. The short PSPLink build always uses the earlier textures.
 
 Rooms with many PEARL lights update nearby shadows when you build. To compare the original lighting code, use `FC_LIGHTING=classic ./tools/setup/demo.sh 7`. The short PSPLink build keeps the earlier settings.

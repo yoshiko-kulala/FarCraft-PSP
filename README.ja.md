@@ -29,6 +29,8 @@ cd FarCraft-PSP
 
 PPSSPP 専用の地形描画の試験版は `FC_SCENE=play FC_RENDER=splice-quads ./tools/setup/build.sh rust ppsspp 1` で作ります。PPSSPP で `build/preview-ppsspp/EBOOT.PBP` を開いてください。詳細 13×13、遠景 512 m を維持し、試験用の島 3 枠は `ms0:/PSP/FARCRAFT_PREVIEW` に保存します。`build/demo/EBOOT.PBP` を開くと通常版の描画と保存先に戻ります。[操作中の測定](docs/benchmarks/60fps.md#操作中の画面交換と同じ視点の比較)では建築時に画面更新の遅れが残っています。
 
+GE の描画中に編集の再計算を進める試験版は `FC_SCENE=play FC_RENDER=splice-quads FC_LIGHTING=deferred FC_EDIT_MS=auto ./tools/setup/build.sh rust ppsspp 1` で作ります。PPSSPP で `build/preview-ppsspp-auto/EBOOT.PBP` を開いてください。試験版同士は同じ 3 枠を使います。選択枠が地形の更新より先に動く場合があります。[編集の比較](docs/benchmarks/optimization-history.md#床の編集と次の区画の再計算)に両方の反映時点を記載しています。
+
 通常版は線路、収納箱、機械を見分けやすくするため、独自の模様を 15 種追加しています。`FC_EQUIPMENT=classic ./tools/setup/demo.sh 7` で従来の模様に戻せます。短時間の PSPLink 版は常に従来の表示です。
 
 通常版では PEARL を並べた部屋での建築時に、周囲の影の更新を効率化しました。`FC_LIGHTING=classic ./tools/setup/demo.sh 7` で従来の照明処理と比較できます。短時間の PSPLink 版は従来の設定です。

@@ -1178,3 +1178,16 @@ python3 tools/automation/check_demo.py --preview-quads --group race --group dens
 - 地上発進で 58 m 先で停止。上昇後は 100 m を 200 tick で完走。加速中からの再開は 468 tick、自己ベスト 277 tick、238 B が PC と一致。以前の通常版に対して 11 枚中 4 枚に差。実時間の指定だけでは同じ地点に揃わないため、[入力と視点も照合した](60fps.md#操作中の画面交換と同じ視点の比較)。
 
 b7e76fb で計測を切った通常版も作り直し、`--group workshop` を追加して再試験した。PBP の SHA-256 先頭 19655ed3、短時間版 PRX は 3fc254ba。PPSSPP では通常版 PBP で 17 回正常終了、62 枚を取得。768a1c7 の試験版と共通の 58 枚は、崖に向かう出発直後と競技の終了画面を除く 56 枚が一致した。通常版は競技 200 tick、加速中からの再開は自己ベスト 277 tick。窯からの搬出まで 677 tick、447 B が PC の連続プレイと一致。PRX はビルドのみ。
+
+## 自動予算版を操作して建築と滑空を試す
+
+d1fee82 で描画計測を切った PPSSPP 用 PBP を作成。SHA-256 先頭 ced43200。試験版の地形描画に、[次の再計算の時間を見積もる方式](optimization-history.md#床の編集と次の区画の再計算)を加えた。編集ごとの確認枠は表示し、編集のタイミングを操作側で補正していない。通常版と保存先は別で、2 種類の試験版は同じ 3 枠を使う。自動検査は毎回空の一時メモリースティックで実行する。
+
+```sh
+FC_LIGHTING=deferred FC_EDIT_MS=auto python3 tools/automation/check_demo.py \
+  --preview-quads --group archive --group workshop --group race --group survival --group density
+```
+
+14 起動で 49 枚を記録し、試験版の識別、編集方式、終了を確認。大きな島、作業場、密集した島の 33 枚は b7e76fb の通常版と一致。滑空は通常版と比較して崖へ向かう出発と 100 m 競技の終了に差があり、768a1c7 の試験版と比較した 11 枚は一致。上昇後の完走記録は 200 tick。加速中の保存から再開した 468 tick で自己ベスト 277 tick、保存 238 B が PC と一致した。
+
+サバイバルで MEADOW を採取し、SEED を 1 個作った。採取中のゲージと持ち物の変化を画像で確認し、作成した種が保存内容に含まれることを検査した。

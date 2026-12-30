@@ -131,3 +131,15 @@ PC で `cargo run --release --locked --manifest-path engine/Cargo.toml --feature
 全 44,257 件で当該形式と一致。216,000 tick で PLUME 2,412、GRAIN 248、BASALT 835、全品目 3,966、最大 4 物体、繰り越し 0。単独、途中復元、4 人の模擬通信で最終保存 10,341 B が一致。4 人の実行は PC 上で 20,660 ms、ヒープ要求量の最大差は 299,486 B。実機の稼働時間やメモリの指標には使わない。
 
 別途、PPSSPP 4 台の通常版 05c92423 で 12 ms の遅延を指定。全ゲストが初回の FCN3 を使用。設備数・物体数・生産数を 28 時点、延べ 41 件照合。PPSSPP の試験は 30 秒。
+
+## 操作試験版と同じエンジン設定で運転する
+
+d1fee82 の [自動予算版](experiments.md#自動予算版を操作して建築と滑空を試す)に合わせ、PC 上で地形列の再利用や照明などの機能を有効にして検査した。PC で描画や PSP の時間管理は実行していない。
+
+```sh
+cargo run --release --locked --manifest-path engine/Cargo.toml \
+  --features equipment,shade-table,spans,edit-words,lamp-grid,lamp-roofs,lamp-reach,lamp-retain,lamp-stride,slide-tile,splice-quads,splice-xz,splice-slopes,splice-prefix,splice-perimeter,splice-arrival,splice-strips \
+  --example foundry -- --bounds-hour
+```
+
+216,000 tick、7 設備、PLUME 2,412、GRAIN 248、BASALT 835、全品目 3,966、最大 4 物体、処理の繰り越し 0。単独 369 ms、途中復元 388 ms、4 人の模擬通信 23,653 ms。最終保存 10,341 B がすべて一致した。従来の拡張形式で 14,758 件ずつ 2 人、途中で基本形式に接続し直した 1 人で 14,741 件、計 44,257 件の占有判定を照合。実機の 1 時間運転は未実施。
