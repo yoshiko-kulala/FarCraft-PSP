@@ -96,7 +96,11 @@ diagnostic=0
 if [[ $FC_VIEW == bend && $target == ppsspp && $PV_LINK == 0 &&
       ( $FC_TIMELINE == 1 || $FC_COVERAGE == 1 ) && $FC_RENDER =~ ^(masks|slices|adaptive|adaptive-15)$ ]]; then
     diagnostic=1
-elif [[ $FC_VIEW =~ ^(current|bend|tower-deck|tower-farm)$ && $FC_RENDER != stable ]]; then
+elif [[ $FC_VIEW == tower-farm && $FC_RENDER != stable ]]; then
+    [[ $target == ppsspp && $PV_LINK == 0 &&
+       $FC_RENDER =~ ^(window|sky-limit|sky-copy|sky-merge|sky-window|sky-cycle)$ ]] || exit 2
+    diagnostic=1
+elif [[ $FC_VIEW =~ ^(current|bend|tower-deck)$ && $FC_RENDER != stable ]]; then
     [[ ( $target == ppsspp && $PV_LINK == 0 && $FC_RENDER == window ) || $deck_window == 1 ]] || exit 2
     diagnostic=1
 fi

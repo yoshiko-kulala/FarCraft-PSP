@@ -16,7 +16,7 @@ import sys
 import tempfile
 from time import monotonic, sleep
 
-from metrics import BEND_TRACES, CROSSING_MODES, SAVE_TRIALS, check_power, check_trial_reference, parse, memory_snapshot, postwait_metrics
+from metrics import BEND_TRACES, CROSSING_MODES, FARM_RENDERERS, SAVE_TRIALS, check_power, check_trial_reference, parse, memory_snapshot, postwait_metrics
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / ".local"
@@ -413,7 +413,10 @@ def main():
         parser.error("tower experiments require a tower view")
     diagnostic = bend_trace or deck_window or (
         args.target == "ppsspp" and args.view in ("current", "bend", "tower-farm") and args.renderer == "window")
-    if args.view in ("tower-deck", "tower-farm", "current", "bend") and args.renderer != "stable" and not diagnostic:
+    if args.view == "tower-farm" and (args.renderer not in FARM_RENDERERS
+            or args.target == "psp" and args.renderer != "stable"):
+        parser.error("use a supported PPSSPP farm comparison or stable on the PSP")
+    if args.view in ("tower-deck", "current", "bend") and args.renderer != "stable" and not diagnostic:
         parser.error("use stable, the supported window trial or a PPSSPP bend trace")
     if (args.view == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
             or args.renderer == "sky-shallows" and args.view != "tower-water"):

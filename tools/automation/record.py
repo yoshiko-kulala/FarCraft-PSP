@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from metrics import BEND_TRACES, SAVE_TRIALS, TOWER_VIEWS, check_trial_reference, current_metrics, farm_metrics, check_tower_reference, cutter_metrics, postwait_metrics, tower_metrics, unload_metrics
+from metrics import BEND_TRACES, FARM_RENDERERS, SAVE_TRIALS, TOWER_VIEWS, check_trial_reference, current_metrics, farm_metrics, check_tower_reference, cutter_metrics, postwait_metrics, tower_metrics, unload_metrics
 from run_benchmark import BANK_TRIALS, CUTTER_TRIALS, FLIGHTS, LIGHTING, LOCAL, ROOT, SEAM_MODES, TERRAIN_PROFILES, TOWER_TRIALS, verify
 
 
@@ -288,7 +288,9 @@ def main():
         parser.error("only flight recordings can exceed 15 seconds")
     if args.per_tick and not args.coverage:
         parser.error("per-tick recording requires coverage")
-    if args.route in ("current", "bend", "tower-deck", "tower-farm") and args.renderer != "stable" and not diagnostic:
+    if args.route == "tower-farm" and args.renderer not in FARM_RENDERERS:
+        parser.error("unsupported farm renderer")
+    if args.route in ("current", "bend", "tower-deck") and args.renderer != "stable" and not diagnostic:
         parser.error("unsupported channel or deck movie")
     if (args.route == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
             or args.renderer == "sky-shallows" and args.route != "tower-water"):

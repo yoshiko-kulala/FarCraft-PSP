@@ -1376,7 +1376,8 @@ class AutomationTest(unittest.TestCase):
                    ["--terrain-pass", "detail"], ["--terrain-pass", "horizon"], ["--budget-ms", "4"]]
         changes += [["--timeline"], ["--timeline", "--budget-ms", "4"]]
         if view == "tower-farm":
-            changes.append(["--renderer", "sky-cycle"])
+            from metrics import FARM_RENDERERS
+            changes += [["--renderer", r] for r in FARM_RENDERERS if r != "stable"]
         if view == "bend":
             for renderer in ("masks", "slices", "adaptive", "adaptive-15"):
                 changes += [["--renderer", renderer], ["--renderer", renderer, "--timeline"]]

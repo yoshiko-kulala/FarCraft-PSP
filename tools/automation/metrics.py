@@ -114,6 +114,7 @@ def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
 
 TOWER_VIEWS = ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck", "tower-farm")
 SAVE_TRIALS = (*TOWER_VIEWS, "current", "bend")
+FARM_RENDERERS = ("stable", "window", "sky-limit", "sky-copy", "sky-merge", "sky-window", "sky-cycle")
 BEND_TRACES = ("stable", "window", "masks", "slices", "adaptive", "adaptive-15")
 CURRENT_FIELDS = ("drift_ticks", "ticks", "player_x", "player_y", "player_z", "local_x_bits",
                   "ram_save_bytes", "current_crc32")
@@ -300,7 +301,7 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
             raise ValueError("tower descent did not reach the boxes")
         result.update(t)
         if view == "tower-farm":
-            if (renderer not in ("stable", "window") or rows[1][:1] != ["FARM"]
+            if (renderer not in FARM_RENDERERS or rows[1][:1] != ["FARM"]
                     or (state["player_x"], state["player_y"], state["player_z"]) != (16, 85, 10)):
                 raise ValueError("missing farm close-up")
             result.update(farm_metrics(rows.pop(1)[1:], t))
