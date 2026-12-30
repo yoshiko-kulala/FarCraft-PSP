@@ -221,6 +221,35 @@ class AutomationTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check_detail_warning(bad, expected)
 
+    def test_ride_room_trace_checks_each_host_exit(self):
+        from check_adhoc import ride_host_sessions
+
+        def session(tick):
+            data = tick.to_bytes(4, "little") + bytes(9) + (39).to_bytes(4, "little")
+            return (f"FC ROOM HOST\nFC ROOM ARRIVAL\nFC ROOM LIVE {tick} 36 3 0\n"
+                    f"FC DATA {tick} 0 17 {data.hex()}\nFC FINAL {tick} 39\nFC ROOM END 1 EDITS 39\n")
+
+        parts = session(30) + session(42)
+        self.assertEqual([list(v) for v in ride_host_sessions(parts)], [[30], [42]])
+        for bad in [session(42), parts+session(54), session(30)+session(30),
+                    parts.replace("FC FINAL 42 39", "FC FINAL 42 38"),
+                    parts.replace("FC FINAL 30 39", ""), parts.replace("FC ROOM ARRIVAL", "")]:
+            with self.assertRaises(RuntimeError):
+                ride_host_sessions(bad)
+
+    def test_guest_cart_rejoin_cannot_interpolate_a_missing_ride(self):
+        from check_adhoc import ride_return
+        log = ("FC ROOM JOINED\nFC ROLL 6 1 1024 1024\nFC ROLL 18 2 1536 1536\n"
+               "FC ROLL 30 3 2304 2304\nFC ROOM LOST\nFC ROLL 30 3 3072 3072\n"
+               "FC ROLL 30 3 3072 3072\nFC ROOM RESUMED\nFC ROLL 44 4 4096 4096\n"
+               "FC ROLL 54 5 4608 4608\nFC ROLL 66 6 5200 5200\nFC ROOM END 10 EDITS 39\n")
+        self.assertEqual(ride_return(log), (30, 2, 44))
+        for bad in [log.replace("3072 3072", "3000 3000"), log.replace("44 4", "30 4"),
+                    log.replace("4096 4096", "3400 3400"), log.replace("FC ROOM RESUMED", ""),
+                    log.replace("FC ROLL 54 5", "FC ROLL 54 4"), log+log]:
+            with self.assertRaises(RuntimeError):
+                ride_return(bad)
+
     def test_guest_cart_path_must_follow_one_confirmed_cell(self):
         from check_adhoc import check_cart_path
         seats = {4: -1, 6: 0, 9: 0, 18: 1}

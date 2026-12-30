@@ -174,6 +174,48 @@ def validate_worlds(peers, example="foundry", plan=(), same=False, turn=False, s
           flush=True)
 
 
+def ride_return(log):
+    # While the host is gone, the guest keeps showing the last accepted
+    # state. A new room must not inherit the old animation's progress.
+    labels = ("FC ROOM JOINED", "FC ROOM LOST", "FC ROOM RESUMED", "FC ROOM END ")
+    if any(log.count(event) != 1 for event in labels):
+        raise RuntimeError("expected one loss and one resume")
+    start, lost, back, end = [log.index(event) for event in labels]
+    if not start < lost < back < end:
+        raise RuntimeError("out-of-order ride recovery")
+    def frames(part):
+        rows = [tuple(map(int, row.split()[2:])) for row in part.splitlines() if row.startswith("FC ROLL ")]
+        if len(rows) < 2 or any(len(row) != 4 for row in rows):
+            raise RuntimeError("missing cart during rejoin")
+        return rows
+    before, held, after = frames(log[start:lost]), frames(log[lost:back]), frames(log[back:end])
+    tick, cell = before[-1][:2]
+    if any(row != (tick, cell, cell*1024, cell*1024) for row in held):
+        raise RuntimeError("detached cart moved or extrapolated while offline")
+    t, c, rider, car = after[0]
+    if t <= tick or rider != car or car != c*1024:
+        raise RuntimeError("stale animation on first resumed frame")
+    for run in [before, after]:
+        if len({row[1] for row in run}) < 3:
+            raise RuntimeError("cart did not move on both sides of the outage")
+    return tick, len(held), t
+
+
+def ride_host_sessions(log):
+    parts = log.split("FC ROOM HOST\n")
+    if (len(parts) != 3 or "FC DATA " in parts[0]
+            or any(part.count("FC ROOM ARRIVAL") != 1 or part.count("FC ROOM END ") != 1
+                   for part in parts[1:])):
+        raise RuntimeError("expected two complete host sessions with one passenger")
+    sessions = []
+    for part in parts[1:]:
+        flow = [list(map(int, line.split()[3:])) for line in part.splitlines() if line.startswith("FC ROOM LIVE ")]
+        sessions.append(read_worlds(part, flow))
+    if max(sessions[0]) >= min(sessions[1]):
+        raise RuntimeError("host did not continue from the paused world")
+    return sessions
+
+
 def cart_motion(log, mode):
     frames = [tuple(map(int, row.split()[2:])) for row in log.splitlines() if row.startswith("FC ROLL ")]
     if len(frames) < 2 or any(len(frame) != 4 for frame in frames):
@@ -330,6 +372,8 @@ def main():
     parser.add_argument("--loss", type=int, default=0, choices=range(0, 21))
     parser.add_argument("--cart-motion", choices=("step", "smooth"),
                         help="check the guest's display for every frame of --ride")
+    parser.add_argument("--cart-rejoin", action="store_true",
+                        help="close and reopen the host room during a two-player ride")
     parser.add_argument("--cart-frames", action="store_true",
                         help="also capture the guest view at 10 Hz for six seconds")
     parser.add_argument("--players", type=int, choices=(2, 3, 4), default=2)
@@ -352,7 +396,9 @@ def main():
         options.exact = True
     if options.minute and (not options.foundry or options.players != 4):
         parser.error("--minute requires --foundry --players 4")
-    extra = 60 if options.minute else 0
+    if options.cart_rejoin and (not options.ride or not options.cart_motion or options.players != 2):
+        parser.error("--cart-rejoin requires --ride --cart-motion and two players")
+    extra = 60 if options.minute else 10 if options.cart_rejoin else 0
     options.joint |= options.same or options.turn or options.stride
     fixture = "ride" if options.ride else "foundry" if options.foundry else None
     if options.joint:
@@ -431,6 +477,8 @@ def main():
                         keys="2.8:8:0.1,3.1:64:0.1,3.4:64:0.1,3.7:64:0.1,4:64:0.1,4.3:32:0.1,4.6:16384:0.1,4.9:16384:0.1,8.4:8:0.1,8.8:8:0.1,9.2:32768:0.1"
                     else:
                         keys="8.8:8:0.1,9.2:4096:0.1,14:16384:0.15,18:256:0.3"
+                    if options.cart_rejoin and role == "host":
+                        keys += ",20.5:8:0.1,26.5:32768:0.1"
                     if options.stock and role != "host":
                         keys = ("8.8:8:0.1,9.2:4096:0.1,14:16384:0.15,17.3:64:0.12,"
                                 "18.5:16:0.17,20.5:256:0.11")
@@ -449,6 +497,8 @@ def main():
                             keys += ",17.3:64:0.12,18.3:512:0.11,19.5:256:0.11,20.5:32:0.12,21.5:512:0.11"
                     keys += f",{24+extra}:8:0.1,{28+extra}:16:0.1,{28+extra}.4:16384:0.1"
                     moments = [16, 19, 20, 23] if options.joint else [13, 15, 19, 23]
+                    if options.cart_rejoin:
+                        moments = [19, 22, 25, 27.5, 30, 33]
                     if options.minute:
                         moments = [13, 19, 43, 63, 83]
                     if options.turn:
@@ -538,6 +588,9 @@ def main():
                 span, updates = check_initial_load(log, enforce_limit=False)
                 print(f"{role} initial snapshot to first observation: {span} host ticks, "
                       f"{updates} updates, 120-tick criterion: {'pass' if span <= 120 else 'fail'}")
+            if options.cart_rejoin and role == "guest":
+                last, held, first = ride_return(log)
+                print(f"Guest held tick {last} for {held} disconnected frames, resumed at {first}", flush=True)
             if options.cart_motion and role != "host":
                 n, part, held, before, after = cart_motion(log, options.cart_motion)
                 print(f"{role} displayed {n} frames, {part} partial, {held} changed on repeated ticks, "
@@ -577,7 +630,10 @@ def main():
                 elif not flows[-1]:
                     raise RuntimeError("incomplete world updates")
                 if options.exact:
-                    worlds.append(read_worlds(log, flows[-1]))
+                    if options.cart_rejoin and role == "host":
+                        worlds.extend(ride_host_sessions(log))
+                    else:
+                        worlds.append(read_worlds(log, flows[-1]))
                     if options.joint:
                         for tick, n in flows[-1]:
                             if int.from_bytes(worlds[-1][tick][13:17], "little") != n:
