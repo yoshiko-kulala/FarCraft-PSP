@@ -78,9 +78,16 @@ fi
 tower_view='^(tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|current)$'
 if [[ $FC_RENDER =~ ^(${tower_modes})$ && ! $FC_VIEW =~ $tower_view ]]; then exit 2; fi
 if [[ $FC_MODE =~ $tower_view && $FC_VIEW != "$FC_MODE" ]]; then exit 2; fi
+# The console exception is only the four-second, full night deck.
+# The save trial checks below still enforce the exact workload.
+deck_window=0
+if [[ $FC_VIEW == tower-deck && $FC_RENDER == window && $target == psp &&
+      $PV_LINK == 1 && $FC_TERRAIN_PASS == both && $FC_SCENE == walk && $PV_CAPTURE == 0 ]]; then
+    deck_window=1
+fi
 window_trial=0
 if [[ $FC_VIEW =~ ^(current|tower-deck)$ && $FC_RENDER != stable ]]; then
-    [[ $target == ppsspp && $PV_LINK == 0 && $FC_RENDER == window ]] || exit 2
+    [[ ( $target == ppsspp && $PV_LINK == 0 && $FC_RENDER == window ) || $deck_window == 1 ]] || exit 2
     window_trial=1
 fi
 if [[ $FC_VIEW == tower-water && ! $FC_RENDER =~ ^(sky-cycle|sky-shallows)$ ]]; then exit 2; fi
@@ -114,7 +121,7 @@ if [[ $FC_SCENE == movie && $FC_MODE == archive ]]; then
 elif [[ $FC_RENDER =~ ^(ranges|words)$ ]]; then
     [[ $target == ppsspp && $language == rust && $FC_SCENE =~ ^(walk|build|glide)$ ]] || exit 2
 fi
-if [[ $FC_RENDER =~ ^(offsets|formats|equipment|colors|inlays|crop|window)$ ]]; then
+if [[ $FC_RENDER =~ ^(offsets|formats|equipment|colors|inlays|crop|window)$ && $deck_window == 0 ]]; then
     [[ $target == ppsspp && $language == rust && $FC_SCENE =~ ^(walk|glide|build|movie)$ ]] || exit 2
 fi
 if [[ $FC_RENDER == carts ]]; then

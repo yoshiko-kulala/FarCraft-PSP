@@ -149,6 +149,8 @@ def device(row, folder, prx, history):
         before = link.call("psp_memory_info")
         row["partition_bytes"], row["free_before"], row["largest_before"] = memory_snapshot(before)
         memory_snapshot(before, row.get("expected_partition"))
+        if row.get("renderer") == "window" and not row.get("deck_geometry_checked"):
+            raise RuntimeError("night deck geometry not verified")
         if row.get("view") in SAVE_TRIALS and (
                 not row.get("tower_emulated") or (power["cpuMHz"], power["busMHz"]) != (222, 111)
                 or row["largest_before"] < 48 * 1024 * 1024):
@@ -207,6 +209,17 @@ def emulate(row, folder, output):
                        timeout=row["duration_s"] * 15 + 30)
 
 
+def check_deck_window(sample):
+    # Fixed view, 240 swaps in the software emulator. Match the verified
+    # geometry and the exact save before making a connection to PSPLink.
+    expected = dict(frames=240, ticks=779, generated=169, rejected=0, center_misses=0,
+                    peak_fallback=0, sum_pending=0, sum_fallback=0, tower_crc32=2798469470,
+                    faces=11258, vertices=45032, draw_calls=254, display_list_bytes=18796,
+                    sum_faces=2701920, sum_vertices=10808400, sum_calls=60960)
+    if any(sample.get(k) != v for k, v in expected.items()):
+        raise ValueError("night deck disagrees with the verified PPSSPP culling trial")
+
+
 def check_trial_prx(row, folder, output, prx):
     """Exercise the precise HostFS payload in PPSSPP before touching the bridge."""
     fixture = ROOT / "build/tower" / (row["run_id"] + ".fcs")
@@ -234,6 +247,11 @@ def check_trial_prx(row, folder, output, prx):
     text = log.read_text()
     sample = parse(text, row["run_id"], row["build_id"], row["git"][:12], 4, "walk", view=row["view"], renderer=row["renderer"])
     check_trial_reference(sample, fixture.with_suffix(".fcs.txt").read_text())
+    if row["renderer"] == "window":
+        if row["view"] != "tower-deck" or row["terrain_pass"] != "both":
+            raise ValueError("unexpected window trial")
+        check_deck_window(sample)
+        row["deck_geometry_checked"] = True
     if verify(output, "farcraft-psp.prx") != prx:
         raise ValueError("save trial PRX changed during emulation")
     row["tower_emulated"] = True
@@ -356,7 +374,10 @@ def main():
     if args.terrain_pass != "both" and (args.target != "ppsspp" or args.view not in ("current", "tower-deck")
                                          or args.renderer != "stable" or args.scenario != "walk"):
         parser.error("isolated terrain passes require a PPSSPP channel or night deck trial")
-    if args.renderer in ("ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "crop", "window", "tileedges", "gridfar", *SEAM_MODES) and args.target != "ppsspp":
+    deck_window = args.renderer == "window" and args.view == "tower-deck"
+    if (args.renderer in ("ranges", "words", "offsets", "formats", "equipment", "colors", "inlays",
+                          "crop", "window", "tileedges", "gridfar", *SEAM_MODES)
+            and args.target != "ppsspp" and not deck_window):
         parser.error("these rendering experiments require PPSSPP")
     if (args.timeline or args.renderer in ("aged", "aged-ring", "carry")) and (
             args.target != "ppsspp" or args.language != "rust" or args.scenario != "glide" or args.view != "full"):
@@ -385,10 +406,10 @@ def main():
         parser.error("command list diagnostics require PPSSPP and --view fixed")
     if args.renderer in TOWER_TRIALS and args.view not in SAVE_TRIALS:
         parser.error("tower experiments require a tower view")
-    window_trial = (args.target == "ppsspp" and args.view in ("current", "tower-deck")
-                    and args.renderer == "window")
+    window_trial = deck_window or (
+        args.target == "ppsspp" and args.view == "current" and args.renderer == "window")
     if args.view in ("tower-deck", "current") and args.renderer != "stable" and not window_trial:
-        parser.error("the deck and channel use stable, with window available on PPSSPP")
+        parser.error("use stable, or window on the night deck or PPSSPP channel")
     if (args.view == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
             or args.renderer == "sky-shallows" and args.view != "tower-water"):
         parser.error("select the water channel with sky-cycle or sky-shallows")

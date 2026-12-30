@@ -1016,8 +1016,21 @@ class AutomationTest(unittest.TestCase):
     def test_tower_cannot_repeat_or_change_load_on_psp(self):
         for view in ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck", "current"):
             self.check_tower_args(view)
+        self.check_tower_args("tower-deck", window=True)
 
-    def check_tower_args(self, view):
+    def test_night_deck_geometry_must_match_before_launch(self):
+        sample = dict(frames=240, ticks=779, generated=169, rejected=0, center_misses=0,
+                      peak_fallback=0, sum_pending=0, sum_fallback=0, tower_crc32=2798469470,
+                      faces=11258, vertices=45032, draw_calls=254, display_list_bytes=18796,
+                      sum_faces=2701920, sum_vertices=10808400, sum_calls=60960)
+        runner.check_deck_window(sample)
+        for key in sample:
+            with self.assertRaises(ValueError):
+                runner.check_deck_window({**sample, key: sample[key] + 1})
+            with self.assertRaises(ValueError):
+                runner.check_deck_window({k: v for k, v in sample.items() if k != key})
+
+    def check_tower_args(self, view, window=False):
         from contextlib import redirect_stderr
         from io import StringIO
         argv = ["run_benchmark.py", "--target", "psp", "--scenario", "walk", "--view", view,
@@ -1026,9 +1039,16 @@ class AutomationTest(unittest.TestCase):
             argv += ["--renderer", "sky-fair"]
         if view == "tower-water":
             argv += ["--renderer", "sky-shallows"]
-        for flags in (["--repeat", "2"], ["--capture"], ["--seed", "8"], ["--duration", "10"],
-                      ["--partition-mib", "24"], ["--terrain", "quality"], ["--scenario", "build"],
-                      ["--terrain-pass", "detail"], ["--terrain-pass", "horizon"], ["--renderer", "window"]):
+        if window:
+            argv += ["--renderer", "window"]
+        changes = [["--repeat", "2"], ["--capture"], ["--seed", "8"], ["--duration", "10"],
+                   ["--partition-mib", "24"], ["--terrain", "quality"], ["--scenario", "build"],
+                   ["--terrain-pass", "detail"], ["--terrain-pass", "horizon"], ["--budget-ms", "4"]]
+        if view != "tower-deck":
+            changes.append(["--renderer", "window"])
+        if window:
+            changes += [["--view", "current"], ["--view", "full"], ["--view", "tower"]]
+        for flags in changes:
             with patch.object(sys, "argv", argv + flags), patch.object(runner, "run_one") as run:
                 with self.assertRaises(SystemExit) as err, redirect_stderr(StringIO()):
                     runner.main()
