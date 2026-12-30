@@ -1,0 +1,42 @@
+"""The playable trace omits menus and never guesses a missing frame."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/automation"))
+from play_timing import FIELDS, parse_play, summary
+
+
+def sample(i=0, **kw):
+    row = dict.fromkeys(FIELDS, 0)
+    row.update(index=i, segment=1, tick=i+1, elapsed_us=16683, vblanks=1,
+               cpu_us=5000, ge_wait_us=2000, vblank_us=9600, swap_us=83,
+               horizon_us=496, guard_us=4, chunk_x=0xffffffff)
+    row.update(kw)
+    return "FC PLAY " + " ".join(str(row[f]) for f in FIELDS) + "\n"
+
+
+END = "FC INTERVALS stable 1 0\n"
+
+
+class PlayTiming(unittest.TestCase):
+    def test_multiple_play_segments_and_combined_costs(self):
+        rows = parse_play(sample(0, tick=302) + sample(1, segment=2, vblanks=2,
+                          elapsed_us=33366, cpu_us=21683, guard_us=5)
+                          + sample(2, segment=2, vblanks=0) + "FC INTERVALS stable 3 0\n", "stable")
+        self.assertEqual(rows[0]["chunk_x"], -1)
+        d = summary(rows)
+        self.assertEqual((d["frames"], d["segments"], d["over_500us"]), (3, 2, 1))
+        self.assertEqual(d["missed_vblanks"], 1)
+        self.assertEqual(d["swaps_without_vblank"], 1)
+        self.assertFalse(d["one_vblank_per_swap"])
+        self.assertEqual(d["peak_work_us"], 23683)
+        self.assertAlmostEqual(d["low_1pct_fps"], 1e6/33366)
+
+    def test_rejects_truncated_unordered_or_inconsistent_samples(self):
+        for log in (sample(), END, sample(1)+END, sample()+END+END, END+sample(),
+                    sample()+END.replace("1 0", "1 1"), sample()+END.replace("stable", "splice-quads"),
+                    sample(guard_us=4800)+END, sample(ge_wait_us=1000)+END, sample(swap_us=-1)+END,
+                    sample(tick=20)+sample(1)+END.replace("1 0","2 0")):
+            with self.subTest(log=log), self.assertRaises(ValueError):
+                parse_play(log, "stable")

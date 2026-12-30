@@ -192,6 +192,8 @@ def main():
     islands = ("7", "73", "971", "3419", "8111", "54321")
     parser.add_argument("--shaft-seed", choices=islands, action="append",
                         help="limit --group shafts to specific islands")
+    parser.add_argument("--time-play", action="store_true",
+                        help="record PPSSPP swap intervals in active play for race, archive or workshop")
     parser.add_argument("--preview-quads", action="store_true",
                         help="test the opt-in PPSSPP build with independent saves")
     parser.add_argument("--reuse-pbp", metavar="SHA256",
@@ -200,6 +202,8 @@ def main():
     groups = set(args.group or ["all"])
     if "all" in groups:
         groups = set(choices)
+    if args.time_play and groups - {"race", "archive", "workshop"}:
+        parser.error("--time-play requires --group race, archive or workshop")
     if args.shaft_seed and "shafts" not in groups:
         parser.error("--shaft-seed requires the shafts group")
     if os.environ.get("FC_DEPOT_POLICY") == "poll" and groups - {"warehouse", "sorting"}:
@@ -209,17 +213,22 @@ def main():
     dest.mkdir(parents=True)
     print(dest, flush=True)
     folder = ROOT / ("build/preview-ppsspp" if args.preview_quads else "build/demo-ppsspp")
-    save_folder = "FARCRAFT_PREVIEW" if args.preview_quads else "FARCRAFT_DEV"
+    renderer = "splice-quads" if args.preview_quads else "stable"
+    if args.time_play:
+        folder = ROOT / f"build/timing-ppsspp-{renderer}"
+    isolated = args.preview_quads or args.time_play
+    save_folder = "FARCRAFT_PREVIEW" if isolated else "FARCRAFT_DEV"
     if args.reuse_pbp is None:
         with (dest / "build.log").open("wb") as log:
-            if args.preview_quads:
+            if isolated:
                 subprocess.run([ROOT / "tools/setup/build.sh", "rust", "ppsspp", "1"],
-                               env=dict(os.environ, FC_SCENE="play", FC_RENDER="splice-quads",
+                               env=dict(os.environ, FC_SCENE="play", FC_RENDER=renderer,
+                                        FC_TIMELINE="1" if args.time_play else "0",
                                         FC_MODE="baseline", FC_SEED="7"),
                                check=True, stdout=log, stderr=subprocess.STDOUT)
             else:
                 subprocess.run([ROOT / "tools/setup/demo.sh", "7"], check=True, stdout=log, stderr=subprocess.STDOUT)
-    source = folder if args.preview_quads else ROOT / "build/demo"
+    source = folder if isolated else ROOT / "build/demo"
     package = (source / "EBOOT.PBP").read_bytes()
     digest = hashlib.sha256(package).hexdigest()
     if args.reuse_pbp is not None and digest != args.reuse_pbp:
@@ -249,10 +258,15 @@ def main():
             trace = (dest / f"{name}.log").read_bytes()
             if (b"FC PREVIEW QUADS" in trace) != args.preview_quads:
                 raise ValueError("unexpected PBP variant")
-            if args.preview_quads and (root / "FARCRAFT_DEV").exists():
+            if isolated and (root / "FARCRAFT_DEV").exists():
                 raise ValueError("preview accessed the normal save directory")
             if b"FC EXIT" not in trace:
                 raise ValueError(f"no clean exit in {name}")
+            if args.time_play:
+                from play_timing import save_play
+                save_play(dest, name, trace, renderer, digest)
+            elif b"FC INTERVALS " in trace:
+                raise ValueError("unexpected timing instrumentation")
             print(name, "ok", flush=True)
 
         for location in ("archive", "workshop"):

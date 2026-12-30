@@ -40,7 +40,11 @@ if [[ $FC_RENDER =~ ^(paced|staged|ahead)$ ]]; then
        $FC_RADIUS == 6 && $FC_FAR == 512 && $FC_BUDGET == 14 ]] || exit 2
 fi
 FC_TIMELINE=${FC_TIMELINE:-0}
-if [[ $FC_TIMELINE != 0 ]]; then
+if [[ $FC_TIMELINE == 1 && ${FC_SCENE:-} == play ]]; then
+    [[ $target == ppsspp && $language == rust && $FC_VIEW == full &&
+       $FC_RENDER =~ ^(stable|splice-quads)$ && $FC_RADIUS == 6 && $FC_FAR == 512 &&
+       $FC_BUDGET == 14 && $FC_CLIP == standard ]] || exit 2
+elif [[ $FC_TIMELINE != 0 ]]; then
     [[ $FC_TIMELINE == 1 && $target == ppsspp && $language == rust && ${FC_SCENE:-} == glide &&
        $FC_VIEW == full && $FC_RENDER =~ ^(stable|masks|slices|adaptive|carry|${seam_traces})$ &&
        ${FC_MODE:-} =~ ^(summit|high|forest|dive|turn|coast|frontier)$ ]] || exit 2
@@ -131,7 +135,7 @@ export FC_ROOM_TRANSFER=${FC_ROOM_TRANSFER:-classic}
 if [[ $FC_ROOM_TRANSFER != classic ]]; then
     [[ $FC_ROOM_TRACE == 1 && $FC_ROOM_TRANSFER =~ ^(packed|paced|auto)$ ]] || exit 2
 fi
-if [[ $FC_SCENE == play && $FC_RENDER == splice-quads ]]; then
+if [[ $FC_SCENE == play && ( $FC_RENDER == splice-quads || $FC_TIMELINE == 1 ) ]]; then
     [[ $FC_ROOM_TRACE == 0 && $FC_RESTORE_TRIAL == off && $FC_POOL == auto ]] || exit 2
 fi
 if [[ $FC_ROOM_TRACE != 0 ]]; then
@@ -181,6 +185,7 @@ else
         if [[ $FC_SCENE == play ]]; then
             out=$ROOT/build/demo-$target
             if [[ $FC_RENDER == splice-quads ]]; then out=$ROOT/build/preview-ppsspp; fi
+            if [[ $FC_TIMELINE == 1 ]]; then out=$ROOT/build/timing-ppsspp-$FC_RENDER; fi
         fi
         if [[ $FC_ROOM_TRACE == 1 ]]; then
             out=$ROOT/build/trace-ppsspp
@@ -209,7 +214,9 @@ else
         if [[ $target == psp || $FC_DEPOT_POLICY == poll ]]; then
             features+=(--features farcraft/poll-depots)
         fi
-        if [[ $FC_TIMELINE == 1 ]]; then
+        if [[ $FC_SCENE == play && $FC_TIMELINE == 1 ]]; then
+            features+=(--features play-timing)
+        elif [[ $FC_TIMELINE == 1 ]]; then
             features+=(--features timeline)
         fi
         if [[ $FC_COVERAGE == 1 ]]; then
@@ -256,7 +263,9 @@ else
         cargo psp --release --locked "${features[@]}"
         cp target/mipsel-sony-psp/release/farcraft-psp.prx "$out/farcraft-psp.prx"
         if [[ $FC_SCENE == play ]]; then
-            if [[ $FC_RENDER == splice-quads ]]; then
+            if [[ $FC_TIMELINE == 1 ]]; then
+                mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00003 "FarCraft PSP - PPSSPP Timing" "$out/PARAM.SFO"
+            elif [[ $FC_RENDER == splice-quads ]]; then
                 mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00002 "FarCraft PSP - PPSSPP Preview" "$out/PARAM.SFO"
             else
                 mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00001 "FarCraft PSP" "$out/PARAM.SFO"

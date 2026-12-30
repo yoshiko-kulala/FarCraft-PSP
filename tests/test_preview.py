@@ -22,6 +22,8 @@ class PreviewBuild(unittest.TestCase):
                 ("ppsspp", {"FC_VIEW": "sky"}), ("ppsspp", {"FC_RADIUS": "4"}),
                 ("ppsspp", {"FC_FAR": "1024"}), ("ppsspp", {"FC_CLIP": "ge"}),
                 ("ppsspp", {"FC_BUDGET": "4"}), ("ppsspp", {"FC_ROOM_TRACE": "1"}),
+                ("psp", {"FC_RENDER": "stable", "FC_TIMELINE": "1"}),
+                ("ppsspp", {"FC_RENDER": "stable", "FC_TIMELINE": "1", "FC_ROOM_TRACE": "1"}),
                 ("ppsspp", {"FC_RESTORE_TRIAL": "full"}), ("ppsspp", {"FC_POOL": "off"}),
             ):
                 with self.subTest(target=target, override=override):

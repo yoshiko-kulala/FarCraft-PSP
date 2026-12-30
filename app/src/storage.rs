@@ -14,7 +14,7 @@ struct Store {
     root: &'static CStr,
     files: [&'static CStr; 2],
 }
-#[cfg(not(feature = "play-preview"))]
+#[cfg(not(any(feature = "play-preview", feature = "play-timing")))]
 const INTERNAL: Store = Store {
     device: c"ef0:",
     root: c"ef0:/PSP/FARCRAFT_DEV",
@@ -23,7 +23,7 @@ const INTERNAL: Store = Store {
         c"ef0:/PSP/FARCRAFT_DEV/B.FCS",
     ],
 };
-#[cfg(not(feature = "play-preview"))]
+#[cfg(not(any(feature = "play-preview", feature = "play-timing")))]
 const STICK: Store = Store {
     device: c"ms0:",
     root: c"ms0:/PSP/FARCRAFT_DEV",
@@ -37,7 +37,7 @@ unsafe fn directory(path: &CStr) -> bool {
     let f = sceIoDopen(path.as_ptr().cast());
     f.0 >= 0 && sceIoDclose(f) >= 0
 }
-#[cfg(not(feature = "play-preview"))]
+#[cfg(not(any(feature = "play-preview", feature = "play-timing")))]
 unsafe fn select_store(world: usize) -> Result<Store, Error> {
     let mut s = if directory(c"ef0:/PSP") {
         INTERNAL
@@ -68,7 +68,7 @@ unsafe fn select_store(world: usize) -> Result<Store, Error> {
     Ok(s)
 }
 
-#[cfg(feature = "play-preview")]
+#[cfg(any(feature = "play-preview", feature = "play-timing"))]
 unsafe fn select_store(world: usize) -> Result<Store, Error> {
     // Keep even read-only probes away from the normal save generations.
     let files = match world {

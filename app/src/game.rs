@@ -1003,6 +1003,9 @@ pub(crate) unsafe fn overlay(
         label(22, 246, hint);
     }
 }
+#[cfg(feature = "play-timing")]
+mod pace;
+
 pub unsafe fn run() {
     #[cfg(feature = "play-preview")]
     crate::emit("FC PREVIEW QUADS\n");
@@ -1042,6 +1045,8 @@ pub unsafe fn run() {
     if linked {
         crate::emit("FC LINK READY\n");
     }
+    #[cfg(feature = "play-timing")]
+    let mut timing = pace::Trace::new();
     let start = clock();
     let mut previous = start.wrapping_sub(16667);
     while !game.quit {
@@ -1068,6 +1073,8 @@ pub unsafe fn run() {
             && game.selected == 0
             && pressed & (farcraft::input::SQUARE | farcraft::input::TRIANGLE) != 0
         {
+            #[cfg(feature = "play-timing")]
+            timing.interrupt();
             crate::adhoc::run(
                 &mut game,
                 &mut scene,
@@ -1088,6 +1095,10 @@ pub unsafe fn run() {
         }
         let idle = (game.paused || game.panel) && input.keys == game.old;
         game.advance(us, |_| input);
+        #[cfg(feature = "play-timing")]
+        if game.paused || game.panel || game.action.is_some() {
+            timing.interrupt();
+        }
         if idle && game.action.is_none() {
             sceDisplayWaitVblankStart();
             continue;
@@ -1216,11 +1227,21 @@ pub unsafe fn run() {
         }
         sceGuFinish();
         scene.prepare_next(&game);
+        #[cfg(feature = "play-timing")]
+        let t = clock();
         ge::wait();
+        #[cfg(feature = "play-timing")]
+        let u = clock();
         hud(&game, us, faces, &mut line);
         building_labels(&scene, &mut line);
+        #[cfg(feature = "play-timing")]
+        let v = clock();
         sceDisplayWaitVblankStart();
+        #[cfg(feature = "play-timing")]
+        let w = clock();
         sceGuSwapBuffers();
+        #[cfg(feature = "play-timing")]
+        timing.swapped(&game, &scene, [t, u, v, w], [faces, calls]);
         if playing {
             frames += 1;
             elapsed = elapsed.wrapping_add(clock().wrapping_sub(now));
@@ -1335,6 +1356,8 @@ pub unsafe fn run() {
         crate::emit(&line);
     }
     sceGuTerm();
+    #[cfg(feature = "play-timing")]
+    timing.report(&mut line);
     crate::emit("FC EXIT\n");
 }
 
