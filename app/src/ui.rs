@@ -7,7 +7,7 @@ use alloc::string::String;
 use core::fmt::Write;
 use farcraft::{
     camera,
-    inventory::{bucket, name, pack_item, COMPASS, LAVA_BUCKET, NAMES, PACK_LEN, WATER_BUCKET},
+    inventory::{name, pack_item, COMPASS, LAVA_BUCKET, NAMES, PACK_LEN, WATER_BUCKET},
     life::Craft,
     play::{Game, Notice},
     simulation::Mode,
@@ -274,21 +274,8 @@ pub unsafe fn text(g: &Game, line: &mut String, copy_only: bool) {
 }
 
 pub unsafe fn swatch(x: i32, y: i32, id: u8) {
-    if bucket(id) {
-        // 16px silhouette, bright rim, inset contents and a raised handle.
-        rect(x, y, 16, 16, INK);
-        rect(x + 4, y + 1, 8, 2, 0xffd5cabe);
-        rect(x + 2, y + 3, 2, 3, 0xffd5cabe);
-        rect(x + 12, y + 3, 2, 3, 0xffd5cabe);
-        rect(x + 2, y + 6, 12, 7, 0xffb5a494);
-        rect(x + 3, y + 13, 10, 2, 0xff98836c);
-        rect(x + 1, y + 5, 14, 2, 0xfffcf6e9);
-        let fill = match id {
-            WATER_BUCKET => 0xfff5b646,
-            LAVA_BUCKET => 0xff246afa,
-            _ => PANEL,
-        };
-        rect(x + 4, y + 6, 8, 6, fill);
+    if let Some(patches) = farcraft::icons::layers(id) {
+        sky::icon(x, y, patches);
         return;
     }
     let color = farcraft::voxel::shade(id, 3);

@@ -13,6 +13,7 @@ pub mod edit;
 pub mod farm;
 pub mod flight;
 pub mod fluid;
+pub mod icons;
 pub mod input;
 pub mod inventory;
 pub mod landmarks;

@@ -30,6 +30,28 @@ unsafe fn draw(points: &[Point], mode: GuPrimitive) {
         ptr,
     );
 }
+// Each sprite is two points. The active display list owns the entire
+// item, so the GE cannot read a stack buffer or a reused scratch area.
+pub unsafe fn icon(x: i32, y: i32, patches: &[farcraft::icons::Patch]) {
+    debug_assert!(x >= 0 && y >= 0 && x + 16 <= 480 && y + 16 <= 272);
+    let count = 2 * patches.len();
+    let points = sceGuGetMemory((count * size_of::<Point>()) as i32).cast::<Point>();
+    for (i, p) in patches.iter().enumerate() {
+        points
+            .add(2 * i)
+            .write(point(x + p.left as i32, y + p.top as i32, p.abgr));
+        points
+            .add(2 * i + 1)
+            .write(point(x + p.right as i32, y + p.bottom as i32, p.abgr));
+    }
+    sceGuDrawArray(
+        GuPrimitive::Sprites,
+        VertexType::COLOR_8888 | VertexType::VERTEX_16BIT | VertexType::TRANSFORM_2D,
+        count as i32,
+        ptr::null(),
+        points.cast(),
+    );
+}
 pub unsafe fn rect(x: i32, y: i32, w: i32, h: i32, c: u32) {
     let (l, t, r, b) = (x.max(0), y.max(0), (x + w).min(480), (y + h).min(272));
     if l < r && t < b {
