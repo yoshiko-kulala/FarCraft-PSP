@@ -978,6 +978,8 @@ impl Scene {
             || (sharing_enabled()
                 && matches!(effective_allocation(), Some("windowed" | "spans"))
                 && self.stream.as_ref().is_some_and(|s| s.shared_bytes() != 0));
+        let window = matches!(crate::RENDER, "window" | "sky-window");
+        let by_section = window || matches!(crate::RENDER, "slabs" | "sky-slabs" | "occlusion");
         for (index, (x, z, mesh, slot_id)) in self.meshes().enumerate() {
             if crate::VIEW == "faronly" {
                 break;
@@ -985,11 +987,8 @@ impl Scene {
             let mut slabs = 63;
             let mut cuts = 0;
             if self.horizon.is_some() && self.cull {
-                if (clip_dense
-                    || matches!(crate::RENDER, "slabs" | "occlusion" | "crop" | "window"))
-                    && calls < 800
-                {
-                    if clip_dense || crate::RENDER == "window" {
+                if (clip_dense || by_section || crate::RENDER == "crop") && calls < 800 {
+                    if clip_dense || window {
                         (slabs, cuts) = frustum.window(x, z, mesh.height);
                     } else {
                         slabs = frustum.sections(x, z, mesh.height);
@@ -1088,14 +1087,14 @@ impl Scene {
                     }
                 } else if crate::RENDER == "crop" {
                     mesh.cropped(local, slabs, |i| frustum.plane_limits(x, z, i), submit);
-                } else if crate::RENDER == "window" && cuts != 0 {
+                } else if window && cuts != 0 {
                     mesh.cropped(
                         local,
                         slabs,
                         |i| frustum.window_limits(x, z, i, cuts),
                         submit,
                     );
-                } else if matches!(crate::RENDER, "slabs" | "occlusion" | "window") {
+                } else if by_section {
                     mesh.filtered(local, |i| slabs & (1 << i) != 0, submit);
                 } else if matches!(crate::RENDER, "sections" | "balanced" | "portals") {
                     let visible = if crate::RENDER == "portals" {

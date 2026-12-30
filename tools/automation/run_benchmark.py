@@ -232,7 +232,7 @@ def check_tower_prx(row, folder, output, prx):
         subprocess.run(cmd, env=dict(os.environ, HOME=str(home)), cwd=output,
                        stdout=f, stderr=subprocess.STDOUT, timeout=55, check=True)
     text = log.read_text()
-    sample = parse(text, row["run_id"], row["build_id"], row["git"][:12], 4, "walk", view="tower")
+    sample = parse(text, row["run_id"], row["build_id"], row["git"][:12], 4, "walk", view="tower", renderer=row["renderer"])
     check_tower_reference(sample, fixture.with_suffix(".fcs.txt").read_text())
     if verify(output, "farcraft-psp.prx") != prx:
         raise ValueError("tower PRX changed during emulation")
@@ -343,7 +343,7 @@ def main():
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    tower_trials = ("sky-limit", "sky-copy", "sky-merge")
+    tower_trials = ("sky-limit", "sky-copy", "sky-merge", "sky-slabs", "sky-window")
     parser.add_argument("--renderer", choices=("stable",*tower_trials,*LIGHTING,"ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","crop","window","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","tileedges","gridfar",*SEAM_MODES,"aged","aged-ring","carry","postwait","postwait30","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
     parser.add_argument("--rust-opt", choices=("2", "3", "s", "z"),
                         help="override Cargo release optimization in a PPSSPP Rust build")
@@ -377,7 +377,7 @@ def main():
     if args.renderer in ("linear", "direct", "buffered", "pipeline") and (args.view != "fixed" or args.target != "ppsspp"):
         parser.error("command list diagnostics require PPSSPP and --view fixed")
     if args.renderer in tower_trials and args.view != "tower":
-        parser.error("tower lighting requires --view tower")
+        parser.error("tower experiments require --view tower")
     if args.view == "tower" and (
             args.scenario != "walk" or args.duration != 4 or args.seed != 7 or args.repeat != 1
             or args.renderer not in ("stable", *tower_trials) or args.budget_ms != 14 or args.terrain != "balanced"
