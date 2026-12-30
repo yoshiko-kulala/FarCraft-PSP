@@ -600,6 +600,20 @@ impl Stream {
     pub fn ready(&self) -> bool {
         self.job.as_ref().is_some_and(|j| j.y > j.top)
     }
+    /// Estimate one more edited section from the stage that just ran.
+    /// A clean section only copies resident geometry, so it can still finish
+    /// under the normal edit budget. Call once a stage has made progress.
+    pub fn defer_next_edit(&self, since_update: u32, last_step: u32) -> bool {
+        if since_update.saturating_add(last_step) <= 14_000 {
+            return false;
+        }
+        let Some(job) = self.job.as_ref().filter(|j| j.y <= j.top) else {
+            return false;
+        };
+        let slot = &self.slots[self.index(job.key)];
+        slot.key == Some(job.key) && slot.dirty_sections & (1 << (job.y / 16)) != 0
+    }
+
     /// Writes only the work buffer. Resident slots may still be in use by the GE.
     pub fn prepare(&mut self, edits: &Edits, cache: Option<(Key, &Tile)>) {
         if self.ready() {
@@ -1449,6 +1463,36 @@ fn room_pages_can_arrive_between_complete_chunk_batches() {
         assert_eq!(a.key, b.key);
         assert!(a.mesh.vertices == b.mesh.vertices);
         assert_eq!(a.rim, b.rim);
+    }
+}
+
+#[test]
+fn delay_only_an_expensive_edit_with_another_dirty_section() {
+    let t = Terrain::islands(7);
+    let mut e = Edits::default();
+    assert!(e.set(t, [8, 85, 8], crate::light::PEARL));
+    let mut s = Stream::new(t, 1, DETAIL_LIMIT);
+    s.path = Path::Crest;
+    let focus = |s: &mut Stream| s.focus([0, 0], [0., -1.], [0.; 2]);
+    focus(&mut s);
+    s.prepare(&e, None);
+    assert!(!s.defer_next_edit(12000, 8000)); // no resident geometry yet
+    s.preload_batch(&e, usize::MAX, |_, _| {});
+    let k = [0, 0];
+    for dirty in [0b110000, 0b010000] {
+        s.dirty_sections(k, dirty);
+        focus(&mut s);
+        assert!(!s.defer_next_edit(12000, 8000));
+        for _ in 0..6 {
+            s.prepare(&e, None);
+        }
+        assert_eq!(s.job.as_ref().unwrap().y, 80);
+        assert!(!s.defer_next_edit(10000, 4000));
+        assert_eq!(s.defer_next_edit(10000, 4001), dirty == 0b110000);
+        s.prepare(&e, None);
+        assert!(s.ready() && !s.defer_next_edit(12000, 8000));
+        assert!(s.publish(&e).is_some());
+        assert_eq!(s.pending(), 0);
     }
 }
 

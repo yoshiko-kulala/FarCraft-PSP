@@ -776,7 +776,18 @@ impl Scene {
             let index = if s.surveying() { 0 } else { 1 };
             s.prepare(edits, cache);
             self.profile[index] = self.profile[index].wrapping_add(crate::clock().wrapping_sub(t0));
-            if s.ready() || crate::clock().wrapping_sub(start) >= budget {
+            if s.ready() {
+                break;
+            }
+            let now = crate::clock();
+            if now.wrapping_sub(start) >= budget {
+                break;
+            }
+            #[cfg(feature = "play-timing")]
+            if option_env!("FC_EDIT_MS") == Some("auto")
+                && self.edit_started.is_some()
+                && s.defer_next_edit(now.wrapping_sub(self.frame_start), now.wrapping_sub(t0))
+            {
                 break;
             }
         }

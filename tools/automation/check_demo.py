@@ -221,7 +221,7 @@ def main():
     if args.time_play:
         folder = ROOT / f"build/timing-ppsspp-{renderer}"
         edit_ms = os.environ.get("FC_EDIT_MS") or "8"
-        if edit_ms not in {"2", "4", "6", "8"}:
+        if edit_ms not in {"2", "4", "6", "8", "auto"}:
             parser.error("invalid edit budget")
         if os.environ.get("FC_LIGHTING") == "deferred":
             folder = folder.with_name(folder.name + "-edit-" + edit_ms)

@@ -90,7 +90,7 @@ fi
 export FC_EDIT_MS=${FC_EDIT_MS:-8}
 export FC_LIGHTING=${FC_LIGHTING:-local}
 if [[ $FC_EDIT_MS != 8 ]]; then
-    [[ $FC_EDIT_MS =~ ^(2|4|6)$ && $FC_SCENE == play && $FC_TIMELINE == 1 &&
+    [[ $FC_EDIT_MS =~ ^(2|4|6|auto)$ && $FC_SCENE == play && $FC_TIMELINE == 1 &&
        $FC_RENDER == splice-quads && $FC_LIGHTING == deferred ]] || exit 2
 fi
 [[ $FC_LIGHTING =~ ^(classic|local|deferred)$ ]] || exit 2
