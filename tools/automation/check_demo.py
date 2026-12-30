@@ -301,7 +301,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "natural_trap")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap")
     parser.add_argument("--tower-pack", action="store_true",
                         help="verify three trap tower islands and export fresh PPSSPP saves under build/")
     parser.add_argument("--group", choices=("all", *choices), action="append",
@@ -928,6 +928,7 @@ def main():
             ("lava_stairs", ("stairs-load", "stairs-escape", "stairs-bank", "stairs-save")),
             ("lava_basin", ("basin-load", "basin-escape", "basin-bank", "basin-save")),
             ("natural_trap", ("natural-load", "natural-falling", "natural-taken", "natural-save")),
+            ("dive", ("dive-load", "dive-start", "dive-end", "dive-save")),
             ("swim", ("swim-load", "swim-start", "swim-end", "swim-save")),
             ("rescue", ("rescue-load", "descent", "respawn", "rescue-save")),
             ("turnout", ("fork-load", "fork-north", "fork-back", "fork-saved")),
@@ -947,6 +948,8 @@ def main():
             example = "lava_channel" if steps else "turnout" if passenger else fixture
             if fixture == "cutters":
                 example = "foundry"
+            if fixture == "dive":
+                example = "swim"
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
                      str(ROOT / "engine/Cargo.toml"), "--example", example, "--",
                      *(["--stairs"] if steps else ["--passenger"] if passenger else []),
@@ -968,6 +971,10 @@ def main():
             if fixture == "natural_trap":
                 actions = [(11.4, UP)]
                 shots += [(9.25, "natural-landing"), (10.4, "natural-collected")]
+            if fixture == "dive":
+                actions = [(8.8, DOWN), (9.4, R, 2.0)]
+                shots += [(9.9, "dive-deep"), (10.8, "dive-surface"), (11.3, "dive-hold"),
+                          (12.1, "dive-sinking")]
             if fixture == "swim":
                 actions = [(9.4, L | R, 3.8)]
                 shots += [(9.9, "swim-deep"), (10.55, "swim-rise"), (11.4, "swim-surface")]
@@ -994,7 +1001,10 @@ def main():
                     for tag in ("full", "protected", "empty", "track", "replaced")]
                 if full != protected or empty != replaced or len({full, empty, track}) != 3:
                     raise ValueError("cargo protection, empty wagon or track image differs")
-            subprocess.run(probe + [str(path / "D.FCS")], cwd=ROOT, check=True)
+            saved = [str(path / "D.FCS")]
+            if fixture == "dive":
+                saved.append("--dive")
+            subprocess.run(probe + saved, cwd=ROOT, check=True)
             for name in ("C.FCS", "D.FCS"):
                 (path / name).unlink()
         if "placement" in groups:

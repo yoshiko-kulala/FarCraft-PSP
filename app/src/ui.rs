@@ -209,6 +209,7 @@ pub unsafe fn text(g: &Game, line: &mut String) {
             3=>("WORLD  /  MANUAL SAVE\0","X   SAVE WORLD\nLEFT / RIGHT   COPY\n\nTWO GENERATIONS\n\nKEEP POWER ON WHILE\nSAVING.\0"),
             5=>("FLIGHT TEST  /  5 S\0","TRIANGLE  RACE 100 M\nX    TEST 200 M HIGH\n30 M/S   512 M VIEW\n\nUSE EXTERNAL POWER\nSTAY WITH THE DEVICE\nSTART TO CANCEL\0"),
             6=>("LEAVE WORLD\0","NO AUTOMATIC SAVE.\n\nUSE SAVE WORLD FIRST\nTO KEEP YOUR CHANGES.\0"),
+            _ if g.can_swim()=>("SWIM\0",if g.building{"HOLD L+R   SWIM UP\nRELEASE    SINK\nSTICK      MOVE\nFACE KEYS  LOOK\nDOWN       EXPLORE\nSELECT     BAG\0"}else{"HOLD R     SWIM UP\nRELEASE    SINK\nSTICK      MOVE\nFACE KEYS  LOOK\nDOWN       BUILD\nSELECT     STATS\0"}),
             _ if g.building=>("BUILD\0","LEFT RIGHT  MATERIAL\nL           REMOVE\nR           PLACE\nHOLD        REPEAT\nDOWN        EXPLORE\nL+R    JUMP ON FOOT\nSELECT BAG    UP USE\0"),
             _ if g.player.mode==Mode::Glide=>("GLIDE\0","STICK       STEER\nR           BOOST\nL           BRAKE\nUP          LAND\n\nSELECT BAG    UP USE\0"),
             _=>("CONTROLS\0",if g.player.mode==Mode::Walk{"STICK       MOVE\nFACE KEYS   LOOK\nL  RUN      R  JUMP\nUP          GLIDE\nDOWN        BUILD\nSELECT      STATS\0"}else{"STICK       MOVE\nFACE KEYS   LOOK\nL  DOWN     R  UP\nUP          GLIDE\nDOWN        BUILD\nSELECT      STATS\0"}),

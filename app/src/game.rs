@@ -890,7 +890,7 @@ fn liquid_text(
         }
         _ => unreachable!(),
     }
-    if game.player.mode == Mode::Walk && matches!(game.block(game.player.xyz()), WATER | STREAM) {
+    if game.can_swim() {
         line.push_str("   L+R SWIM UP");
     }
     line.push('\0');
@@ -1220,6 +1220,12 @@ pub(crate) unsafe fn overlay(
         label(20, 38, line);
     } else if !game.building && p.mode != Mode::Glide && game.ticks < 480 {
         let hint = match (game.rider().is_some(), in_room) {
+            (false, true) if game.can_swim() => "HOLD R SWIM UP   DOWN BUILD   START LEAVE\0",
+            (false, false) if game.can_swim() => "HOLD R SWIM UP   DOWN BUILD   START PAUSE\0",
+            (false, true) if !game.has_glider() => "R JUMP      DOWN BUILD    START LEAVE\0",
+            (false, false) if !game.has_glider() => {
+                "R JUMP      DOWN BUILD    START GUIDE / PAUSE\0"
+            }
             (true, true) => "FACE KEYS LOOK   UP GET OUT   START LEAVE\0",
             (false, true) => "UP GLIDE    DOWN BUILD    START LEAVE\0",
             (true, false) => "FACE KEYS LOOK   UP GET OUT   START PAUSE\0",

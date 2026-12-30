@@ -149,7 +149,7 @@ PC で `cargo run --locked --manifest-path engine/Cargo.toml --example first_mat
 箱の一部取り出しと精錬中の再開は `--group chest` で検査します。
 `--group den` では稼働中のトラップタワーの上階を点検し、信号、照明、壁で出現が止まる場合を確認します。
 自然湧きした個体が落下中のセーブを開いて箱から回収するには `--group natural_trap` を使います。
-`--group swim` では建築中に浮上し、保存全体を PC と照合します。
+`--group swim` は建築中の浮上、`--group dive` は建築を解除して R を長押しで浮上し、離して沈む操作を検査します。いずれもセーブ全体を PC と照合します。
 `--group machine` では造石機と収穫機を点検し、`--group unload` では満杯の造石機を 1 台ずつ再開します。
 
 `--group kiln` では精錬中、出力満杯、原料なしの 3 条件で PC の保存結果と照合し、FFmpeg でゲージを検査します。

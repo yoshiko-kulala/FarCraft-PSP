@@ -1,8 +1,8 @@
-//! Real controls in a small survival pool. The two shoulder buttons
-//! are held together until the pause menu opens.
+//! Real controls in a small survival pool. Compare the building chord
+//! with switching to walking, rising on R and diving after release.
 use farcraft::{
     fluid::WATER,
-    input::{Input, L, R},
+    input::{Input, DOWN, L, R},
     play::Game,
     save,
     terrain::Terrain,
@@ -48,6 +48,30 @@ fn play(g: &mut Game, ticks: u32, press: u32) {
     }
 }
 
+fn dive(g: &mut Game, ticks: u32, press: u32, release: u32) {
+    for t in 0..ticks {
+        g.tick(Input {
+            keys: if t == 24 {
+                DOWN
+            } else if (press..release).contains(&t) {
+                R
+            } else {
+                0
+            },
+            ..Input::default()
+        });
+        if t == 50 {
+            assert!(!g.building && g.can_swim() && g.player.eye()[1] < 86.);
+        }
+        if (145..175).contains(&t) {
+            assert!(g.can_swim());
+            assert_eq!(g.player.pos[1], 85.);
+        }
+    }
+    assert!(g.player.eye()[1] < 86. && !g.building);
+    assert!(g.life.breath < 100 && g.life.hp == 20 && g.life.deaths == 0);
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let g = pool();
@@ -72,6 +96,26 @@ fn main() {
         actual.life.deaths,
         actual.building
     );
+    if args.get(3).is_some_and(|s| s == "--dive") {
+        assert!(!actual.building && actual.edits == g.edits && actual.bag == g.bag);
+        // The toggle precedes motion, so only R edges affect the final pose.
+        for press in 57..=63 {
+            for release in 177..=183 {
+                let mut sim = Game::new(g.terrain);
+                save::decode(&initial).unwrap().restore(&mut sim);
+                sim.paused = false;
+                dive(&mut sim, dt, press, release);
+                if save::encode(&sim, 2) == bytes {
+                    println!(
+                        "dive full save match, {} bytes, compatible release tick {release}",
+                        bytes.len()
+                    );
+                    return;
+                }
+            }
+        }
+        panic!("dive save differs");
+    }
     assert!((86.0..87.0).contains(&actual.player.eye()[1]));
     assert_eq!(
         (actual.life.breath, actual.life.hp, actual.life.deaths),
@@ -95,6 +139,18 @@ fn main() {
         "swim full save match, {} bytes, compatible press ticks {hits:?}",
         bytes.len()
     );
+}
+
+#[test]
+fn leave_build_mode_surface_and_sink() {
+    for (press, release) in [(57, 177), (63, 183)] {
+        let mut g = pool();
+        let initial = g.bag.clone();
+        let walls = g.edits.clone();
+        dive(&mut g, 275, press, release);
+        assert_eq!(g.bag, initial);
+        assert_eq!(g.edits, walls);
+    }
 }
 
 #[test]

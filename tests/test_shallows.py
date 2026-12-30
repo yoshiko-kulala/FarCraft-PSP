@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/automation"))
-from check_shallows import turn_inputs
+from check_shallows import check_hint_changes, turn_inputs
 
 
 def sample(step):
@@ -13,6 +13,14 @@ def sample(step):
 
 
 class ShallowsTest(unittest.TestCase):
+    def test_shore_hint_must_change_once_in_each_direction(self):
+        frames = [b"walk"]*7 + [b"swim"]*62 + [b"walk"]*11
+        self.assertEqual(check_hint_changes(frames), [7, 69])
+        for broken in ([b"glide"]*80, frames[:-1], frames[:-1]+[b"swim"],
+                       frames[4:] + frames[:4], frames[:25]+[b"walk"]+frames[26:]):
+            with self.assertRaises(ValueError):
+                check_hint_changes(broken)
+
     def test_pad_is_held_for_every_elapsed_tick(self):
         for step in (1, 2, 3):
             keys = turn_inputs(sample(step))

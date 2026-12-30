@@ -124,6 +124,28 @@ def check_seabed(folder):
         raise ValueError("missing seabed")
 
 
+def check_hint_changes(frames):
+    # The route starts dry, swims for about three seconds, then returns.
+    if len(frames) != 80 or len(set(frames)) != 2 or frames[0] != frames[-1]:
+        raise ValueError("missing swimming or walking hint")
+    changes = [i for i in range(1, len(frames)) if frames[i] != frames[i-1]]
+    if len(changes) != 2 or not (5 <= changes[0] <= 9 and 67 <= changes[1] <= 72):
+        raise ValueError("unexpected waterline hint timing")
+    return changes
+
+
+def check_wade_hints(folder):
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", folder / "%03d.png",
+        "-vf", "crop=394:20:12:240", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"
+    ], timeout=30)
+    size = 394 * 20 * 3
+    if len(raw) != size * 80:
+        raise ValueError("missing waterline hint samples")
+    shifts = check_hint_changes([raw[i:i+size] for i in range(0, len(raw), size)])
+    print(folder.name, "waterline hint switches", shifts, flush=True)
+
+
 def compare(root, place):
     inputs = []
     samples = []
@@ -134,6 +156,7 @@ def compare(root, place):
             raise ValueError("missing turn or image")
         if place == "wade":
             check_seabed(folder)
+            check_wade_hints(folder)
         inputs += ["-framerate", "20", "-i", folder / "%03d.png"]
         raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", folder / "018.png",
                                        "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",

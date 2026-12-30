@@ -204,6 +204,27 @@ impl Game {
             repeat: 0,
         }
     }
+    pub fn has_glider(&self) -> bool {
+        self.bag.creative || self.bag.count(crate::life::SAIL) > 0
+    }
+    /// Use the same foot cell as the walk controller, including edits
+    /// and the first tick after leaving the cached collision tile.
+    pub fn can_swim(&self) -> bool {
+        if self.player.mode != Mode::Walk || self.rider().is_some() {
+            return false;
+        }
+        let [x, y, z] = self.player.xyz();
+        let blocks = Local {
+            terrain: self.terrain,
+            tile: &self.tile,
+            edits: &self.edits,
+            origin: self.origin,
+        };
+        matches!(
+            blocks.block(x, y, z),
+            crate::fluid::WATER | crate::fluid::STREAM
+        )
+    }
     pub fn seed(&self) -> u32 {
         [7, 73, 971, 3419, 8111, 54321][self.seed_choice]
     }
@@ -640,7 +661,7 @@ impl Game {
                 self.building = false;
                 if self.player.mode == Mode::Glide {
                     self.player.switch(Mode::Walk);
-                } else if self.bag.creative || self.bag.count(crate::life::SAIL) > 0 {
+                } else if self.has_glider() {
                     self.player.glide();
                 }
             }
@@ -927,6 +948,31 @@ fn fork_selection_requires_a_fresh_press_and_can_be_cancelled() {
     g.notice = Some(Notice::Choose(records));
     press(&mut g, START);
     assert!(!g.paused && g.notice.is_none() && g.action.is_none());
+}
+
+#[test]
+fn walking_hints_follow_feet_and_glider_access() {
+    let mut g = Game::new(Terrain::islands(7));
+    g.player.base = [2, -2];
+    g.player.pos = [3.5, 22., 15.5];
+    assert!(g.has_glider());
+    assert!(g.can_swim());
+    g.bag.creative = false;
+    assert!(!g.has_glider());
+    assert!(g.bag.add(crate::life::SAIL, 1));
+    assert!(g.has_glider());
+    g.player.switch(Mode::Fly);
+    assert!(!g.can_swim());
+    g.player.switch(Mode::Glide);
+    assert!(!g.can_swim());
+    g.player.switch(Mode::Walk);
+    g.player.pos[1] = 23.;
+    assert!(!g.can_swim());
+    let p = g.player.xyz();
+    assert!(g.replace(p, crate::fluid::LAVA, 0));
+    assert!(!g.can_swim());
+    assert!(g.replace(p, crate::fluid::STREAM, 0));
+    assert!(g.can_swim());
 }
 
 // A submerged builder must be able to surface without using the selected
