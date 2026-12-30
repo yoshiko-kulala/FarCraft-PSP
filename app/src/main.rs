@@ -124,7 +124,7 @@ unsafe fn benchmark() {
     let seed = env!("FC_SEED").parse::<u32>().unwrap();
     let world = if matches!(
         VIEW,
-        "geology" | "underground" | "workshop" | "relamp" | "tower" | "tower-pass"
+        "geology" | "underground" | "workshop" | "relamp" | "tower" | "tower-pass" | "tower-lines"
     ) {
         farcraft::terrain::Terrain::islands(seed)
     } else {
@@ -170,7 +170,10 @@ unsafe fn benchmark() {
     let mut sim_us = 0;
     if stream {
         let scene = landscape.as_mut().unwrap();
-        if matches!(VIEW, "workshop" | "relamp" | "tower" | "tower-pass") {
+        if matches!(
+            VIEW,
+            "workshop" | "relamp" | "tower" | "tower-pass" | "tower-lines"
+        ) {
             let g = session.as_ref().unwrap();
             scene.preload_with(
                 world,
@@ -344,7 +347,7 @@ unsafe fn benchmark() {
             }
             g.advance(elapsed - last_us, |tick| {
                 #[cfg(feature = "tower")]
-                if matches!(VIEW, "tower" | "tower-pass") {
+                if matches!(VIEW, "tower" | "tower-pass" | "tower-lines") {
                     return tower.input(tick);
                 }
                 if VIEW == "relamp" {
@@ -420,6 +423,11 @@ unsafe fn benchmark() {
                 submit(&b)
             }
         }
+        #[cfg(feature = "tower")]
+        tower.published(
+            session.as_ref().unwrap(),
+            landscape.as_ref().unwrap().stream.as_ref().unwrap(),
+        );
         dl = dl.max(sceGuFinish());
         if let Some(land) = &landscape {
             let queued = land.stream.as_ref().map_or(0, |s| s.pending());

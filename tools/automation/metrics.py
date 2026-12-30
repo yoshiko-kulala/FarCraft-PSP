@@ -112,7 +112,7 @@ def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
     return trace
 
 
-TOWER_VIEWS = ("tower", "tower-pass")
+TOWER_VIEWS = ("tower", "tower-pass", "tower-lines")
 TOWER_FIELDS = ("tower_ticks", "tower_end", "upper", "lower", "plume", "grain", "basalt",
                 "nodes", "bodies", "blocked", "deferred", "ram_save_bytes", "tower_crc32")
 
@@ -128,6 +128,21 @@ def tower_metrics(values):
             or t["ram_restored"] != 1 or not t["ram_check_us"]):
         raise ValueError("incomplete two-floor tower run")
     return t
+
+
+def cutter_metrics(values, frames, total=None):
+    fields = tuple(f"cutter_{i}_{kind}" for i in range(3) for kind in ("air", "stone", "switches"))
+    data = dict(zip(fields, map(int, values), strict=True))
+    delivered = 0
+    for i in range(3):
+        air, stone, switches = (data[name] for name in fields[i*3:i*3+3])
+        if (min(air, stone, switches) < 0 or switches > min(2 * min(air, stone), max(0, air + stone - 1))
+                or min(air, stone) > 0 and not switches):
+            raise ValueError("inconsistent cutter state transitions")
+        delivered += air + stone
+    if not 0 < delivered <= frames or total is not None and total != delivered:
+        raise ValueError("unaccounted cutter updates")
+    return data
 
 
 def check_tower_reference(row, text):
@@ -209,6 +224,10 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 t["tower_ticks"] < 202 or (state["player_x"], state["player_y"], state["player_z"]) != (17, 60, 17)):
             raise ValueError("tower descent did not reach the boxes")
         result.update(t)
+        if view == "tower-lines":
+            if rows[1][:1] != ["CUTTERS"]:
+                raise ValueError("missing cutter updates")
+            result.update(cutter_metrics(rows.pop(1)[1:], result["frames"], result["generated"] - 169))
         if renderer == "sky-cycle":
             if rows[1][:1] != ["RECALL"] or len(rows[1]) != 2:
                 raise ValueError("missing mesh reuse count")

@@ -762,6 +762,20 @@ class AutomationTest(unittest.TestCase):
             log = raw.replace("169 0 0", "208 0 0").replace("PV abc US", f"PV abc RECALL {n}\nPV abc US")
             return parse(log, "abc", "build", "head", 4, "walk", view="tower", renderer="sky-cycle")
 
+        def cutters(values, published=59):
+            log = raw.replace("169 0 0", f"{169+published} 0 0").replace("PV abc US", f"PV abc CUTTERS {values}\nPV abc US")
+            return parse(log, "abc", "build", "head", 4, "walk", view="tower-lines", renderer="sky-fair")
+
+        counts = "13 6 12 14 6 12 13 7 13"
+        self.assertEqual(cutters(counts)["cutter_2_switches"], 13)
+        self.assertEqual(cutters("20 0 0 20 19 38 0 0 0")["cutter_2_stone"], 0)
+        for bad in ("0", counts + " 1", counts.replace("7 13", "7 15"), counts.replace("6 12", "6 0"),
+                    "20 0 1 20 19 38 0 0 0", "20 0 0 20 19 38 -1 1 0"):
+            with self.assertRaises(ValueError):
+                cutters(bad)
+        with self.assertRaises(ValueError):
+            cutters(counts, 60)
+
         def approach(log):
             return parse(log, "abc", "build", "head", 4, "walk", view="tower-pass")
 
@@ -789,7 +803,7 @@ class AutomationTest(unittest.TestCase):
                 check_tower_reference(row, bad)
 
     def test_tower_cannot_repeat_or_change_load_on_psp(self):
-        for view in ("tower", "tower-pass"):
+        for view in ("tower", "tower-pass", "tower-lines"):
             self.check_tower_args(view)
 
     def check_tower_args(self, view):
@@ -797,6 +811,8 @@ class AutomationTest(unittest.TestCase):
         from io import StringIO
         argv = ["run_benchmark.py", "--target", "psp", "--scenario", "walk", "--view", view,
                 "--duration", "4", "--partition-mib", "55"]
+        if view == "tower-lines":
+            argv += ["--renderer", "sky-fair"]
         for flags in (["--repeat", "2"], ["--capture"], ["--seed", "8"], ["--duration", "10"],
                       ["--partition-mib", "24"], ["--terrain", "quality"], ["--scenario", "build"]):
             with patch.object(sys, "argv", argv + flags), patch.object(runner, "run_one") as run:

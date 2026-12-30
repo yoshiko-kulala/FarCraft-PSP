@@ -17,6 +17,10 @@ pub(super) struct Trial {
     stock: [u32; 2],
     falling: u8,
     peak: usize,
+    delivered: u32,
+    states: [[u32; 2]; 3],
+    previous: [u8; 3],
+    switches: [u32; 3],
 }
 
 fn chests(g: &Game) -> [u32; 2] {
@@ -46,6 +50,10 @@ impl Trial {
             stock: first,
             falling: 0,
             peak: 0,
+            delivered: 0,
+            states: [[0; 2]; 3],
+            previous: [u8::MAX; 3],
+            switches: [0; 3],
         };
         trial.observe(g);
         Some(trial)
@@ -75,6 +83,26 @@ impl Trial {
                     5 => 2,
                     _ => 0,
                 };
+            }
+        }
+    }
+
+    // This stationary fixture edits only three resident chunks. The synchronous
+    // path publishes at most one per frame. Report what reached the mesh,
+    // including consecutive publications that show the same material.
+    pub(super) fn published(&mut self, g: &Game, stream: &farcraft::stream::Stream) {
+        if crate::VIEW != "tower-lines" || stream.stats.generated == 169 + self.delivered {
+            return;
+        }
+        if let Some([x @ 0..=2, 0]) = stream.slots[stream.last_slot].key {
+            let m = g.block([4 + x * 16, 82, 10]);
+            if matches!(m, 0 | 12) {
+                let i = x as usize;
+                let before = self.previous[i];
+                self.switches[i] += u32::from(before != u8::MAX && m != before);
+                self.previous[i] = m;
+                self.states[i][usize::from(m == 12)] += 1;
+                self.delivered += 1;
             }
         }
     }
@@ -125,5 +153,14 @@ impl Trial {
         )
         .unwrap();
         emit(line);
+        if crate::VIEW == "tower-lines" {
+            line.clear();
+            write!(line, "PV {RUN} CUTTERS").unwrap();
+            for ([air, rock], changed) in self.states.into_iter().zip(self.switches) {
+                write!(line, " {air} {rock} {changed}").unwrap();
+            }
+            line.push('\n');
+            emit(line);
+        }
     }
 }

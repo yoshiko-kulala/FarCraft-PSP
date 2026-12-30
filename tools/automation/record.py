@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from metrics import TOWER_VIEWS, check_tower_reference, postwait_metrics, tower_metrics
+from metrics import TOWER_VIEWS, check_tower_reference, cutter_metrics, postwait_metrics, tower_metrics
 from run_benchmark import FLIGHTS, LIGHTING, LOCAL, ROOT, SEAM_MODES, TERRAIN_PROFILES, TOWER_TRIALS, verify
 
 
@@ -193,7 +193,9 @@ def main():
         parser.error("only flight recordings can exceed 15 seconds")
     if args.per_tick and not args.coverage:
         parser.error("per-tick recording requires coverage")
-    rate = 60 if args.per_tick else 30
+    if args.route == "tower-lines" and args.renderer not in ("sky-window", "sky-fair"):
+        parser.error("tower-lines requires sky-window or sky-fair")
+    rate = 15 if args.route == "tower-lines" else 60 if args.per_tick else 30
     if args.renderer in ("aged", "aged-ring", "carry") and args.route not in FLIGHTS:
         parser.error("queue experiments require a flight")
     if args.renderer == "postwait30" and args.terrain != "quality":
@@ -268,6 +270,10 @@ def main():
         if args.route in TOWER_VIEWS:
             reference = ROOT / "build/tower" / (run + ".fcs.txt")
             metrics["tower"] = tower_movie(raw_log, run, reference.read_text())
+            if args.route == "tower-lines":
+                (counts,) = [line.split()[3:] for line in raw_log.splitlines()
+                             if line.startswith(f"PV {run} CUTTERS ")]
+                metrics["tower"].update(cutter_metrics(counts, metrics["frames"]))
         if args.renderer in ("postwait", "postwait30"):
             metrics.update(postwait_metrics(raw_log, metrics["frames"]))
         if args.coverage:

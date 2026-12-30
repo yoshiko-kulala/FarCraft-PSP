@@ -328,6 +328,16 @@ fn main() {
             );
             return;
         }
+        if path == "--tower-lines" {
+            let mut g = start_lines(&[0, 16, 32]);
+            tower_view(&mut g);
+            // Look across all three working cutters without leaving simulation range.
+            g.player.pos = [4.5, 95., 15.5];
+            g.player.yaw = 0.;
+            g.player.pitch = -0.55;
+            tower_reference(&args[2], g, false);
+            return;
+        }
         let mut g = start();
         g.player.pos = [8.5, 83., 14.5];
         g.player.pitch = -0.24;

@@ -318,7 +318,7 @@ SEAM_TRACES = ("splice", "fringe", "splice-fringe", "splice-pack", "splice-align
                "splice-queue", "splice-prepare", "splice-columns", "splice-lead", "splice-strips", "splice-lead-strips",
                *CROSSING_MODES)
 SEAM_MODES = (*SEAM_TRACES, "footprint", "splice-mask", "splice-rows")
-TOWER_TRIALS = ("sky-limit", "sky-copy", "sky-merge", "sky-slabs", "sky-window", "sky-cycle")
+TOWER_TRIALS = ("sky-limit", "sky-copy", "sky-merge", "sky-slabs", "sky-window", "sky-cycle", "sky-fair")
 LIGHTING = ("lamps", "roofs", "lit", "reach", "lightwork", "litmask", "retain", "stride", "strata", "late", "relight")
 TERRAIN_PROFILES = {"performance": (4, 512), "balanced": (6, 512), "quality": (8, 512), "extreme": (6, 1024)}
 FLIGHTS = ("summit", "high", "forest", "dive", "turn", "coast", "frontier")
@@ -377,7 +377,9 @@ def main():
     if args.renderer in ("linear", "direct", "buffered", "pipeline") and (args.view != "fixed" or args.target != "ppsspp"):
         parser.error("command list diagnostics require PPSSPP and --view fixed")
     if args.renderer in TOWER_TRIALS and args.view not in TOWER_VIEWS:
-        parser.error("tower experiments require --view tower or tower-pass")
+        parser.error("tower experiments require a tower view")
+    if args.view == "tower-lines" and args.renderer not in ("sky-window", "sky-fair"):
+        parser.error("tower-lines requires sky-window or sky-fair")
     if args.view in TOWER_VIEWS and (
             args.scenario != "walk" or args.duration != 4 or args.seed != 7 or args.repeat != 1
             or args.renderer not in ("stable", *TOWER_TRIALS) or args.budget_ms != 14 or args.terrain != "balanced"

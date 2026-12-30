@@ -1529,6 +1529,7 @@ pub unsafe fn movie() {
         "geology"
             | "tower"
             | "tower-pass"
+            | "tower-lines"
             | "underground"
             | "rail"
             | "railstep"
@@ -1555,7 +1556,7 @@ pub unsafe fn movie() {
     };
     match crate::MODE {
         #[cfg(feature = "tower")]
-        "tower" | "tower-pass" => {}
+        "tower" | "tower-pass" | "tower-lines" => {}
         "underground" => underground(&mut g),
         "rail" | "railstep" => rail_course(&mut g),
         "depot" => depot_course(&mut g),
@@ -1591,7 +1592,14 @@ pub unsafe fn movie() {
     scene.extend(env!("FC_FAR").parse().unwrap(), true);
     let mut line = String::with_capacity(128);
     let per_tick = option_env!("FC_PER_TICK") == Some("1");
-    let (dt, rate) = if per_tick { (16_667, 60) } else { (33_334, 30) };
+    // Replay overload deterministically at four simulation ticks per image.
+    let (dt, rate) = if crate::MODE == "tower-lines" {
+        (66_667, 15)
+    } else if per_tick {
+        (16_667, 60)
+    } else {
+        (33_334, 30)
+    };
     let count = env!("PV_SECONDS").parse::<usize>().unwrap() * rate;
     let mut replay = crate::replay::Replay::default();
     for i in 0..count {
@@ -1604,7 +1612,7 @@ pub unsafe fn movie() {
         } else {
             g.advance(dt, |tick| match crate::MODE {
                 #[cfg(feature = "tower")]
-                "tower" | "tower-pass" => trial.input(tick),
+                "tower" | "tower-pass" | "tower-lines" => trial.input(tick),
                 "walk" | "geology" => Input::demo(tick),
                 "build" | "archive" | "workshop" => Input::build(tick),
                 "relamp" => farcraft::benchmark::lamp_input(tick),
@@ -1653,6 +1661,7 @@ pub unsafe fn movie() {
             #[cfg(feature = "tower")]
             {
                 trial.observe(&g);
+                trial.published(&g, scene.stream.as_ref().unwrap());
                 trial.hud(&mut line);
             }
         }
