@@ -10,6 +10,7 @@ pub enum Transfer {
     BagFull,
     ChestFull,
     DifferentItem,
+    StockChanged,
     Changed,
 }
 
@@ -43,22 +44,37 @@ impl Chest {
             self.selected
         }
     }
-    /// A changed target or stack requires closing and reopening the menu.
-    /// The preview and the final action use the same source and limits.
-    pub fn limit(self, g: &Game) -> Result<u16, Transfer> {
-        use Transfer::*;
-        if !g.panel
-            || g.visitor
-            || !g.building
-            || g.bag.bar[g.material] != self.selected
-            || g.bag.count(self.item()) != self.in_pack
-            || !g.sim.node(self.cell).is_some_and(|node| {
-                node.kind == CHEST && (node.item, node.count) == (self.stored, self.count)
-            })
-            || !g.crosshair().is_some_and(|h| h.cell == self.cell)
-        {
-            return Err(Changed);
+    // Refreshing may follow a sale or delivery, never a different aim or slot.
+    fn live(self, g: &Game) -> Option<(u8, u16)> {
+        if !g.panel || g.visitor || !g.building || g.bag.bar[g.material] != self.selected {
+            return None;
         }
+        let node = g.sim.node(self.cell)?;
+        (node.kind == CHEST && g.crosshair()?.cell == self.cell).then_some((node.item, node.count))
+    }
+
+    /// Show the current stock even when the requested amount is out of date.
+    /// Only a new direction press may accept a revised pair of stacks.
+    pub fn preview(self, g: &Game) -> (u8, u16, Result<u16, Transfer>) {
+        let Some((item, count)) = self.live(g) else {
+            return (0, 0, Err(Transfer::Changed));
+        };
+        let limit = if (item, count) != (self.stored, self.count)
+            || g.bag.count(self.item()) != self.in_pack
+        {
+            Err(Transfer::StockChanged)
+        } else {
+            self.capacity(g)
+        };
+        (item, count, limit)
+    }
+
+    pub fn limit(self, g: &Game) -> Result<u16, Transfer> {
+        self.preview(g).2
+    }
+
+    fn capacity(self, g: &Game) -> Result<u16, Transfer> {
+        use Transfer::*;
         if self.take {
             if self.count == 0 {
                 return Err(EmptyChest);
@@ -160,6 +176,11 @@ impl Game {
         // Ignore chords; never change the preview and transfer on one press.
         match pressed {
             UP | DOWN => {
+                let Some((item, count)) = chest.live(self) else {
+                    return;
+                };
+                chest.stored = item;
+                chest.count = count;
                 chest.take = pressed == DOWN;
                 chest.in_pack = self.bag.count(chest.item());
                 chest.amount = 1;
@@ -299,7 +320,7 @@ mod tests {
         click(&mut g, DOWN);
         assert!(g.bag.take(6, 10));
         assert!(g.deposit(P, 6, 1));
-        assert_eq!(g.chest().unwrap().limit(&g), Err(Transfer::Changed));
+        assert_eq!(g.chest().unwrap().limit(&g), Err(Transfer::StockChanged));
         click(&mut g, CROSS);
         assert_eq!(g.bag.count(6), 989);
         click(&mut g, SELECT);
@@ -308,6 +329,60 @@ mod tests {
         click(&mut g, CROSS);
         assert_eq!(g.chest().unwrap().limit(&g), Err(Transfer::Changed));
         assert_eq!((g.sim.node(P).unwrap().count, g.bag.count(6)), (37, 989));
+    }
+
+    #[test]
+    fn a_delivery_updates_the_view_but_never_approves_a_stale_transfer() {
+        let mut g = fixture();
+        assert!(g.deposit(P, 6, 30));
+        click(&mut g, SELECT);
+        click(&mut g, R);
+        assert_eq!(g.chest().unwrap().amount, 11);
+        assert!(g.deposit(P, 6, 4));
+        let changed = Err(Transfer::StockChanged);
+        assert_eq!(g.chest().unwrap().preview(&g), (6, 34, changed));
+        for key in [CROSS, DOWN | CROSS, TRIANGLE, CROSS] {
+            click(&mut g, key);
+            assert_eq!(g.chest().unwrap().preview(&g), (6, 34, changed));
+            assert_eq!(g.bag.count(6), 0);
+        }
+        click(&mut g, DOWN);
+        assert_eq!(g.chest().unwrap().amount, 1);
+        click(&mut g, R);
+        let confirm = Input {
+            keys: CROSS,
+            ..Input::default()
+        };
+        g.tick(confirm);
+        assert!(g.deposit(P, 6, 3));
+        for _ in 0..20 {
+            g.tick(confirm);
+        }
+        let menu = g.chest().unwrap();
+        assert_eq!(menu.preview(&g), (6, 26, changed));
+        assert_eq!(menu.moved(), Some((6, 11)));
+        assert_eq!(g.bag.count(6), 11);
+        click(&mut g, DOWN);
+        click(&mut g, CROSS);
+        assert_eq!(g.chest().unwrap().preview(&g), (6, 25, Ok(25)));
+        assert_eq!(g.bag.count(6), 12);
+        g.consume(P, 25);
+        assert!(g.deposit(P, 12, 5));
+        click(&mut g, CROSS);
+        assert_eq!(g.chest().unwrap().preview(&g), (12, 5, changed));
+        assert_eq!(g.bag.count(12), 0);
+        g.player.pitch = 0.;
+        click(&mut g, DOWN);
+        click(&mut g, CROSS);
+        assert_eq!(
+            g.chest().unwrap().preview(&g),
+            (0, 0, Err(Transfer::Changed))
+        );
+        assert_eq!(g.chest().unwrap().stored, 6);
+        assert_eq!(g.sim.node(P).unwrap().count, 5);
+        g.player.pitch = -1.5;
+        click(&mut g, DOWN);
+        assert_eq!(g.chest().unwrap().preview(&g), (12, 5, Ok(5)));
     }
 
     #[test]

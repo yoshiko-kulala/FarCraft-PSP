@@ -299,16 +299,13 @@ pub unsafe fn swatch(x: i32, y: i32, id: u8) {
 unsafe fn chest_panel(g: &Game, chest: farcraft::depot::Chest) {
     use farcraft::inventory::MAX_STACK;
     let stock = g.bag.count(chest.display_item());
-    let limit = chest.limit(g);
+    let (stored, count, limit) = chest.preview(g);
     let positive = limit.is_ok()
         || (chest.moved().is_some() && limit != Err(farcraft::depot::Transfer::Changed));
     rect(16, 14, 448, 244, INK);
     rect(16, 14, 448, 3, MINT);
     swatch(32, 28, farcraft::depot::CHEST);
-    for (x, id, count) in [
-        (32, chest.display_item(), stock),
-        (252, chest.stored, chest.count),
-    ] {
+    for (x, id, count) in [(32, chest.display_item(), stock), (252, stored, count)] {
         let source = (x == 252) == chest.take;
         rect(x, 56, 196, 78, PANEL);
         if source {
@@ -362,13 +359,17 @@ unsafe fn chest_text(g: &Game, chest: farcraft::depot::Chest, line: &mut String)
             "SURVIVAL\0"
         },
     );
-    let limit = chest.limit(g);
+    let (stored, count, limit) = chest.preview(g);
     for (x, id, count) in [
         (44, chest.display_item(), g.bag.count(chest.display_item())),
-        (264, chest.stored, chest.count),
+        (264, stored, count),
     ] {
         label(x, 68, if x == 44 { "PACK\0" } else { "CHEST\0" });
         line.clear();
+        if x == 264 && limit == Err(Transfer::Changed) {
+            label(x + 26, 89, "OUT OF REACH\0");
+            continue;
+        }
         if x == 44 && g.bag.creative && !chest.take {
             line.push_str("NO LIMIT\0");
         } else if limit.is_ok() {
@@ -403,6 +404,7 @@ unsafe fn chest_text(g: &Game, chest: farcraft::depot::Chest, line: &mut String)
             let action = if chest.take { "TOOK" } else { "STORED" };
             let hint = match next {
                 Ok(_) => "X AGAIN FOR 1",
+                Err(Transfer::StockChanged) => "STOCK CHANGED",
                 Err(Transfer::BagFull) => "PACK FULL",
                 Err(Transfer::ChestFull) => "CHEST FULL",
                 _ if chest.take => "CHEST EMPTY",
@@ -422,11 +424,16 @@ unsafe fn chest_text(g: &Game, chest: farcraft::depot::Chest, line: &mut String)
             Transfer::BagFull => "PACK FULL    MAKE SPACE FIRST\0",
             Transfer::ChestFull => "CHEST FULL    DOWN TO TAKE\0",
             Transfer::DifferentItem => "DIFFERENT ITEM    EMPTY CHEST FIRST\0",
+            Transfer::StockChanged => "STOCK CHANGED    CHECK AMOUNT AGAIN\0",
             Transfer::Changed => "TARGET CHANGED    CLOSE AND REOPEN\0",
         }),
     }
     label(46, 182, line);
-    label(38, 213, "LEFT/RIGHT  1    L/R  10    TRIANGLE  MAX/1\0");
+    if limit == Err(Transfer::StockChanged) {
+        label(38, 213, "UP/DOWN  REFRESH AND RESET AMOUNT TO 1\0");
+    } else if limit != Err(Transfer::Changed) {
+        label(38, 213, "LEFT/RIGHT  1    L/R  10    TRIANGLE  MAX/1\0");
+    }
     label(38, 233, "SQUARE  PACK                O  CLOSE\0");
 }
 pub unsafe fn bag(g: &Game) {
