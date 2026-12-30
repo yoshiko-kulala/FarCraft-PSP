@@ -581,14 +581,23 @@ impl Game {
                 if pressed & RIGHT != 0 {
                     self.material = (self.material + 1) % n;
                 }
+                // Jump in build mode with the normal walk impulse. Neither
+                // shoulder may start an edit as the chord is released.
                 let mask = !(L | R);
+                let jump = self.player.mode == Mode::Walk
+                    && pad.keys & (L | R) == L | R
+                    && pressed & (L | R) != 0;
+                if jump {
+                    self.consumed_buttons |= L | R;
+                    pad.keys &= mask;
+                }
                 self.player.tick(
                     &blocks,
                     Input {
                         keys: pad.keys & mask,
                         ..pad
                     },
-                    pressed & mask,
+                    (pressed & mask) | if jump { R } else { 0 },
                 );
                 self.hit = edit::ray(&blocks, self.player);
                 if pressed & UP != 0 && view.matches(self) {
@@ -819,6 +828,64 @@ fn fork_selection_requires_a_fresh_press_and_can_be_cancelled() {
     g.notice = Some(Notice::Choose(records));
     press(&mut g, START);
     assert!(!g.paused && g.notice.is_none() && g.action.is_none());
+}
+
+#[test]
+fn build_jump_consumes_both_shoulders_and_uses_normal_walk_physics() {
+    let input = |keys| Input {
+        keys,
+        ..Input::default()
+    };
+    for tail in [L, R] {
+        let mut g = Game::new(Terrain::islands(8111));
+        g.player.pitch = -1.5;
+        g.tick(input(DOWN));
+        g.tick(input(0));
+        let mut walker = Game::new(g.terrain);
+        walker.player = g.player;
+        let start = g.player.xyz();
+        for i in 0..60 {
+            walker.tick(input(if i == 0 { R } else { 0 }));
+            g.tick(input(if i < 6 { L | R } else { tail }));
+            assert_eq!(g.player, walker.player);
+            assert!(g.building && g.hit.is_some());
+            assert_eq!(g.edit_count, 0);
+            if i == 20 {
+                assert_eq!(g.player.xyz()[1], start[1] + 1);
+            }
+        }
+        assert!(g.player.grounded);
+        assert_eq!(g.player.xyz(), start);
+        g.tick(input(0));
+        g.tick(input(L));
+        assert_eq!(g.edit_count, 1);
+    }
+}
+
+#[test]
+fn build_jump_cancels_mining_and_does_not_equip_or_repeat() {
+    let mut g = Game::new(Terrain::islands(8111));
+    let input = |keys| Input {
+        keys,
+        ..Input::default()
+    };
+    g.player.pitch = -1.5;
+    g.bag.creative = false;
+    g.bag.bar[0] = crate::life::PICK;
+    assert!(g.bag.add(crate::life::PICK, 1));
+    g.tick(input(DOWN));
+    g.tick(input(L));
+    assert!(g.mining.is_some());
+    for _ in 0..65 {
+        g.tick(input(L | R));
+        assert!(g.mining.is_none());
+    }
+    assert!(g.player.grounded);
+    assert_eq!(g.edit_count, 0);
+    assert_eq!(g.life.wear, 0);
+    g.tick(input(0));
+    g.tick(input(R));
+    assert_eq!(g.life.wear, 64);
 }
 
 #[test]

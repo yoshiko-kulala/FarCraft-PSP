@@ -47,7 +47,8 @@ USB 接続を終了して **ゲーム → 本体メモリー → FarCraft PSP** 
 | 操作 | ボタン |
 |---|---|
 | 移動、視点 | アナログ、□ / ○ で左右、△ / × で上下 |
-| 走る、ジャンプ | L、R |
+| 探索中に走る、ジャンプ | L、R |
+| 歩行で建築中にジャンプ | L と R を同時に押す。両方離し、空中で R を押すと足元にブロックを置ける |
 | 滑空、翼を閉じる | 方向キー上。アナログで操縦、R で加速、L で減速 |
 | 建築、探索に戻る | 方向キー下。左右で素材変更。L で除去、R で設置。長押しで連続編集 |
 | ポーズ、操作ガイド | START。上下で選択、× で決定 |
@@ -123,6 +124,8 @@ python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mod
 ```
 
 通常版 PBP にボタン入力を送り、建築、保存、再起動、復元、飛行、終了を確認します。
+`python3 tools/automation/check_demo.py --group first_tools` で、新しい島 8111 での採掘、窯の建築、パイプの製作、地上への復帰と再読込を PPSSPP で検証します。
+
 生物 48 体の動作と保存を PC と比較するには `python3 tools/automation/check_demo.py --group fauna` を使います。
 砂と砂利が落下中の保存をアイテム 96 スタックと一緒に復元するには `--group yard` を使います。
 箱の一部取り出しと精錬中の再開は `--group chest` で検査します。

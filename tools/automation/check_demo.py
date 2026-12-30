@@ -108,9 +108,32 @@ def verify_placement(folder, stages):
         print(stage, check_placement_pixels(frame, stage), "wire pixels", flush=True)
 
 
+def survival_route(script):
+    """Create island 8111 through WORLD, then replay the host controller trace."""
+    buttons = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+               (4.3, 4096), (4.6, 4096), (4.9, 4096), (5.2, 4096),
+               (5.5, 32768), (5.8, 32768), (9.7, START)]
+    screens = [(9.55, "first-island")]
+    # Each press is followed by seven released ticks in the Rust simulation.
+    tick = 0
+    for event in script.splitlines():
+        key, length, *label = event.split()
+        length = int(length)
+        if int(key):
+            buttons.append((round(10.1 + tick / 59.94, 5), int(key), round(length / 59.94, 5)))
+        if label:
+            screens.append((round(10.1 + (tick + length + 4) / 59.94, 5), "first-" + label[0]))
+        tick += length + 7
+    start = 10.1 + tick / 59.94
+    for i, key in enumerate((START, DOWN, DOWN, DOWN, CROSS, START, START, UP, CROSS)):
+        buttons.append((round(start + 0.4 * i, 4), key))
+    screens.extend([(round(start + 0.25, 5), "first-controls"), (round(start + 1.92, 5), "first-save")])
+    return buttons, screens, int(start + 6)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    choices = ("worlds", "controls", "night", "physics", "survival", "race",
+    choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "race",
                "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln", "sorting")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
@@ -134,13 +157,13 @@ def main():
         root = Path(tmp) / "PSP"
         root.mkdir()
 
-        def run(name, buttons, screens, end):
+        def run(name, buttons, screens, end, timeout=180):
             keys = ",".join(f"{t}:{k}:{length[0] if length else 0.1}" for t, k, *length in buttons)
             captures = ",".join(f"{t}:{dest}/{label}.png" for t, label in screens)
             cmd = [LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software", f"--memstick={root.parent}",
                    f"--timeout-emulated={end}", f"--press={keys}", f"--screenshot-at={captures}", pbp]
             with (dest / f"{name}.log").open("wb") as log:
-                subprocess.run(cmd, cwd=tmp, env=dict(os.environ, HOME=tmp), timeout=180, check=True,
+                subprocess.run(cmd, cwd=tmp, env=dict(os.environ, HOME=tmp), timeout=timeout, check=True,
                                stdout=log, stderr=subprocess.STDOUT)
             for _, label in screens:
                 if not (dest / f"{label}.png").is_file():
@@ -726,6 +749,23 @@ def main():
             if (dest / "day.png").read_bytes() == (dest / "night.png").read_bytes():
                 raise ValueError("day and night should differ")
 
+        if "first_tools" in groups:
+            root = Path(tmp) / "first_tools/PSP"
+            root.mkdir(parents=True)
+            program = ["cargo", "run", "--quiet", "--locked", "--manifest-path",
+                       str(ROOT / "engine/Cargo.toml"), "--example", "first_tools", "--"]
+            script = subprocess.check_output([*program, "--route"], text=True)
+            run("first_tools", *survival_route(script), timeout=420)
+            save = root / "FARCRAFT_DEV/A.FCS"
+            subprocess.run([*program, save], check=True)
+            original = save.read_bytes()
+            run("first-restore", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                 (4.3, CROSS), (4.6, CROSS), (9.7, START), (10.4, START), (10.7, UP), (11, CROSS)],
+                [(10.1, "first-restored")], 13)
+            if save.read_bytes() != original or save.with_name("B.FCS").exists():
+                raise ValueError("restoring changed the survival save")
+            if (dest / "first-surface.png").read_bytes() != (dest / "first-restored.png").read_bytes():
+                raise ValueError("restoring changed the survival view")
         if "survival" in groups:
             root = Path(tmp) / "survival/PSP"
             root.mkdir(parents=True)

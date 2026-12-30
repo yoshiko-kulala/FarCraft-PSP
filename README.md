@@ -37,7 +37,8 @@ On a PSP go in USB storage mode, identify the internal **SS** volume with `lsblk
 | Action | PSP controls |
 |---|---|
 | Move, look around | Analog stick, □ / ○ left and right, △ / × up and down |
-| Run, jump | L, R |
+| Run, jump while exploring | L, R |
+| Jump while building on foot | Press L and R together. Release both, then tap R to place a block under your feet during the jump |
 | Glide, fold wings | D-pad up. Steer with the stick, boost with R, brake with L |
 | Build, return to exploration | D-pad down. Left / right select a material. Hold L to remove or R to place |
 | Pause, see controls | START. Use up / down to select, × to confirm |
@@ -107,7 +108,9 @@ python3 tools/automation/check_saves.py --changes 65536
 python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode high --duration 5 --repeat 3
 ```
 
-The replay drives the normal PBP through building, saving, relaunching, loading, flight and exit. Run `python3 tools/automation/check_demo.py --group fauna` to compare a save with 48 moving animals against the PC simulation. Use `--group yard` to reload falling sand and gravel alongside 96 item stacks. Use `--group chest` for partial stacks and a kiln restart. Use `--group kiln` to check active, full and empty kilns against PC saves and inspect the meter with FFmpeg. With `--group warehouse`, 1,024 idle pipes and ejectors share the island with a working conveyor and kiln. Empty devices wake on incoming stock. Use `--group sorting` to redirect a filter with 1,024 blocked lines nearby. Loaded conveyors wait for a free slot or a route change. Set `FC_DEPOT_POLICY=poll` with either warehouse or sorting to restore periodic checks. Results stay in `results/`. The original Rust and C++ probes are available with `--scenario hello --language rust` or `--language cpp`. The PSP go ran 100 consecutive one-second Rust triangle probes. Emulator timing cannot establish console performance.
+Run `python3 tools/automation/check_demo.py --group first_tools` to start empty-handed on island 8111, mine materials, build a kiln, craft a pipe, climb out and reload the save in PPSSPP.
+
+The full replay suite drives the normal PBP through building, saving, relaunching, loading, flight and exit. Run `python3 tools/automation/check_demo.py --group fauna` to compare a save with 48 moving animals against the PC simulation. Use `--group yard` to reload falling sand and gravel alongside 96 item stacks. Use `--group chest` for partial stacks and a kiln restart. Use `--group kiln` to check active, full and empty kilns against PC saves and inspect the meter with FFmpeg. With `--group warehouse`, 1,024 idle pipes and ejectors share the island with a working conveyor and kiln. Empty devices wake on incoming stock. Use `--group sorting` to redirect a filter with 1,024 blocked lines nearby. Loaded conveyors wait for a free slot or a route change. Set `FC_DEPOT_POLICY=poll` with either warehouse or sorting to restore periodic checks. Results stay in `results/`. The original Rust and C++ probes are available with `--scenario hello --language rust` or `--language cpp`. The PSP go ran 100 consecutive one-second Rust triangle probes. Emulator timing cannot establish console performance.
 
 [Roadmap](ROADMAP.md) · [Progress](docs/development/status.md) · [Rendering experiments](docs/benchmarks/60fps.md) · [Automation](docs/benchmarks/foundry.md) · [Measurements](docs/benchmarks/scoreboard.md) · [Experiments](docs/benchmarks/experiments.md) · [Hardware tests](docs/benchmarks/phase-0.md) · [Known issues](docs/development/known-issues.md) · [Changelog](CHANGELOG.md)
 
