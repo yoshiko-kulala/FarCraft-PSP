@@ -140,6 +140,35 @@ def building_issues(a, b, before, after):
     return issues
 
 
+def flight_events(rows):
+    """Compare changes in order, without pairing frames across different rates."""
+    if not rows or "rebuilt" not in rows[0]:
+        raise ValueError("requires a flight timeline with terrain counters")
+    fields = ("moved", "published", "rebuilt", "mask_changes", "deferred", "pending", "fallback")
+    return [tuple(r[k] for k in fields) for r in rows
+            if r["moved"] or r["published"] or r["rebuilt"] or r["mask_changes"]]
+
+
+def flight_issues(a, b, left, right, before, after):
+    if any(r["target"] != "ppsspp" or r["scenario"] != "glide" or not r["capture"] for r in (a, b)):
+        raise ValueError("requires two PPSSPP flight captures")
+    if any(a[k] != b[k] for k in ("terrain", "budget_ms", "rust_opt", "clip")):
+        raise ValueError("different flight conditions")
+    issues = [k for k in ("ticks", "player_x", "player_y", "player_z", "generated", "switches",
+                          "tiles", "peak_pending", "peak_fallback", "writeback_bytes")
+              if a[k] != b[k]]
+    first, second = flight_events(left), flight_events(right)
+    if not first or first != second:
+        issues.append("ordered terrain events")
+    for row in (a, b):
+        if row["center_misses"] or row["rejected"] or row["swaps_without_vblank"]:
+            issues.append("incomplete or unsynchronized flight")
+            break
+    if not before.startswith(b"\x89PNG\r\n\x1a\n") or before != after:
+        issues.append("final PNG")
+    return issues
+
+
 def flight_chart(rows, queue_limit):
     """Show measured work and outstanding terrain on separate shared scales."""
     total = sum(r["frame_us"] for r in rows)
@@ -187,6 +216,8 @@ def main():
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--check-same-draws", action="store_true",
                         help="require equal PPSSPP draw, state and upload counts as well as final PNG")
+    checks.add_argument("--check-flight-events", action="store_true",
+                        help="compare ordered terrain counters and final PNG across PPSSPP flight rates")
     checks.add_argument("--check-culling", action="store_true",
                         help="also compare PPSSPP simulation, mesh counts and final PNG")
     checks.add_argument("--check-splice", action="store_true",
@@ -200,6 +231,10 @@ def main():
     a, first = read(args.before, frame_rows=before_frames)
     b, last = read(args.after, frame_rows=after_frames)
     issues = regressions(a, b)
+    if args.check_flight_events:
+        issues += flight_issues(a, b, before_frames, after_frames,
+                                (args.before / "screen.png").read_bytes(),
+                                (args.after / "screen.png").read_bytes())
     if args.check_splice:
         issues += splice_issues(a, b, (args.before / "screen.png").read_bytes(),
                                 (args.after / "screen.png").read_bytes())
@@ -261,7 +296,12 @@ def main():
             cells = "".join(f'<td>{round(r[key], 3) if key in r else "—"}</td>' for r in (a, b))
             report.append(f'<tr><th>{key}</th>{cells}</tr>')
     report.append("</table>")
-    if args.check_same_draws:
+    if args.check_flight_events:
+        report.append(f"<p>地形更新のあるフレームは {len(flight_events(before_frames))} 枚と "
+                      f"{len(flight_events(after_frames))} 枚。中心移動、詳細反映、遠景再生成、"
+                      "マスクの変化、外周の残り、生成待ち、補完の件数を発生順に比較し、"
+                      "最終画像と転送量を検査。途中の座標と画素は固定進行の録画で別に照合する。</p>")
+    elif args.check_same_draws:
         report.append("<p>終点の PNG、地形の補完と生成待ち、描画回数、面、頂点、状態変更、書き戻し量の一致を検査。途中の画像は録画から別に比較する。</p>")
     elif args.check_splice:
         report.append("<p>終点の PNG、地形と描画量、状態変更、書き戻し量の増加がないことを検査。接続面の作業領域は 2 KiB まで。</p>")

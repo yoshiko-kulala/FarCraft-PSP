@@ -205,6 +205,34 @@ class CoverageTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(folder)
 
+    def test_matching_flight_events_do_not_require_the_same_number_of_draws(self):
+        from compare import flight_issues
+        idle = dict(moved=0, published=0, rebuilt=0, mask_changes=0, deferred=0, pending=0, fallback=0)
+        move = idle | dict(moved=1, rebuilt=1, deferred=18, pending=13, fallback=13)
+        detail = idle | dict(published=1, mask_changes=1, pending=12, fallback=12)
+        run = dict(target="ppsspp", scenario="glide", capture=True, terrain="balanced",
+                   budget_ms=14, rust_opt=None, clip="standard", ticks=3, frames=2,
+                   player_x=0, player_y=200, player_z=-1, generated=170, switches=1,
+                   tiles=362, peak_pending=13, peak_fallback=13, writeback_bytes=100,
+                   center_misses=0, rejected=0, swaps_without_vblank=0)
+        png = b"\x89PNG\r\n\x1a\nexample"
+        def check(rows, image=png, **changes):
+            return flight_issues(run, run | dict(frames=3) | changes, [move, detail], rows, png, image)
+        exact = [idle, move, detail]
+        self.assertEqual(check(exact), [])
+        self.assertIn("final PNG", check(exact, png + b"x"))
+        for rows in ([idle, detail, move], [move], [move, move, detail],
+                     [move, detail | dict(deferred=2)], [move, detail | dict(mask_changes=2)]):
+            self.assertIn("ordered terrain events", check(rows))
+        for key in ("swaps_without_vblank", "center_misses", "rejected", "tiles", "ticks",
+                    "writeback_bytes", "player_z"):
+            self.assertTrue(check(exact, **{key: run[key]+1}))
+        for rows in ([], [{}]):
+            with self.assertRaises(ValueError):
+                check(rows)
+        with self.assertRaises(ValueError):
+            check(exact, budget_ms=4)
+
     def test_postwait_counters(self):
         from metrics import postwait_metrics
         self.assertEqual(postwait_metrics("FC POSTWAIT 0 0 0 0", 4)["postwait_us"], 0)
