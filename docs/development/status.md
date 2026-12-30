@@ -11,7 +11,7 @@
 |---|---|---|---|
 | 11 | 性能安定化 | 地形の連続面処理、高空キャッシュ、時間内訳、比較グラフ。PC、PPSSPP、PSP go。高空 29.18 fps | 1% Low は 19.98 fps。旧コースで再測定済み。移動・編集の先行記録は PPSSPP のみ。全機能使用時の負荷を検査 |
 | 12 | 描画品質改善 | 地形の 8 模様、頂点の遮蔽、遠景樹木と建築の略画、手前の補間。PC、PPSSPP、PSP go 29.38 fps。[設備の 15 模様](../benchmarks/experiments.md#倉庫の外観と貨物の追跡)は PC・PPSSPP 通常版 | 樹種は 14、空と霧は 15。遠景は最大 512 セル。水面の流れは 18 |
-| 13 | 建築・インベントリ | 9 枠、59 品目、連続建築、方向、反転、v2 持ち物。PC・PPSSPP 通常版 | [変更 65,026 件の再保存](../benchmarks/experiments.md#大規模な島への追加建築)を照合。[編集記録の移動](../benchmarks/optimization-history.md#編集記録の移動)は PPSSPP の大規模建築で 10 秒 59.94 fps。実機操作は未検証 |
+| 13 | 建築・インベントリ | 9 枠、59 品目、連続建築、方向、反転、v2 持ち物。[設置枠と制限の表示](../benchmarks/experiments.md#設置枠と実際の設置先)。PC・PPSSPP 通常版 | [変更 65,026 件の再保存](../benchmarks/experiments.md#大規模な島への追加建築)を照合。[編集記録の移動](../benchmarks/optimization-history.md#編集記録の移動)は PPSSPP の大規模建築で 10 秒 59.94 fps。実機操作は未検証 |
 | 14 | ワールド生成 | 7 環境、砂漠の双峰、樹形、二層空洞、鉱脈。PC 54 km、PPSSPP 新規・復元 | 新生成器の実機負荷と余裕を評価 |
 | 15 | ライティング | 10 分周期、天空光、PEARL、地下の陰、局所伝播、時刻保存。PC、PPSSPP | [32 灯の作業場](../benchmarks/optimization-history.md#光源を並べた作業場)で PPSSPP 48.96 → 58.45 fps、通常版の保存を照合。[照明の連続編集](../benchmarks/optimization-history.md#pearl-を-20-回設置し-20-回撤去)は PPSSPP 10 秒で 51.95 → 59.94 fps。実機の夜間視認性と速度は未検証 |
 | 16 | ワールド保存 | 3 枠各 2 世代、6 シード、新規作成と保護、再読込、[空き枠へのコピー、置換確認、同じ世代の 2 記録の選択と保護](save-format.md#保存先の保護)。PC、PPSSPP。[同じ島を開き直す時間](../benchmarks/optimization-history.md#同じ島を読み直すときの地形再利用)を PPSSPP で 5 条件比較 | 設備・生物・イベントは 28 で保存を確認。[読込後の追加](../benchmarks/optimization-history.md#読み込んだ島への最初の追加)で編集用の確保量を抑えた。実機の保存は対象外 |

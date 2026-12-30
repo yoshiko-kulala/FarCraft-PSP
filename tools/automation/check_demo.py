@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import secrets
+import shutil
 import struct
 import subprocess
 from tempfile import TemporaryDirectory
@@ -14,10 +15,45 @@ from run_benchmark import LOCAL, ROOT, verify
 START, UP, DOWN, CROSS, L, R = 8, 16, 64, 16384, 256, 512
 
 
+def check_placement_pixels(frame, stage):
+    """Check the mint wire in the central field of the side-aim fixture."""
+    if len(frame) != 480 * 272 * 3:
+        raise ValueError("incomplete placement frame")
+    mint = b"\x67\xea\xab"
+    # Exclude the hotbar, equipment and status text. Only the preview
+    # and scenery are visible in this part of the captured test island.
+    counts = [sum(frame.startswith(mint, (480*y + x)*3) for x in range(145, 322))
+              for y in range(30, 201)]
+    top = sum(counts[:74])
+    bottom = sum(counts[86:])
+    total = sum(counts)
+    if stage == "block-side":
+        valid = top > 100 and bottom > 100
+    elif stage == "cart-above":
+        valid = top > 100 and bottom == 0
+    else:
+        valid = total == 0
+    if not valid:
+        raise ValueError(f"{stage}: unexpected wire pixels ({top} top, {bottom} bottom)")
+    return total
+
+
+def verify_placement(folder, stages):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("FFmpeg missing, skipping placement pixel checks", flush=True)
+        return
+    for stage in stages:
+        frame = subprocess.check_output([ffmpeg, "-v", "error", "-i", folder / f"{stage}.png",
+                                         "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                         "-f", "rawvideo", "-"])
+        print(stage, check_placement_pixels(frame, stage), "wire pixels", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     groups = set(parser.parse_args().group or ["all"])
@@ -273,6 +309,30 @@ def main():
                     for tag in ("full", "protected", "empty", "track", "replaced")]
                 if full != protected or empty != replaced or len({full, empty, track}) != 3:
                     raise ValueError("cargo protection, empty wagon or track image differs")
+            subprocess.run(probe + [str(path / "D.FCS")], cwd=ROOT, check=True)
+            for name in ("C.FCS", "D.FCS"):
+                (path / name).unlink()
+        if "placement" in groups:
+            path = root / "FARCRAFT_DEV"
+            path.mkdir(exist_ok=True)
+            probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                     str(ROOT / "engine/Cargo.toml"), "--example", "placement", "--", str(path / "C.FCS")]
+            subprocess.run(probe, cwd=ROOT, check=True)
+            # Side aim at one rail. Try an empty slot, failed planting and a
+            # supply, then install a cart and attempt to place a second one.
+            shots = [(8.8, "no-stock"), (9.4, "block-side"), (10.2, "missing-field"),
+                     (11.1, "boost-supply"), (11.8, "tool"), (12.6, "cart-above"),
+                     (13.2, "cart-installed"), (13.9, "track-busy")]
+            run("placement", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                              (4.3, 32), (4.6, CROSS), (4.9, CROSS), (8.4, START), (8.6, R),
+                              (9.1, 32), (9.7, 32), (10, R), (10.6, 32), (10.9, R),
+                              (11.5, 32), (12.2, 32), (12.9, R), (13.4, 32), (13.7, R),
+                              (14.2, START), (14.5, DOWN), (14.8, DOWN), (15.1, DOWN),
+                              (15.4, CROSS), (16, START), (16.3, START), (16.6, UP), (16.9, CROSS)],
+                shots, 19)
+            if len({(dest / f"{tag}.png").read_bytes() for _, tag in shots}) != len(shots):
+                raise ValueError("missing placement preview transition")
+            verify_placement(dest, [tag for _, tag in shots])
             subprocess.run(probe + [str(path / "D.FCS")], cwd=ROOT, check=True)
             for name in ("C.FCS", "D.FCS"):
                 (path / name).unlink()

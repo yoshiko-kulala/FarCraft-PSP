@@ -486,7 +486,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
             scene.prepare_next(view);
             ge::wait();
             game::draw_hud(view, us, faces, line, true);
-            game::junction_labels(scene, line);
+            game::building_labels(scene, line);
         } else {
             crate::ui::loading(if found.is_none() {
                 "SEARCHING ISLE   START CANCEL\0"

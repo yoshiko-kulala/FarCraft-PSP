@@ -47,6 +47,8 @@ On a PSP go in USB storage mode, identify the internal **SS** volume with `lsblk
 | Invert vertical look | Pause, highlight LOOK SPEED and press △ |
 | Exit | START, up, × |
 
+In build mode, the yellow frame marks your target. The green frame shows where R will place the selected block or cart. Carts go above the rail even when you aim from the side. If the spot is blocked, your stack is empty or you need a different surface, look for a hint above the hotbar.
+
 **Save manually before exiting.** In the pause menu select SAVE WORLD and press ×. If a fresh game would replace a saved world, SLOT IN USE asks for a second ×. Press START to cancel or use ← / → on the save row to select SAVE COPY. A copy requires an empty slot. Once SAVED AND VERIFIED appears, future saves go to that slot and the original stays intact.
 
 If SAVE CONFLICT appears, two valid files with the same generation number differ. Check the file names, seeds and simulation ticks. Press X to load the first file or R to load the second. The D-pad cancels the choice. Both originals stay protected. Use SAVE COPY to continue in an empty slot.

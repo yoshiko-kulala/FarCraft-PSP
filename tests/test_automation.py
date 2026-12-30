@@ -159,6 +159,20 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 check_cancellation(bad)
 
+    def test_preview_pixels_distinguish_side_aim_from_cart_placement(self):
+        from check_demo import check_placement_pixels
+        frame = bytearray(480*272*3)
+        self.assertEqual(check_placement_pixels(frame, "tool"), 0)
+        with self.assertRaises(ValueError):
+            check_placement_pixels(frame, "cart-above")
+        for y, stage in [(44, "cart-above"), (135, "block-side")]:
+            at = (y*480+170)*3
+            frame[at:at+330] = b"\x67\xea\xab"*110
+            self.assertGreater(check_placement_pixels(frame, stage), 100)
+            for bad in {"block-side", "cart-above", "no-stock"} - {stage}:
+                with self.assertRaises(ValueError):
+                    check_placement_pixels(frame, bad)
+
     def test_restore_checks_the_generator_and_the_complete_near_square(self):
         from check_restore import metrics
         full = "FC RESTORE full 0 169 0 2031639 2085415\nFC EXIT\n"

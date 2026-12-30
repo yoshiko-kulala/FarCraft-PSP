@@ -88,6 +88,18 @@ pub enum Craft {
     Missing,
     Full,
 }
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Placement {
+    Block(Cell),
+    Vehicle(Cell),
+    Personal,
+    Supply,
+    Empty,
+    NeedTrack,
+    NeedField,
+    Blocked,
+    Capacity,
+}
 pub fn personal(item: u8) -> bool {
     matches!(item, PICK | GUARD | RATION)
 }
@@ -150,9 +162,51 @@ impl Game {
         }
         true
     }
+    /// Predict R from the current snapshot only. The host repeats the
+    /// check at the time of the action and never trusts the guest's HUD.
+    pub fn placement(&self, hit: Hit, id: u8) -> Placement {
+        use crate::rail::{track, CARGO, CART};
+        if !self.bag.creative && self.bag.count(id) == 0 {
+            return Placement::Empty;
+        }
+        if personal(id) {
+            return Placement::Personal;
+        }
+        if matches!(id, 0 | BOOST | SAIL | PLUME | ALLOY | GRAIN)
+            || id >= crate::inventory::NAMES.len() as u8
+        {
+            return Placement::Supply;
+        }
+        if matches!(id, CART | CARGO) {
+            if !track(self.block(hit.cell)) {
+                return Placement::NeedTrack;
+            }
+            let p = above(hit.cell);
+            if !valid(p) || self.occupied(p) || self.block(p) != 0 {
+                return Placement::Blocked;
+            }
+            if self.sim.bodies >= MAX_BODIES || self.sim.issued == u32::MAX {
+                return Placement::Capacity;
+            }
+            return Placement::Vehicle(p);
+        }
+        let p = hit.adjacent;
+        if !valid(p) || self.occupied(p) || self.block(p) != 0 {
+            return Placement::Blocked;
+        }
+        if id == SEED && self.block(below(p)) != FIELD {
+            return Placement::NeedField;
+        }
+        if (dynamic(id) && self.sim.nodes >= MAX_NODES && self.sim.node(p).is_none())
+            || (self.edits.0.len() >= crate::edit::MAX_EDITS && self.edits.get(p).is_none())
+        {
+            return Placement::Capacity;
+        }
+        Placement::Block(p)
+    }
     pub fn build_action(&mut self, hit: Hit, id: u8) -> bool {
-        let cell = if id == 0 { hit.cell } else { hit.adjacent };
         if id == 0 {
+            let cell = hit.cell;
             let m = self.block(cell);
             if matches!(m, 0 | crate::motion::HEAD | crate::motion::OPEN) {
                 return false;
@@ -181,19 +235,15 @@ impl Game {
             }
             return true;
         }
-        if !self.bag.creative && self.bag.count(id) == 0 {
-            return false;
-        }
-        let ok = match id {
-            item if personal(item) => return self.use_item(item),
-            BOOST | SAIL | PLUME | ALLOY | GRAIN => false,
-            SEED => {
-                self.block(crate::dynamics::below(cell)) == FIELD
-                    && self.block(cell) == 0
-                    && self.modify(cell, id)
+        let ok = match self.placement(hit, id) {
+            Placement::Personal => return self.use_item(id),
+            Placement::Block(p) => self.modify(p, id),
+            Placement::Vehicle(_) => self.launch_cart(hit.cell, id),
+            Placement::Capacity => {
+                self.sim.blocked = true;
+                false
             }
-            crate::rail::CART | crate::rail::CARGO => self.launch_cart(hit.cell, id),
-            _ => self.block(cell) == 0 && self.modify(cell, id),
+            _ => false,
         };
         if ok && !self.bag.creative {
             self.bag.take(id, 1);
@@ -227,6 +277,77 @@ impl Game {
 mod tests {
     use super::*;
     use crate::{depot::CHEST, terrain::Terrain};
+    #[test]
+    fn placement_matches_the_cell_used_by_the_action() {
+        use crate::rail::{CARGO, CART, RAIL};
+        let mut g = Game::new(Terrain::islands(7));
+        let hit = Hit {
+            cell: [15, 80, -1],
+            adjacent: [16, 80, -1],
+        };
+        assert!(g.modify(hit.cell, 3));
+        let before = crate::save::encode(&g, 1);
+        for id in [PICK, GUARD, RATION] {
+            assert_eq!(g.placement(hit, id), Placement::Personal);
+        }
+        for id in [BOOST, SAIL, PLUME, ALLOY, GRAIN] {
+            assert_eq!(g.placement(hit, id), Placement::Supply);
+            assert!(!g.build_action(hit, id));
+        }
+        assert_eq!(g.placement(hit, SEED), Placement::NeedField);
+        assert_eq!(g.placement(hit, CART), Placement::NeedTrack);
+        assert_eq!(g.placement(hit, 3), Placement::Block(hit.adjacent));
+        assert_eq!(crate::save::encode(&g, 1), before);
+        assert!(g.build_action(hit, 3));
+        assert_eq!(g.block(hit.adjacent), 3);
+        assert_eq!(g.placement(hit, 3), Placement::Blocked);
+        assert!(g.modify(hit.cell, RAIL));
+        let p = above(hit.cell);
+        for id in [CART, CARGO] {
+            assert_eq!(g.placement(hit, id), Placement::Vehicle(p));
+        }
+        assert!(g.build_action(hit, CARGO));
+        assert_eq!(g.cart_on(hit.cell).unwrap().cell, p);
+        assert_eq!(g.placement(hit, CART), Placement::Blocked);
+        assert!(!g.build_action(hit, CART));
+    }
+
+    #[test]
+    fn placement_respects_stock_field_ownership_and_capacity() {
+        use crate::rail::{CART, RAIL};
+        let mut g = Game::new(Terrain::islands(7));
+        let p = [-16, 80, 15];
+        let hit = Hit {
+            cell: p,
+            adjacent: above(p),
+        };
+        assert!(g.modify(p, FIELD));
+        g.bag.creative = false;
+        assert_eq!(g.placement(hit, SEED), Placement::Empty);
+        assert!(g.bag.add(SEED, 1));
+        g.visitors.push(hit.adjacent);
+        assert_eq!(g.placement(hit, SEED), Placement::Blocked);
+        assert!(!g.build_action(hit, SEED));
+        g.visitors.clear();
+        assert_eq!(g.placement(hit, SEED), Placement::Block(hit.adjacent));
+        assert!(g.build_action(hit, SEED));
+        assert_eq!(g.bag.count(SEED), 0);
+        assert_eq!(g.placement(hit, SEED), Placement::Empty);
+        g.bag.creative = true;
+        assert!(g.modify(above(p), 0));
+        assert!(g.modify(p, RAIL));
+        g.sim.issued = u32::MAX;
+        assert_eq!(g.placement(hit, CART), Placement::Capacity);
+        assert!(!g.sim.blocked);
+        assert!(!g.build_action(hit, CART));
+        assert!(g.sim.blocked);
+        let ceiling = Hit {
+            cell: [0, 95, 3],
+            adjacent: [0, 96, 3],
+        };
+        assert_eq!(g.placement(ceiling, 3), Placement::Blocked);
+    }
+
     #[test]
     fn pack_only_spends_supplies_on_a_ready_survival_recipe() {
         use crate::input::{Input, START};

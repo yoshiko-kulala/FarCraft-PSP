@@ -278,11 +278,28 @@ unsafe fn cuboid(center: [f32; 3], scale: [f32; 3], id: u8) {
         v.cast(),
     );
 }
-unsafe fn outline(game: &Game) {
-    let Some(hit) = game.hit else { return };
+unsafe fn outline(game: &Game) -> Option<&'static str> {
+    use farcraft::life::Placement;
+    let hit = game.hit?;
     wire(game, hit.cell, 0xff87ffff);
-    if !game.player.overlaps(hit.adjacent) && (1..96).contains(&hit.adjacent[1]) {
-        wire(game, hit.adjacent, 0xffabea67);
+    if crate::SCENE != "play" || env!("PV_LINK") != "0" {
+        if !game.player.overlaps(hit.adjacent) && (1..96).contains(&hit.adjacent[1]) {
+            wire(game, hit.adjacent, 0xffabea67);
+        }
+        return None;
+    }
+    match game.placement(hit, game.bag.bar[game.material]) {
+        Placement::Vehicle(cell) | Placement::Block(cell) => {
+            wire(game, cell, 0xffabea67);
+            None
+        }
+        Placement::Personal => None,
+        Placement::Supply => Some("NOT A BLOCK\0"),
+        Placement::Empty => Some("OUT OF STOCK\0"),
+        Placement::NeedField => Some("PLANT ON FIELD\0"),
+        Placement::NeedTrack => Some("AIM AT TRACK\0"),
+        Placement::Blocked => Some("SPACE BLOCKED\0"),
+        Placement::Capacity => Some("WORLD LIMIT\0"),
     }
 }
 unsafe fn wire(game: &Game, [x, y, z]: [i32; 3], color: u32) {
@@ -383,8 +400,9 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     } else {
         actors(game, p.pos, scene);
     }
-    if game.building {
-        outline(game);
+    scene.placement_hint = if game.building { outline(game) } else { None };
+    if game.panel || game.paused {
+        scene.placement_hint = None;
     }
     sceGuDisable(GuState::DepthTest);
     sceGuDepthMask(1);
@@ -452,6 +470,10 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
                     sky::rect(174, 12, 4, height, 0xff80dcff);
                 }
             }
+            if scene.placement_hint.is_some() {
+                sky::rect(326, 205, 138, 19, 0xff322318);
+                sky::rect(326, 205, 4, 19, 0xff80dcff);
+            }
             sky::rect(16, 231, 448, 29, 0xff322318);
             for (i, &id) in game.bag.bar.iter().enumerate() {
                 let x = 21 + i as i32 * 24;
@@ -504,7 +526,10 @@ unsafe fn junction_map(route: &farcraft::rail::Junction) {
     sky::rect(x - 3, y - 3, 7, 7, 0xff80dcff);
 }
 
-pub unsafe fn junction_labels(scene: &Scene, line: &mut String) {
+pub unsafe fn building_labels(scene: &Scene, line: &mut String) {
+    if let Some(hint) = scene.placement_hint {
+        label(338, 211, hint);
+    }
     let Some(route) = &scene.junction else { return };
     label(321, 35, "N\0");
     line.clear();
@@ -606,7 +631,9 @@ pub(crate) unsafe fn overlay(
     if game.building {
         line.clear();
         let m = game.bag.bar[game.material];
-        if farcraft::life::personal(m) {
+        if farcraft::life::personal(m) && !game.bag.creative && game.bag.count(m) == 0 {
+            write!(line, "{}  EMPTY   SELECT BAG\0", name(m)).unwrap();
+        } else if farcraft::life::personal(m) {
             let action = if m == farcraft::life::RATION {
                 "EAT"
             } else {
@@ -681,15 +708,16 @@ pub(crate) unsafe fn overlay(
                 } else {
                     "UP TAKE ALL"
                 }
-            } else if farcraft::rail::track(n.kind) {
-                match m {
-                    farcraft::rail::CART if game.bag.creative || game.bag.count(m) > 0 => {
-                        "R PLACE CART"
-                    }
-                    farcraft::rail::CARGO if game.bag.creative || game.bag.count(m) > 0 => {
-                        "R PLACE CARGO"
-                    }
-                    _ => "",
+            } else if farcraft::rail::track(n.kind)
+                && matches!(m, farcraft::rail::CART | farcraft::rail::CARGO)
+                && game.hit.is_some_and(|h| {
+                    matches!(game.placement(h, m), farcraft::life::Placement::Vehicle(_))
+                })
+            {
+                if m == farcraft::rail::CART {
+                    "R PLACE CART"
+                } else {
+                    "R PLACE CARGO"
                 }
             } else {
                 "UP USE"
@@ -953,7 +981,7 @@ pub unsafe fn run() {
         scene.prepare_next(&game);
         ge::wait();
         hud(&game, us, faces, &mut line);
-        junction_labels(&scene, &mut line);
+        building_labels(&scene, &mut line);
         sceDisplayWaitVblankStart();
         sceGuSwapBuffers();
         if let Some((requested, load, kept, built, rejected)) = restore_stats {
