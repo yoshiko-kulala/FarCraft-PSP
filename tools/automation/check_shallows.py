@@ -41,7 +41,7 @@ def turn_inputs(rows):
 CHANNELS = ("east", "west", "drift")
 
 
-def capture(root, place, radius, *, ripples=False, pack=None):
+def capture(root, place, radius, *, ripples=False, pack=None, tiles=None):
     name = f"shallows-{radius}" if radius else "stable"
     folder = ROOT / f"build/timing-ppsspp-{name}"
     wade = place == "wade"
@@ -51,6 +51,8 @@ def capture(root, place, radius, *, ripples=False, pack=None):
     drift = place == "drift"
     if ripples:
         folder = folder.with_name(folder.name + "-ripples")
+    if tiles is not None:
+        folder = folder.with_name(folder.name + "-tiles")
     out = root / (f"{place}-{radius}" + ("-ripples" if ripples else ""))
     out.mkdir()
     verify(folder, "farcraft-psp.prx")
@@ -65,6 +67,9 @@ def capture(root, place, radius, *, ripples=False, pack=None):
         else:
             for filename, data in pack.items():
                 (saves / filename).write_bytes(data)
+        resource = saves / "TERRAIN.FCT"
+        if tiles is not None and tiles[1] is not None:
+            resource.write_bytes(tiles[1])
         source = initial.read_bytes()
         pbp = mem / "EBOOT.PBP"
         pbp.write_bytes((folder / "EBOOT.PBP").read_bytes())
@@ -85,6 +90,11 @@ def capture(root, place, radius, *, ripples=False, pack=None):
                            cwd=mem, env=dict(os.environ, HOME=str(mem)), stdout=log,
                            stderr=subprocess.STDOUT)
         log = (out / "run.log").read_text(errors="replace")
+        markers = [line for line in log.splitlines() if line.startswith("FC TILES ")]
+        if markers != ([] if tiles is None else ["FC TILES " + tiles[0]]):
+            raise ValueError("unexpected local tile status")
+        if tiles is not None and (resource.read_bytes() if resource.exists() else None) != tiles[1]:
+            raise ValueError("the game wrote to the terrain pack")
         if log.splitlines().count("FC RIPPLES") != int(ripples):
             raise ValueError("unexpected water animation build")
         if log.splitlines().count("FC WADE") != int(wade):
@@ -303,12 +313,16 @@ def check_drift(root, pack=None):
     for name in ("drift-4", "drift-4-ripples"):
         print(name, "bank contrast", check_drift_wall(bank_frames(root / name)), flush=True)
     print("matched across builds", len(set(a[3]) & set(b[3])), "camera poses")
+    run_pair(root / "drift-4", root / "drift-4-ripples", root / "drift.mp4")
+
+
+def run_pair(left, right, output):
     subprocess.run(["ffmpeg", "-v", "error", "-n", "-framerate", "20", "-i",
-                    root/"drift-4"/"%03d.png", "-framerate", "20", "-i",
-                    root/"drift-4-ripples"/"%03d.png", "-filter_complex",
+                    left / "%03d.png", "-framerate", "20", "-i",
+                    right / "%03d.png", "-filter_complex",
                     "[0:v]crop=480:272:0:0[a];[1:v]crop=480:272:0:0[b];[a][b]hstack",
                     "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "13",
-                    "-movflags", "+faststart", root/"drift.mp4"], check=True, timeout=60)
+                    "-movflags", "+faststart", output], check=True, timeout=60)
 
 
 def check_banks(root, pack=None):
@@ -368,9 +382,80 @@ def check_still(root):
         print(place, "80 still water frames match", flush=True)
 
 
+def trial_pack(folder):
+    # A synthetic 16x16 calibration pattern. Never open the developer's local artwork.
+    from terrain_tiles import compile_pack
+    path = folder / "test.png"
+    subprocess.run(["ffmpeg", "-v", "error", "-n", "-f", "lavfi", "-i",
+                    "nullsrc=s=16x16,format=gray,geq=lum='122+68*sin(PI*X/2+1.2*cos(PI*Y/8))+38*sin(3*PI*X/8+PI*Y/8)+16*cos(PI*Y/2)'",
+                    "-frames:v", "1", "-threads", "1", path], check=True, timeout=15)
+    manifest = folder / "manifest.json"
+    tile = {"band": "liquid", "file": path.name, "creator": "FarCraft PSP",
+            "source": "test pattern", "license": "MIT", "redistributable": True}
+    manifest.write_text(json.dumps({"version": 1, "tiles": [tile]}))
+    return compile_pack(manifest)
+
+
+def check_distant_water(reference, local):
+    # The sea between the pillars shares the liquid band. Check changes
+    # there against BOTH water tints instead of masking the whole horizon.
+    def water(pixel):
+        red, green, blue = pixel
+        return green-red >= 50 and blue-green >= 24
+
+    count = 0
+    for i in range(0, 62*1440, 3):
+        a, b = reference[i:i+3], local[i:i+3]
+        if a != b:
+            if not water(a) or not water(b):
+                raise ValueError("terrain or HUD changed beside the sea")
+            count += 1
+    if count < 1000:
+        raise ValueError("the distant water did not use the new pattern")
+    return count
+
+
+def check_tiles(root):
+    with TemporaryDirectory(dir=LOCAL) as tmp:
+        pack = trial_pack(Path(tmp))
+    broken = bytearray(pack)
+    broken[40] ^= 1
+    ref = capture(root, "east", 4, ripples=True)
+    control = bank_frames(root / "east-4-ripples")
+    for state, payload in [("DEFAULT", None), ("INVALID", broken), ("LOCAL", pack)]:
+        folder = root / state
+        folder.mkdir()
+        trial = capture(folder, "east", 4, ripples=True, tiles=(state, payload))
+        if ref != trial:
+            raise ValueError("tile import changed the input, camera or save")
+        frames = bank_frames(folder / "east-4-ripples")
+        if state != "LOCAL":
+            if frames != control:
+                raise ValueError("built-in tiles changed on fallback")
+            print(state, "80 fallback images match", flush=True)
+            continue
+        sea = check_distant_water(control[0], frames[0])
+        print("changed still sea pixels", sea, flush=True)
+        counts = []
+        for a, b in zip(control, frames):
+            if a[:62*1440] != control[0][:62*1440] or b[:62*1440] != frames[0][:62*1440]:
+                raise ValueError("animated the distant water")
+            if a[62*1440:116*1440] != b[62*1440:116*1440] or a[188*1440:] != b[188*1440:]:
+                raise ValueError("local water tile changed the bank or HUD")
+            counts.append(sum(abs(a[i]-b[i]) > 10 for i in range(116*1440+1, 188*1440, 3)))
+        shift = bank_shift(frames)
+        print("tile pack", len(pack), "green differences", min(counts), max(counts),
+              "flow shift", shift, flush=True)
+        if min(counts) < 1000 or not 7 <= shift <= 11:
+            raise ValueError("local water pattern is missing or moving the wrong way")
+    movie = root / "tiles.mp4"
+    run_pair(root / "east-4-ripples", root / "LOCAL/east-4-ripples", movie)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     trials = parser.add_mutually_exclusive_group()
+    trials.add_argument("--tiles", action="store_true", help="Check a local test tile and fallback paths")
     trials.add_argument("--still", action="store_true", help="Check the coast and tank for false flow")
     trials.add_argument("--pack", action="store_true", help="Test and export all three channel slots")
     trials.add_argument("--drift", action="store_true", help="Compare flowing water while drifting")
@@ -381,6 +466,8 @@ def main():
     root = ROOT / "results/videos" / f"shallows-{secrets.token_hex(4)}"
     root.mkdir(parents=True)
     print(root, flush=True)
+    if args.tiles:
+        return check_tiles(root)
     if args.still:
         return check_still(root)
     if args.pack:
