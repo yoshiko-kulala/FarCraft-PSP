@@ -1616,3 +1616,16 @@ PSP go で両階の回収が進むのに地形が 1 件も差し替わらない�
 3. `sky-merge` はさらに既存の天井標本の一括取得を使う。PPSSPP で平均 fps は 2 と同じだがメッシュ生成の平均と最大更新時間が小さいため、実機での比較に選んだ。
 
 `cargo test --manifest-path engine/Cargo.toml --release --locked --features poll-depots,lamp-prefix --example foundry tower_replacements` で 39 回とも公開され、毎回新規生成した頂点列と周縁に一致した。実機でも差し替えが進み、[時間内訳](60fps.md#トラップタワーと造石機)では同期待ちがなお大きい。実験版のみ。
+
+## 造石機で前のメッシュを使い直す
+
+まず天井標本の処理を固定して 16 m 区間の視錐台判定を加えた sky-slabs を比較。次に視野外の面を列ごとに絞る sky-window を試した。PPSSPP の送信面は 22,170 → 20,296 → 19,421、GE 完了待ちは平均 8.311 → 7.516 → 6.784 ms。最後の方式を PSP go に持ち込んだが画面更新の周期は改善しなかった。
+
+71b3b47 の sky-cycle では、直近の差し替えで作業領域に戻ったメッシュをもう一度使えるか調べる。通常の標準経路で、同じ地形、同じチャンク、素材を含む全編集記録が一致する場合だけ使う。上部を共有中のメッシュは対象外。見つからなければ調査を始める前に古い記録を無効にする。完了前に取り消した仕事や移動による別チャンクへの転用で、前の記録が残るのを防ぐ。頂点を増やさず、履歴 2 件の編集データに最大 32 KiB を使う。各 1,024 件を超える場合や確保失敗時は新しい履歴を残さない。GE 完了待ちと公開後の書き戻しを維持した。
+
+PC では `cargo test --manifest-path engine/Cargo.toml --locked --release --features poll-depots,mesh-recall,lamp-roofs --example foundry tower_replacements`。39 回の差し替えすべてで全頂点と境界が新規生成に一致し、37 回で再利用した。ほかに負座標、隣の照明、途中での取り消し、別の島、1,025 件の編集、公開前のメモリを検査した。
+
+PPSSPP の映像は `python3 tools/automation/record.py tower --duration 4 --renderer sky-cycle --keep-source`。シード 7、2 tick ごとに 1 枚。5 方式とも 240 tick 後の保存長 10,368 B と CRC32 が PC に一致し、補完は 0。圧縮前の 480×272 の RGB を比較した。
+
+- stable と sky-merge は 120 枚中 79 枚で、造石機の投影範囲内の x=183〜190、y=76 の 8 画素だけが異なった。PSP go の stable と sky-cycle の終点も同じ場所だけが異なる。古い地形が残っていたため、同じフレームでの画面一致はこの更新修正の合格条件にできない。
+- sky-merge と sky-slabs、sky-merge と sky-window、sky-window と sky-cycle はそれぞれ 120 枚すべて一致。画質、詳細 13×13、遠景 512 m を維持。PSP go では修正後の 3 枚が一致した。[時間内訳と採否](60fps.md#視野外の面と造石機の交互更新)を参照。
