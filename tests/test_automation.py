@@ -234,6 +234,20 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             metrics(kept, "reuse", "joint")
 
+    def test_filter_status_checks_the_whole_stripe(self):
+        from check_demo import check_sorter_pixels
+        for jammed, color in [(True, "f47975"), (False, "65eba2")]:
+            frame = bytearray(480 * 272 * 3)
+            for y in range(12, 72):
+                start = (480*y + 292) * 3
+                frame[start:start+12] = bytes.fromhex(color)*4
+            check_sorter_pixels(frame, jammed)
+            with self.assertRaises(ValueError):
+                check_sorter_pixels(frame, not jammed)
+            frame[start] ^= 1
+            with self.assertRaises(ValueError):
+                check_sorter_pixels(frame, jammed)
+
     def test_kiln_gauge_requires_the_right_state_and_progress(self):
         from check_demo import check_kiln_pixels
         frame = bytearray(480 * 272 * 3)

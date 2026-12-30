@@ -429,6 +429,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     sceGuDepthMask(1);
     scene.junction = None;
     scene.kiln = None;
+    scene.sorter = None;
     scene.detail_warning = crate::SCENE == "play"
         && env!("PV_LINK") == "0"
         && !game.panel
@@ -497,7 +498,12 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
                         kiln_panel(k);
                     }
                 }
-                if farcraft::rail::track(n.kind) || farcraft::depot::container(n.kind) {
+                if show_sorter(n.kind) {
+                    scene.sorter = game.hit.and_then(|h| game.sorter(h.cell));
+                    if let Some(s) = scene.sorter {
+                        sorter_panel(s);
+                    }
+                } else if farcraft::rail::track(n.kind) || farcraft::depot::container(n.kind) {
                     let height = if n.count > 0 { 30 } else { 18 };
                     sky::rect(174, 12, 294, height, 0xff322318);
                     sky::rect(174, 12, 4, height, 0xff80dcff);
@@ -563,6 +569,59 @@ unsafe fn junction_map(route: &farcraft::rail::Junction) {
     sky::rect(x - 3, y - 3, 7, 7, 0xff80dcff);
 }
 
+fn show_sorter(kind: u8) -> bool {
+    crate::SCENE == "play" && env!("PV_LINK") == "0" && kind == farcraft::depot::FILTER
+}
+
+unsafe fn sorter_panel(s: farcraft::depot::Sorter) {
+    use farcraft::depot::Destination;
+    let color = match s.destination {
+        Destination::Idle => 0xff80dcff,
+        Destination::Ready(_) => 0xffa2eb65,
+        _ => 0xff7579f4,
+    };
+    sky::rect(292, 12, 176, 60, 0xff322318);
+    sky::rect(292, 12, 4, 60, color);
+}
+
+unsafe fn sorter_labels(s: farcraft::depot::Sorter, line: &mut String) {
+    use farcraft::depot::Destination;
+    let front = COMPASS[s.face as usize];
+    let side = COMPASS[(s.face as usize + 1) % 4];
+    label(302, 18, "FILTER        UP SET\0");
+    line.clear();
+    if s.setting == 0 {
+        write!(line, "UNSET      ALL > {side}\0").unwrap();
+    } else {
+        write!(line, "{} > {front}  ELSE > {side}\0", name(s.setting)).unwrap();
+    }
+    label(302, 31, line);
+    if s.destination == Destination::Idle {
+        label(302, 44, "WAITING FOR ITEMS\0");
+        label(302, 57, "UP SETS HOTBAR ITEM\0");
+        return;
+    }
+    line.clear();
+    write!(
+        line,
+        "{} X{} > {}\0",
+        name(s.item),
+        s.count,
+        COMPASS[s.direction as usize]
+    )
+    .unwrap();
+    label(302, 44, line);
+    line.clear();
+    match s.destination {
+        Destination::Idle => return,
+        Destination::Missing => line.push_str("ADD CONTAINER\0"),
+        Destination::Occupied(item) => write!(line, "CLEAR {}\0", name(item)).unwrap(),
+        Destination::Full => line.push_str("OUTPUT FULL  999/999\0"),
+        Destination::Ready(n) => write!(line, "OUTPUT       {n:3}/999\0").unwrap(),
+    }
+    label(302, 57, line);
+}
+
 fn show_kiln(kind: u8) -> bool {
     crate::SCENE == "play" && env!("PV_LINK") == "0" && kind == farcraft::life::KILN
 }
@@ -625,6 +684,9 @@ unsafe fn kiln_labels(k: farcraft::life::Kiln, line: &mut String) {
 }
 
 pub unsafe fn building_labels(scene: &Scene, line: &mut String) {
+    if let Some(s) = scene.sorter {
+        sorter_labels(s, line);
+    }
     if let Some(k) = scene.kiln {
         kiln_labels(k, line);
     }
@@ -805,7 +867,7 @@ pub(crate) unsafe fn overlay(
         } else if let Some(n) = game
             .hit
             .and_then(|h| game.sim.node(h.cell))
-            .filter(|n| !show_kiln(n.kind))
+            .filter(|n| !show_kiln(n.kind) && !show_sorter(n.kind))
         {
             line.clear();
             let tip = if farcraft::depot::container(n.kind) {

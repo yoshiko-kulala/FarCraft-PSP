@@ -38,6 +38,29 @@ def check_placement_pixels(frame, stage):
     return total
 
 
+def check_sorter_pixels(frame, jammed):
+    if len(frame) != 480 * 272 * 3:
+        raise ValueError("incomplete filter frame")
+    accent = bytes.fromhex("f47975" if jammed else "65eba2")
+    for y in range(12, 72):
+        start = (480*y + 292) * 3
+        if frame[start:start+12] != accent * 4:
+            raise ValueError("wrong filter status")
+
+
+def verify_sorter(folder):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("FFmpeg missing, skipping filter pixel checks", flush=True)
+        return
+    for stage in ("before", "changed", "flow", "end"):
+        frame = subprocess.check_output([ffmpeg, "-v", "error", "-i", folder / f"sort-{stage}.png",
+                                         "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                         "-f", "rawvideo", "-"])
+        check_sorter_pixels(frame, stage == "before")
+    print("filter status changed from blocked to available", flush=True)
+
+
 def check_kiln_pixels(frame, case, step):
     """Inspect the four rows of the kiln progress meter on a 480 x 272 screen."""
     if len(frame) != 480 * 272 * 3 or not 0 <= step < 20:
@@ -88,14 +111,14 @@ def verify_placement(folder, stages):
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln", "sorting")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     groups = set(parser.parse_args().group or ["all"])
     if "all" in groups:
         groups = set(choices)
-    if os.environ.get("FC_DEPOT_POLICY") == "poll" and groups != {"warehouse"}:
-        parser.error("the polling comparison requires --group warehouse alone")
+    if os.environ.get("FC_DEPOT_POLICY") == "poll" and groups - {"warehouse", "sorting"}:
+        parser.error("the polling comparison requires --group warehouse or --group sorting")
     os.umask(0o077)
     dest = ROOT / "results/screenshots" / f"demo-{secrets.token_hex(4)}"
     dest.mkdir(parents=True)
@@ -193,6 +216,44 @@ def main():
                 raise ValueError("recovery changed an input generation")
             if (dest / "ride-recovered.png").read_bytes() != (dest / "ride-resumed.png").read_bytes():
                 raise ValueError("recovered seat differs from clean reload")
+            root = Path(tmp) / "PSP"
+        if "sorting" in groups:
+            build = ["cargo", "build", "--release", "--locked", "--manifest-path",
+                     str(ROOT / "engine/Cargo.toml"), "--example", "sorting"]
+            if os.environ.get("FC_DEPOT_POLICY") == "poll":
+                build += ["--features", "poll-depots"]
+            subprocess.run(build, cwd=ROOT, check=True)
+            probe = ROOT / "engine/target/release/examples/sorting"
+            load = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN),
+                    (4, DOWN), (4.3, CROSS), (4.6, CROSS), (9.4, START)]
+
+            def save_sort(t):
+                return [(t, START), (t+.3, DOWN), (t+.6, DOWN), (t+.9, DOWN), (t+1.2, CROSS),
+                        (t+2, START), (t+2.3, START), (t+2.6, UP), (t+2.9, CROSS)]
+
+            # Pause on a separate copy instead of pressing UP to determine
+            # the simulation tick just before the route change.
+            root = Path(tmp) / "sort-control" / "PSP"
+            base = root / "FARCRAFT_DEV"
+            base.mkdir(parents=True)
+            a, control = base / "A.FCS", base / "B.FCS"
+            subprocess.run([probe, a], check=True)
+            initial = a.read_bytes()
+            run("sort-control", load + save_sort(11.4),
+                [(11.2, "sort-control"), (13.1, "sort-time")], 16)
+            subprocess.run([probe, a, control], check=True)
+            root = Path(tmp) / "sorting" / "PSP"
+            base = root / "FARCRAFT_DEV"
+            base.mkdir(parents=True)
+            a, b = base / "A.FCS", base / "B.FCS"
+            a.write_bytes(initial)
+            run("sorting", load + [(11.4, UP)] + save_sort(19.4),
+                [(11.2, "sort-before"), (11.8, "sort-changed"), (14.5, "sort-flow"),
+                 (19.2, "sort-end"), (21.1, "sort-save")], 24)
+            subprocess.run([probe, a, b, control], check=True)
+            if (dest / "sort-control.png").read_bytes() != (dest / "sort-before.png").read_bytes():
+                raise ValueError("different initial filter views")
+            verify_sorter(dest)
             root = Path(tmp) / "PSP"
         if "kiln" in groups:
             subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",

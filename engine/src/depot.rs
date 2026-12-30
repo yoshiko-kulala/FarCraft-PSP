@@ -1,5 +1,8 @@
 //! Atomic stack transfers. A receiver must accept the entire offered quantity.
+#[cfg(all(test, not(feature = "poll-depots")))]
+mod blocked;
 mod chest;
+mod sorter;
 use crate::{
     dynamics::*,
     edit::Cell,
@@ -9,6 +12,7 @@ use crate::{
     rail::HAUL,
 };
 pub use chest::{Chest, Transfer};
+pub use sorter::{Destination, Sorter};
 pub const CHEST: u8 = 40;
 pub const INTAKE: u8 = 41;
 pub const PIPE: u8 = 42;
@@ -33,6 +37,14 @@ pub fn yard(g: &mut Game, count: usize, mixed: bool) {
 pub fn container(id: u8) -> bool {
     matches!(id, CHEST..=FILTER)
 }
+fn outlet(n: Node) -> u8 {
+    if n.kind == FILTER && n.setting != n.item {
+        (n.face + 1) % 4
+    } else {
+        n.face
+    }
+}
+
 impl Game {
     pub fn deposit(&mut self, p: Cell, item: u8, count: u16) -> bool {
         let Some(dst) = self.sim.node(p) else {
@@ -51,7 +63,7 @@ impl Game {
             n.item = item;
             n.count += count;
         });
-        self.stock_signal(p, dst.count == 0);
+        self.stock_signal(p, dst.count == 0, 0);
         true
     }
     pub fn consume(&mut self, p: Cell, count: u16) {
@@ -61,9 +73,9 @@ impl Game {
                 n.item = 0;
             }
         });
-        self.stock_signal(p, false);
+        self.stock_signal(p, false, count);
     }
-    fn stock_signal(&mut self, p: Cell, was_empty: bool) {
+    fn stock_signal(&mut self, p: Cell, was_empty: bool, removed: u16) {
         if let Some(node) = self.sim.node(p) {
             if node.kind == CHEST {
                 let next = (node.count as u32 * 15).div_ceil(MAX_STACK as u32) as u8;
@@ -77,7 +89,21 @@ impl Game {
             self.sim.schedule(p, 1);
             for d in DIRECTIONS {
                 let q = plus(p, d);
-                if let Some(k) = self.sim.node(q).filter(|a| a.kind == crate::life::KILN) {
+                let Some(k) = self.sim.node(q) else { continue };
+                // A one-item transfer becomes possible when a full stack
+                // shrinks or a different stack disappears. Signal strength
+                // alone cannot distinguish 998 from 999.
+                if !cfg!(feature = "poll-depots")
+                    && removed != 0
+                    && (node.count == 0 || node.count + removed == MAX_STACK)
+                    && matches!(k.kind, PIPE | FILTER | INTAKE)
+                    && k.count > 0
+                    && (node.count == 0 || node.item == k.item)
+                    && ahead(q, outlet(k)) == p
+                {
+                    self.sim.schedule(q, 1);
+                }
+                if k.kind == crate::life::KILN {
                     // Clear heat now, even if a player refills the chest before
                     // the next simulation step. Old saves may start empty and hot.
                     if k.age != 0
@@ -99,6 +125,12 @@ impl Game {
         let m = self.bag.bar[self.material];
         if n.kind == FILTER {
             self.sim.change(p, |n| n.setting = m);
+            if !cfg!(feature = "poll-depots")
+                && n.count > 0
+                && (n.setting == n.item) != (m == n.item)
+            {
+                self.sim.schedule(p, 1);
+            }
             return true;
         }
         if n.count != 0 {
@@ -176,14 +208,18 @@ impl Game {
             }
         }
         if n.count > 0 && n.kind != CHEST {
-            let face = if n.kind == FILTER && n.setting != n.item {
-                (n.face + 1) % 4
-            } else {
-                n.face
-            };
-            let q = ahead(p, face);
+            let q = ahead(p, outlet(n));
             let ok = if n.kind == EJECT {
-                self.power(p) > 0 && self.block(q) == 0 && self.drop_stack(q, n.item, 1)
+                if self.power(p) == 0 || self.block(q) != 0 {
+                    false
+                } else if self.drop_stack(q, n.item, 1) {
+                    true
+                } else {
+                    // A body slot can free up anywhere, without any local
+                    // signal, edit or stock change. Retain a bounded retry.
+                    self.sim.schedule(p, 2);
+                    return;
+                }
             } else {
                 self.deposit(q, n.item, 1)
             };
@@ -191,12 +227,12 @@ impl Game {
                 self.consume(p, 1);
             }
         }
-        // Empty inlets need no timer. The first unit entering a chest
-        // raises its output from zero and schedules all six neighbors.
-        // Direct deposits and edits also schedule work. Keep retrying an
-        // occupied line even if the destination or trigger isn't ready.
-        let poll = cfg!(feature = "poll-depots") && matches!(n.kind, PIPE | EJECT);
-        if n.kind != CHEST && (n.count != 0 || poll) {
+        // A transfer schedules both endpoints. Blocked lines sleep until
+        // a stock change, edit, reroute or signal makes progress possible.
+        if cfg!(feature = "poll-depots")
+            && n.kind != CHEST
+            && (n.count != 0 || matches!(n.kind, PIPE | EJECT))
+        {
             self.sim.schedule(p, 2);
         }
     }
@@ -446,7 +482,10 @@ mod tests {
             g.dynamics();
         }
         assert_eq!(g.sim.node(line).unwrap().count, 1);
-        assert_ne!(g.sim.node(line).unwrap().order, 0);
+        assert_eq!(
+            g.sim.node(line).unwrap().order != 0,
+            cfg!(feature = "poll-depots")
+        );
         save::decode(&save::encode(&g, 1)).unwrap().restore(&mut g);
         g.consume(dst, 1);
         assert_eq!(g.sim.node(dst).unwrap().signal, 15);
