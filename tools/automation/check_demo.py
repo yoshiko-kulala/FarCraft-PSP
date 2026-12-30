@@ -181,6 +181,51 @@ def machine_accent(frame):
     return color.hex()
 
 
+def quarry_frame(frame):
+    """Separate the mesh from the outline and the mining bar above it."""
+    if len(frame) != 480 * 272 * 3:
+        raise ValueError("incomplete quarry frame")
+
+    def strip(x, y, width):
+        start = 3 * (480*y + x)
+        return frame[start:start+3*width]
+
+    # A loaded basalt cube is purple, the exposed machine behind it is grey.
+    pixels = b"".join(strip(210, y, 60) for y in range(90, 110))
+    purple = sum(b > g+18 for g, b in zip(pixels[1::3], pixels[2::3]))
+    grey = sum(g >= r+5 and abs(g-b) < 10 for r, g, b in zip(
+        pixels[::3], pixels[1::3], pixels[2::3]))
+    if max(purple, grey) < 1100:
+        raise ValueError("unrecognized quarry surface")
+    outline = strip(190, 72, 100).count(bytes.fromhex("ffff87")) >= 95
+    water = strip(177, 13, 1) == bytes.fromhex("60b3e3")
+    progress = strip(215, 153, 50).count(bytes.fromhex("ffdc80"))
+    if water == outline or progress > (10 if water else 5):
+        raise ValueError("stale water label or progress after replacement")
+    return purple > grey, outline, progress
+
+
+def verify_quarry(folder, require_sync):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("FFmpeg missing, skipping quarry pixel checks", flush=True)
+        return
+    raw = subprocess.check_output([ffmpeg, "-v", "error", "-i", folder / "quarry-%03d.png",
+                                   "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                   "-f", "rawvideo", "-"])
+    size = 480 * 272 * 3
+    if len(raw) != 120 * size:
+        raise ValueError("incomplete quarry sequence")
+    rows = [quarry_frame(raw[i:i+size]) for i in range(0, len(raw), size)]
+    switches = sum(a[1] != b[1] for a, b in zip(rows, rows[1:]))
+    stale = sum(rock != aim for rock, aim, _ in rows)
+    print("quarry switches", switches, "mesh mismatches", stale, "of", len(rows), flush=True)
+    if switches < 38 or {aim for _, aim, bar in rows if bar} != {True, False}:
+        raise ValueError("missing quarry changes or mining input")
+    if require_sync and stale:
+        raise ValueError("quarry outline and mesh disagree")
+
+
 def verify_machine(folder, case, shots):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -386,7 +431,7 @@ def main():
     parser.add_argument("--edit-frames", action="store_true",
                         help="capture steps around edits in the archive or workshop")
     parser.add_argument("--time-play", action="store_true",
-                        help="record PPSSPP swap intervals in active play for race, archive, foundry, cutters or workshop")
+                        help="record PPSSPP swap intervals in active play for race, archive, foundry, cutters, quarry or workshop")
     modes = parser.add_mutually_exclusive_group()
     for mode in EDIT_PREVIEWS:
         modes.add_argument(f"--preview-{mode}", dest="preview", action="store_const", const=mode,
@@ -406,8 +451,8 @@ def main():
         groups = set(choices)
     if args.edit_frames and (not args.time_play or groups - {"archive", "workshop"}):
         parser.error("--edit-frames requires --time-play with archive or workshop")
-    if args.time_play and groups - {"race", "archive", "workshop", "foundry", "cutters"}:
-        parser.error("--time-play requires --group race, archive, foundry, cutters or workshop")
+    if args.time_play and groups - {"race", "archive", "workshop", "foundry", "cutters", "quarry"}:
+        parser.error("--time-play requires --group race, archive, foundry, cutters, quarry or workshop")
     lighting = os.environ.get("FC_LIGHTING")
     preview = args.preview or (lighting if lighting in EDIT_PREVIEWS else None)
     if preview and (args.preview_quads or lighting not in (None, preview)):
@@ -440,6 +485,8 @@ def main():
         folder = ROOT / "build/preview-ppsspp-auto-dense"
     if preview:
         folder = ROOT / (f"build/timing-ppsspp-{preview}" if args.time_play else f"build/preview-ppsspp-{preview}")
+    expect_prefix = (renderer == "stable" and not preview and lighting in (None, "local")
+                     and os.environ.get("FC_EDIT_COPY", "prefix") == "prefix")
     isolated = args.preview_quads or args.time_play or preview is not None
     save_folder = "FARCRAFT_PREVIEW" if isolated else "FARCRAFT_DEV"
     if args.reuse_pbp is None:
@@ -487,6 +534,8 @@ def main():
                 if not recalled and (name == "foundry" or name == "cutters" and preview in ("bank", "batch", "initial")):
                     raise ValueError("no mesh reuse during equipment operation")
                 print(name, "recalled", recalled, "of", generated, flush=True)
+            if trace.splitlines().count(b"FC EDIT PREFIX") != int(expect_prefix):
+                raise ValueError("unexpected edit copy policy")
             if (b"FC EDIT AUTO" in trace) != (edit_ms == "auto"):
                 raise ValueError("unexpected edit scheduler")
             if (b"FC DENSE WORDS" in trace) != early:
@@ -689,6 +738,14 @@ def main():
                 (16, START), (16.3, START), (16.6, UP), (16.9, CROSS)],
                 shots + [(15.7, "quarry-save")], 20)
             subprocess.run([*command, b], check=True)
+            verify_quarry(dest, expect_prefix)
+            if args.time_play:
+                from play_timing import read_play, quarry_delays
+                rows, _ = read_play(dest, "quarry")
+                delayed = quarry_delays(rows)
+                print("quarry delayed swaps", len(delayed), "of", len(rows), flush=True)
+                if expect_prefix and delayed:
+                    raise ValueError(f"delayed mesh at tick {delayed[0]}")
             root = Path(tmp) / "PSP"
         if "unload" in groups:
             for index in range(3):

@@ -156,6 +156,10 @@ else
 fi
 export FC_DEPOT_POLICY=${FC_DEPOT_POLICY:-events}
 [[ $FC_DEPOT_POLICY =~ ^(events|poll)$ ]] || exit 2
+# Reuse the lower unchanged part of small edited meshes. Keep the
+# benchmark, PSPLink payload and independent previews on their own paths.
+FC_EDIT_COPY=${FC_EDIT_COPY:-prefix}
+[[ $FC_EDIT_COPY =~ ^(sections|prefix)$ ]] || exit 2
 export FC_EDIT_SHIFT=${FC_EDIT_SHIFT:-words}
 [[ $FC_EDIT_SHIFT =~ ^(bytes|words)$ ]] || exit 2
 export FC_CARTS=${FC_CARTS:-smooth}
@@ -414,6 +418,11 @@ else
         elif [[ $FC_SCENE == play && $target == ppsspp && $FC_LIGHTING != classic ]]; then
             features+=(--features farcraft/lamp-grid,farcraft/lamp-roofs,farcraft/lamp-reach)
             case "$FC_LIGHTING" in
+                local)
+                    if [[ $FC_EDIT_COPY == prefix && $FC_RENDER == stable && $FC_ROOM_TRACE == 0 &&
+                          $FC_RESTORE_TRIAL == off && $FC_POOL == auto ]]; then
+                        features+=(--features play-prefix)
+                    fi ;;
                 cycle) features+=(--features play-cycle) ;;
                 fair) features+=(--features play-fair) ;;
                 bank|batch) features+=(--features play-bank) ;;

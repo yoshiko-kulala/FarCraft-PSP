@@ -21,6 +21,18 @@ END = "FC INTERVALS stable 1 0\n"
 
 
 class PlayTiming(unittest.TestCase):
+    def test_quarry_checks_presented_states_between_screenshots(self):
+        from play_timing import quarry_delays
+        rows = [dict(tick=t, pending=0, center_miss=0, fallback=0, rejected=0,
+                     terrain_faces=100 if t//6 % 2 else 103) for t in range(18)]
+        self.assertEqual(quarry_delays(rows), [])
+        rows[6].update(pending=1, terrain_faces=103)
+        self.assertEqual(quarry_delays(rows), [6])
+        for bad in ([], rows[:6], rows[:6]+rows[12:], [dict(r, terrain_faces=100) for r in rows],
+                    [dict(r, center_miss=1) for r in rows]):
+            with self.assertRaises(ValueError):
+                quarry_delays(bad)
+
     def test_machine_reuse_and_foundry_window(self):
         from play_timing import recall_counts
         self.assertEqual(recall_counts("FC RECALLED 37 208"), (37, 208))
@@ -37,6 +49,7 @@ class PlayTiming(unittest.TestCase):
         from play_timing import EDIT_PREVIEWS, check_preview
         rows = [{"segment": v} for v in (1, 2, 2, 3)]
         self.assertEqual(focus("cutters", rows), rows[1:3])
+        self.assertEqual(focus("quarry", rows), rows[1:3])
         for name in EDIT_PREVIEWS:
             trace = f"FC PREVIEW {name.upper()}\n"
             check_preview(trace, name)

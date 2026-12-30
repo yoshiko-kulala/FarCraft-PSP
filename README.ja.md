@@ -47,6 +47,8 @@ PPSSPP で[浅い水路の流れ](docs/benchmarks/experiments.md#浅い水路で
 
 2 階建てのトラップタワーを試すには `python3 tools/automation/check_demo.py --tower-pack --preview-batch` を実行します。操作できる比較版を作り、3 枠の読込と保存を検査してから、試遊用セーブの ZIP を `build/` に出力します。新しい場所に展開し、既存のセーブと分けて `memstick` を PPSSPP の専用仮想メモリースティックにします。`build/preview-ppsspp-batch/EBOOT.PBP` を開き、START → WORLD で枠を選び、× を 2 回、START で再開します。1 は造石機 3 台の全景、2 は上段の巣が稼働中、3 は上段だけレバーで停止した状態です。`--preview-batch` を省くと通常版 `build/demo/EBOOT.PBP` と対応する ZIP を作ります。[造石機 3 台の比較](docs/benchmarks/60fps.md#操作版で造石機を-3-台同時に動かす)で PPSSPP の平均は 30.51 → 58.63 fps でした。
 
+機械がブロックを入れ替えると照準が新しい面に移り、採掘は最初からになります。通常 PBP では、小さいメッシュの下側にある未変更の区間を地形調査中にまとめて写します。`FC_EDIT_COPY=sections ./tools/setup/demo.sh 7` で従来の処理と比較できます。`python3 tools/automation/check_demo.py --group quarry` で PPSSPP の[造石機の操作試験](docs/benchmarks/experiments.md#造石機の表示と照準を合わせる)を再生します。従来方式の試験ではこのコマンドにも同じ環境変数を指定します。
+
 通常版では PEARL を並べた部屋での建築時に、周囲の影の更新を効率化しました。`FC_LIGHTING=classic ./tools/setup/demo.sh 7` で従来の照明処理と比較できます。短時間の PSPLink 版は従来の設定です。
 
 `FC_LIGHTING=deferred ./tools/setup/demo.sh 7` で、GE の描画中に編集したメッシュを生成する試作を選べます。既定は `local` です。PPSSPP で 10 秒間に照明を 40 回編集したとき、試作は 600 回の VBlank で 600 枚を描画しました。別の固定速度の録画で一部の表示が 1 枚遅れました。実機性能は未確認です。

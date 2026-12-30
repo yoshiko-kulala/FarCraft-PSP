@@ -102,7 +102,7 @@ def save_play(dest, name, log, renderer, digest):
 
 # Only the segment containing the requested action is comparable. The
 # first island opens at a different time when generation is faster.
-WINDOWS = {"archive": (2, 3), "foundry": (2, 3), "cutters": (2, 3), "workshop": (2, 3), "race-impact": (2, 3),
+WINDOWS = {"quarry": (2, 3), "archive": (2, 3), "foundry": (2, 3), "cutters": (2, 3), "workshop": (2, 3), "race-impact": (2, 3),
            "race": (3, 4), "race-resume": (2, 3), "race-best": (2, 2)}
 
 
@@ -111,6 +111,26 @@ def focus(name, rows):
     if {r["segment"] for r in rows} != set(range(1, count + 1)):
         raise ValueError(f"unexpected menu transitions for {name}")
     return [r for r in rows if r["segment"] == segment]
+
+
+def quarry_delays(rows):
+    """Check every presented view, including changes between screenshots."""
+    # The PC replay checks the alternation every six ticks. Learn the face
+    # counts from settled frames of this exact build, never the transition.
+    settled = [set(), set()]
+    phases = set()
+    for r in rows:
+        phase, age = divmod(r["tick"], 6)
+        phases.add(phase)
+        if r["center_miss"] or r["fallback"] or r["rejected"]:
+            raise ValueError("incomplete quarry geometry")
+        if age >= 2 and not r["pending"]:
+            settled[phase % 2].add(r["terrain_faces"])
+    if (not phases or len(phases) != max(phases)-min(phases)+1
+            or any(len(s) != 1 for s in settled) or settled[0] == settled[1]):
+        raise ValueError("ambiguous quarry phases")
+    return [r["tick"] for r in rows
+            if r["terrain_faces"] not in settled[r["tick"] // 6 % 2]]
 
 
 def paired_views(left, right):

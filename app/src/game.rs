@@ -1300,6 +1300,8 @@ pub(crate) unsafe fn overlay(
 mod pace;
 
 pub unsafe fn run() {
+    #[cfg(feature = "play-prefix")]
+    crate::emit("FC EDIT PREFIX\n");
     #[cfg(feature = "play-cycle")]
     crate::emit(match env!("FC_LIGHTING") {
         "initial" => "FC PREVIEW INITIAL\n",

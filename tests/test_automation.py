@@ -79,6 +79,35 @@ class AutomationTest(unittest.TestCase):
                 for key, data in inputs.items():
                     self.assertEqual(z.read(f"memstick/PSP/FARCRAFT_DEV/{key}.FCS"), data)
 
+    def test_quarry_distinguishes_the_rendered_rock_from_the_target(self):
+        from check_demo import quarry_frame
+        frame = bytearray(480*272*3)
+
+        def fill(x, y, n, color):
+            i = (y*480+x)*3
+            frame[i:i+n*3] = bytes.fromhex(color) * n
+
+        for y in range(90, 110):
+            fill(210, y, 60, "2a2a49")
+        fill(190, 72, 100, "ffff87")
+        fill(215, 153, 5, "ffdc80")
+        self.assertEqual(quarry_frame(frame), (True, True, 5))
+        fill(215, 153, 12, "ffdc80")
+        with self.assertRaises(ValueError):
+            quarry_frame(frame)
+        fill(215, 153, 12, "1e2735")
+        fill(177, 13, 1, "60b3e3")
+        with self.assertRaises(ValueError):
+            quarry_frame(frame)
+        fill(190, 72, 100, "000000")
+        self.assertEqual(quarry_frame(frame), (True, False, 0))
+        for y in range(90, 110):
+            fill(210, y, 60, "363f3e")
+        self.assertEqual(quarry_frame(frame), (False, False, 0))
+        for bad in (frame[:-3], bytearray(len(frame))):
+            with self.assertRaises(ValueError):
+                quarry_frame(bad)
+
     def test_harvester_panel_requires_an_unbroken_indicator(self):
         from check_demo import machine_accent
         frame = bytearray(480*272*3)

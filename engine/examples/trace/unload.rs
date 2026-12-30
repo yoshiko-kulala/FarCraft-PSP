@@ -325,6 +325,9 @@ fn mine(g: &mut Game, ticks: u32) {
             },
             ..Input::default()
         });
+        // The PPSSPP trace uses this phase to identify the mesh on
+        // frames skipped by the 30 Hz screenshot sampler.
+        assert_eq!(g.block(rock), if g.ticks / 6 % 2 == 0 { 0 } else { 12 });
         let target = match g.block(rock) {
             0 => [20, 81, 10],
             12 => rock,
