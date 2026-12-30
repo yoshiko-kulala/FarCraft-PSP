@@ -63,6 +63,22 @@ class AutomationTest(unittest.TestCase):
                     for key, data in inputs.items():
                         self.assertEqual(z.read(f"memstick/PSP/{folder}/{key}.FCS"), data)
 
+    def test_natural_pack_maps_only_new_slots_and_labels_the_two_skies(self):
+        from check_demo import export_tower
+        from zipfile import ZipFile
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "natural.zip"
+            inputs = {"A": b"night", "C": b"day", "E": b"underground"}
+            export_tower(archive, "FARCRAFT_DEV", inputs, "1"*64, natural=True)
+            with ZipFile(archive) as z:
+                self.assertEqual(len(z.namelist()), 4)
+                guide = z.read("README.txt").decode()
+                self.assertIn("1   Open channel at night", guide)
+                self.assertIn("2   同じ高床の昼", guide)
+                self.assertNotIn("lever", guide)
+                for key, data in inputs.items():
+                    self.assertEqual(z.read(f"memstick/PSP/FARCRAFT_DEV/{key}.FCS"), data)
+
     def test_harvester_panel_requires_an_unbroken_indicator(self):
         from check_demo import machine_accent
         frame = bytearray(480*272*3)

@@ -300,27 +300,37 @@ def ascent_route(script, buttons, screens, prefix):
     return buttons, screens, int(start + 6)
 
 
-def export_tower(path, folder, inputs, digest):
+def export_tower(path, folder, inputs, digest, *, natural=False):
     """Package only the three generated inputs, never PPSSPP settings or user saves."""
     from zipfile import ZIP_DEFLATED, ZipFile
     if folder not in ("FARCRAFT_DEV", "FARCRAFT_PREVIEW") or set(inputs) != {"A", "C", "E"}:
         raise ValueError("unexpected tower slots")
+    if natural:
+        english = """1   Open channel at night. Watch the front lane after one second.
+2   Same channel by day. The first lane stays empty.
+3   Underground outlet. Wait three seconds and press Up to take the plume."""
+        japanese = """1   屋根のない高床の夜。再開 1 秒後に手前の水路に注目
+2   同じ高床の昼。手前の水路に出現しない
+3   地下の回収室。3 秒待って方向キー上で箱から羽を回収"""
+    else:
+        english = """1   Two-floor trap tower and three stone cutters
+2   Upper den ready to spawn
+3   Upper den stopped by a lever, lower floor still running"""
+        japanese = """1   2 階建てのトラップタワーと造石機 3 台
+2   上段の巣が稼働中
+3   上段をレバーで停止、下段は稼働中"""
     instructions = f"""FarCraft PSP   PPSSPP
 EBOOT.PBP SHA-256   {digest}
 
 Extract into a new folder. Use memstick as a separate emulated Memory Stick.
 Keep it separate from existing saves. Open the matching EBOOT.PBP.
 START → WORLD → left or right → × twice → START to resume.
-1   Two-floor trap tower and three stone cutters
-2   Upper den ready to spawn
-3   Upper den stopped by a lever, lower floor still running
+{english}
 
 新しいフォルダーに展開し、memstick を専用の仮想メモリースティックとして使います。
 既存のセーブと混ぜず、上記の EBOOT.PBP を開きます。
 START → WORLD → 左右で選択 → × を 2 回 → START で再開します。
-1   2 階建てのトラップタワーと造石機 3 台
-2   上段の巣が稼働中
-3   上段をレバーで停止、下段は稼働中
+{japanese}
 """
     with ZipFile(path, "x", compression=ZIP_DEFLATED) as out:
         out.writestr("README.txt", instructions.encode())
@@ -332,7 +342,10 @@ def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
                "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night")
-    parser.add_argument("--tower-pack", action="store_true",
+    packs = parser.add_mutually_exclusive_group()
+    packs.add_argument("--natural-pack", action="store_true",
+                       help="verify and export the night and day platforms and underground outlet")
+    packs.add_argument("--tower-pack", action="store_true",
                         help="verify three trap tower islands and export fresh PPSSPP saves under build/")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
@@ -352,9 +365,12 @@ def main():
     parser.add_argument("--reuse-pbp", metavar="SHA256",
                         help="test the existing selected PBP only if it matches this SHA-256")
     args = parser.parse_args()
-    if args.tower_pack and (args.group or args.time_play):
-        parser.error("--tower-pack is a standalone replay without timing")
+    if (args.tower_pack or args.natural_pack) and (args.group or args.time_play):
+        parser.error("island packs are standalone replays without timing")
     groups = set() if args.tower_pack else set(args.group or ["all"])
+    natural_slots = {"deck_night": 0, "deck_day": 1, "natural_trap": 2}
+    if args.natural_pack:
+        groups = set(natural_slots)
     if "all" in groups:
         groups = set(choices)
     if args.edit_frames and (not args.time_play or groups - {"archive", "workshop"}):
@@ -952,6 +968,17 @@ def main():
             if before != (a.read_bytes(), b.read_bytes()):
                 raise ValueError("reloading a completed race changed its saves")
             root = Path(tmp) / "PSP"
+        if args.natural_pack:
+            inputs = {}
+            directory = root / save_folder
+            directory.mkdir(exist_ok=True)
+            for name, slot in natural_slots.items():
+                first = directory / ("ACE"[slot] + ".FCS")
+                flag = [] if name == "natural_trap" else ["--" + name.replace("_", "-")]
+                subprocess.run(["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                                str(ROOT / "engine/Cargo.toml"), "--example", "natural_trap", "--",
+                                *flag, first], cwd=ROOT, check=True)
+                inputs["ACE"[slot]] = first.read_bytes()
         for fixture, labels in (
             ("flooded_camp", ("flood-load", "lava-fall", "safe-bank", "flood-save")),
             ("lava_channel", ("channel-load", "channel-escape", "channel-bank", "channel-save")),
@@ -978,6 +1005,8 @@ def main():
             steps = fixture == "lava_stairs"
             passenger = fixture == "passenger"
             example = "lava_channel" if steps else "turnout" if passenger else fixture
+            slot = natural_slots[fixture] if args.natural_pack else 1
+            first, second = (path / (s[slot] + ".FCS") for s in ("ACE", "BDF"))
             deck = fixture in ("deck_day", "deck_night")
             if deck:
                 example = "natural_trap"
@@ -989,8 +1018,9 @@ def main():
                      str(ROOT / "engine/Cargo.toml"), "--example", example, "--",
                      *(["--stairs"] if steps else ["--passenger"] if passenger else []),
                      *(["--cutters"] if fixture == "cutters" else []),
-                     *(["--" + fixture.replace("_", "-")] if deck else []), str(path / "C.FCS")]
-            subprocess.run(probe, cwd=ROOT, check=True)
+                     *(["--" + fixture.replace("_", "-")] if deck else []), str(first)]
+            if not args.natural_pack:
+                subprocess.run(probe, cwd=ROOT, check=True)
             flooded = fixture == "flooded_camp"
             end = 17.4 if flooded else 13.0
             shots = [(8.2, labels[0]), (8.7 if fixture == "yard" else 9, labels[1]), (end - .2, labels[2]), (end + 1.6, labels[3])]
@@ -1021,8 +1051,9 @@ def main():
                 # L beyond the mining threshold, then replace it with R.
                 actions = [(9.1, L), (9.7, UP), (10.4, L, .82), (11.8, R)]
                 shots += [(9.5, "wagon-protected"), (10.2, "wagon-empty"), (11.5, "wagon-track")]
+            select_slot = [(4.3, 32 if slot == 1 else 128)] if slot else []
             run(fixture, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
-                          (4.3, 32), (4.6, CROSS), (4.9, CROSS), (8.4, START),
+                          *select_slot, (4.6, CROSS), (4.9, CROSS), (8.4, START),
                           *actions, (end, START), (end + .3, DOWN), (end + .6, DOWN), (end + .9, DOWN),
                           (end + 1.2, CROSS), (end + 1.8, START), (end + 2.1, START),
                           (end + 2.4, UP), (end + 2.7, CROSS)], sorted(shots), int(end)+4)
@@ -1041,12 +1072,19 @@ def main():
                     for tag in ("full", "protected", "empty", "track", "replaced")]
                 if full != protected or empty != replaced or len({full, empty, track}) != 3:
                     raise ValueError("cargo protection, empty wagon or track image differs")
-            saved = [str(path / "D.FCS")]
+            saved = [str(second)]
             if fixture == "dive":
                 saved.append("--dive")
             subprocess.run(probe + saved, cwd=ROOT, check=True)
-            for name in ("C.FCS", "D.FCS"):
-                (path / name).unlink()
+            if not args.natural_pack:
+                first.unlink()
+                second.unlink()
+        if args.natural_pack:
+            if any((directory / f"{k}.FCS").read_bytes() != data for k, data in inputs.items()):
+                raise ValueError("natural trap source generation changed")
+            archive = ROOT / "build" / f"natural-{preview or renderer}-{dest.name}.zip"
+            export_tower(archive, save_folder, inputs, digest, natural=True)
+            print(archive, flush=True)
         if "placement" in groups:
             path = root / save_folder
             path.mkdir(exist_ok=True)
