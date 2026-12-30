@@ -218,15 +218,17 @@ def main():
     print(dest, flush=True)
     folder = ROOT / ("build/preview-ppsspp" if args.preview_quads else "build/demo-ppsspp")
     renderer = "splice-quads" if args.preview_quads else "stable"
+    edit_ms = os.environ.get("FC_EDIT_MS") or "8"
+    deferred = os.environ.get("FC_LIGHTING") == "deferred"
+    if edit_ms != "8" and not (args.preview_quads and deferred and (
+            edit_ms == "auto" or args.time_play and edit_ms in {"2", "4", "6"})):
+        parser.error("need --preview-quads and FC_LIGHTING=deferred, use --time-play for 2/4/6 ms")
     if args.time_play:
         folder = ROOT / f"build/timing-ppsspp-{renderer}"
-        edit_ms = os.environ.get("FC_EDIT_MS") or "8"
-        if edit_ms not in {"2", "4", "6", "8", "auto"}:
-            parser.error("invalid edit budget")
-        if os.environ.get("FC_LIGHTING") == "deferred":
+        if deferred:
             folder = folder.with_name(folder.name + "-edit-" + edit_ms)
-        elif edit_ms != "8":
-            parser.error("an edit budget change requires FC_LIGHTING=deferred")
+    elif edit_ms == "auto":
+        folder = ROOT / "build/preview-ppsspp-auto"
     isolated = args.preview_quads or args.time_play
     save_folder = "FARCRAFT_PREVIEW" if isolated else "FARCRAFT_DEV"
     if args.reuse_pbp is None:
@@ -269,6 +271,8 @@ def main():
             trace = (dest / f"{name}.log").read_bytes()
             if (b"FC PREVIEW QUADS" in trace) != args.preview_quads:
                 raise ValueError("unexpected PBP variant")
+            if (b"FC EDIT AUTO" in trace) != (edit_ms == "auto"):
+                raise ValueError("unexpected edit scheduler")
             if isolated and (root / "FARCRAFT_DEV").exists():
                 raise ValueError("preview accessed the normal save directory")
             if b"FC EXIT" not in trace:

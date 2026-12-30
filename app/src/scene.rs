@@ -783,7 +783,7 @@ impl Scene {
             if now.wrapping_sub(start) >= budget {
                 break;
             }
-            #[cfg(feature = "play-timing")]
+            #[cfg(feature = "play-preview")]
             if option_env!("FC_EDIT_MS") == Some("auto")
                 && self.edit_started.is_some()
                 && s.defer_next_edit(now.wrapping_sub(self.frame_start), now.wrapping_sub(t0))

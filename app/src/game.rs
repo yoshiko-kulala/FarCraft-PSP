@@ -1009,6 +1009,10 @@ mod pace;
 pub unsafe fn run() {
     #[cfg(feature = "play-preview")]
     crate::emit("FC PREVIEW QUADS\n");
+    #[cfg(feature = "play-preview")]
+    if option_env!("FC_EDIT_MS") == Some("auto") {
+        crate::emit("FC EDIT AUTO\n");
+    }
     if env!("PV_LINK") == "0" {
         psp::enable_home_button();
     }

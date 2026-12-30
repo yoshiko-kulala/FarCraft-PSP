@@ -90,8 +90,8 @@ fi
 export FC_EDIT_MS=${FC_EDIT_MS:-8}
 export FC_LIGHTING=${FC_LIGHTING:-local}
 if [[ $FC_EDIT_MS != 8 ]]; then
-    [[ $FC_EDIT_MS =~ ^(2|4|6|auto)$ && $FC_SCENE == play && $FC_TIMELINE == 1 &&
-       $FC_RENDER == splice-quads && $FC_LIGHTING == deferred ]] || exit 2
+    [[ $FC_SCENE == play && $FC_RENDER == splice-quads && $FC_LIGHTING == deferred &&
+       ( $FC_EDIT_MS == auto || ( $FC_TIMELINE == 1 && $FC_EDIT_MS =~ ^(2|4|6)$ ) ) ]] || exit 2
 fi
 [[ $FC_LIGHTING =~ ^(classic|local|deferred)$ ]] || exit 2
 export FC_MESH_ALLOC=${FC_MESH_ALLOC:-spans}
@@ -189,7 +189,10 @@ else
         out=$ROOT/build/farcraft
         if [[ $FC_SCENE == play ]]; then
             out=$ROOT/build/demo-$target
-            if [[ $FC_RENDER == splice-quads ]]; then out=$ROOT/build/preview-ppsspp; fi
+            if [[ $FC_RENDER == splice-quads ]]; then
+                out=$ROOT/build/preview-ppsspp
+                if [[ $FC_EDIT_MS == auto ]]; then out=$out-auto; fi
+            fi
             if [[ $FC_TIMELINE == 1 ]]; then
                 out=$ROOT/build/timing-ppsspp-$FC_RENDER
                 if [[ $FC_LIGHTING == deferred ]]; then out=$out-edit-$FC_EDIT_MS; fi
@@ -273,6 +276,8 @@ else
         if [[ $FC_SCENE == play ]]; then
             if [[ $FC_TIMELINE == 1 ]]; then
                 mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00003 "FarCraft PSP - PPSSPP Timing" "$out/PARAM.SFO"
+            elif [[ $FC_EDIT_MS == auto ]]; then
+                mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00004 "FarCraft PSP - PPSSPP Auto" "$out/PARAM.SFO"
             elif [[ $FC_RENDER == splice-quads ]]; then
                 mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00002 "FarCraft PSP - PPSSPP Preview" "$out/PARAM.SFO"
             else
