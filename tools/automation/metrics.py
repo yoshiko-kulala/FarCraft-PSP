@@ -4,7 +4,7 @@ from statistics import median
 
 # These experiments can predict a first patch or a queued patch.
 CROSSING_MODES = ("splice-cross", "splice-fused", "splice-crest", "splice-arrival",
-                  "splice-next", "splice-arrival-crest", "splice-next-crest", "splice-perimeter", "splice-neighbors")
+                  "splice-next", "splice-arrival-crest", "splice-next-crest", "splice-perimeter", "splice-neighbors", "splice-corners", "splice-slopes")
 
 FIELDS = ("frames", "elapsed_us", "free_bytes", "largest_bytes", "cpu_mhz", "bus_mhz",
           "battery_pct", "external_power", "charging", "temperature_c")

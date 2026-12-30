@@ -351,6 +351,8 @@ pub struct Horizon {
     new_strips: bool,
     border: bool,
     tile_edges: bool,
+    #[cfg(any(test, feature = "splice-slopes"))]
+    linear_edges: bool,
     terrain: Option<Terrain>,
     pub shared_samples: u32,
     incremental: bool,
@@ -526,6 +528,16 @@ impl Horizon {
         assert!(self.last.is_none() && self.replacement.is_some());
         self.row_seams = true;
     }
+    #[cfg(any(test, feature = "splice-rows"))]
+    pub fn enable_tile_edges(&mut self) {
+        assert!(self.last.is_none() && self.row_seams && self.grid.is_none());
+        self.tile_edges = true;
+    }
+    #[cfg(any(test, feature = "splice-slopes"))]
+    pub fn enable_linear_edges(&mut self) {
+        assert!(self.last.is_none() && self.tile_edges);
+        self.linear_edges = true;
+    }
     /// Remember the pending outer patches in standard scan order.
     #[cfg(any(test, feature = "fringe"))]
     pub fn enable_fringe(&mut self) {
@@ -575,6 +587,8 @@ impl Horizon {
             new_strips: false,
             border: false,
             tile_edges: false,
+            #[cfg(any(test, feature = "splice-slopes"))]
+            linear_edges: false,
             terrain: None,
             shared_samples: 0,
             incremental: false,
@@ -1165,11 +1179,61 @@ impl Horizon {
             }
         }
     }
+    // Patch heights use sixteenths of a metre. At 8 and 16 m spacing
+    // the per-metre increment is exact even on a descending slope.
+    #[cfg(any(test, feature = "splice-slopes"))]
+    fn stitch_line(
+        &self,
+        slot: &crate::stream::Slot,
+        center: Key,
+        side: usize,
+        out: &mut Vec<FarVertex>,
+    ) {
+        let key = slot.key.unwrap();
+        let h = self.edge_heights(key, side);
+        let mut pos = [(key[0] - center[0]) * 256, (key[1] - center[1]) * 256];
+        if side & 1 != 0 {
+            pos[side / 2] += 256;
+        }
+        let along = 1 - side / 2;
+        for (j, run) in slot.rim[side].chunks_exact(self.step as usize).enumerate() {
+            let mut height = h[j];
+            debug_assert_eq!((h[j + 1] - height) % self.step, 0);
+            let slope = (h[j + 1] - height) / self.step;
+            for &(ground, material) in run {
+                let a = pos;
+                pos[along] += 16;
+                let b = pos;
+                let top = i32::from(ground) * 16;
+                let bottom = height;
+                height += slope;
+                if bottom == top && height == top {
+                    continue;
+                }
+                let color = rgb565(shade(material, 1));
+                let corner = |[x, z]: [i32; 2], y: i32| FarVertex {
+                    color,
+                    xyz: [x as i16, y as i16, z as i16],
+                };
+                out.extend_from_slice(&[
+                    corner(a, top),
+                    corner(b, top),
+                    corner(a, bottom),
+                    corner(b, height),
+                ]);
+            }
+        }
+    }
     fn stitch(&self, stream: &Stream, center: Key, i: usize, open: u8, out: &mut Vec<FarVertex>) {
         let slot = &stream.slots[i];
         let [x, z] = slot.key.unwrap();
         for (side, (dx, dz)) in [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter().enumerate() {
             if open & (1 << side) == 0 {
+                continue;
+            }
+            #[cfg(any(test, feature = "splice-slopes"))]
+            if self.linear_edges {
+                self.stitch_line(slot, center, side, out);
                 continue;
             }
             let edge = [x * 16 + dx.max(0) * 16, z * 16 + dz.max(0) * 16];
@@ -2657,6 +2721,22 @@ fn scrolling_with_row_bits_and_an_arrival_keeps_the_original_masks() {
     }));
 }
 
+#[test]
+fn advancing_each_edge_by_exact_slopes_preserves_every_vertex_and_upload() {
+    verify_splices(Some(|h| {
+        h.enable_packing();
+        h.enable_scroll_reuse(true);
+        h.enable_arrival();
+        h.enable_patch_sampling(true);
+        h.enable_fringe();
+        h.enable_columns();
+        h.enable_strips();
+        h.enable_perimeter();
+        h.enable_seam_rows();
+        h.enable_tile_edges();
+        h.enable_linear_edges();
+    }));
+}
 #[test]
 fn skipping_resident_perimeters_preserves_ordered_uploads() {
     verify_splices(Some(|h| {

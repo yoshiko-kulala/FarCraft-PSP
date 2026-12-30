@@ -37,6 +37,8 @@ splice-arrival-crest = ["splice-arrival", "splice-crest"]
 splice-next-crest = ["splice-next", "splice-crest"]
 splice-perimeter = ["splice-next-crest", "farcraft/splice-perimeter"]
 splice-neighbors = ["splice-perimeter", "splice-rows"]
+splice-corners = ["splice-neighbors"]
+splice-slopes = ["splice-corners", "farcraft/splice-slopes"]
 splice-rows = ["splice", "farcraft/splice-rows"]
 spans = ["farcraft/spans"]
 

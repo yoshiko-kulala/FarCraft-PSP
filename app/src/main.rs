@@ -7,10 +7,12 @@ mod graphics;
 mod replay;
 mod scene;
 const RENDER: &str = env!("FC_RENDER");
-/// Both perimeter trials use the same mesher, prediction and publication rules.
+/// All perimeter trials use the same mesher, prediction and publication rules.
 fn detail_renderer() -> &'static str {
     match RENDER {
-        "splice-perimeter" | "splice-neighbors" => "splice-next-crest",
+        "splice-perimeter" | "splice-neighbors" | "splice-corners" | "splice-slopes" => {
+            "splice-next-crest"
+        }
         other => other,
     }
 }

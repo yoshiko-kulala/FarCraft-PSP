@@ -466,7 +466,10 @@ impl Scene {
             ) {
                 h.enable_columns();
                 #[cfg(feature = "splice-perimeter")]
-                if matches!(crate::RENDER, "splice-perimeter" | "splice-neighbors") {
+                if matches!(
+                    crate::RENDER,
+                    "splice-perimeter" | "splice-neighbors" | "splice-corners" | "splice-slopes"
+                ) {
                     h.enable_perimeter();
                 }
                 #[cfg(feature = "splice-strips")]
@@ -478,8 +481,19 @@ impl Scene {
                 }
             }
             #[cfg(feature = "splice-rows")]
-            if matches!(crate::RENDER, "splice-rows" | "splice-neighbors") {
+            if matches!(
+                crate::RENDER,
+                "splice-rows" | "splice-neighbors" | "splice-corners" | "splice-slopes"
+            ) {
                 h.enable_seam_rows();
+                #[cfg(feature = "splice-corners")]
+                if matches!(crate::RENDER, "splice-corners" | "splice-slopes") {
+                    h.enable_tile_edges();
+                    #[cfg(feature = "splice-slopes")]
+                    if crate::RENDER == "splice-slopes" {
+                        h.enable_linear_edges();
+                    }
+                }
             }
         }
         if matches!(crate::RENDER, "origin" | "batch") {
