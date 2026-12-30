@@ -59,6 +59,28 @@ fn scatter(g: &mut Game) {
     }
 }
 
+// Only the last +Z quad changes. Cover the other five faces and the
+// +Z face of its upper neighbor using cells in adjacent chunks.
+fn prefix(g: &mut Game) {
+    for x in -7..=7 {
+        for z in -7..=7 {
+            let p = [16 * x + 15, 92, 16 * z + 15];
+            let material = if (x + z) & 1 == 0 { 10 } else { 11 };
+            assert!(g.edits.set(g.terrain, p, material));
+            for [dx, dy, dz] in [
+                [-1, 0, 0],
+                [1, 0, 0],
+                [0, -1, 0],
+                [0, 1, 0],
+                [0, 0, -1],
+                [0, 1, 1],
+            ] {
+                assert!(g.edits.set(g.terrain, [p[0] + dx, p[1] + dy, p[2] + dz], 3));
+            }
+        }
+    }
+}
+
 fn generate(g: &Game, budget: usize, pack: Allocation) -> Stream {
     let mut s = Stream::new(g.terrain, 6, budget);
     s.allocation = pack;
@@ -145,6 +167,9 @@ fn main() {
         } else if std::env::args().nth(4).as_deref() == Some("--scatter") {
             assert!(matches!(n, 224 | 256));
             scatter(&mut g);
+        } else if std::env::args().nth(4).as_deref() == Some("--prefix") {
+            assert_eq!(n, 224);
+            prefix(&mut g);
         }
         let compare_reserve = std::env::args().nth(3).as_deref() == Some("--reserve");
         #[cfg(feature = "spans")]
@@ -761,5 +786,33 @@ fn early_sharing_keeps_scattered_materials_through_edits_and_return() {
             assert!(!s.detail_limited);
             match_geometry(&s, &g);
         }
+    }
+}
+
+#[cfg(feature = "spans")]
+#[test]
+fn changing_only_the_last_exposed_quad_of_a_real_section() {
+    let mut g = world(224);
+    prefix(&mut g);
+    for allocation in [Allocation::Spans, Allocation::EarlySpans] {
+        let s = balanced(&g, allocation);
+        assert_eq!((s.stats.generated, s.stats.rejected), (169, 0));
+        assert!(s.local_upper_bytes() > 0);
+        let mut changed = 0;
+        for upper in s.slots.iter().filter_map(|s| s.upper()) {
+            // Along the outer edge, shading can differ on other faces too.
+            if upper.private_vertices().len() != 4 {
+                continue;
+            }
+            let mut actual = Vec::new();
+            upper.all(|v| actual.extend_from_slice(v));
+            let base = &upper.template().vertices;
+            let last = base.len() - 4;
+            assert!(actual[..last] == base[..last]);
+            assert_ne!(actual[last].pad, base[last].pad);
+            changed += 1;
+        }
+        assert!(changed > 0);
+        match_geometry(&s, &g);
     }
 }

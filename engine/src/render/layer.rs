@@ -96,7 +96,9 @@ impl Pieces {
         if best[0].len() + best[1].len() < 4 * 256 {
             return None;
         }
-        if best[0].start > best[1].start {
+        // Runs are disjoint. Order by end so an unused 0..0 also
+        // precedes a matching prefix starting at vertex zero.
+        if best[0].end > best[1].end {
             best.swap(0, 1);
         }
         Some(best)
@@ -304,6 +306,22 @@ mod tests {
         m.counts[0][0] -= 1;
         m.counts[0][1] += 1;
         assert!(Pieces::runs(&m, &base).is_none());
+    }
+
+    #[test]
+    fn a_single_matching_prefix_keeps_the_trailing_private_face() {
+        let base = Rc::new(flat(257));
+        let mut m = flat(257);
+        m.vertices[256 * 4].pad += 1;
+        let expected = m.vertices.clone();
+        let upper = Layer::split(&mut m, &base).unwrap();
+        assert_eq!(upper.private_vertices(), &expected[1024..]);
+        let mut out = Vec::new();
+        upper.all(|v| out.extend_from_slice(v));
+        assert_eq!(out, expected);
+        out.clear();
+        upper.visit(1020..1028, &mut |v| out.extend_from_slice(v));
+        assert_eq!(out, expected[1020..]);
     }
 
     #[test]

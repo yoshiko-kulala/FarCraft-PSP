@@ -186,7 +186,7 @@ def ascent_route(script, buttons, screens, prefix):
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln", "sorting")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     islands = ("7", "73", "971", "3419", "8111", "54321")
@@ -498,17 +498,21 @@ def main():
                         raise ValueError("mid-process save overwritten")
                     subprocess.run([probe, case, a, b, *control, a], check=True)
             root = Path(tmp) / "PSP"
-        if "density" in groups:
+        if groups & {"density", "prefix"}:
             subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
                             str(ROOT / "engine/Cargo.toml"), "--example", "mesh_pressure"], cwd=ROOT, check=True)
             probe = ROOT / "engine/target/release/examples/mesh_pressure"
             cases = [(175, ""), (192, ""), (224, ""), (224, "vary"), (224, "scatter")]
-            if early:
+            if "density" not in groups:
+                cases = []
+            elif early:
                 # The 256-block island retains the original scattered
                 # lower layers and adds 32 identical blocks per chunk.
                 cases.append((256, "scatter"))
+            if "prefix" in groups:
+                cases.append((224, "prefix"))
             for n, variant in cases:
-                name = f"dense{n}" + {"": "", "vary": "-unique", "scatter": "-scatter"}[variant]
+                name = f"dense{n}" + {"": "", "vary": "-unique", "scatter": "-scatter", "prefix": "-prefix"}[variant]
                 root = Path(tmp) / name / "PSP"
                 base = root / save_folder
                 base.mkdir(parents=True)
@@ -539,7 +543,10 @@ def main():
                 else:
                     print("FFmpeg missing, skipping detail warning pixel checks", flush=True)
 
-            for suffix in (("", "-varied", "-scatter") if early else ("", "-varied")):
+            builds = ["", "-varied"] if "density" in groups else []
+            if builds and early:
+                builds.append("-scatter")
+            for suffix in builds:
                 name = "dense-build"+suffix
                 root = Path(tmp) / name / "PSP"
                 base = root / save_folder
