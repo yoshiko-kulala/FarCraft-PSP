@@ -950,3 +950,10 @@ python3 tools/automation/frame_diff.py "$REFERENCE" "$TRIAL" --check-coverage --
 REFERENCE と TRIAL は順に上の実行が出力する録画ディレクトリ。FFmpeg が必要。`--check-coverage` で記録時の設定、表示範囲、経路、シード、長さを検査し、両方のログから[補完の区間](../research/psp-rendering.md#同じチャンクの補完を追跡する)を再集計する。各フレームで中心チャンクの座標列を照合する。2 / 4 / 6 / 8 / 14 ms の高空のほか、14 ms の沿岸と旋回、予算の動的調整、処理分割、先読みの録画を比較した。
 
 記録の有無による変化は高空 `splice-rows` の 3 秒で確認。全 90 枚の RGB が一致し、中央領域の連続重複は双方 0 / 89。PC では負座標の移動、範囲外、復帰、打ち切り、欠けた行・フレーム、範囲外のビット、集計の不一致などを検査した。PPSSPP の通常版も別に 7 回起動して仕分け、箱の部分移動、精錬の再開、7 設備を PC と照合。Phase 0 の Rust と C++ の 2 秒試験はいずれも PPSSPP で 59.94 fps。
+
+## GE 完了後の試験
+
+- PC の `two_publications_between_draws_cover_the_grid_after_turns` で半径 6 と 8、負座標での方向転換を再現。準備中の既存スロットの位置とポインタ、頂点数を保持し、次の描画で詳細とマスクが一致することを検査。完了後は一括生成した場合と頂点列、境界の高さ、接続面が一致した。実際の GE は使わない模擬試験。
+- PPSSPP で `run_benchmark.py --target ppsspp --scenario glide --mode high --renderer postwait --duration 6 --capture` と通常方式を比較。旋回は `--mode turn`。高空の `--terrain quality` では `postwait30` も実行。記録の `postwait_us` はメッシュの交換、転送と準備を合わせた時間。
+- [補完の追跡](#補完が続いた場所を特定する)で同じ経路を録画。`frame_diff.py --check-coverage --motion` で毎フレームの表示範囲を検証後、詳細の不足位置まで一致した枚数と、その中で RGB が変化した枚数を出力する。比較した全録画で中央領域の連続重複は 0 / 179。
+- 高空の Balanced と Quality 専用版は同じ条件で再録画し、それぞれ初回と再試験の非圧縮フレームと補完記録がバイト単位で一致した。VSync 計測でも描画枚数、延べ補完、追加工程、2 件目の完成数を再確認した。

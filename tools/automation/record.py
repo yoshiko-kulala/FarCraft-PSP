@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
+from metrics import postwait_metrics
 from run_benchmark import FLIGHTS, LIGHTING, LOCAL, ROOT, TERRAIN_PROFILES, verify
 
 
@@ -162,12 +163,16 @@ def main():
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable", *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "tileedges", "gridfar", "splice", "fringe", "footprint", "splice-mask", "splice-rows", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable", *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "tileedges", "gridfar", "splice", "fringe", "footprint", "splice-mask", "splice-rows", "postwait", "postwait30", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     parser.add_argument("--coverage", action="store_true", help="track missing detail chunks for each flight frame")
     parser.add_argument("--budget-ms", type=int, choices=(2, 4, 6, 8, 14),
                         default=os.environ.get("FC_BUDGET", "14"), help="terrain preparation target per frame")
     args = parser.parse_args()
+    if args.renderer == "postwait30" and args.terrain != "quality":
+        parser.error("postwait30 is a Quality-only experiment")
+    if args.renderer in ("postwait", "postwait30") and (args.route not in FLIGHTS or args.budget_ms != 14):
+        parser.error("postwait requires a flight and 14 ms")
     if args.coverage and (
             args.route not in FLIGHTS or args.renderer in ("paced", "staged", "ahead")):
         parser.error("coverage requires a flight without list replay")
@@ -230,6 +235,8 @@ def main():
         metrics = terrain_metrics(raw_log, args.terrain)
         metrics.update(route=args.route, renderer=args.renderer, seed=args.seed, frames=args.duration * 30,
                        capture_hz=30, clip=args.clip, budget_ms=args.budget_ms)
+        if args.renderer in ("postwait", "postwait30"):
+            metrics.update(postwait_metrics(raw_log, metrics["frames"]))
         if args.coverage:
             summary = coverage_metrics(raw_log, metrics, args.budget_ms)
             (dest / "coverage.json").write_text(json.dumps(summary, indent=2) + "\n")

@@ -1551,8 +1551,12 @@ pub unsafe fn movie() {
                 crate::emit(&line);
                 line.clear();
             }
+            #[cfg(feature = "postwait")]
+            let fence = clock();
             #[cfg(feature = "movie-coverage")]
             trace_coverage(&scene, i, g.ticks, &mut line);
+            #[cfg(feature = "postwait")]
+            scene.post_wait(&g, fence);
             hud(&g, 33334, faces, &mut line);
         }
         sceDisplayWaitVblankStart();
@@ -1563,6 +1567,8 @@ pub unsafe fn movie() {
         }
     }
     sceIoClose(fd);
+    #[cfg(feature = "postwait")]
+    scene.report_post_wait();
     let stream = scene.stream.as_ref().unwrap();
     let far = scene.horizon.as_ref().unwrap();
     line.clear();

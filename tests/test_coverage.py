@@ -56,11 +56,11 @@ class CoverageTest(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from frame_diff import check_coverage, SIZE
 
-        def recording(folder, budget, x=-6):
+        def recording(folder, budget, x=-6, mask="1000"):
             info = dict(terrain="balanced", detail_radius=6, slots=169, far_m=512, patches=361,
                         peak_fallback=1, final_fallback=1, frames=1, route="high", seed=7,
                         clip="standard", capture_hz=30, budget_ms=budget)
-            log = (f"FC COVER 0 2 {x} -4 1 1 {budget} 1000" + " 0"*12 + "\n"
+            log = (f"FC COVER 0 2 {x} -4 1 1 {budget} {mask}" + " 0"*12 + "\n"
                    "FC MOVIE 6 169 512 361 1 1\n")
             (folder / "terrain.json").write_text(json.dumps(info))
             (folder / "frames.rgba").write_bytes(bytes(SIZE))
@@ -71,7 +71,9 @@ class CoverageTest(unittest.TestCase):
             a, b = Path(left), Path(right)
             recording(a, 14)
             recording(b, 4)
-            check_coverage(a, b)
+            self.assertEqual(check_coverage(a, b), [True])
+            recording(b, 4, mask="800")
+            self.assertEqual(check_coverage(a, b), [False])
             (b / "coverage.json").write_text("{}")
             with self.assertRaisesRegex(ValueError, "coverage summary"):
                 check_coverage(a, b)
@@ -79,10 +81,21 @@ class CoverageTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "trajectory"):
                 check_coverage(a, b)
 
+    def test_postwait_counters(self):
+        from metrics import postwait_metrics
+        self.assertEqual(postwait_metrics("FC POSTWAIT 0 0 0 0", 4)["postwait_us"], 0)
+        self.assertEqual(postwait_metrics("FC POSTWAIT 3 14 2 18001", 4)["postwait_completed"], 2)
+        for bad in ["", "0 0 0 1", "5 5 0 10", "1 8 1 10", "2 1 2 10", "2 5 3 10",
+                    "1 1 0 -1", "1 1 0 0", "1 1 0 1\nFC POSTWAIT 1 1 0 1"]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                postwait_metrics("FC POSTWAIT " + bad, 4)
+
     def test_no_trace_for_prepared_lists_or_non_flight(self):
         from contextlib import redirect_stderr
         from io import StringIO
         for args in [["walk", "--coverage"], ["high", "--renderer", "ahead", "--coverage"],
+                     ["walk", "--renderer", "postwait"], ["high", "--renderer", "postwait30"],
+                      ["high", "--renderer", "postwait", "--budget-ms", "6"],
                      ["turn", "--renderer", "staged", "--budget-ms", "4"]]:
             with patch.object(sys, "argv", ["record.py", *args]), redirect_stderr(StringIO()), \
                     patch.object(record.subprocess, "run") as run:

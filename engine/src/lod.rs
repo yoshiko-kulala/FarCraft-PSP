@@ -1614,6 +1614,93 @@ fn retained_horizon_rejects_other_islands_missing_keys_and_pending_guard() {
 }
 
 #[test]
+fn two_publications_between_draws_cover_the_grid_after_turns() {
+    let e = crate::edit::Edits::default();
+    for r in [6, 8] {
+        let t = Terrain::classic(7);
+        let mut s = Stream::new(t, r, 8 << 20);
+        let mut h = Horizon::new(512);
+        s.focus([0, 0], [0., -1.], [0.; 2]);
+        s.preload_batch(&e, s.slots.len(), |_, _| {});
+        h.sync(&s, |_| {});
+        let mut doubles = 0;
+        let mut partial = 0;
+        let mut previous = s.stats.generated;
+        for frame in 0..72 {
+            let center = match frame {
+                0..=4 => [0, -1],
+                5..=9 => [-1, -2],
+                10..=18 => [-2, -1],
+                _ => [-1, -1],
+            };
+            s.focus(center, [0., -1.], [0.; 2]);
+            s.publish(&e);
+            h.sync(&s, |_| {});
+            let published = s.stats.generated - previous;
+            assert!(published <= 2);
+            doubles += usize::from(published == 2);
+            previous = s.stats.generated;
+            assert_eq!(h.fallback, s.pending());
+            for z in center[1] - r..=center[1] + r {
+                for x in center[0] - r..=center[0] + r {
+                    let key = [x.div_euclid(4), z.div_euclid(4)];
+                    let p = &h.patches[h.patch_index(key)];
+                    let bit = 1 << (x.rem_euclid(4) + 4 * z.rem_euclid(4));
+                    assert_eq!(p.key, Some(key));
+                    assert_eq!(p.mask & bit != 0, s.has([x, z]));
+                }
+            }
+
+            // While the GE still owns this draw, only private work may change.
+            let resident = |s: &Stream| {
+                s.slots
+                    .iter()
+                    .map(|slot| {
+                        (
+                            slot.key,
+                            slot.mesh.vertices.as_ptr(),
+                            slot.mesh.vertices.len(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let before = resident(&s);
+            for _ in 0..7 {
+                if s.ready() || s.pending() == 0 {
+                    break;
+                }
+                s.prepare(&e, None);
+            }
+            assert_eq!(resident(&s), before);
+
+            // Simulate a completed fence, with different remaining time on
+            // successive frames. A turn may discard an unfinished private job.
+            if s.ready() && s.pending() > 1 {
+                assert!(s.publish(&e).is_some());
+                for _ in 0..[7, 1, 3][frame % 3] {
+                    s.prepare(&e, None);
+                    if s.ready() {
+                        break;
+                    }
+                }
+                partial += usize::from(!s.ready());
+            }
+        }
+        assert!(doubles > 0 && partial > 0);
+        assert_eq!((s.stats.rejected, s.pending(), h.fallback), (0, 0, 0));
+        let mut expected = Stream::new(t, r, 8 << 20);
+        expected.focus(s.center, [0., -1.], [0.; 2]);
+        expected.preload_batch(&e, expected.slots.len(), |_, _| {});
+        for (a, b) in s.slots.iter().zip(&expected.slots) {
+            assert!(a.key == b.key && a.mesh.vertices == b.mesh.vertices && a.rim == b.rim);
+        }
+        let mut reference = Horizon::new(512);
+        reference.sync(&expected, |_| {});
+        assert_eq!(h.skirts, reference.skirts);
+    }
+}
+
+#[test]
 fn every_footprint_covered_once() {
     let mut s = Stream::new(Terrain::classic(7), 6, 8 << 20);
     for d in [256, 512, 1024] {

@@ -19,7 +19,7 @@ fi
 export FC_CLIP=${FC_CLIP:-standard}
 [[ $FC_CLIP == standard || ( $FC_CLIP =~ ^(ge|overlap)$ && $target == ppsspp && $language == rust ) ]] || exit 2
 export FC_RENDER=${FC_RENDER:-stable} FC_BUDGET=${FC_BUDGET:-14}
-[[ $FC_RENDER =~ ^(stable|carts|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|crop|window|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|tileedges|gridfar|splice|fringe|footprint|splice-mask|splice-rows|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
+[[ $FC_RENDER =~ ^(stable|carts|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|crop|window|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|tileedges|gridfar|splice|fringe|footprint|splice-mask|splice-rows|postwait|postwait30|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
 export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}
 [[ $FC_VIEW =~ ^(full|archive|workshop|relamp|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
 [[ $FC_RADIUS =~ ^(4|6|8)$ && $FC_FAR =~ ^(512|1024)$ ]] || exit 2
@@ -33,6 +33,13 @@ fi
 if [[ $FC_RENDER =~ ^(paced|staged|ahead)$ ]]; then
     [[ $target == ppsspp && $FC_VIEW == full && ${FC_SCENE:-} =~ ^(glide|build|walk|movie)$ &&
        $FC_RADIUS == 6 && $FC_FAR == 512 && $FC_BUDGET == 14 ]] || exit 2
+fi
+if [[ $FC_RENDER == postwait30 ]]; then
+    [[ $FC_RADIUS == 8 && $FC_FAR == 512 ]] || exit 2
+fi
+if [[ $FC_RENDER == postwait || $FC_RENDER == postwait30 ]]; then
+    [[ $target == ppsspp && $language == rust && ${FC_SCENE:-} =~ ^(glide|movie)$ && $FC_VIEW == full &&
+       ${FC_MODE:-} =~ ^(summit|high|forest|dive|turn|coast|frontier)$ && $FC_BUDGET == 14 ]] || exit 2
 fi
 FC_COVERAGE=${FC_COVERAGE:-0}
 if [[ $FC_COVERAGE != 0 ]]; then
@@ -179,7 +186,9 @@ else
         if [[ $FC_COVERAGE == 1 ]]; then
             features+=(--features movie-coverage)
         fi
-        if [[ $FC_RENDER =~ ^(splice|fringe|footprint|splice-mask|splice-rows)$ ]]; then
+        if [[ $FC_RENDER == postwait || $FC_RENDER == postwait30 ]]; then
+            features+=(--features postwait)
+        elif [[ $FC_RENDER =~ ^(splice|fringe|footprint|splice-mask|splice-rows)$ ]]; then
             features+=(--features "$FC_RENDER")
         fi
         if [[ $FC_RENDER == words || ( $FC_SCENE == play && $target == ppsspp && $FC_EDIT_SHIFT == words ) ]]; then

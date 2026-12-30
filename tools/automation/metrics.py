@@ -28,6 +28,19 @@ def cadence(data):
     }
 
 
+def postwait_metrics(text, frames):
+    """Count publications after the fence, including partial follow-up work."""
+    samples = [row.split()[2:] for row in text.splitlines() if row.startswith("FC POSTWAIT ")]
+    if len(samples) != 1 or len(samples[0]) != 4:
+        raise ValueError("missing or duplicate postwait measurement")
+    published, steps, complete, us = map(int, samples[0])
+    if (not 0 <= complete <= published <= frames or not complete <= steps <= 7 * published
+            or us < 0 or (published == 0) != (us == 0)):
+        raise ValueError("invalid postwait measurement")
+    return dict(postwait_publications=published, postwait_steps=steps,
+                postwait_completed=complete, postwait_us=us)
+
+
 def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7, view="full", radius=6, far=512, renderer="stable"):
     replay = renderer in ("paced", "staged", "ahead")
     prefix = f"PV {run} "

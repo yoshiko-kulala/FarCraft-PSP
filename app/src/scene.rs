@@ -91,6 +91,10 @@ pub struct Scene {
     pub late: u32,
     pub gaps: u32,
     pub worst_step: u32,
+    #[cfg(feature = "postwait")]
+    extra: [u32; 4],
+    #[cfg(feature = "postwait")]
+    first_pass: u32,
     frame_start: u32,
     front_us: u32,
     pub profile: [u32; 4],
@@ -136,6 +140,10 @@ impl Scene {
             late: 0,
             gaps: 0,
             worst_step: 0,
+            #[cfg(feature = "postwait")]
+            extra: [0; 4],
+            #[cfg(feature = "postwait")]
+            first_pass: 0,
             frame_start: 0,
             front_us: 0,
             profile: [0; 4],
@@ -556,9 +564,72 @@ impl Scene {
                 break;
             }
         }
-        self.worst_step = self
-            .worst_step
-            .max(self.front_us + crate::clock().wrapping_sub(start));
+        let us = crate::clock().wrapping_sub(start);
+        self.worst_step = self.worst_step.max(self.front_us + us);
+        #[cfg(feature = "postwait")]
+        {
+            self.first_pass = us;
+        }
+    }
+    /// Publish a prepared mesh, then start at most one more private job.
+    /// The next sync sees both publications if the second one completes.
+    ///
+    /// # Safety
+    /// The finish fence must have retired all GE reads of the resident slots.
+    #[cfg(feature = "postwait")]
+    pub unsafe fn post_wait(&mut self, g: &farcraft::play::Game, fence: u32) {
+        if !matches!(crate::RENDER, "postwait" | "postwait30") || self.edit_started.is_some() {
+            return;
+        }
+        let elapsed = fence.wrapping_sub(self.frame_start);
+        // Leave room for HUD, swap and the last indivisible stage.
+        let room = if crate::RENDER == "postwait30" {
+            // Quality only. Keep the combined preparation target at 14 ms
+            // while allowing up to two refresh intervals for the whole frame.
+            30_000u32
+                .saturating_sub(elapsed)
+                .min(14_000u32.saturating_sub(self.first_pass))
+        } else {
+            14_000u32.saturating_sub(elapsed)
+        };
+        let s = self.stream.as_mut().unwrap();
+        if room < 2_500 || !s.ready() || s.pending() < 2 {
+            return;
+        }
+        let begin = crate::clock();
+        let Some(i) = s.publish(&g.edits) else { return };
+        detail_upload(&mut self.copies, s, i);
+        self.extra[0] += 1;
+        for _ in 0..7 {
+            let t = crate::clock();
+            let survey = s.surveying();
+            let allowance = if survey { 2_200 } else { 1_600 };
+            if t.wrapping_sub(begin) + allowance > room {
+                break;
+            }
+            s.prepare(&g.edits, Some((g.origin, &g.tile)));
+            self.profile[usize::from(!survey)] += crate::clock().wrapping_sub(t);
+            self.extra[1] += 1;
+            if s.ready() {
+                self.extra[2] += 1;
+                break;
+            }
+            if s.surveying() {
+                break;
+            }
+        }
+        let extra = crate::clock().wrapping_sub(begin);
+        self.extra[3] += extra;
+        self.worst_step = self.worst_step.max(self.front_us + self.first_pass + extra);
+    }
+    #[cfg(feature = "postwait")]
+    pub fn report_post_wait(&self) {
+        use alloc::string::String;
+        use core::fmt::Write;
+        let [started, steps, ready, us] = self.extra;
+        let mut line = String::new();
+        writeln!(line, "FC POSTWAIT {started} {steps} {ready} {us}").unwrap();
+        crate::emit(&line);
     }
     fn meshes(&self) -> impl Iterator<Item = (i32, i32, &Mesh, usize)> {
         let fixed = self.chunks.iter().map(|(x, z, m)| (*x, *z, m, 0));

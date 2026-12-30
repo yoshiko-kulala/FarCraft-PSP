@@ -30,17 +30,24 @@ def check_coverage(a, b):
     """Allow a different budget but verify every reported chunk and center."""
     from record import coverage_metrics
     check_terrain(a, b)
+    grids = []
     reference = None
     for folder in (a, b):
         info = json.loads((folder / "terrain.json").read_text())
         coverage = json.loads((folder / "coverage.json").read_text())
-        actual = coverage_metrics((folder / "run.log").read_text(errors="replace"), info, info["budget_ms"])
+        raw_log = (folder / "run.log").read_text(errors="replace")
+        actual = coverage_metrics(raw_log, info, info["budget_ms"])
         if coverage != actual:
             raise ValueError("coverage summary differs from the recorded game")
         centers = [s["center"] for s in actual["samples"]]
         if reference is not None and reference != centers:
             raise ValueError("different detail center trajectory")
         reference = centers
+        # Each mask starts at center-radius. Identical centers and radii
+        # make the bits comparable even when ring slots have wrapped.
+        grids.append([tuple(int(v, 16) for v in line.split()[9:])
+                      for line in raw_log.splitlines() if line.startswith("FC COVER ")])
+    return [x == y for x, y in zip(*grids, strict=True)]
 
 
 def compare(a, b):
@@ -131,7 +138,7 @@ if __name__ == "__main__":
                         help="also verify both coverage traces and match the detail center trajectory")
     args = parser.parse_args()
     if args.check_coverage:
-        check_coverage(args.before, args.after)
+        same_grid = check_coverage(args.before, args.after)
     elif args.check_terrain:
         check_terrain(args.before, args.after)
     values = compare(args.before, args.after)
@@ -139,6 +146,9 @@ if __name__ == "__main__":
     print(f"frames={len(values)} changed_mean={mean(counts):.2f} changed_max={max(counts)} "
           f"mae={mean(errors):.4f} peak={max(peaks)} "
           f"changed_frames={sum(c != 0 for c in counts)} changed_total={sum(counts)}")
+    if args.check_coverage:
+        changed = sum(same and count != 0 for same, count in zip(same_grid, counts, strict=True))
+        print(f"same_detail_grid={sum(same_grid)} changed_on_same_grid={changed}")
     if args.motion:
         for label, path in (("before", args.before), ("after", args.after)):
             total, repeats = static_steps(path)

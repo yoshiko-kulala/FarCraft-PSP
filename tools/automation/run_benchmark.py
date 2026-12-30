@@ -16,7 +16,7 @@ import sys
 import tempfile
 from time import monotonic, sleep
 
-from metrics import check_power, parse, memory_snapshot
+from metrics import check_power, parse, memory_snapshot, postwait_metrics
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / ".local"
@@ -235,8 +235,14 @@ def run_one(row, folder, history):
         size = (480 if row["target"] == "psp" else 512, 272)  # Headless includes row padding.
         if header[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", header[16:]) != size:
             raise ValueError("invalid screenshot format or size")
-    row.update(parse((folder / "stdout.log").read_text(), row["run_id"], row["build_id"],
+    raw_log = (folder / "stdout.log").read_text()
+    row.update(parse(raw_log, row["run_id"], row["build_id"],
                      row["git"][:12], row["duration_s"], row["scenario"], row["mode"], row["seed"], row["view"], row["detail_radius"], row["far_m"], row["renderer"]))
+    if row["renderer"] in ("postwait", "postwait30"):
+        counters = postwait_metrics(raw_log, row["frames"])
+        if counters["postwait_us"] > row["cpu_us"]:
+            raise ValueError("postwait time exceeds total CPU time")
+        row.update(counters)
     row.update(phase="done", result="ok")
 
 
@@ -280,13 +286,19 @@ def main():
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable",*LIGHTING,"ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","crop","window","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","tileedges","gridfar","splice","fringe","footprint","splice-mask","splice-rows","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable",*LIGHTING,"ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","crop","window","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","tileedges","gridfar","splice","fringe","footprint","splice-mask","splice-rows","postwait","postwait30","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
     parser.add_argument("--rust-opt", choices=("2", "3", "s", "z"),
                         help="override Cargo release optimization in a PPSSPP Rust build")
     parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)
     args = parser.parse_args()
     if args.renderer in ("ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "crop", "window", "tileedges", "gridfar", "splice", "fringe", "footprint", "splice-mask", "splice-rows") and args.target != "ppsspp":
         parser.error("these rendering experiments require PPSSPP")
+    if args.renderer == "postwait30" and args.terrain != "quality":
+        parser.error("postwait30 is a Quality-only experiment")
+    if args.renderer in ("postwait", "postwait30") and (
+            args.target != "ppsspp" or args.language != "rust" or args.scenario != "glide"
+            or args.view != "full" or args.budget_ms != 14):
+        parser.error("postwait requires a PPSSPP flight, full view and 14 ms")
     if args.rust_opt and (args.target != "ppsspp" or args.language != "rust"):
         parser.error("--rust-opt requires Rust and PPSSPP")
     if args.clip!="standard" and (args.target!="ppsspp" or args.scenario not in ("walk","glide","build")):

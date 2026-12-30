@@ -417,6 +417,13 @@ unsafe fn benchmark() {
         let t = clock();
         ge::wait();
         let u = clock();
+        #[cfg(feature = "postwait")]
+        if matches!(RENDER, "postwait" | "postwait30") {
+            landscape
+                .as_mut()
+                .unwrap()
+                .post_wait(session.as_ref().unwrap(), u);
+        }
         if replay::ENABLED {
             replay.complete(landscape.as_mut().unwrap());
         } else if interactive && !matches!(VIEW, "nohud" | "sky" | "faronly" | "nearonly") {
@@ -457,6 +464,10 @@ unsafe fn benchmark() {
     } else {
         submitted.0 * 2
     };
+    #[cfg(feature = "postwait")]
+    if matches!(RENDER, "postwait" | "postwait30") {
+        landscape.as_ref().unwrap().report_post_wait();
+    }
     let (faces, calls) = submitted;
     let (vertices, bytes, index, tex) = if panorama {
         (
