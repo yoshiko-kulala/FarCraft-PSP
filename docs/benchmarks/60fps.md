@@ -330,3 +330,28 @@ python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
 ## 設備の負荷と描画の区別
 
 [倉庫の試験](optimization-history.md#空の搬送機の予約)は空の機器が多いときのシミュレーション負荷を対象にした。PC では設備 1 更新を含む 6 tick の経過時間、PPSSPP では通常版の出力と保存を比較した。描画を含む PSP go の 1 フレームの所要時間や GE の処理時間はこの結果から推定しない。
+
+## 外周の再走査
+
+[外周の更新順](../research/psp-rendering.md#遠景外周の更新順を保持する)だけを変更する PPSSPP 用の `fringe`。通常の描画は `stable`。初期配置と移動時の転送を照合する。実機用の指定はビルドと自動計測が拒否する。
+
+```sh
+source tools/setup/env.sh
+cargo test --locked --manifest-path engine/Cargo.toml --lib ordered_guard
+cargo run --locked --release --manifest-path engine/Cargo.toml --features fringe --example horizon -- --fringe
+for renderer in stable fringe
+do
+    for route in high coast
+    do
+        python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode "$route" --renderer "$renderer" --duration 3 --capture
+        python3 tools/automation/record.py "$route" --renderer "$renderer" --duration 3 --keep-source
+    done
+    python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode coast --terrain extreme --renderer "$renderer" --duration 3 --capture
+    python3 tools/automation/run_benchmark.py --target ppsspp --scenario build --renderer "$renderer" --duration 3 --capture
+    python3 tools/automation/record.py build --renderer "$renderer" --duration 3 --keep-source
+done
+python3 tools/automation/compare.py "$before" "$after" --check-same-draws --out results/reports/fringe.html
+python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
+```
+
+前後の計測ディレクトリを `before` と `after` に、録画ディレクトリを `left` と `right` に指定する。建築の計測は `--check-building` でも比較する。

@@ -175,6 +175,8 @@ pub struct Horizon {
     segments: Vec<Segment>,
     origin: Key,
     guard: Vec<Key>,
+    #[cfg(any(test, feature = "fringe"))]
+    ordered_guard: bool,
     pub distance: i32,
     pub patches: Vec<Patch>,
     pub geometry: Vec<FarVertex>,
@@ -324,6 +326,14 @@ impl Horizon {
         assert!(self.last.is_none() && !self.incremental && self.group == 0);
         self.replacement = Some(Vec::with_capacity(4 * 16 * 4));
     }
+    /// Remember the pending outer patches in standard scan order.
+    #[cfg(any(test, feature = "fringe"))]
+    pub fn enable_fringe(&mut self) {
+        assert!(self.last.is_none() && !self.incremental);
+        self.ordered_guard = true;
+        // A turn during a previous refresh can leave all four sides pending.
+        self.guard.reserve_exact(8 * self.radius as usize);
+    }
     pub fn shared_grid(distance: i32) -> Self {
         Self::build(distance, true)
     }
@@ -358,6 +368,8 @@ impl Horizon {
             segments: Vec::new(),
             origin: [0, 0],
             guard: Vec::new(),
+            #[cfg(any(test, feature = "fringe"))]
+            ordered_guard: false,
             distance,
             radius,
             deferred: 0,
@@ -1032,7 +1044,11 @@ impl Horizon {
         let center = stream.center;
         let anchor = center.map(|c| c.div_euclid(4));
         let r = self.radius;
-        if self.incremental && anchor == self.anchor && self.deferred != 0 {
+        #[cfg(any(test, feature = "fringe"))]
+        let queue = self.incremental || self.ordered_guard;
+        #[cfg(not(any(test, feature = "fringe")))]
+        let queue = self.incremental;
+        if queue && anchor == self.anchor && self.deferred != 0 {
             if let Some(k) = self.guard.pop() {
                 let i = self.patch_index(k);
                 self.rebuild(stream.terrain, k, i);
@@ -1063,7 +1079,7 @@ impl Horizon {
                             && budget <= 0
                             && (x - anchor[0]).abs().max((z - anchor[1]).abs()) == r
                         {
-                            if self.incremental {
+                            if queue {
                                 self.guard.push([x, z]);
                             }
                             self.deferred += 1;
@@ -1074,6 +1090,12 @@ impl Horizon {
                         upload(self.patch(i));
                     }
                 }
+            }
+            // pop() must visit the same first missing patch as a new scan.
+            // Incremental renderers keep their original reverse ordering.
+            #[cfg(any(test, feature = "fringe"))]
+            if self.ordered_guard {
+                self.guard.reverse();
             }
         }
         if !changed {
@@ -1517,6 +1539,89 @@ fn conservative_culling() {
     assert!(!visible(&m, 0, 16, 16, 512.));
     assert!(!visible(&m, 200, -20, 16, 512.));
     assert!(visible(&m, 0, -520, 16, 512.));
+}
+
+#[test]
+fn ordered_guard_matches_each_scan_when_turning_or_changing_islands() {
+    // Include cache writeback destinations: two patches can have equal vertices.
+    fn step(h: &mut Horizon, s: &Stream) -> Vec<(Option<usize>, Vec<FarVertex>)> {
+        let mut uploads = Vec::new();
+        let grid = h.geometry.as_ptr_range();
+        h.sync(s, |vertices| {
+            let address = vertices.as_ptr();
+            let offset = grid
+                .contains(&address)
+                .then(|| (address as usize - grid.start as usize) / size_of::<FarVertex>());
+            uploads.push((offset, vertices.to_vec()));
+        });
+        uploads
+    }
+    for (distance, near) in [(256, 4), (512, 6), (1024, 8)] {
+        let mut s = Stream::new(Terrain::classic(7), near, 8 << 20);
+        let mut scan = Horizon::new(distance);
+        let mut queue = Horizon::new(distance);
+        queue.enable_fringe();
+        let bytes = queue.bytes();
+        assert_eq!(
+            bytes - scan.bytes(),
+            8 * queue.radius as usize * size_of::<Key>()
+        );
+        let mut pending = 0;
+        for (i, center) in [
+            [1, 1],
+            [-1, -1],
+            [-2, -3],
+            [-5, -5],
+            [-1, -1],
+            [1, -1],
+            [5, -5],
+            [9, -8],
+            [9, -9],
+            [5_500_000, -5_500_000],
+            [5_499_999, -5_500_001],
+            [5_499_999, -5_500_001],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if i == 11 {
+                assert_ne!(queue.deferred, 0);
+                s = Stream::new(Terrain::islands(11), near, 8 << 20);
+            }
+            s.focus(center, [0., -1.], [0., 0.]);
+            let rounds = if i == 5 || i == 8 {
+                8 * queue.radius + 1
+            } else {
+                3
+            };
+            for n in 0..rounds {
+                if n == 0 || n == 2 {
+                    for _ in 0..9 {
+                        s.step();
+                    }
+                }
+                assert_eq!(step(&mut scan, &s), step(&mut queue, &s));
+                assert_eq!(
+                    (queue.deferred, queue.updates, queue.changes, queue.fallback),
+                    (scan.deferred, scan.updates, scan.changes, scan.fallback)
+                );
+                assert_eq!(queue.deferred, queue.guard.len());
+                pending += queue.deferred;
+                assert!(queue.patches.iter().zip(&scan.patches).all(|(a, b)| (
+                    a.key, a.heights, a.mask
+                ) == (
+                    b.key, b.heights, b.mask
+                )));
+                assert!(queue.geometry == scan.geometry);
+                assert!(queue.skirts == scan.skirts);
+            }
+            if rounds > 3 {
+                assert_eq!(queue.deferred, 0);
+            }
+        }
+        assert!(pending > 0);
+        assert_eq!(queue.bytes(), bytes);
+    }
 }
 
 #[test]

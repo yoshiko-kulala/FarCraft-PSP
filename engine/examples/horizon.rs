@@ -116,7 +116,65 @@ fn edge_benchmark() {
     }
 }
 
+// Compare the normal scan with its ordered queue, including the first
+// sync after every crossing. Exclude near chunk generation and drawing.
+#[cfg(feature = "fringe")]
+fn fringe_benchmark() {
+    for distance in [512, 1024] {
+        let mut elapsed = [[0; 7]; 2];
+        let mut peaks = [[0; 7]; 2];
+        let mut extra = 0;
+        let mut reference = None;
+        for pass in 0..8 {
+            for version in 0..2 {
+                let mode = version ^ (pass & 1);
+                let mut s = Stream::new(Terrain::classic(7), 6, 8 << 20);
+                let mut h = Horizon::new(distance);
+                if mode == 1 {
+                    let original = h.bytes();
+                    h.enable_fringe();
+                    extra = h.bytes() - original;
+                }
+                s.focus([0, 0], [0., -1.], [0., -1.]);
+                h.sync(&s, |_| {});
+                let initial = h.updates;
+                let mut times = Vec::new();
+                let mut bytes = 0;
+                for z in 1..=64 {
+                    s.focus([0, -4 * z], [0., -1.], [0., -1.]);
+                    loop {
+                        let now = Instant::now();
+                        h.sync(&s, |v| bytes += core::mem::size_of_val(black_box(v)));
+                        times.push(now.elapsed().as_nanos());
+                        if h.deferred == 0 {
+                            break;
+                        }
+                    }
+                }
+                let counters = (h.updates - initial, bytes);
+                assert_eq!(*reference.get_or_insert(counters), counters);
+                assert_eq!(times.len(), counters.0 as usize);
+                if pass > 0 {
+                    elapsed[mode][pass - 1] = times.iter().sum::<u128>() / times.len() as u128;
+                    times.sort_unstable();
+                    peaks[mode][pass - 1] = times[(times.len() * 99).div_ceil(100) - 1];
+                }
+            }
+        }
+        let (count, bytes) = reference.unwrap();
+        for mode in 0..2 {
+            elapsed[mode].sort_unstable();
+            peaks[mode].sort_unstable();
+            println!("{distance}m fringe={mode} patches={count} bytes={bytes} extra_B={} avg_ns={} p99_ns={} runs_ns={:?}",mode*extra,elapsed[mode][3],peaks[mode][3],elapsed[mode]);
+        }
+    }
+}
+
 fn main() {
+    #[cfg(feature = "fringe")]
+    if std::env::args().nth(1).as_deref() == Some("--fringe") {
+        return fringe_benchmark();
+    }
     if std::env::args().nth(1).as_deref() == Some("--edges") {
         return edge_benchmark();
     }

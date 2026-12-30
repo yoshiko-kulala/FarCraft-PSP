@@ -348,6 +348,10 @@ impl Scene {
         } else {
             Horizon::new(distance)
         };
+        #[cfg(feature = "fringe")]
+        if crate::RENDER == "fringe" && cull {
+            h.enable_fringe();
+        }
         #[cfg(feature = "splice")]
         if crate::RENDER == "splice" && cull {
             h.enable_splice();
