@@ -402,34 +402,37 @@ impl Shallows {
         // Only walls facing the observer. Close the boundary of the local
         // water volume even when the neighbouring water is too deep.
         for (axis, side) in [(0, 1), (2, self.side)] {
-            let b = if axis == 0 { x } else { z };
-            let step = if self.eye[axis] < b as f32 + 0.5 {
-                1
-            } else {
-                -1
-            };
-            let n = &self.columns[(k as i32 + step * side) as usize];
-            let mut pos = [x, y, z];
-            pos[axis] += step;
-            for j in 0..col.depth {
-                let h = col.start + j;
-                let id = n.blocks[h];
-                if water(id)
-                    && n.start <= h
-                    && h < n.start + n.depth
-                    && self.index(pos[0], pos[2]).is_some()
-                {
+            // Both banks face the eye while it lies between their planes.
+            // Picking the closer half of the cell leaves a hole on turns.
+            let plane = if axis == 0 { x } else { z } as f32;
+            let eye = self.eye[axis];
+            for (step, visible) in [(1, eye < plane + 1.), (-1, eye > plane)] {
+                if !visible {
                     continue;
                 }
-                pos[1] = y - j as i32 - 1;
-                let material = if matches!(id, 0 | OPEN) { WATER } else { id };
-                if !p.face(
-                    pos,
-                    axis as u8 * 2 + u8::from(step < 0),
-                    material,
-                    &mut self.beds,
-                ) {
-                    return false;
+                let n = &self.columns[(k as i32 + step * side) as usize];
+                let mut pos = [x, y, z];
+                pos[axis] += step;
+                for j in 0..col.depth {
+                    let h = col.start + j;
+                    let id = n.blocks[h];
+                    if water(id)
+                        && n.start <= h
+                        && h < n.start + n.depth
+                        && self.index(pos[0], pos[2]).is_some()
+                    {
+                        continue;
+                    }
+                    pos[1] = y - j as i32 - 1;
+                    let material = if matches!(id, 0 | OPEN) { WATER } else { id };
+                    if !p.face(
+                        pos,
+                        axis as u8 * 2 + u8::from(step < 0),
+                        material,
+                        &mut self.beds,
+                    ) {
+                        return false;
+                    }
                 }
             }
         }
@@ -626,6 +629,39 @@ mod tests {
         g.ticks += 3;
         draw(&mut s, &g);
         assert!(!s.dirty);
+    }
+
+    #[test]
+    fn eye_inside_a_water_column_can_see_both_banks() {
+        let mut g = Game::new(Terrain::islands(7));
+        assert!(g.replace([-1, 80, -1], 3, 0));
+        assert!(g.replace([-1, 81, -1], WATER, 0));
+        for [dx, dz] in [[-1, 0], [1, 0], [0, -1], [0, 1]] {
+            assert!(g.replace([-1 + dx, 81, -1 + dz], 3, 0));
+        }
+        let mut s = Shallows::default();
+        let v = top(15, 15, 1, 1, 3, WATER);
+        for offset in [-0.9, -0.5, -0.1, 0.1] {
+            s.begin(&g, [0, 0], [offset, 83.59, -0.5], 4);
+            assert!(s.direct);
+            assert!(submit(&mut s, &v, -16, -16, 0.).is_empty());
+            s.finish();
+            for axis in [0, 2] {
+                for edge in [-1., 0.] {
+                    let faces = s
+                        .beds
+                        .chunks_exact(6)
+                        .filter(|face| face.iter().all(|p| p.xyz[axis] == edge))
+                        .count();
+                    let visible = axis == 2 || offset < 0. || edge == -1.;
+                    assert_eq!(
+                        faces,
+                        usize::from(visible),
+                        "eye {offset}, axis {axis}, edge {edge}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
