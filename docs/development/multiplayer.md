@@ -668,3 +668,36 @@ unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --t
 ```
 
 通常版を用意してから実行。cb69b7b の判定では、7 時点の左右の棒、矢印、警告色に加え、同じ長さの棒になる補充中の 2 時点で数字の画素も比較する。旧版の画像で失敗することを確認した。
+
+## 二人で同じ海水を取る
+
+島 8111 の未編集の海水 [24,22,8] を二人で狙う。共有バッグの中身は空バケツ 1 個から始める。以下の数は二人の合計。
+
+| 通常版の操作順 | 水ブロック | 空バケツ | 水入りバケツ |
+|---|---:|---:|---:|
+| R でくんでから L の採掘が終わる時刻を迎える | 0 | 0 | 1 |
+| L の採掘が完了してから R を押す | 1 | 1 | 0 |
+
+8d13f73 の PC 試験では水源の両側に立つ。L の 24 tick 目と R の押し始めを重ね、ホストと訪問者の役割を入れ替える。同じ tick ではホストが先。応答を確認しないままさらに 12 tick 長押ししても在庫は変わらない。再同期、退出、保存と復元も検査する。試作の `sea-refill` ではホストがくんだ直後に水が戻り、訪問者の採掘が成立する。この場合に限り 1 行目の水ブロックも 1 個になる。[補充の採用は保留](../benchmarks/experiments.md#くんだ海水を続けて掘る)。
+
+d3ce299 の PPSSPP 試験は通常 PBP b78864ed が 2 台、隔離したループバックで遅延指定 12 ms。足場とホストの視線の奥の石だけを準備し、訪問者は下を向いて L を押し続ける。ホストの R を 18.25 秒と 18.65 秒に分ける。両者が同じ tick で操作する保証はない。ホストのバケツの色、訪問者の採掘ゲージと水の個数を 20 Hz で各 40 枚ずつ検査した。
+
+- `fill` はゲージが 50 画素中 25 画素まで進んだ。バケツの中身は青に変わり、採掘は途中で解除。奥の海水は取れなかった。
+- `mine` は 45 画素まで進み、両者の在庫の合計が世界の 364 tick で 1 から 2 に増えた。R では奥の石を狙っていて空バケツのまま。
+
+両方とも 698 tick のホストの手動保存が、同じ順序の操作を入れた PC の部屋の保存と全バイト一致。開始時の世代は不変で訪問者の島に保存なし。PC は通信時刻の完全再現を行わない。実機での通信は未確認。
+
+260bc14 は離脱を加えた。PC は取得が決まった直後から L の解放を含む後続の通信をすべて止めて 180 tick の期限を検査する。ホストの部屋を通常どおり閉じる場合と保存が一致。PPSSPP の `--shore-leave` では訪問者が結果を受け取った後、19.8 秒に START で退出。どちらの操作順でも RETURNING HOME が出た。ホストは 627 tick で 2/4 から 1/4 に戻り 698 tick の保存が PC と一致した。4 条件合計 320 枚を検査。実際の通信途絶と通常の退出は分けて扱う。
+
+通常 PBP を用意し、次の順に実行する。
+
+```sh
+cargo test --locked --manifest-path engine/Cargo.toml --lib two_builders_mine
+cargo test --locked --manifest-path engine/Cargo.toml --lib --features sea-refill two_builders_mine
+cargo test --locked --manifest-path engine/Cargo.toml --example team
+cargo build --locked --release --manifest-path engine/Cargo.toml --example team
+for first in fill mine; do
+    unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --team-shore "$first" --players 2 --delay-ms 12
+    unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --team-shore "$first" --players 2 --delay-ms 12 --shore-leave
+done
+```

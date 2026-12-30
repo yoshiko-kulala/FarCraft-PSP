@@ -127,12 +127,16 @@ fn replay_beach(g: &mut Game, bucket_first: bool, end: u32, lost: bool) {
 #[cfg(not(feature = "sea-refill"))]
 #[test]
 fn two_seats_contest_one_sea_cell() {
-    for (first, lost) in [(true, false), (false, false), (true, true), (false, true)] {
+    let run = |first, lost| {
         let mut g = beach();
         replay_beach(&mut g, first, 697, lost);
         let bytes = save::encode(&g, 2);
         save::decode(&bytes).unwrap().restore(&mut g);
         assert!(bytes == save::encode(&g, 2));
+        bytes
+    };
+    for first in [true, false] {
+        assert!(run(first, false) == run(first, true));
     }
 }
 
