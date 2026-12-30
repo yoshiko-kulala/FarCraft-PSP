@@ -170,6 +170,39 @@ pub fn repair_once<'a>(
     }
 }
 
+// Two solid tops that meet at a chunk edge use different GE model
+// matrices. A submerged eye can put their shared edge a metre away.
+// Cover only the subpixel gap, behind both tops, without replacing them.
+fn bank_edge(out: &mut Vec<Near>, mut a: Near, mut b: Near, near: f32) {
+    if out.len() + 21 > MAX_VERTICES / 2 || a.xyz[2].min(b.xyz[2]) < -4. {
+        return;
+    }
+    let screen = |p: Near| [p.xyz[0] / -p.xyz[2], p.xyz[1] / -p.xyz[2]];
+    let [x, y] = screen(a);
+    let [u, v] = screen(b);
+    let normal = [v - y, x - u];
+    let length = normal[0].abs().max(normal[1].abs());
+    if length < 1e-5 {
+        return;
+    }
+    // Half-width in pixels at the native projection. Move along each
+    // view ray first so the original depth wins wherever a top was drawn.
+    let extent = 0.35 / (136. * 1.55 * length);
+    let mut q = [Near::default(); 10];
+    for p in [&mut a, &mut b] {
+        p.xyz = p.xyz.map(|v| v * 1.01);
+    }
+    for (i, (mut p, sign)) in [(a, -1.), (b, -1.), (b, 1.), (a, 1.)]
+        .into_iter()
+        .enumerate()
+    {
+        p.xyz[0] -= sign * p.xyz[2] * extent * normal[0];
+        p.xyz[1] -= sign * p.xyz[2] * extent * normal[1];
+        q[i] = p;
+    }
+    clip::<false>(q, out, near);
+}
+
 fn find_repairs<const OVERLAP: bool, const SEAL_SOLIDS: bool>(
     out: &mut Vec<Near>,
     v: &[Vertex],
@@ -224,6 +257,36 @@ fn find_repairs<const OVERLAP: bool, const SEAL_SOLIDS: bool>(
                 flags |= ((*b < 0.) as u32) << a;
             }
             all &= flags;
+        }
+        // Only the local pool reduces the near plane below 30 cm.
+        // On a +Y quad the first edge runs along Z. Cover the positive
+        // X and Z chunk edges once, independently of the split budget.
+        if !clipped
+            && all == 0
+            && near < 0.3
+            && b == g
+            && f[1].xyz[0] == a
+            && (e == 16 || h == 16)
+            && !crate::fluid::liquid(f[0].pad)
+        {
+            let ge = crate::camera::ge_view(*m);
+            let edge = |i: usize| {
+                let mut p = points[i];
+                let [u, y, w] = f[[0, 1, 3, 2][i]].xyz;
+                p.xyz = core::array::from_fn(|k| {
+                    ge[0][k] * (x + u as i32) as f32
+                        + ge[1][k] * y as f32
+                        + ge[2][k] * (z + w as i32) as f32
+                        + ge[3][k]
+                });
+                p
+            };
+            if e == 16 {
+                bank_edge(out, edge(2), edge(3), near);
+            }
+            if h == 16 {
+                bank_edge(out, edge(1), edge(2), near);
+            }
         }
         if clipped && all == 0 {
             let before = out.len();
@@ -428,5 +491,57 @@ fn water_top_repair_reaches_the_pool_projection_plane() {
         assert!(vertices
             .iter()
             .all(|v| v.distances(near).iter().all(|&d| d > -0.00001)));
+    }
+}
+
+#[test]
+fn submerged_bank_repairs_a_single_edge_and_keeps_the_original_draw() {
+    // At the lower chute, tick 232. Exercise both axes, including rebasing
+    // at the negative side of the origin.
+    for swap in [false, true] {
+        let mut eye = [15.726067, 82.93067, 0.35908437];
+        let mut top = [[15, 82, 1], [15, 82, 2], [16, 82, 1], [16, 82, 2]];
+        let mut offset = [0, 0];
+        let mut yaw = 2.36;
+        if swap {
+            eye[0] -= 16.;
+            eye.swap(0, 2);
+            offset[1] = -16;
+            for p in &mut top {
+                p.swap(0, 2);
+            }
+            top.swap(1, 2);
+            yaw = 1.5 * core::f32::consts::PI - yaw;
+        }
+        let view = crate::camera::view(eye, yaw, -0.77);
+        for (plane, id, count) in [(0.1, 3, 6), (0.3, 3, 0), (0.1, crate::fluid::STREAM, 0)] {
+            let quad = top.map(|xyz| Vertex {
+                xyz,
+                pad: id,
+                uv: [0, 0],
+                color: 0xffff,
+            });
+            let mut out = Vec::new();
+            let mut budget = 2;
+            let mut drawn = 0;
+            repair_once(
+                &mut out,
+                &quad,
+                offset,
+                eye,
+                &view,
+                plane,
+                &mut budget,
+                |v| drawn += v.len(),
+            );
+            assert_eq!((out.len(), drawn, budget), (count, 4, 2));
+            for p in &out {
+                assert!(p.xyz.iter().all(|v| v.is_finite()));
+                assert!(p.xyz[2] < -1.);
+            }
+            let mut full = alloc::vec![Near::default(); MAX_VERTICES-3];
+            repair_with::<false>(&mut full, &quad, offset[0], offset[1], eye, &view, plane);
+            assert_eq!(full.len(), MAX_VERTICES - 3);
+        }
     }
 }

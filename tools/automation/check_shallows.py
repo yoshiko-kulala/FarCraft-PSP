@@ -393,6 +393,44 @@ def check_cascade(still, animated):
     return shift
 
 
+def check_bend_bank(frames):
+    """Inspect the two stone tops at the lower bend, before the eye resurfaces."""
+    if len(frames) != 80 or any(len(f) != 480*272*3 for f in frames):
+        raise ValueError("incomplete bend capture")
+    for t in range(39, 45):
+        f = frames[t]
+        anchor = (170*480+350)*3
+        r, g, b = f[anchor:anchor+3]
+        if not 40 < r < g < b < 180 or g > 135:
+            raise ValueError(f"missing submerged bank at frame {t}")
+        # This patch stays over a shaded stone bank or water. Sunlit
+        # terrain visible through a crack is bright in both red and green.
+        for y in range(142, 203):
+            for x in range(258, 370):
+                i = (480*y+x)*3
+                if f[i] > 135 and f[i+1] > 135:
+                    raise ValueError(f"gap in lower bank at frame {t}, pixel {x},{y}")
+
+
+def check_bank_gap(root):
+    """Keep the same route and change only the water rendering."""
+    results = []
+    common = None
+    for name, radius, extra in (("bend-0", 0, {}),
+                                ("bend-4-ripples-grade", 4, dict(ripples=True, grade=True)),
+                                ("bend-4-ripples-grade-falls", 4, dict(ripples=True, grade=True, falls=True))):
+        source, saved, _, poses = capture(root, "bend", radius, **extra)
+        check_bend_bank(bank_frames(root / name))
+        common = set(poses) if common is None else common.intersection(poses)
+        results.append((source, saved, poses[-1][0]))
+    if len(common) < 180 or len({r[0] for r in results}) != 1:
+        raise ValueError("bank trials need the same island and camera path")
+    if len({r[2] for r in results}) != 1 or len({r[1] for r in results}) != 1:
+        raise ValueError("bank trials ended at different ticks or saves")
+    print("bend", len(common), "shared poses, identical save bytes", len(results[0][1]), flush=True)
+    run_pair(root / "bend-0", root / "bend-4-ripples-grade-falls", root / "bank.mp4")
+
+
 def check_falls(root):
     for place in ("cascade", "elbow", "bend", "east"):
         control = capture(root, place, 4, ripples=True, grade=True)
@@ -405,6 +443,9 @@ def check_falls(root):
         print(place, "shared poses", shared, flush=True)
         left = root / f"{place}-4-ripples-grade"
         right = root / (left.name + "-falls")
+        if place == "bend":
+            for path in (left, right):
+                check_bend_bank(bank_frames(path))
         if place == "cascade":
             print("down", check_cascade(bank_frames(left), bank_frames(right)), flush=True)
         if place in ("elbow", "east") and bank_frames(left) != bank_frames(right):
@@ -731,6 +772,7 @@ def check_tiles(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     trials = parser.add_mutually_exclusive_group()
+    trials.add_argument("--bank-gap", action="store_true", help="Inspect the submerged bend across three water modes")
     trials.add_argument("--falls", action="store_true", help="Compare cascade, observer and moving viewpoints")
     trials.add_argument("--renew", action="store_true", help="Compare one and two sources with repeated mining")
     trials.add_argument("--grade", action="store_true", help="Check channel grades, source edits and still water")
@@ -745,6 +787,8 @@ def main():
     root = ROOT / "results/videos" / f"shallows-{secrets.token_hex(4)}"
     root.mkdir(parents=True)
     print(root, flush=True)
+    if args.bank_gap:
+        return check_bank_gap(root)
     if args.falls:
         return check_falls(root)
     if args.renew:

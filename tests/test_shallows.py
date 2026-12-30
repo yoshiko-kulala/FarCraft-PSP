@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/automation"))
 from check_shallows import (
-    bank_shift, cascade_shift, check_drift_wall, check_hint_changes, check_refill, check_spring_hud, turn_inputs, water_row,
+    bank_shift, cascade_shift, check_bend_bank, check_drift_wall, check_hint_changes, check_refill, check_spring_hud, turn_inputs, water_row,
 )
 
 
@@ -15,6 +15,21 @@ def sample(step):
 
 
 class ShallowsTest(unittest.TestCase):
+    def test_lower_bank_rejects_one_bright_pixel_and_short_captures(self):
+        f = bytes([64, 96, 118]) * (480*272)
+        frames = [f]*80
+        check_bend_bank(frames)
+        hole = bytearray(f)
+        i = (480*176+289)*3
+        hole[i:i+3] = bytes((146, 159, 149))
+        frames[42] = hole
+        with self.assertRaisesRegex(ValueError, "frame 42, pixel 289,176"):
+            check_bend_bank(frames)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            check_bend_bank(frames[:42])
+        with self.assertRaisesRegex(ValueError, "missing submerged"):
+            check_bend_bank([bytes(len(f))]*80)
+
     def test_source_actions_are_relative_to_the_settled_channel(self):
         for step in (1, 2, 3):
             rows = [dict(tick=90+t, buttons=256 if 51 <= t < 81 else 512 if 165 <= t < 171 else 0)
