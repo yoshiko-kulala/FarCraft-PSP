@@ -93,7 +93,11 @@ impl Trace {
         writeln!(
             line,
             "FC INTERVALS {} {} {}",
-            crate::RENDER,
+            if cfg!(feature = "play-cycle") {
+                "cycle"
+            } else {
+                crate::RENDER
+            },
             self.rows.len(),
             self.dropped
         )

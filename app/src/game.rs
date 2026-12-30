@@ -1019,6 +1019,8 @@ pub(crate) unsafe fn overlay(
 mod pace;
 
 pub unsafe fn run() {
+    #[cfg(feature = "play-cycle")]
+    crate::emit("FC PREVIEW CYCLE\n");
     #[cfg(feature = "play-preview")]
     crate::emit("FC PREVIEW QUADS\n");
     #[cfg(feature = "play-preview")]
@@ -1383,6 +1385,17 @@ pub unsafe fn run() {
     sceGuTerm();
     #[cfg(feature = "play-timing")]
     timing.report(&mut line);
+    #[cfg(feature = "play-cycle")]
+    if let Some(stream) = scene.stream.as_ref() {
+        line.clear();
+        writeln!(
+            line,
+            "FC RECALLED {} {}",
+            stream.stats.recalled, stream.stats.generated
+        )
+        .unwrap();
+        crate::emit(&line);
+    }
     crate::emit("FC EXIT\n");
 }
 

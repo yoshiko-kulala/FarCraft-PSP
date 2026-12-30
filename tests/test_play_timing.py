@@ -21,6 +21,18 @@ END = "FC INTERVALS stable 1 0\n"
 
 
 class PlayTiming(unittest.TestCase):
+    def test_machine_reuse_and_foundry_window(self):
+        from play_timing import recall_counts
+        self.assertEqual(recall_counts("FC RECALLED 37 208"), (37, 208))
+        for text in ("", "FC RECALLED -1 3", "FC RECALLED 4 3",
+                     "FC RECALLED 1 2\nFC RECALLED 1 2", "FC RECALLED 3"):
+            with self.assertRaises(ValueError):
+                recall_counts(text)
+        rows = [{"segment": v} for v in (1, 2, 2, 3)]
+        self.assertEqual(focus("foundry", rows), rows[1:3])
+        with self.assertRaises(ValueError):
+            focus("foundry", rows[:-1])
+
     def test_multiple_play_segments_and_combined_costs(self):
         rows = parse_play(sample(0, tick=302) + sample(1, segment=2, vblanks=2,
                           elapsed_us=33366, cpu_us=21683, guard_us=5)

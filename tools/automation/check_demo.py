@@ -220,7 +220,9 @@ def main():
     parser.add_argument("--edit-frames", action="store_true",
                         help="capture steps around edits in the archive or workshop")
     parser.add_argument("--time-play", action="store_true",
-                        help="record PPSSPP swap intervals in active play for race, archive or workshop")
+                        help="record PPSSPP swap intervals in active play for race, archive, foundry or workshop")
+    parser.add_argument("--preview-cycle", action="store_true",
+                        help="test the opt-in PPSSPP build for repeated equipment edits")
     parser.add_argument("--preview-quads", action="store_true",
                         help="test the opt-in PPSSPP build with independent saves")
     parser.add_argument("--reuse-pbp", metavar="SHA256",
@@ -231,8 +233,11 @@ def main():
         groups = set(choices)
     if args.edit_frames and (not args.time_play or groups - {"archive", "workshop"}):
         parser.error("--edit-frames requires --time-play with archive or workshop")
-    if args.time_play and groups - {"race", "archive", "workshop"}:
-        parser.error("--time-play requires --group race, archive or workshop")
+    if args.time_play and groups - {"race", "archive", "workshop", "foundry"}:
+        parser.error("--time-play requires --group race, archive, foundry or workshop")
+    cycle = args.preview_cycle or os.environ.get("FC_LIGHTING") == "cycle"
+    if cycle and (args.preview_quads or os.environ.get("FC_LIGHTING") not in (None, "cycle")):
+        parser.error("use the cycle preview alone")
     if args.shaft_seed and "shafts" not in groups:
         parser.error("--shaft-seed requires the shafts group")
     if os.environ.get("FC_DEPOT_POLICY") == "poll" and groups - {"warehouse", "sorting"}:
@@ -259,13 +264,16 @@ def main():
         if not args.preview_quads or args.time_play or edit_ms != "auto":
             parser.error("early-words requires the automatic PPSSPP preview without timing")
         folder = ROOT / "build/preview-ppsspp-auto-dense"
-    isolated = args.preview_quads or args.time_play
+    if cycle:
+        folder = ROOT / ("build/timing-ppsspp-cycle" if args.time_play else "build/preview-ppsspp-cycle")
+    isolated = args.preview_quads or args.time_play or cycle
     save_folder = "FARCRAFT_PREVIEW" if isolated else "FARCRAFT_DEV"
     if args.reuse_pbp is None:
         with (dest / "build.log").open("wb") as log:
             if isolated:
                 subprocess.run([ROOT / "tools/setup/build.sh", "rust", "ppsspp", "1"],
                                env=dict(os.environ, FC_SCENE="play", FC_RENDER=renderer,
+                                        FC_LIGHTING="cycle" if cycle else os.environ.get("FC_LIGHTING", "local"),
                                         FC_TIMELINE="1" if args.time_play else "0",
                                         FC_MODE="baseline", FC_SEED="7"),
                                check=True, stdout=log, stderr=subprocess.STDOUT)
@@ -299,6 +307,14 @@ def main():
                 if not (dest / f"{label}.png").is_file():
                     raise ValueError(f"missing capture {label}")
             trace = (dest / f"{name}.log").read_bytes()
+            if (b"FC PREVIEW CYCLE" in trace) != cycle:
+                raise ValueError("wrong repeated edit preview")
+            if cycle:
+                from play_timing import recall_counts
+                recalled, generated = recall_counts(trace.decode())
+                if name == "foundry" and not recalled:
+                    raise ValueError("no mesh reuse during equipment operation")
+                print(name, "recalled", recalled, "of", generated, flush=True)
             if (b"FC PREVIEW QUADS" in trace) != args.preview_quads:
                 raise ValueError("unexpected PBP variant")
             if (b"FC EDIT AUTO" in trace) != (edit_ms == "auto"):
@@ -311,7 +327,7 @@ def main():
                 raise ValueError(f"no clean exit in {name}")
             if args.time_play:
                 from play_timing import save_play
-                save_play(dest, name, trace, renderer, digest)
+                save_play(dest, name, trace, "cycle" if cycle else renderer, digest)
             elif b"FC INTERVALS " in trace:
                 raise ValueError("unexpected timing instrumentation")
             print(name, "ok", flush=True)

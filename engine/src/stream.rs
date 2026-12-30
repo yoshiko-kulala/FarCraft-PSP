@@ -707,7 +707,9 @@ impl Stream {
     fn can_recall(&self, k: Key) -> bool {
         let slot = &self.slots[self.index(k)];
         self.path == Path::Standard
-            && self.allocation == Allocation::Grow
+            && (self.allocation == Allocation::Grow || self.allocation.shares())
+            && !self.share_dense
+            && !self.detail_limited
             && self.occlusion.is_none()
             && slot.key == Some(k)
             && slot.dirty_sections != 0
@@ -1290,6 +1292,15 @@ fn returning_to_a_machine_state_requires_the_exact_retired_inputs() {
     s.prepare(&b, None);
     assert!(!s.ready());
     assert!(replace(&mut s, &b) == other);
+    assert_eq!(s.stats.recalled, 1);
+    // The normal allocation can switch to splitting when memory is tight.
+    s.allocation = Allocation::Shared;
+    assert!(!s.can_recall(key));
+    s.dirty(key);
+    assert!(s.can_recall(key));
+    s.share_dense = true;
+    assert!(!s.can_recall(key));
+    assert!(replace(&mut s, &a) == first);
     assert_eq!(s.stats.recalled, 1);
     s.focus([3, 0], [0., -1.], [0.; 2]);
     assert!(s.history.spare.source.is_none() && s.history.resident.source.is_none());

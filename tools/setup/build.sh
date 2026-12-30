@@ -108,7 +108,7 @@ if [[ $FC_EDIT_MS != 8 ]]; then
     [[ $FC_SCENE == play && $FC_RENDER == splice-quads && $FC_LIGHTING == deferred &&
        ( $FC_EDIT_MS == auto || ( $FC_TIMELINE == 1 && $FC_EDIT_MS =~ ^(2|4|6)$ ) ) ]] || exit 2
 fi
-[[ $FC_LIGHTING =~ ^(classic|local|deferred)$ ]] || exit 2
+[[ $FC_LIGHTING =~ ^(classic|local|deferred|cycle)$ ]] || exit 2
 export FC_MESH_ALLOC=${FC_MESH_ALLOC:-spans}
 if [[ $FC_MESH_ALLOC == early-words ]]; then
     [[ $FC_SCENE == play && $target == ppsspp && $FC_RENDER == splice-quads &&
@@ -163,6 +163,11 @@ fi
 if [[ $FC_SCENE == play && ( $FC_RENDER == splice-quads || $FC_TIMELINE == 1 ) ]]; then
     [[ $FC_ROOM_TRACE == 0 && $FC_RESTORE_TRIAL == off && $FC_POOL == auto ]] || exit 2
 fi
+if [[ $FC_LIGHTING == cycle ]]; then
+    [[ $FC_SCENE == play && $target == ppsspp && $language == rust && $FC_RENDER == stable &&
+       $FC_VIEW == full && $FC_RESTORE_TRIAL == off && $FC_ROOM_TRACE == 0 && $FC_POOL == auto &&
+       $FC_MESH_ALLOC == spans ]] || exit 2
+fi
 if [[ $FC_ROOM_TRACE != 0 ]]; then
     [[ $FC_ROOM_TRACE == 1 && $FC_SCENE == play && $target == ppsspp && $language == rust ]] || exit 2
 fi
@@ -214,7 +219,10 @@ else
                 if [[ $FC_EDIT_MS == auto ]]; then out=$out-auto; fi
                 if [[ $FC_MESH_ALLOC == early-words ]]; then out=$out-dense; fi
             fi
-            if [[ $FC_TIMELINE == 1 ]]; then
+            if [[ $FC_LIGHTING == cycle ]]; then
+                out=$ROOT/build/preview-ppsspp-cycle
+                if [[ $FC_TIMELINE == 1 ]]; then out=$ROOT/build/timing-ppsspp-cycle; fi
+            elif [[ $FC_TIMELINE == 1 ]]; then
                 out=$ROOT/build/timing-ppsspp-$FC_RENDER
                 if [[ $FC_LIGHTING == deferred ]]; then out=$out-edit-$FC_EDIT_MS; fi
             fi
@@ -293,7 +301,9 @@ else
             features+=(--features farcraft/lamp-grid)
         elif [[ $FC_SCENE == play && $target == ppsspp && $FC_LIGHTING != classic ]]; then
             features+=(--features farcraft/lamp-grid,farcraft/lamp-roofs,farcraft/lamp-reach)
-            if [[ $FC_LIGHTING == deferred ]]; then
+            if [[ $FC_LIGHTING == cycle ]]; then
+                features+=(--features play-cycle)
+            elif [[ $FC_LIGHTING == deferred ]]; then
                 features+=(--features farcraft/lamp-retain,farcraft/lamp-stride)
             fi
         fi
@@ -314,6 +324,8 @@ else
         if [[ $FC_SCENE == play ]]; then
             if [[ $FC_TIMELINE == 1 ]]; then
                 mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00003 "FarCraft PSP - PPSSPP Timing" "$out/PARAM.SFO"
+            elif [[ $FC_LIGHTING == cycle ]]; then
+                mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00006 "FarCraft PSP - PPSSPP Cycle" "$out/PARAM.SFO"
             elif [[ $FC_MESH_ALLOC == early-words ]]; then
                 mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00005 "FarCraft PSP - PPSSPP Dense" "$out/PARAM.SFO"
             elif [[ $FC_EDIT_MS == auto ]]; then

@@ -369,6 +369,10 @@ fn tower_replacements_reach_the_renderer_during_production() {
     g.paused = false;
     let fresh = |game: &Game| {
         let mut s = Stream::new(game.terrain, 1, DETAIL_LIMIT);
+        #[cfg(feature = "spans")]
+        {
+            s.allocation = farcraft::stream::Allocation::Spans;
+        }
         s.focus(game.player.base, [-0.56, -0.82], [0.; 2]);
         s.preload_batch(&game.edits, usize::MAX, |_, _| {});
         s

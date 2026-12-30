@@ -14,6 +14,16 @@ FIELDS = (
 )
 
 
+def recall_counts(text):
+    rows = [line.split()[2:] for line in text.splitlines() if line.startswith("FC RECALLED ")]
+    if len(rows) != 1 or len(rows[0]) != 2:
+        raise ValueError("missing or duplicate reuse counts")
+    hits, generated = map(int, rows[0])
+    if not 0 <= hits <= generated < 2**32:
+        raise ValueError("inconsistent mesh reuse")
+    return hits, generated
+
+
 def parse_play(text, renderer):
     rows = []
     end = None
@@ -80,7 +90,7 @@ def save_play(dest, name, log, renderer, digest):
 
 # Only the segment containing the requested action is comparable. The
 # first island opens at a different time when generation is faster.
-WINDOWS = {"archive": (2, 3), "workshop": (2, 3), "race-impact": (2, 3),
+WINDOWS = {"archive": (2, 3), "foundry": (2, 3), "workshop": (2, 3), "race-impact": (2, 3),
            "race": (3, 4), "race-resume": (2, 3), "race-best": (2, 2)}
 
 
@@ -111,9 +121,12 @@ def paired_views(left, right):
 def read_play(folder, name):
     meta = json.loads((folder / f"{name}.json").read_text())
     trace = (folder / f"{name}.log").read_text()
-    if ("FC EXIT" not in trace.splitlines() or meta["renderer"] not in ("stable", "splice-quads")
+    if ("FC EXIT" not in trace.splitlines() or meta["renderer"] not in ("stable", "splice-quads", "cycle")
+            or ("FC PREVIEW CYCLE" in trace.splitlines()) != (meta["renderer"] == "cycle")
             or ("FC PREVIEW QUADS" in trace.splitlines()) != (meta["renderer"] == "splice-quads")):
         raise ValueError("wrong renderer or no clean exit")
+    if meta["renderer"] == "cycle":
+        recall_counts(trace)
     rows = parse_play(trace, meta["renderer"])
     if meta.get("target") != "ppsspp" or meta != dict(
             summary(rows), target="ppsspp", renderer=meta["renderer"], sha256=meta["sha256"]):
