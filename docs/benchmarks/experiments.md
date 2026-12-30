@@ -992,3 +992,14 @@ PC の `cargo run --locked --manifest-path engine/Cargo.toml --example first_mat
 - 6 経路とも装備後に石を狙って 14 tick で耐久度 64、15 tick で 1 個採れて 63。HP 20、死亡 0。保存・復元・再符号化で全バイトが一致。最短経路や手動での所要時間は未検証。
 - PPSSPP では[8111 のパイプ製作](#新しい島から精錬と搬送まで)を同じ入力で再生。変更前後で 14 組の画像を比較し、6 組が一致、8 組の差分はすべて左上の表示領域内。伐採前は CEDAR X0、横穴を掘った後は SLATE X9 を目視。スティックを含む 6 島の道具製作は PC のみ。
 - 初回の PPSSPP 連続試験が設置の途中で終了したので計上せず、同じハッシュの PBP を仮想メモリースティックごとに分けて再実行。窯 3 条件、設置、島の作成と再開、種の製作の計 7 起動で正常終了と 42 枚の画面を確認。`check_demo.py --reuse-pbp` に前回の SHA-256 を指定すると既存の通常版だけを検査できる。違うハッシュは起動前に拒否する。PSPLink 用 PRX はビルドのみ。
+
+## 滑空中の各フレームの時間内訳
+
+```sh
+python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode turn --renderer stable --budget-ms 14 --duration 6 --capture --timeline
+```
+
+- 同じ引数から `--timeline` を外して対照を取る。比較対象は stable、masks、slices、adaptive。Rust、PPSSPP、滑空の full 限定。11 場面の基準値からは時系列を除外。
+- 開始前に記録領域を確保し、既存の時刻と累積カウンタの差分を保存。画面交換後の記録を含む時間が `tail_us`。測定後に出力し、ログと間隔から試行別に `timeline.csv` を生成する。
+- 通し番号、項目数、非負、フレーム内の時間配分、15 項目の合計、補完と待ちの最大値、待ちのある枚数を検査する。`render_baseline.trial` は生ログから CSV と結果を再検査する。行の欠落、順番の違い、二重計上、改変、対象外の起動要求を PC で検査した。
+- [旋回 6 秒と 12 秒、高空 6 秒](60fps.md#旋回で画面交換が遅れたフレーム)で、記録を有効にすると開始時の空きがそれぞれ 23,808 B、45,568 B、23,808 B 減った。時系列の分は通常のビルドには入らない。

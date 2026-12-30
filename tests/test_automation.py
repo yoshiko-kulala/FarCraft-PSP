@@ -705,6 +705,23 @@ class AutomationTest(unittest.TestCase):
             with self.subTest(change=b), self.assertRaises(ValueError):
                 replay(raw.replace(a, b))
 
+    def test_only_unbuffered_emulator_flights_allow_frame_tracing(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        for target, scenario, mode, renderer in [
+            ("psp", "glide", "turn", "stable"),
+            ("ppsspp", "walk", "baseline", "stable"),
+            ("ppsspp", "glide", "high", "ahead"),
+            ("ppsspp", "glide", "high", "postwait"),
+        ]:
+            argv = ["run_benchmark.py", "--target", target, "--scenario", scenario,
+                    "--mode", mode, "--renderer", renderer, "--timeline"]
+            with patch.object(sys, "argv", argv), patch.object(runner, "run_one") as run:
+                with self.assertRaises(SystemExit) as err, redirect_stderr(StringIO()):
+                    runner.main()
+                self.assertEqual(err.exception.code, 2)
+                run.assert_not_called()
+
     def test_replays_are_rejected_before_device_access(self):
         from contextlib import redirect_stderr
         from io import StringIO

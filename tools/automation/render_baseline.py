@@ -1,5 +1,6 @@
 """Read an existing 11-case stable Balanced baseline. Never launches a program."""
 import argparse
+import csv
 import json
 from pathlib import Path
 
@@ -29,9 +30,17 @@ def trial(folder):
     if info["result"] != "ok" or info["phase"] != "done":
         raise ValueError("incomplete trial")
     # Re-read the PSP's counters, identity and all raw frame intervals.
+    timeline = [] if info.get("timeline") else None
     measured = parse((folder / "stdout.log").read_text(), info["run_id"], info["build_id"],
                      info["git"][:12], info["duration_s"], info["scenario"], info["mode"], info["seed"],
-                     info["view"], info["detail_radius"], info["far_m"], info["renderer"])
+                     info["view"], info["detail_radius"], info["far_m"], info["renderer"],
+                     timeline=timeline)
+    if timeline is not None:
+        with (folder / "timeline.csv").open(newline="") as stream:
+            actual = list(csv.reader(stream))
+        expected = [list(timeline[0]), *[list(map(str, r.values())) for r in timeline]]
+        if info.get("target") != "ppsspp" or actual != expected:
+            raise ValueError("frame timeline does not match PPSSPP log")
     for key, value in measured.items():
         if key not in info or info[key] != value:
             raise ValueError(f"{folder.name}: {key} differs from raw log")
@@ -46,6 +55,8 @@ def suite(rows):
     table = {}
     reference = None
     for row in rows:
+        if row.get("timeline"):
+            raise ValueError("a frame timeline is not a baseline measurement")
         route = (row["scenario"], row["mode"], row["view"])
         name = next((k for k, v in CASES.items() if route == v), None)
         if not name or name in table:

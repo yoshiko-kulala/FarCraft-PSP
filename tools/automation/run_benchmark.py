@@ -218,6 +218,7 @@ def run_one(row, folder, history):
                        env=dict(build_env, PV_RUN=row["run_id"], PV_BUILD=row["build_id"],
                                 FC_CLIP=row["clip"],FC_RENDER=row["renderer"],FC_BUDGET=str(row["budget_ms"]),FC_VIEW=row["view"], FC_RADIUS=str(row["detail_radius"]), FC_FAR=str(row["far_m"]),
                                 FC_SCENE=row["scenario"], FC_MODE=row["mode"], FC_SEED=str(row["seed"]),
+                                FC_TIMELINE=str(int(row.get("timeline", False))),
                                 PV_CAPTURE=str(int(row["capture"]))))
     row["build_ms"] = (monotonic() - start) * 1000
     prx = verify(output, "farcraft-psp.prx" if app else "pvhello.prx")
@@ -236,8 +237,14 @@ def run_one(row, folder, history):
         if header[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", header[16:]) != size:
             raise ValueError("invalid screenshot format or size")
     raw_log = (folder / "stdout.log").read_text()
+    timeline = [] if row.get("timeline") else None
     row.update(parse(raw_log, row["run_id"], row["build_id"],
-                     row["git"][:12], row["duration_s"], row["scenario"], row["mode"], row["seed"], row["view"], row["detail_radius"], row["far_m"], row["renderer"]))
+                     row["git"][:12], row["duration_s"], row["scenario"], row["mode"], row["seed"], row["view"], row["detail_radius"], row["far_m"], row["renderer"], timeline=timeline))
+    if timeline:
+        with (folder / "timeline.csv").open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=timeline[0].keys())
+            writer.writeheader()
+            writer.writerows(timeline)
     if row["renderer"] in ("postwait", "postwait30"):
         counters = postwait_metrics(raw_log, row["frames"])
         if counters["postwait_us"] > row["cpu_us"]:
@@ -282,6 +289,8 @@ def main():
     parser.add_argument("--partition-mib", type=int, choices=range(1, 65), metavar="N",
                         help="require this PSP user partition size before launch")
     parser.add_argument("--capture", action="store_true")
+    parser.add_argument("--timeline", action="store_true",
+                        help="save per-frame CPU and wait times in a PPSSPP flight")
     parser.add_argument("--view", choices=("full","archive","workshop","relamp","geology","underground","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
@@ -293,9 +302,11 @@ def main():
     args = parser.parse_args()
     if args.renderer in ("ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "crop", "window", "tileedges", "gridfar", "splice", "fringe", "footprint", "splice-mask", "splice-rows") and args.target != "ppsspp":
         parser.error("these rendering experiments require PPSSPP")
-    if args.renderer in ("aged", "aged-ring") and (
+    if (args.timeline or args.renderer in ("aged", "aged-ring")) and (
             args.target != "ppsspp" or args.language != "rust" or args.scenario != "glide" or args.view != "full"):
-        parser.error("queue experiments require a PPSSPP flight and full view")
+        parser.error("these flight experiments require PPSSPP and full view")
+    if args.timeline and args.renderer not in ("stable", "masks", "slices", "adaptive"):
+        parser.error("timeline supports stable, masks, slices and adaptive")
     if args.renderer == "postwait30" and args.terrain != "quality":
         parser.error("postwait30 is a Quality-only experiment")
     if args.renderer in ("postwait", "postwait30") and (
@@ -369,7 +380,7 @@ def main():
         row = dict(utc=datetime.now(timezone.utc).isoformat(), run_id=run, git=revision,
                    dirty=dirty, expected_partition=expected, target=args.target, language=args.language, scenario=args.scenario, mode=args.mode, seed=args.seed,
                    build_id=f"{args.language}-{run[:12]}", profile="release", rust_opt=args.rust_opt, renderer=args.renderer, clip=args.clip, budget_ms=args.budget_ms, view=args.view, terrain=args.terrain, detail_radius=radius, far_m=far, capture=args.capture,
-                   duration_s=args.duration, result="failed", reason="", phase="preflight",
+                   timeline=args.timeline, duration_s=args.duration, result="failed", reason="", phase="preflight",
                    sdk="pspdev-v20261203" if args.language == "cpp" else
                    "rust-psp-dced052 / nightly-2026-12-15")
         rows.append(row)

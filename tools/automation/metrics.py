@@ -41,7 +41,46 @@ def postwait_metrics(text, frames):
                 postwait_completed=complete, postwait_us=us)
 
 
-def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7, view="full", radius=6, far=512, renderer="stable"):
+FRAME_FIELDS = ("index", "vblanks", "before_wait_us", "after_wait_us", "ge_wait_us", "vblank_us",
+                "sim_us", "survey_us", "meshing_us", "lod_us", "submit_us",
+                "faces", "vertices", "calls", "fallback", "pending")
+
+
+def frame_timeline(rows, samples, summary):
+    """Match ordered PPSSPP flight samples to the independent per-run counters."""
+    if not rows or len(rows) != len(samples):
+        raise ValueError("missing flight timeline")
+    trace = []
+    for i, (row, duration) in enumerate(zip(rows, samples, strict=True)):
+        entry = dict(zip(FRAME_FIELDS, map(int, row), strict=True))
+        if entry["index"] != i or min(entry.values()) < 0:
+            raise ValueError("invalid flight frame")
+        phases = sum(entry[k] for k in ("sim_us", "survey_us", "meshing_us", "lod_us", "submit_us"))
+        cpu = entry["before_wait_us"] + entry["after_wait_us"]
+        work = cpu + entry["ge_wait_us"]
+        tail = duration - work - entry["vblank_us"]
+        if phases > entry["before_wait_us"] or tail < 0:
+            raise ValueError("flight phases exceed frame time")
+        entry.update(frame_us=duration, cpu_us=cpu, work_us=work, tail_us=tail,
+                     missed_vblanks=max(0, entry["vblanks"]-1))
+        trace.append(entry)
+    for field in ("cpu_us", "ge_wait_us", "vblank_us", "sim_us", "survey_us", "meshing_us",
+                  "lod_us", "submit_us", "vblanks", "missed_vblanks", "faces", "vertices",
+                  "calls", "fallback", "pending"):
+        name = "sum_" + field if field in ("faces", "vertices", "calls", "fallback", "pending") else field
+        if sum(entry[field] for entry in trace) != summary.get(name):
+            raise ValueError(f"timeline disagrees with {name}")
+    if max(e["pending"] for e in trace) != summary.get("peak_pending"):
+        raise ValueError("timeline disagrees with peak queue")
+    if max(e["fallback"] for e in trace) != summary.get("peak_fallback"):
+        raise ValueError("timeline disagrees with peak fallback")
+    if sum(e["pending"] > 0 for e in trace) != summary.get("pending_frames"):
+        raise ValueError("timeline disagrees with pending frames")
+    return trace
+
+
+def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7, view="full",
+          radius=6, far=512, renderer="stable", *, timeline=None):
     replay = renderer in ("paced", "staged", "ahead")
     prefix = f"PV {run} "
     rows = [s[len(prefix):].split() for s in text.splitlines() if s.startswith(prefix)]
@@ -186,13 +225,24 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
             raise ValueError("inconsistent vertex format counts")
         result.update(terrain_format_sets=sets, reused_formats=reused, saved_format_bytes=4 * reused)
     samples = []
+    timings = []
     for row in rows[1:-1]:
+        if timeline is not None and row[:1] == ["FRAME"] and not samples:
+            timings.append(row[1:])
+            continue
         if row[:1] != ["US"] or len(row) < 2:
             raise ValueError("unexpected or duplicate record")
         samples.extend(map(int, row[1:]))
     n = len(samples)
     if not n or min(samples) <= 0 or n != result["frames"] or sum(samples) != result["elapsed_us"]:
         raise ValueError("incomplete frame data")
+    if timeline is not None:
+        if scenario != "glide" or view != "full":
+            raise ValueError("timeline requires a full flight")
+        records = frame_timeline(timings, samples, result)
+        peak = max(records, key=lambda r: r["work_us"])
+        result.update(peak_work_frame=peak["index"], peak_work_us=peak["work_us"])
+        timeline.extend(records)
     if result["elapsed_us"] < seconds * 1_000_000:
         raise ValueError("measurement shorter than requested")
     for field in FIELDS[4:]:

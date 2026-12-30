@@ -97,6 +97,76 @@ class CoverageTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "trajectory"):
                 check_coverage(a, b)
 
+    def test_frame_trace_preserves_intervals_and_checks_totals(self):
+        from metrics import frame_timeline
+        row = [0, 2, 12000, 500, 5000, 15800, 100, 4000, 5000, 700, 1600, 30, 120, 4, 3, 2]
+        shorter = [1, 1, 2000, 500, 5000, 9100, 100, 0, 0, 100, 1500, 31, 124, 5, 1, 1]
+        totals = dict(cpu_us=15000, ge_wait_us=10000, vblank_us=24900, vblanks=3, missed_vblanks=1,
+                      sim_us=200, survey_us=4000, meshing_us=5000, lod_us=800, submit_us=3100,
+                      sum_faces=61, sum_vertices=244, sum_calls=9, sum_fallback=4,
+                      sum_pending=3, peak_pending=2, peak_fallback=3, pending_frames=2)
+        durations = [33367, 16683]
+        trace = frame_timeline([row, shorter], durations, totals)
+        self.assertEqual([r["frame_us"] for r in trace], durations)
+        self.assertEqual([r["work_us"] for r in trace], [17500, 7500])
+        self.assertEqual([r["tail_us"] for r in trace], [67, 83])
+        self.assertEqual([r["missed_vblanks"] for r in trace], [1, 0])
+        for rows in ([], [row], [row, row], [shorter, row], [row[:-1], shorter],
+                     [row, shorter + [0]], [row, shorter[:-1]+[-1]]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                frame_timeline(rows, durations, totals)
+        for key in totals:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                frame_timeline([row, shorter], durations, totals | {key: totals[key]+1})
+        with self.assertRaises(ValueError):
+            frame_timeline([row, shorter], durations[::-1], totals)
+        # A double-counted phase still fails even if its run total is altered too.
+        overlapping = row.copy()
+        overlapping[7] += 900
+        with self.assertRaises(ValueError):
+            frame_timeline([overlapping, shorter], durations, totals | dict(meshing_us=5900))
+
+    def test_frame_trace_is_opt_in_and_rechecked_when_reading_a_run(self):
+        import csv
+        from tempfile import TemporaryDirectory
+        from metrics import parse
+        from render_baseline import trial
+        log = ("PV id START build head\n"
+               "PV id GE glide turn 120 60 30 4 2048 0 200 40 512 100 4 12500 5000 15800\n"
+               "PV id STREAM 7 169 0 0 1024 0 1 100\n"
+               "PV id LOD 512 6 4096 1 3 361\n"
+               "PV id PLAYER 1 0 100 0 0 0\n"
+               "PV id AIR 3000 1\n"
+               "PV id PARTS 100 4000 5000 700 1600\n"
+               "PV id DETAIL 30 120 4 2 2 100 3 2 2 2 1\n"
+               "PV id FRAME 0 2 12000 500 5000 15800 100 4000 5000 700 1600 30 120 4 3 2\n"
+               "PV id US 33367\n"
+               "PV id END 1 33367 5000 3000 222 111 90 1 0 -1\n")
+        args = ("id", "build", "head", 0, "glide", "turn")
+        trace = []
+        info = parse(log, *args, timeline=trace)
+        self.assertEqual(info["peak_work_us"], 17500)
+        with self.assertRaises(ValueError):
+            parse(log, *args)
+        with self.assertRaises(ValueError):
+            parse(log.replace("PV id FRAME", "ignored"), *args, timeline=[])
+        info.update(run_id="id", build_id="build", git="head", duration_s=0, scenario="glide",
+                    mode="turn", seed=7, view="full", detail_radius=6, far_m=512, renderer="stable",
+                    timeline=True, phase="done", result="ok", target="ppsspp")
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder/"result.json").write_text(json.dumps(info))
+            (folder/"stdout.log").write_text(log)
+            output = folder/"timeline.csv"
+            with output.open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=trace[0].keys())
+                writer.writeheader()
+                writer.writerows(trace)
+            self.assertEqual(trial(folder), info)
+            output.write_text(output.read_text().replace("17500", "17499"))
+            with self.assertRaises(ValueError):
+                trial(folder)
+
     def test_postwait_counters(self):
         from metrics import postwait_metrics
         self.assertEqual(postwait_metrics("FC POSTWAIT 0 0 0 0", 4)["postwait_us"], 0)

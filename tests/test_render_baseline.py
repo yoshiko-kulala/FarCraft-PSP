@@ -25,7 +25,7 @@ class RenderSuite(unittest.TestCase):
         for batch in (self.rows[:-1], self.rows + self.rows[:1]):
             with self.assertRaises(ValueError):
                 suite(batch)
-        for key, value in dict(git="other", dirty=True, seed=8, mode="high", renderer="splice",
+        for key, value in dict(git="other", dirty=True, seed=8, mode="high", renderer="splice", timeline=True,
                                cpu_mhz=333, bus_mhz=166, target="psp", emulator="new", duration_s=3,
                                far_m=1024, distance_m=1024, radius=8, terrain="quality", budget_ms=4).items():
             with self.subTest(field=key), self.assertRaises(ValueError):

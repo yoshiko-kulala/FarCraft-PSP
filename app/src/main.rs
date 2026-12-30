@@ -122,6 +122,9 @@ unsafe fn benchmark() {
     let mut ready = None;
     let mut replay = replay::Replay::default();
     let count = duration as usize / 1_000_000 * 60;
+    // PPSSPP only. Reserve before the start clock and defer all output.
+    #[cfg(feature = "timeline")]
+    let mut timeline = Vec::with_capacity(count + 2);
     let mut last_us = 0;
     let mut sim_us = 0;
     if stream {
@@ -260,6 +263,8 @@ unsafe fn benchmark() {
         elapsed < duration && frames.len() < 4096
     } {
         let prev = start.wrapping_add(elapsed);
+        #[cfg(feature = "timeline")]
+        let before = (sim_us, landscape.as_ref().unwrap().profile, totals);
         if SCENE == "arch" {
             let mut pad = SceCtrlData::default();
             if sceCtrlPeekBufferPositive(&mut pad, 1) > 0 {
@@ -448,6 +453,31 @@ unsafe fn benchmark() {
         cpu_us += t.wrapping_sub(prev) + v.wrapping_sub(u);
         sync_us += u.wrapping_sub(t);
         blank_us += w.wrapping_sub(v);
+        #[cfg(feature = "timeline")]
+        {
+            let profile = landscape.as_ref().unwrap().profile;
+            let phase = |i: usize| profile[i].wrapping_sub(before.1[i]);
+            let draws = |i: usize| (totals[i] - before.2[i]) as u32;
+            // Use the same four timestamps as the summary. Recording cost
+            // stays in the tail after VBlank and before the end timestamp.
+            timeline.push([
+                difference,
+                t.wrapping_sub(prev),
+                v.wrapping_sub(u),
+                u.wrapping_sub(t),
+                w.wrapping_sub(v),
+                sim_us - before.0,
+                phase(0),
+                phase(1),
+                phase(2),
+                phase(3),
+                draws(0),
+                draws(1),
+                draws(2),
+                draws(3),
+                draws(4),
+            ]);
+        }
         let now = clock().wrapping_sub(start);
         frames.push(now - elapsed);
         elapsed = now;
@@ -656,6 +686,16 @@ unsafe fn benchmark() {
             "PV {RUN} DETAIL {f} {v} {c} {m} {t} {w} {h} {q} {max_pending} {vblanks} {missed}"
         )
         .unwrap();
+        emit(&line);
+    }
+    #[cfg(feature = "timeline")]
+    for (index, sample) in timeline.iter().enumerate() {
+        line.clear();
+        write!(line, "PV {RUN} FRAME {index}").unwrap();
+        for value in sample {
+            write!(line, " {value}").unwrap();
+        }
+        line.push('\n');
         emit(&line);
     }
     for chunk in frames.chunks(24) {

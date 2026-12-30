@@ -34,6 +34,12 @@ if [[ $FC_RENDER =~ ^(paced|staged|ahead)$ ]]; then
     [[ $target == ppsspp && $FC_VIEW == full && ${FC_SCENE:-} =~ ^(glide|build|walk|movie)$ &&
        $FC_RADIUS == 6 && $FC_FAR == 512 && $FC_BUDGET == 14 ]] || exit 2
 fi
+FC_TIMELINE=${FC_TIMELINE:-0}
+if [[ $FC_TIMELINE != 0 ]]; then
+    [[ $FC_TIMELINE == 1 && $target == ppsspp && $language == rust && ${FC_SCENE:-} == glide &&
+       $FC_VIEW == full && $FC_RENDER =~ ^(stable|masks|slices|adaptive)$ &&
+       ${FC_MODE:-} =~ ^(summit|high|forest|dive|turn|coast|frontier)$ ]] || exit 2
+fi
 if [[ $FC_RENDER == aged || $FC_RENDER == aged-ring ]]; then
     [[ $target == ppsspp && $language == rust && ${FC_SCENE:-} =~ ^(glide|movie)$ && $FC_VIEW == full &&
        ${FC_MODE:-} =~ ^(summit|high|forest|dive|turn|coast|frontier)$ ]] || exit 2
@@ -186,6 +192,9 @@ else
         fi
         if [[ $target == psp || $FC_DEPOT_POLICY == poll ]]; then
             features+=(--features farcraft/poll-depots)
+        fi
+        if [[ $FC_TIMELINE == 1 ]]; then
+            features+=(--features timeline)
         fi
         if [[ $FC_COVERAGE == 1 ]]; then
             features+=(--features movie-coverage)

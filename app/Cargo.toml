@@ -8,6 +8,7 @@ license = "MIT"
 [features]
 movie-coverage = []
 postwait = []
+timeline = []
 splice = ["farcraft/splice"]
 fringe = ["farcraft/fringe"]
 footprint = ["farcraft/footprint"]
