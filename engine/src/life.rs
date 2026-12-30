@@ -1,10 +1,11 @@
+mod kiln;
 use crate::{
     dynamics::*,
     edit::{Cell, Hit},
     inventory::MAX_STACK,
     play::Game,
-    pulse::{ahead, behind},
 };
+pub use kiln::{Kiln, KilnState, KILN_STEPS};
 pub const KILN: u8 = 45;
 pub const FIELD: u8 = 46;
 pub const SEED: u8 = 47;
@@ -249,28 +250,6 @@ impl Game {
             self.bag.take(id, 1);
         }
         ok
-    }
-    pub fn cook(&mut self, p: Cell, n: Node) {
-        let src = behind(p, n.face);
-        let Some(a) = self.sim.node(src) else {
-            return;
-        };
-        if a.kind != crate::depot::CHEST || a.count == 0 {
-            return;
-        }
-        let output = match a.item {
-            13 | 12 => ALLOY,
-            14 => 15,
-            GRAIN => RATION,
-            _ => return,
-        };
-        if n.age < 19 {
-            self.sim.change(p, |k| k.age += 1);
-        } else if self.deposit(ahead(p, n.face), output, 1) {
-            self.consume(src, 1);
-            self.sim.change(p, |k| k.age = 0);
-        }
-        self.sim.schedule(p, 1);
     }
 }
 #[cfg(test)]

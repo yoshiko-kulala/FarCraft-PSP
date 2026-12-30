@@ -428,6 +428,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     sceGuDisable(GuState::DepthTest);
     sceGuDepthMask(1);
     scene.junction = None;
+    scene.kiln = None;
     scene.detail_warning = crate::SCENE == "play"
         && env!("PV_LINK") == "0"
         && !game.panel
@@ -488,6 +489,12 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
                     scene.junction = game.hit.and_then(|h| game.junction(h.cell));
                     if let Some(route) = &scene.junction {
                         junction_map(route);
+                    }
+                }
+                if show_kiln(n.kind) {
+                    scene.kiln = game.hit.and_then(|h| game.kiln(h.cell));
+                    if let Some(k) = scene.kiln {
+                        kiln_panel(k);
                     }
                 }
                 if farcraft::rail::track(n.kind) || farcraft::depot::container(n.kind) {
@@ -556,7 +563,71 @@ unsafe fn junction_map(route: &farcraft::rail::Junction) {
     sky::rect(x - 3, y - 3, 7, 7, 0xff80dcff);
 }
 
+fn show_kiln(kind: u8) -> bool {
+    crate::SCENE == "play" && env!("PV_LINK") == "0" && kind == farcraft::life::KILN
+}
+
+unsafe fn kiln_panel(k: farcraft::life::Kiln) {
+    use farcraft::life::{KilnState, KILN_STEPS};
+    let color = match k.state {
+        KilnState::Heating => 0xffa2eb65,
+        KilnState::Empty | KilnState::MissingChest => 0xff80dcff,
+        _ => 0xff7579f4,
+    };
+    sky::rect(292, 12, 176, 55, 0xff322318);
+    sky::rect(292, 12, 4, 55, color);
+    sky::rect(302, 56, 160, 4, 0xff564231);
+    if k.progress > 0 {
+        sky::rect(
+            302,
+            56,
+            160 * i32::from(k.progress) / i32::from(KILN_STEPS),
+            4,
+            color,
+        );
+    }
+}
+
+unsafe fn kiln_labels(k: farcraft::life::Kiln, line: &mut String) {
+    use farcraft::life::{KilnState, KILN_STEPS};
+    line.clear();
+    write!(
+        line,
+        "KILN {}         {:2}/{}\0",
+        COMPASS[k.face as usize], k.progress, KILN_STEPS
+    )
+    .unwrap();
+    label(302, 18, line);
+    line.clear();
+    if let Some(id) = k.product {
+        write!(line, "{} X{} > {}\0", name(k.input), k.count, name(id)).unwrap();
+    } else if k.count > 0 {
+        write!(line, "{} X{}\0", name(k.input), k.count).unwrap();
+    } else if k.state == KilnState::Empty {
+        line.push_str("REAR CHEST EMPTY\0");
+    } else {
+        line.push_str("REAR CHEST REQUIRED\0");
+    }
+    label(302, 31, line);
+    label(
+        302,
+        44,
+        match k.state {
+            KilnState::MissingChest => "PLACE BEHIND KILN\0",
+            KilnState::Empty => "ADD RAW MATERIAL\0",
+            KilnState::Unsupported => "NO RECIPE\0",
+            KilnState::Heating => "HEATING\0",
+            KilnState::MissingOutput => "ADD OUTPUT IN FRONT\0",
+            KilnState::OtherStack => "CLEAR OUTPUT STACK\0",
+            KilnState::Full => "OUTPUT FULL\0",
+        },
+    );
+}
+
 pub unsafe fn building_labels(scene: &Scene, line: &mut String) {
+    if let Some(k) = scene.kiln {
+        kiln_labels(k, line);
+    }
     if scene.detail_warning {
         label(22, 91, "DETAIL LIMIT\0");
     }
@@ -731,7 +802,11 @@ pub(crate) unsafe fn overlay(
                 write!(line, "{}  {}\0", name(id), action).unwrap();
             }
             label(185, 17, line);
-        } else if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)) {
+        } else if let Some(n) = game
+            .hit
+            .and_then(|h| game.sim.node(h.cell))
+            .filter(|n| !show_kiln(n.kind))
+        {
             line.clear();
             let tip = if farcraft::depot::container(n.kind) {
                 if n.kind == farcraft::depot::FILTER {

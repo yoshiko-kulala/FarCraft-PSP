@@ -51,7 +51,7 @@ impl Game {
             n.item = item;
             n.count += count;
         });
-        self.stock_signal(p);
+        self.stock_signal(p, dst.count == 0);
         true
     }
     pub fn consume(&mut self, p: Cell, count: u16) {
@@ -61,9 +61,9 @@ impl Game {
                 n.item = 0;
             }
         });
-        self.stock_signal(p);
+        self.stock_signal(p, false);
     }
-    fn stock_signal(&mut self, p: Cell) {
+    fn stock_signal(&mut self, p: Cell, was_empty: bool) {
         if let Some(node) = self.sim.node(p) {
             if node.kind == CHEST {
                 let next = (node.count as u32 * 15).div_ceil(MAX_STACK as u32) as u8;
@@ -77,11 +77,16 @@ impl Game {
             self.sim.schedule(p, 1);
             for d in DIRECTIONS {
                 let q = plus(p, d);
-                if self
-                    .sim
-                    .node(q)
-                    .is_some_and(|a| a.kind == crate::life::KILN)
-                {
+                if let Some(k) = self.sim.node(q).filter(|a| a.kind == crate::life::KILN) {
+                    // Clear heat now, even if a player refills the chest before
+                    // the next simulation step. Old saves may start empty and hot.
+                    if k.age != 0
+                        && node.kind == CHEST
+                        && (was_empty || node.count == 0)
+                        && behind(q, k.face) == p
+                    {
+                        self.sim.change(q, |v| v.age = 0);
+                    }
                     self.sim.schedule(q, 1);
                 }
             }

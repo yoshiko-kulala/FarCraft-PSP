@@ -234,6 +234,22 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             metrics(kept, "reuse", "joint")
 
+    def test_kiln_gauge_requires_the_right_state_and_progress(self):
+        from check_demo import check_kiln_pixels
+        frame = bytearray(480 * 272 * 3)
+        red = bytes.fromhex("f47975")
+        for y in range(56, 60):
+            p = (480 * y + 292) * 3
+            frame[p:p+12] = red * 4
+            frame[p+30:p+510] = red * 152 + bytes.fromhex("314256") * 8
+        check_kiln_pixels(frame, "full", 19)
+        for case, step in [("full", 18), ("run", 19), ("empty", 0)]:
+            with self.assertRaises(ValueError):
+                check_kiln_pixels(frame, case, step)
+        frame[p+32] ^= 1
+        with self.assertRaises(ValueError):
+            check_kiln_pixels(frame, "full", 19)
+
     def test_detail_warning_requires_the_entire_stripe(self):
         from check_demo import check_detail_warning
         frame = bytearray(480 * 272 * 3)

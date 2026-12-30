@@ -38,6 +38,32 @@ def check_placement_pixels(frame, stage):
     return total
 
 
+def check_kiln_pixels(frame, case, step):
+    """Inspect the four rows of the kiln progress meter on a 480 x 272 screen."""
+    if len(frame) != 480 * 272 * 3 or not 0 <= step < 20:
+        raise ValueError("invalid kiln frame or progress")
+    accent = {"run": b"\x65\xeb\xa2", "full": b"\xf4\x79\x75", "empty": b"\xff\xdc\x80"}[case]
+    bar = accent * (8 * step) + b"\x31\x42\x56" * (160 - 8 * step)
+    for y in range(56, 60):
+        left = (480 * y + 292) * 3
+        if frame[left:left+12] != accent * 4 or frame[left+30:left+510] != bar:
+            raise ValueError(f"{case}: expected kiln at {step}/20")
+
+
+def verify_kiln(folder, case):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("FFmpeg missing, skipping kiln pixel checks", flush=True)
+        return
+    steps = {"run": (9, 1, 1, 17), "full": (9, 19, 19, 19), "empty": (0, 0, 0, 0)}
+    for stage, step in zip(("start", "first", "second", "end"), steps[case]):
+        frame = subprocess.check_output([ffmpeg, "-v", "error", "-i", folder / f"kiln-{case}-{stage}.png",
+                                         "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                         "-f", "rawvideo", "-"])
+        check_kiln_pixels(frame, case, step)
+    print(case, "kiln gauge", steps[case], flush=True)
+
+
 def check_detail_warning(frame, expected):
     if len(frame) != 480 * 272 * 3:
         raise ValueError("incomplete density frame")
@@ -62,7 +88,7 @@ def verify_placement(folder, stages):
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     groups = set(parser.parse_args().group or ["all"])
@@ -167,6 +193,26 @@ def main():
                 raise ValueError("recovery changed an input generation")
             if (dest / "ride-recovered.png").read_bytes() != (dest / "ride-resumed.png").read_bytes():
                 raise ValueError("recovered seat differs from clean reload")
+            root = Path(tmp) / "PSP"
+        if "kiln" in groups:
+            subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
+                            str(ROOT / "engine/Cargo.toml"), "--example", "kiln"], cwd=ROOT, check=True)
+            probe = ROOT / "engine/target/release/examples/kiln"
+            for case in ("run", "full", "empty"):
+                root = Path(tmp) / f"kiln-{case}" / "PSP"
+                base = root / "FARCRAFT_DEV"
+                base.mkdir(parents=True)
+                a, b = base / "A.FCS", base / "B.FCS"
+                subprocess.run([probe, case, a], check=True)
+                run(f"kiln-{case}", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN),
+                    (4, DOWN), (4.3, CROSS), (4.6, CROSS), (9.4, START),
+                    (15.4, START), (15.7, DOWN), (16, DOWN), (16.3, DOWN), (16.6, CROSS),
+                    (17.4, START), (17.7, START), (18, UP), (18.3, CROSS)],
+                    [(t, f"kiln-{case}-{label}") for t, label in
+                     [(10.4, "start"), (11.6, "first"), (13.6, "second"),
+                      (15.2, "end"), (17.1, "save")]], 21)
+                subprocess.run([probe, case, a, b], check=True)
+                verify_kiln(dest, case)
             root = Path(tmp) / "PSP"
         if "warehouse" in groups:
             root = Path(tmp) / "warehouse" / "PSP"
