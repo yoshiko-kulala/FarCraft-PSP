@@ -163,6 +163,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         "FC ROOM SEARCH\n"
     });
     let tracing = option_env!("FC_ROOM_TRACE") == Some("1") && env!("PV_LINK") == "0";
+    let stride = tracing && option_env!("FC_ROOM_STRIDE") == Some("1");
     let reuse = tracing && option_env!("FC_ROOM_REUSE") == Some("1");
     let rows = reuse && option_env!("FC_ROOM_ROWS") == Some("1");
     let mut far_load = farcraft::lod::HorizonLoad::default();
@@ -207,7 +208,17 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         let now = clock();
         let us = now.wrapping_sub(previous);
         previous = now;
-        let input = game::read();
+        let mut input = game::read();
+        if stride {
+            // PPSSPPHeadless --press supplies buttons only. Inject the
+            // stick axis before packing the normal guest input packet.
+            use farcraft::input::{CIRCLE, L, R, SQUARE};
+            if input.keys == CIRCLE | R {
+                input.y = -36;
+            } else if input.keys == SQUARE | L {
+                input.y = 36;
+            }
+        }
         let pressed = input.keys & !old;
         old = input.keys;
         if pressed & START != 0 {
@@ -347,7 +358,24 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                     let presses = host.building_presses(g, input);
                     let stock = host.stock_presses(g);
                     let yaw = (presses != 0).then(|| host.building_yaws(g));
+                    let poses = stride.then(|| host.building_poses(g));
                     host.tick(g, input);
+                    if let Some(prev) = poses {
+                        let next = host.building_poses(g);
+                        let mut moving = 0u8;
+                        for i in 0..=SEATS {
+                            if let (Some(a), Some(b)) = (prev[i], next[i]) {
+                                if a[2] != b[2] && (a[0] != b[0] || a[1] != b[1]) {
+                                    moving |= 1 << i;
+                                }
+                            }
+                        }
+                        if moving != 0 {
+                            line.clear();
+                            writeln!(line, "FC STRIDE {} {}", g.ticks, moving).unwrap();
+                            emit(line);
+                        }
+                    }
                     let after = host.building_counts(g);
                     let mut applied = 0u8;
                     for i in 0..=SEATS {

@@ -154,8 +154,133 @@ fn build(g: &mut Game, plan: [[u32; 3]; 4], samples: &[u32], same: bool, cross: 
     );
 }
 
+// Three holds per builder. Replay the measured start and duration of each
+// movement, never the resulting edits. The reference must place two layers,
+// remove both, then replace both with a different material.
+fn stride_wall() -> Game {
+    let mut g = edge();
+    g.player.pos[0] = 6.19;
+    g
+}
+
+fn stride_pad(t: u32, holds: [u32; 6]) -> Input {
+    for (which, pair) in holds.chunks_exact(2).enumerate() {
+        if (pair[0]..pair[0] + pair[1]).contains(&t) {
+            return if which == 1 {
+                Input {
+                    keys: farcraft::input::SQUARE | L,
+                    x: 0,
+                    y: 36,
+                }
+            } else {
+                Input {
+                    keys: CIRCLE | R,
+                    x: 0,
+                    y: -36,
+                }
+            };
+        }
+    }
+    Input {
+        keys: if t == 6 {
+            DOWN
+        } else if t == holds[4] - 10 {
+            RIGHT
+        } else {
+            0
+        },
+        ..Default::default()
+    }
+}
+
+fn stride(g: &mut Game, plan: [[u32; 6]; 4], samples: &[u32]) {
+    let mut host = Host::default();
+    let mut clients: [Client; SEATS] = Default::default();
+    let mut views: Vec<_> = (0..SEATS).map(|_| Game::new(g.terrain)).collect();
+    let end = samples.last().copied().unwrap_or(150);
+    for row in plan {
+        assert!(row[0] > 8 && row[0] + row[1] + 11 < row[2] && row[2] + row[3] + 11 < row[4]);
+        assert!(row[4] + row[5] < end && end <= 5400);
+        assert!([row[1], row[3], row[5]]
+            .iter()
+            .all(|v| (12..=22).contains(v)));
+    }
+    for t in 1..=end {
+        for (id, c) in clients.iter_mut().enumerate() {
+            let b = host
+                .reply(g, id, &c.request(stride_pad(t, plan[id + 1])))
+                .unwrap();
+            assert!(c.accept(&mut views[id], &b).unwrap());
+        }
+        host.tick(g, stride_pad(t, plan[0]));
+        let expected = plan.map(|row| {
+            row.chunks_exact(2)
+                .map(|h| u32::from(t >= h[0]) + u32::from(t >= h[0] + 11))
+                .sum::<u32>()
+        });
+        assert_eq!(host.building_counts(g), expected, "at tick {t}");
+        let mut total = 45;
+        for (seat, n) in expected.into_iter().enumerate() {
+            let x = 6 + seat as i32 * 2;
+            let y = if seat == 0 { 81 } else { 83 };
+            let layers = match n {
+                0 | 4 => [0, 0],
+                1 | 3 => [10, 0],
+                2 => [10, 10],
+                5 => [1, 0],
+                6 => [1, 1],
+                _ => unreachable!(),
+            };
+            for (z, kind) in [5, 6].into_iter().zip(layers) {
+                assert_eq!(g.block([x, y, z]), kind, "at tick {t}, seat {seat}, z {z}");
+                total += usize::from(kind != 0);
+            }
+        }
+        assert_eq!(g.edits.0.len(), total);
+        if samples.binary_search(&t).is_ok() {
+            trace::print_world(g);
+        }
+    }
+    for v in views {
+        assert_eq!(g.edits, v.edits);
+    }
+}
+
+#[test]
+fn four_moving_builders_hold_for_two_layers() {
+    stride(&mut stride_wall(), [[18, 18, 60, 18, 110, 18]; 4], &[]);
+    stride(
+        &mut stride_wall(),
+        [
+            [18, 18, 60, 18, 110, 18],
+            [20, 16, 62, 18, 112, 19],
+            [21, 18, 63, 17, 113, 16],
+            [19, 17, 64, 19, 114, 18],
+        ],
+        &[],
+    );
+}
+
 fn main() {
     let mut args: Vec<_> = std::env::args().collect();
+    if args.get(1).is_some_and(|s| s == "--stride") {
+        let mut g = stride_wall();
+        if args[2] == "--world-trace" {
+            let plan = core::array::from_fn(|id| {
+                args[3 + id]
+                    .split(',')
+                    .map(|n| n.parse().unwrap())
+                    .collect::<Vec<u32>>()
+                    .try_into()
+                    .unwrap()
+            });
+            let samples: Vec<u32> = args[7..].iter().map(|t| t.parse().unwrap()).collect();
+            stride(&mut g, plan, &samples);
+        } else {
+            std::fs::write(&args[2], save::encode(&g, 1)).unwrap();
+        }
+        return;
+    }
     let same = args.get(1).is_some_and(|s| s == "--same");
     let turn = args.get(1).is_some_and(|s| s == "--turn");
     if same || turn {

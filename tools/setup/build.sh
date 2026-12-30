@@ -83,6 +83,10 @@ export FC_ROOM_ROWS=${FC_ROOM_ROWS:-0}
 if [[ $FC_ROOM_ROWS != 0 ]]; then
     [[ $FC_ROOM_REUSE == 1 && $FC_ROOM_ROWS == 1 && $FC_RENDER == stable ]] || exit 2
 fi
+export FC_ROOM_STRIDE=${FC_ROOM_STRIDE:-0}
+if [[ $FC_ROOM_STRIDE != 0 ]]; then
+    [[ $FC_ROOM_TRACE == 1 && $FC_ROOM_STRIDE == 1 && $FC_ROOM_REUSE == 0 ]] || exit 2
+fi
 export FC_ROOM_TRANSFER=${FC_ROOM_TRANSFER:-classic}
 if [[ $FC_ROOM_TRANSFER != classic ]]; then
     [[ $FC_ROOM_TRACE == 1 && $FC_ROOM_TRANSFER =~ ^(packed|paced)$ ]] || exit 2
@@ -137,6 +141,7 @@ else
             if [[ $FC_ROOM_TRANSFER != classic ]]; then out=$out-$FC_ROOM_TRANSFER; fi
             if [[ $FC_ROOM_REUSE == 1 ]]; then out=$out-reuse; fi
             if [[ $FC_ROOM_ROWS == 1 ]]; then out=$out-rows; fi
+            if [[ $FC_ROOM_STRIDE == 1 ]]; then out=$out-stride; fi
         fi
         if [[ $FC_RESTORE_TRIAL != off ]]; then out=$ROOT/build/restore-$FC_RESTORE_TRIAL; fi
         if [[ $FC_SCENE == movie ]]; then out=$ROOT/build/movie; fi

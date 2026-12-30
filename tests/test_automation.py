@@ -104,6 +104,23 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 joint_strokes(invalid, True, turn=True)
 
+    def test_moving_builders_must_repeat_while_moving_and_turning(self):
+        from check_adhoc import stride_holds
+        wall = "".join(f"FC ROOM EDITS {n} BODIES 0\n" for n in (45, 49, 53, 49, 45, 49, 53))
+        log = wall
+        for t in (20, 65, 120):
+            log += f"FC TURN {t} 15\nFC PRESS {t} 15\n"
+            log += "".join(f"FC STRIDE {k} 15\n" for k in range(t, t + 17))
+            log += f"FC STROKE {t} 15\nFC STROKE {t+11} 15\n"
+        self.assertEqual(stride_holds(wall, False), [])
+        self.assertEqual(stride_holds(log, True), [[20, 17, 65, 17, 120, 17]] * 4)
+        for bad in (log.replace("STRIDE 31 15", "STRIDE 31 7"), log.replace("53 BODIES", "52 BODIES"),
+                    log.replace("TURN 20 15", "TURN 20 14"), log.replace("STROKE 76", "STROKE 77"),
+                    log.replace("PRESS 65 15", "PRESS 65 13"), log + "FC STROKE 180 4\n",
+                    log.replace("STRIDE 135", "STRIDE 134")):
+            with self.assertRaises(RuntimeError):
+                stride_holds(bad, True)
+
     def test_ride_requires_cross_chunk_travel_for_each_guest(self):
         from check_adhoc import validate_worlds
         from contextlib import redirect_stdout

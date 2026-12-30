@@ -168,6 +168,18 @@ impl Host {
             }
         })
     }
+    /// Horizontal position and yaw before or after a host tick. The
+    /// trace checks actual movement, including collisions and idle peers.
+    pub fn building_poses(&self, g: &Game) -> [Option<[f32; 3]>; SEATS + 1] {
+        core::array::from_fn(|i| {
+            let player = if i == 0 {
+                &g.player
+            } else {
+                &self.seats[i - 1].visitor.as_ref()?.player
+            };
+            Some([player.pos[0], player.pos[2], player.yaw])
+        })
+    }
     /// Applied player actions only. Automatic machine edits do not count.
     pub fn building_counts(&self, g: &Game) -> [u32; SEATS + 1] {
         core::array::from_fn(|i| {

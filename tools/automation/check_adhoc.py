@@ -139,11 +139,12 @@ def read_worlds(log, flow):
     return worlds
 
 
-def validate_worlds(peers, example="foundry", plan=(), same=False, turn=False):
+def validate_worlds(peers, example="foundry", plan=(), same=False, turn=False, stride=False):
     ticks = sorted(set().union(*peers))
     steps = [",".join(map(str, row)) for row in plan]
+    variant = ["--stride"] if stride else ["--same"] if same else ["--turn"] if turn else []
     output = subprocess.check_output(
-        [ROOT / "engine/target/release/examples" / example, *(["--same"] if same else ["--turn"] if turn else []),
+        [ROOT / "engine/target/release/examples" / example, *variant,
          "--world-trace", *steps, *map(str, ticks)], text=True)
     expected, seats = {}, {}
     for line in output.splitlines():
@@ -237,11 +238,41 @@ def joint_strokes(log, host, same=False, turn=False):
     return ticks
 
 
+def stride_holds(log, host):
+    """Measure simultaneous motion and turning. Use only runs of real poses
+    and the timing of button presses as PC replay inputs, never edit times."""
+    counts = [int(line.split()[3]) for line in log.splitlines() if line.startswith("FC ROOM EDITS ")]
+    if [n for n in counts if n in (45, 53)] != [45, 53, 45, 53] or not all(45 <= n <= 53 for n in counts):
+        raise RuntimeError(f"missing two-layer wall stage {counts}")
+    if not host:
+        return []
+    starts = seat_events(log, "PRESS")
+    if any(len(row) != 3 for row in starts) or seat_events(log, "TURN") != starts:
+        raise RuntimeError("expected three turning holds per builder")
+    if any(max(group) - min(group) > 6 for group in zip(*starts)):
+        raise RuntimeError("builders did not start together")
+    plan = []
+    for presses, steps, edits in zip(starts, seat_events(log, "STRIDE"), seat_events(log, "STROKE")):
+        holds = []
+        for t in steps:
+            if holds and t == sum(holds[-1]):
+                holds[-1][1] += 1
+            else:
+                holds.append([t, 1])
+        if [t for t, n in holds] != presses or any(not 12 <= n <= 22 for t, n in holds):
+            raise RuntimeError(f"incomplete movement or turn {holds} during presses {presses}")
+        if edits != [t + dt for t in presses for dt in (0, 11)]:
+            raise RuntimeError(f"expected exactly one repeat per hold {holds}, got {edits}")
+        plan.append([value for pair in holds for value in pair])
+    return plan
+
+
 def main():
     parser = argparse.ArgumentParser()
     layouts = parser.add_mutually_exclusive_group()
     layouts.add_argument("--foundry", action="store_true")
     layouts.add_argument("--joint", action="store_true", help="four builders work on the same wall")
+    layouts.add_argument("--stride", action="store_true", help="move and turn through two-layer builds")
     layouts.add_argument("--turn", action="store_true", help="four builders turn across a face boundary")
     layouts.add_argument("--same", action="store_true", help="four builders target the same face")
     layouts.add_argument("--stock", action="store_true", help="guests try to empty and mine stocked chests")
@@ -271,11 +302,11 @@ def main():
     if options.minute and (not options.foundry or options.players != 4):
         parser.error("--minute requires --foundry --players 4")
     extra = 60 if options.minute else 0
-    options.joint |= options.same or options.turn
+    options.joint |= options.same or options.turn or options.stride
     fixture = "ride" if options.ride else "foundry" if options.foundry else None
     if options.joint:
         if options.players != 4:
-            parser.error("--joint, --turn and --same require --players 4")
+            parser.error("--joint, --turn, --stride and --same require --players 4")
         fixture = "joint"
     if options.stock:
         fixture = "stock"
@@ -290,6 +321,8 @@ def main():
         folder += "-reuse"
     if options.rows:
         folder += "-rows"
+    if options.stride:
+        folder += "-stride"
     pbp = ROOT / "build" / folder / "EBOOT.PBP"
     if not pbp.is_file():
         parser.error(f"build {folder} first")
@@ -336,7 +369,8 @@ def main():
                     if i==1:
                         path=mem / "PSP/FARCRAFT_DEV"
                         path.mkdir()
-                        args = ["--seated"] if options.ride else ["--same"] if options.same else ["--turn"] if options.turn else []
+                        args = (["--seated"] if options.ride else ["--stride"] if options.stride
+                                else ["--same"] if options.same else ["--turn"] if options.turn else [])
                         subprocess.run([ROOT / "engine/target/release/examples" / fixture, *args,
                                         path / "C.FCS"], check=True)
                         keys="2.8:8:0.1,3.1:64:0.1,3.4:64:0.1,3.7:64:0.1,4:64:0.1,4.3:32:0.1,4.6:16384:0.1,4.9:16384:0.1,8.4:8:0.1,8.8:8:0.1,9.2:32768:0.1"
@@ -348,7 +382,10 @@ def main():
                     if options.joint:
                         if role != "host":
                             keys = "8.8:8:0.1,9.2:4096:0.1,14:16384:0.15"
-                        if options.turn:
+                        if options.stride:
+                            keys += (",17.3:64:0.12,18.3:8704:0.29,19.5:33024:0.29,"
+                                     "20.5:32:0.12,21.5:8704:0.29")
+                        elif options.turn:
                             # CIRCLE + R crosses the boundary on the first press.
                             # The second press turns within the confirmed column.
                             keys += (",17.3:64:0.12,18.3:8704:0.10,19.4:8704:0.07,"
@@ -462,10 +499,14 @@ def main():
                     attempts = check_stock_presses(log, len(roles) - 1)
                     print(f"Stocked chests, guest attempts {attempts}", flush=True)
                 if options.joint:
-                    rows = joint_strokes(log, role == "host", options.same, options.turn)
+                    rows = (stride_holds(log, role == "host") if options.stride else
+                            joint_strokes(log, role == "host", options.same, options.turn))
                     if rows:
                         plan = rows
-                        spans = [max(group) - min(group) for group in zip(*plan)]
+                        starts = [row[::2] for row in plan] if options.stride else plan
+                        if options.stride:
+                            print(f"Moving holds by seat {plan}", flush=True)
+                        spans = [max(group) - min(group) for group in zip(*starts)]
                         print(f"Host tick spans per stroke {spans}", flush=True)
                     flows[-1] = [list(map(int, line.split()[2:])) for line in log.splitlines()
                                  if line.startswith("FC STAGE ")]
@@ -482,7 +523,7 @@ def main():
         if options.foundry:
             validate_flows(flows)
         if options.exact:
-            validate_worlds(worlds, fixture, plan, options.same, options.turn)
+            validate_worlds(worlds, fixture, plan, options.same, options.turn, options.stride)
         if options.minute:
             start, end = continuous_window(flows, 60)
             print(f"Common simulation from tick {start} through {end}, {end-start} ticks")
