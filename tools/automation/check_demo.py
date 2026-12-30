@@ -372,7 +372,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "first_bucket", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "refill", "bucket")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "refill", "bucket", "bucket_backup")
     packs = parser.add_mutually_exclusive_group()
     packs.add_argument("--natural-pack", action="store_true",
                        help="verify and export the night and day platforms and underground outlet")
@@ -916,6 +916,57 @@ def main():
                 if aim == placed or aim != cleared or not placed == again == restored:
                     raise ValueError("dense construction changed after undo or reload")
             root = Path(tmp) / "PSP"
+        def recover_copy(name, first, second, expected):
+            nonlocal root
+            root = Path(tmp) / name / "PSP"
+            base = root / save_folder
+            base.mkdir(parents=True)
+            (base / "A.FCS").write_bytes(first)
+            if second is None:
+                (base / "B.FCS").mkdir()
+            else:
+                (base / "B.FCS").write_bytes(second)
+            shots = [(8.2, name + "-backup"), (8.6, name + "-save-hint"),
+                     (9.1, name + "-origin"), (9.65, name + "-destination"),
+                     (10.2, name + "-copy")]
+            run("recover-" + name,
+                [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4.0, DOWN),
+                 (4.3, CROSS), (4.6, CROSS), (8.4, UP), (8.7, CROSS), (9.4, 32), (9.8, CROSS),
+                 (10.5, START), (10.8, START), (11.1, UP), (11.4, CROSS)], shots, 13)
+            actual = {file.name: file.read_bytes() if file.is_file() else None for file in base.iterdir()}
+            if actual != expected or second is None and list((base / "B.FCS").iterdir()):
+                raise ValueError(f"unexpected data after {name} recovery")
+            return [(dest / f"{tag}.png").read_bytes() for _, tag in shots]
+
+        if "bucket_backup" in groups:
+            # The restore and copy actions stay in the pause menu. Every byte
+            # except sequence and CRC must come from the surviving generation.
+            older, newer = Path(tmp) / "before.fcs", Path(tmp) / "after.fcs"
+            subprocess.run(["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                            str(ROOT / "engine/Cargo.toml"), "--example", "bucket", "--",
+                            "lava", "--backup", older, newer], cwd=ROOT, check=True)
+            old, full = older.read_bytes(), newer.read_bytes()
+            if (struct.unpack_from("<II", old, 4), struct.unpack_from("<II", full, 4)) != ((2, 1), (3, 2)):
+                raise ValueError("expected a transition from an empty pack to a filled lava bucket")
+
+            def stamp(data, sequence, version):
+                result = bytearray(data)
+                struct.pack_into("<II", result, 4, version, sequence)
+                struct.pack_into("<I", result, len(result)-4, zlib.crc32(result[:-4]))
+                return bytes(result)
+
+            unknown = stamp(full, 3, 4)
+            old_copy = recover_copy("lost-bucket", old, full[:-11], {
+                "A.FCS": old, "B.FCS": stamp(old, 2, 2), "C.FCS": old})
+            full_copy = recover_copy("kept-bucket", old[:-11], full, {
+                "A.FCS": stamp(full, 3, 3), "B.FCS": full, "C.FCS": stamp(full, 1, 3)})
+            protected = recover_copy("protected-bucket", unknown, full, {
+                "A.FCS": unknown, "B.FCS": full, "C.FCS": stamp(full, 1, 3)})
+            if (old_copy[0] == full_copy[0] or full_copy[1] == protected[1]
+                    or full_copy[3:] != protected[3:] or protected[3] == protected[4]):
+                raise ValueError("bucket restore did not distinguish inventory or protection")
+            print("mixed v2/v3 recovery, v4 protection and all three copies verified", flush=True)
+            root = Path(tmp) / "PSP"
         if "recovery" in groups:
             # Copy out a valid v2 island without resuming its clock. A bad
             # generation may be repaired only when its version is known.
@@ -935,26 +986,8 @@ def main():
                                         ("partial", source, source[:7]),
                                         ("unreadable", source, None),
                                         ("repair", source, source[:-13])):
-                root = Path(tmp) / name / "PSP"
-                base = root / save_folder
-                base.mkdir(parents=True)
-                (base / "A.FCS").write_bytes(first)
-                if second is None:
-                    (base / "B.FCS").mkdir()
-                else:
-                    (base / "B.FCS").write_bytes(second)
-                shots = [(8.2, name + "-backup"), (8.6, name + "-save-hint"),
-                         (9.1, name + "-origin"), (9.65, name + "-destination"),
-                         (10.2, name + "-copy")]
-                run("recover-" + name,
-                    [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4.0, DOWN),
-                     (4.3, CROSS), (4.6, CROSS), (8.4, UP), (8.7, CROSS), (9.4, 32), (9.8, CROSS),
-                     (10.5, START), (10.8, START), (11.1, UP), (11.4, CROSS)], shots, 13)
                 expected = {"A.FCS": first, "B.FCS": repaired if name == "repair" else second, "C.FCS": source}
-                actual = {file.name: file.read_bytes() if file.is_file() else None for file in base.iterdir()}
-                if actual != expected or second is None and list((base / "B.FCS").iterdir()):
-                    raise ValueError(f"unexpected data after {name} recovery")
-                captures[name] = [(dest / f"{tag}.png").read_bytes() for _, tag in shots]
+                captures[name] = recover_copy(name, first, second, expected)
             if captures["repair"][1] == captures["future"][1]:
                 raise ValueError("the save prompt does not distinguish a protected source")
             if (not captures["future"] == captures["partial"] == captures["unreadable"]

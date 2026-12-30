@@ -112,6 +112,15 @@ fn main() {
     };
     let original = save::encode(&channel(liquid), 1);
     assert_eq!(original[4], 2);
+    if args.len() == 4 && args[1] == "--backup" {
+        let filled = replay(&original, liquid, false, 204, 75);
+        assert_eq!(filled[4], 3);
+        for (path, bytes) in [(&args[2], original), (&args[3], filled)] {
+            let mut file = std::fs::File::create_new(path).unwrap();
+            std::io::Write::write_all(&mut file, &bytes).unwrap();
+        }
+        return;
+    }
     if args.len() == 2 {
         let mut file = std::fs::File::create_new(&args[1]).unwrap();
         std::io::Write::write_all(&mut file, &original).unwrap();
