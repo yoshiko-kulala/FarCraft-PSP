@@ -563,6 +563,96 @@ fn main() {
     );
 }
 
+// Fill the real receivers, then remove their original contents at half time.
+// Nothing creates an animal or a drop here. Account for the whole queue in
+// each lane after every world step, including when a falling body shares a
+// cell with accumulated loot.
+#[test]
+fn one_hour_of_natural_spawns_with_blocked_receivers() {
+    use farcraft::{depot::DROP, inventory::MAX_STACK};
+    fn run(frames: &[u32], resume: bool) -> Vec<u8> {
+        let mut g = RAISED.chamber();
+        let ports = LANES.map(|z| [SHAFT, RAISED.landing, z]);
+        let boxes = LANES.map(|z| [SHAFT + 1, RAISED.landing, z]);
+        for p in ports.into_iter().chain(boxes) {
+            assert!(g.deposit(p, PLUME, MAX_STACK));
+        }
+        let mut spawned = [0u16; 4];
+        let mut peak = [0u16; 4];
+        let mut withdrawn = [0u16; 4];
+        for dt in frames.iter().cycle() {
+            g.advance(*dt, |_| Default::default());
+            g.pending.clear();
+            if g.ticks % 6 != 0 {
+                continue;
+            }
+            assert!(!g.sim.blocked && g.ticks <= HOUR);
+            let mut living = [0u16; 4];
+            let mut queued = [0u16; 4];
+            for b in g.sim.active(g.player.base) {
+                let [x, y, z] = b.cell;
+                let Some(i) = LANES.iter().position(|&lane| lane == z) else {
+                    continue;
+                };
+                if RAISED.inside(b) {
+                    assert_eq!(i32::from(b.fall), RAISED.floor + 1 - y);
+                    living[i] += 1;
+                    if b.age == 1 {
+                        assert_eq!(g.ticks % 600, 0);
+                        spawned[i] += 1;
+                    }
+                } else if b.kind == DROP
+                    && x == SHAFT
+                    && (RAISED.landing + 1..=RAISED.floor + 1).contains(&y)
+                {
+                    assert_eq!((b.item, y), (PLUME, RAISED.landing + 1));
+                    queued[i] += b.count;
+                }
+            }
+            let collected = RAISED.collected(&g);
+            for i in 0..4 {
+                peak[i] = peak[i].max(queued[i]);
+                let port = g.sim.node(ports[i]).unwrap();
+                assert!(port.count == 0 || port.item == PLUME);
+                assert_eq!(
+                    port.count + collected[i] + queued[i] + living[i] + withdrawn[i],
+                    2 * MAX_STACK + spawned[i],
+                    "lane {i} tick {}",
+                    g.ticks
+                );
+            }
+            if resume && matches!(g.ticks, 648 | 108_000 | 108_006) {
+                reload(&mut g);
+            }
+            if g.ticks == HOUR / 2 {
+                assert_eq!(collected, [MAX_STACK; 4]);
+                assert!(queued.iter().all(|&n| n > 0));
+                for (i, p) in boxes.into_iter().enumerate() {
+                    g.consume(p, MAX_STACK);
+                    withdrawn[i] = MAX_STACK;
+                }
+            }
+            if g.ticks == HOUR {
+                assert_eq!(living, [0; 4]);
+                assert_eq!(queued, [0; 4]);
+                assert_eq!(collected, [MAX_STACK; 4]);
+                assert_eq!(ports.map(|p| g.sim.node(p).unwrap().count), spawned);
+                assert_eq!(spawned.iter().sum::<u16>(), 30);
+                let bytes = save::encode(&g, 1);
+                println!(
+                    "resume={resume} spawned={spawned:?} peak={peak:?} saved={}",
+                    bytes.len()
+                );
+                return bytes;
+            }
+        }
+        unreachable!();
+    }
+    let expected = run(&[16_667, 16_667, 16_666], false);
+    let restored = run(&[33_333, 33_333, 33_334], true);
+    assert!(expected == restored);
+}
+
 #[test]
 fn underground_lane_needs_darkness_a_floor_and_space() {
     check_lane(UNDERGROUND);
