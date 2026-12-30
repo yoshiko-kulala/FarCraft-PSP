@@ -633,3 +633,9 @@ PPSSPP 専用の `--scenario glide --mode high --duration 6 --capture --timeline
 時系列ありの比較には `compare.py BEFORE AFTER --check-flight-events --out report.html` を使用できる。枚数が違っても、中心移動、詳細反映、遠景再生成、マスク変更が起きたフレームの内訳と外周残数、生成待ち、補完の件数を発生順に照合する。旋回は 184 件で一致。終点 PNG、移動、生成、書き戻し量も比較する。比較対象は同じ更新順を保つ実験に限定する。表示枚数が異なると描画総数の一致は求められない。同じ枚数の組には従来の `--check-same-draws` も実施した。
 
 3 方式の別撮りは PPSSPP の 30 枚/秒固定進行。6 秒の全 180 枚で、圧縮前の画素と補完が必要だったチャンク座標がすべて一致。中央 5×5 の補完は 0、151 件解消、3 件は移動で範囲外、2 件は終了時未完。録画のフレームレートは性能判定には含めない。
+
+### 移動時の接続面
+
+`run_benchmark.py --target ppsspp --scenario glide --mode turn --duration 6 --capture` で `--renderer splice-wide` と `--renderer splice-scroll` を比較。PPSSPP、13×13、512 m、シード 7、14 ms。通常の VSync あり、時系列の追加計時なし。両方とも 360 枚、359 tick、平均と 1% Low は 59.94 fps。建築物を含む更新は 272.18 → 258.35 µs、CPU 全体は 5180.01 → 5166.17 µs。GE 完了待ちは両方 3019.23 µs。GPU の実処理時間は未計測。
+
+[時系列別の結果](optimization-history.md#中心移動だけの接続面再利用)は `--timeline` を追加し、high、coast、turn を個別に実行。別途 `record.py turn --duration 6 --keep-source --coverage` に両方の renderer を指定して、`frame_diff.py` の `--motion --check-coverage --require-identical` で比較した。180 枚すべてで圧縮前の画素と補完のチャンク座標が一致。いずれも中央 5×5 の補完 0、解消 151 件、圏外 3 件、未解消 2 件。30 枚毎秒の録画は性能判定から除いた。実機は未検証。
