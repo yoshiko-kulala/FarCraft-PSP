@@ -3,7 +3,7 @@
 use farcraft::{
     depot::{CHEST, PIPE},
     input::*,
-    inventory::BUCKET,
+    inventory::{BUCKET, WATER_BUCKET},
     life::{ALLOY, KILN},
     play::Game,
     save,
@@ -53,9 +53,16 @@ fn workshop(g: &Game) {
     assert_eq!(g.terrain, Terrain::islands(8111));
     assert!(g.building && !g.bag.creative);
     assert_eq!(g.life.deaths, 0);
-    let pail = g.bag.count(BUCKET) == 1;
+    let pail = g.bag.count(BUCKET) + g.bag.count(WATER_BUCKET) == 1;
     if pail {
-        assert_eq!(g.bag.bar[g.material], BUCKET);
+        assert_eq!(
+            g.bag.bar[g.material],
+            if g.bag.count(BUCKET) == 1 {
+                BUCKET
+            } else {
+                WATER_BUCKET
+            }
+        );
         assert_eq!(g.block([8, 21, 7]), 0);
         assert_eq!(g.bag.count(ALLOY), 0);
     }
@@ -298,6 +305,161 @@ fn replay_the_forged_bucket_after_two_cold_starts() {
     }
 }
 
+// Start at the shore with a full pail. All actions use the controller.
+fn grow(before: &[u8], wet: bool, emit: bool, restart: bool) -> Game {
+    use farcraft::{
+        fluid::WATER,
+        life::{FIELD, GRAIN, SEED},
+    };
+    let sea = save::decode(before).unwrap();
+    assert_eq!(sea.sequence, 2);
+    let mut r = Run {
+        game: Game::new(Terrain::islands(7)),
+        emit: false,
+    };
+    sea.restore(&mut r.game);
+    assert!(r.game.building && !r.game.bag.creative && r.game.paused);
+    assert_eq!(r.game.terrain, Terrain::islands(8111));
+    assert_eq!(r.game.player.xyz(), [21, 24, 8]);
+    if !cfg!(feature = "sea-refill") {
+        assert_eq!(r.game.block([24, 22, 8]), 0);
+    }
+    workshop(&r.game);
+    assert_eq!(r.game.bag.count(WATER_BUCKET), 1);
+    assert_eq!(r.game.bag.count(1), 1);
+    assert_eq!(r.game.bag.count(2), 2);
+    let field = [19, 24, 8];
+    let crop = [19, 25, 8];
+    let inlet = [19, 24, 9];
+    r.game.tick(Input {
+        keys: START,
+        ..Default::default()
+    });
+    // The normal build resumes at 9.7 s. The first turn starts at 10.1 s.
+    for _ in 0..24 {
+        r.game.tick(Input::default());
+    }
+    r.emit = emit;
+    r.hold(CIRCLE, 80, "");
+    r.hold(TRIANGLE, 19, "meadow");
+    assert_eq!(r.game.hit.unwrap().cell, [16, 25, 8]);
+    r.hold(L, 14, "");
+    assert_eq!(r.game.bag.count(1), 2);
+    r.hold(CROSS, 19, "");
+    r.press(&[RIGHT, SELECT, RIGHT]);
+    r.hold(START, 5, "field");
+    r.press(&[CROSS, R, SELECT, RIGHT]);
+    assert_eq!(r.game.block(field), FIELD);
+    r.hold(START, 5, "seed");
+    r.press(&[CROSS]);
+    r.hold(TRIANGLE, 10, "plant");
+    r.hold(R, 5, "sown");
+    assert_eq!(r.game.block(crop), SEED);
+    assert_eq!(r.game.bag.count(1), 0);
+    assert_eq!(r.game.bag.count(2), 1);
+    r.press(&[LEFT]);
+    r.hold(SQUARE, 16, "");
+    r.hold(CROSS, 16, "sand");
+    assert_eq!(r.game.hit.unwrap().adjacent, inlet);
+    r.hold(if wet { R } else { 0 }, 5, "pour");
+    assert_eq!(r.game.block(inlet), if wet { WATER } else { 0 });
+    r.hold(0, 300, "half");
+    assert_eq!(
+        r.game.sim.node(field).unwrap().level,
+        if wet { 7 } else { 0 }
+    );
+    let level = r.game.sim.node(crop).unwrap().level;
+    assert!(if wet {
+        (1..=4).contains(&level)
+    } else {
+        level == 0
+    });
+    if restart {
+        let mid = save::encode(&r.game, 3);
+        save::decode(&mid).unwrap().restore(&mut r.game);
+        assert!(mid == save::encode(&r.game, 3));
+        r.game.tick(Input {
+            keys: START,
+            ..Default::default()
+        });
+    }
+    r.hold(0, 373, "grown");
+    assert_eq!(r.game.block(crop), if wet { GRAIN } else { SEED });
+    if wet {
+        // The outflow carries us away. Look just over the stream to harvest.
+        assert_eq!(r.game.player.xyz(), [24, 23, 7]);
+        r.hold(CIRCLE, 13, "");
+        r.hold(TRIANGLE, 35, "ripe");
+        assert_eq!(r.game.hit.unwrap().cell, crop);
+        r.hold(L, 14, "picked");
+        assert_eq!(r.game.block(crop), 0);
+    } else {
+        assert_eq!(r.game.sim.node(crop).unwrap().level, 0);
+        r.hold(CIRCLE, 16, "");
+        r.hold(TRIANGLE, 16, "dry");
+        assert_eq!(r.game.hit.unwrap().cell, crop);
+        r.hold(0, 30, "");
+    }
+    for id in [GRAIN, SEED, BUCKET] {
+        assert_eq!(r.game.bag.count(id), u16::from(wet));
+    }
+    assert_eq!(r.game.bag.count(WATER_BUCKET), u16::from(!wet));
+    assert!(!r.game.sim.blocked && r.game.sim.deferred == 0);
+    assert_eq!(r.game.life.deaths, 0);
+    r.hold(0, 28, "finish");
+    r.game
+}
+
+#[test]
+fn water_a_field_with_the_first_pail_and_harvest_after_drifting() {
+    let start = save::encode(&play(false, Some("--bucket")), 1);
+    let full = shore_leg(&start, 389, false, false);
+    for wet in [false, true] {
+        let g = grow(&full, wet, false, false);
+        let loaded = grow(&full, wet, false, true);
+        assert!(save::encode(&g, 4) == save::encode(&loaded, 4));
+    }
+}
+
+fn compare_field() {
+    let mut args = std::env::args().skip(2);
+    let wet = match args.next().as_deref() {
+        Some("wet") => true,
+        Some("dry") => false,
+        _ => panic!("expected wet or dry"),
+    };
+    let sea = std::fs::read(args.next().unwrap()).unwrap();
+    let path = args.next();
+    let g = grow(&sea, wet, path.is_none(), false);
+    if let Some(path) = path {
+        let bytes = std::fs::read(path).unwrap();
+        let end = save::decode(&bytes).unwrap();
+        assert_eq!(end.sequence, 3);
+        assert_eq!(end.ticks, g.ticks);
+        let mut restored = Game::new(Terrain::islands(7));
+        end.restore(&mut restored);
+        assert!(save::encode(&restored, 3) == bytes);
+        println!(
+            "field wet {wet}, PC {} PPSSPP {}, {:?} aim {} {}, bytes {}",
+            g.ticks,
+            restored.ticks,
+            restored.player.eye(),
+            restored.player.yaw,
+            restored.player.pitch,
+            bytes.len()
+        );
+        let expected = save::encode(&g, 3);
+        if expected != bytes {
+            let first = expected.iter().zip(&bytes).position(|(a, b)| a != b);
+            panic!(
+                "first field save difference at {first:?}, {} vs {} bytes",
+                expected.len(),
+                bytes.len()
+            );
+        }
+    }
+}
+
 fn compare_shore() {
     let mut args = std::env::args().skip(2);
     let dig = std::env::args().nth(5).as_deref() == Some("--dig");
@@ -328,6 +490,9 @@ fn compare_shore() {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--field") {
+        return compare_field();
+    }
     if std::env::args().nth(1).as_deref() == Some("--shore") {
         return compare_shore();
     }
