@@ -444,3 +444,7 @@ run_island_trial --foundry --players 4 --reuse --rows
 ```
 
 再ビルドした classic は従来形式の通信を再現する。追加前の実行ファイルを含む検査では、旧ソースから生成済みの `build/trace-ppsspp/EBOOT.PBP` を保持して最初の classic のビルドを省く。
+
+### 溶岩の復帰処理を変更した通常版
+
+[復帰処理](../benchmarks/experiments.md#溶岩の落下中に復帰する)の変更後、PPSSPP の通常版をループバックだけの環境で 4 台起動した。`check_adhoc.py --foundry --players 4 --delay-ms 12 --normal-load reuse`。ゲスト 3 人とも 169 チャンク中 150 件を保持、19 件を再生成。選択から最初の交換まで 0.951 / 0.951 / 0.918 秒。最初の受信から初回の観測まで 27 / 27 / 24 tick。ホストとゲストの 28 時点で計 41 件の設備数、移動体数、PLUME の個数が PC の計算に一致。これは設備稼働の回帰試験で、通信中の死亡や複数実機での復帰は未検証。
