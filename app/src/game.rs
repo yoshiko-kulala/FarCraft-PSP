@@ -950,16 +950,39 @@ pub unsafe fn label(x: i32, y: i32, s: &str) {
     sceGuDebugPrint(x, y, 0xffffffff, s.as_ptr());
     sceGuDebugFlush();
 }
-pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
-    draw_hud(game, us, faces, line, false);
+pub enum Hud {
+    Solo,
+    CopyOnly,
+    Team,
 }
-pub unsafe fn draw_hud(game: &Game, us: u32, faces: usize, line: &mut String, in_room: bool) {
+
+impl Hud {
+    fn for_world(revision: Option<farcraft::save::Revision>) -> Self {
+        if revision.is_some_and(farcraft::save::Revision::copy_only) {
+            Self::CopyOnly
+        } else {
+            Self::Solo
+        }
+    }
+}
+
+pub unsafe fn hud(game: &Game, us: u32, faces: usize, line: &mut String) {
+    draw_hud(game, us, faces, line, Hud::Solo);
+}
+pub unsafe fn draw_hud(game: &Game, us: u32, faces: usize, line: &mut String, mode: Hud) {
     if game.panel {
         crate::ui::bag_text(game, line);
     } else if game.paused {
-        crate::ui::text(game, line);
+        crate::ui::text(game, line, matches!(mode, Hud::CopyOnly));
     } else {
-        overlay(game, us, faces, line, in_room, |x, y, s| label(x, y, s));
+        overlay(
+            game,
+            us,
+            faces,
+            line,
+            matches!(mode, Hud::Team),
+            |x, y, s| label(x, y, s),
+        );
     }
     sceGuDebugFlush();
 }
@@ -1346,7 +1369,7 @@ pub unsafe fn run() {
             let (faces, _) = frame(&mut game, &mut scene);
             sceGuFinish();
             ge::wait();
-            hud(&game, us, faces, &mut line);
+            draw_hud(&game, us, faces, &mut line, Hud::for_world(revision));
             sceDisplayWaitVblankStart();
             sceGuSwapBuffers();
             continue;
@@ -1504,7 +1527,7 @@ pub unsafe fn run() {
         ge::wait();
         #[cfg(feature = "play-timing")]
         let u = clock();
-        hud(&game, us, faces, &mut line);
+        draw_hud(&game, us, faces, &mut line, Hud::for_world(revision));
         building_labels(&scene, &mut line);
         #[cfg(feature = "play-timing")]
         let v = clock();

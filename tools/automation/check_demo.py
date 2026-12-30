@@ -846,7 +846,9 @@ def main():
                     (base / "B.FCS").mkdir()
                 else:
                     (base / "B.FCS").write_bytes(second)
-                shots = [(8.2, name + "-backup"), (9.1, name + "-origin"), (10.2, name + "-copy")]
+                shots = [(8.2, name + "-backup"), (8.6, name + "-save-hint"),
+                         (9.1, name + "-origin"), (9.65, name + "-destination"),
+                         (10.2, name + "-copy")]
                 run("recover-" + name,
                     [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4.0, DOWN),
                      (4.3, CROSS), (4.6, CROSS), (8.4, UP), (8.7, CROSS), (9.4, 32), (9.8, CROSS),
@@ -856,9 +858,12 @@ def main():
                 if actual != expected or second is None and list((base / "B.FCS").iterdir()):
                     raise ValueError(f"unexpected data after {name} recovery")
                 captures[name] = [(dest / f"{tag}.png").read_bytes() for _, tag in shots]
+            if captures["repair"][1] == captures["future"][1]:
+                raise ValueError("the save prompt does not distinguish a protected source")
             if (not captures["future"] == captures["partial"] == captures["unreadable"]
-                    or any(captures["repair"][j] == captures["future"][j] for j in (0, 1))
-                    or captures["repair"][2] != captures["future"][2]):
+                    or any(captures["repair"][j] == captures["future"][j] for j in (0, 2))
+                    or captures["repair"][3:] != captures["future"][3:]
+                    or captures["future"][3] == captures["future"][4]):
                 raise ValueError("protection, repair or copy screens disagree")
             print("four recovered v2 worlds copied, only the known partial generation repaired", flush=True)
             root = Path(tmp) / "PSP"

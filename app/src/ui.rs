@@ -142,7 +142,9 @@ pub unsafe fn menu(g: &Game) {
         );
     }
 }
-pub unsafe fn text(g: &Game, line: &mut String) {
+pub unsafe fn text(g: &Game, line: &mut String, copy_only: bool) {
+    // Revision protection persists across notice dismissal and pause/resume.
+    let protected = g.save_target == g.world && copy_only;
     label(66, 39, "FARCRAFT PSP\0");
     label(48, 65, "RESUME\0");
     label(
@@ -162,7 +164,9 @@ pub unsafe fn text(g: &Game, line: &mut String) {
     write!(line, "LOOK SPEED   < {} >\0", g.player.sensitivity).unwrap();
     label(48, 105, line);
     line.clear();
-    let verb = if g.save_target == g.world {
+    let verb = if protected {
+        "COPY ONLY "
+    } else if g.save_target == g.world {
         "SAVE WORLD"
     } else {
         "SAVE COPY "
@@ -204,6 +208,7 @@ pub unsafe fn text(g: &Game, line: &mut String) {
             1=>("PLAY STYLE\0",if g.bag.creative {"CREATIVE\n\nTRIANGLE   SURVIVAL\nX   FLIGHT / WALK\0"}else{"SURVIVAL\n\nTRIANGLE   CREATIVE\nX   RESUME\0"}),
             2=>("CAMERA\0", if g.bag.invert {"TRIANGLE  INVERT Y\n\nY INVERTED\n\nR  DAY / NIGHT\0"}else{"TRIANGLE  INVERT Y\n\nY NORMAL\n\nR  DAY / NIGHT\0"}),
             4=>("CHOOSE WORLD\0","LEFT / RIGHT   SLOT\nX    LOAD\n\nTRIANGLE    NEW SEED\nSQUARE   CREATE NEW\nEMPTY SLOT ONLY\nUNSAVED WORK IS LOST\0"),
+            3 if protected=>("PROTECTED SLOT\0","ORIGINAL KEPT\n\nLEFT / RIGHT   SLOT\nPICK AN EMPTY SLOT\n\nX   SAVE A COPY\0"),
             3 if matches!(g.notice,Some(Notice::ConfirmSave(_)))=>("SLOT IN USE\0","X AGAIN  REPLACE\nSTART    CANCEL\n\nLEFT / RIGHT TO SAVE\nIN AN EMPTY SLOT\n\nKEEP POWER ON\0"),
             3 if g.save_target!=g.world=>("SAVE COPY\0","EMPTY SLOT ONLY\n\nX   SAVE AND SWITCH\nTO THE NEW SLOT\n\nORIGINAL KEPT\0"),
             3=>("WORLD  /  MANUAL SAVE\0","X   SAVE WORLD\nLEFT / RIGHT   COPY\n\nTWO GENERATIONS\n\nKEEP POWER ON WHILE\nSAVING.\0"),
@@ -251,6 +256,7 @@ pub unsafe fn text(g: &Game, line: &mut String) {
             Some(Notice::Recovered) => "USED VALID BACKUP\0",
             Some(Notice::ConfirmSave(_)) => "X AGAIN TO REPLACE SAVE\0",
             Some(Notice::ConfirmLoad) => "X AGAIN TO REPLACE WORLD\0",
+            None if protected && g.selected == 3 => "LEFT / RIGHT   CHOOSE COPY SLOT\0",
             Some(Notice::Failed(e)) => crate::storage::message(e),
             Some(Notice::Stopped) => "TEST CANCELLED\0",
             Some(Notice::Power) => "CHECK POWER AND TEMPERATURE\0",

@@ -614,7 +614,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
             sceGuFinish();
             scene.prepare_next(view);
             ge::wait();
-            game::draw_hud(view, us, faces, line, true);
+            game::draw_hud(view, us, faces, line, game::Hud::Team);
             game::building_labels(scene, line);
             if tracing {
                 if let Some([cell, rider, car]) = scene.peer_cart.take() {
