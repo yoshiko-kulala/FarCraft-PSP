@@ -66,16 +66,20 @@ def check_guard_pixels(frame, hp, action):
             raise ValueError(f"wrong hotbar spacing for {label}")
 
 
-def verify_guard(folder, stock):
+def verify_guard(folder, stock, group):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         print("FFmpeg missing, skipping guard pixel checks", flush=True)
         return
     spare = stock == "spare"
     after = "EQUIPPED" if spare else "EMPTY"
-    for key, hp, action in [("worn", 20, "EQUIPPED"), ("broken", 16, "EQUIP" if spare else "EMPTY"),
-                            ("next", 16, after), ("landed", 12 if spare else 9, after)]:
-        png = folder / f"guard-{stock}-{key}.png"
+    broken = "EQUIP" if spare else "EMPTY"
+    stages = [("worn", 20, "EQUIPPED"), ("broken", 16, broken),
+              ("next", 16, after), ("landed", 12 if spare else 9, after)]
+    if group == "guard_reload":
+        stages.append(("restored", 16, broken))
+    for key, hp, action in stages:
+        png = folder / f"{group}-{stock}-{key}.png"
         frame = subprocess.check_output([ffmpeg, "-v", "error", "-i", png,
                                          "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
                                          "-f", "rawvideo", "-"])
@@ -182,7 +186,7 @@ def ascent_route(script, buttons, screens, prefix):
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "guard", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln", "sorting")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln", "sorting")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     islands = ("7", "73", "971", "3419", "8111", "54321")
@@ -715,28 +719,56 @@ def main():
             subprocess.run(probe + [str(path / "D.FCS")], cwd=ROOT, check=True)
             for name in ("C.FCS", "D.FCS"):
                 (path / name).unlink()
-        if "guard" in groups:
+        for group in ("guard", "guard_reload"):
+            if group not in groups:
+                continue
+            load = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                    (4.3, CROSS), (4.6, CROSS), (9.1, START)]
+
+            def save_and_exit(t):
+                return [(t, START), (t+.3, DOWN), (t+.6, DOWN), (t+.9, DOWN), (t+1.2, CROSS),
+                        (t+2.1, START), (t+2.4, START), (t+2.7, UP), (t+3, CROSS)]
+
             program = ["cargo", "run", "--quiet", "--locked", "--manifest-path",
                        str(ROOT / "engine/Cargo.toml"), "--example", "guard", "--"]
             for stock in ("spare", "empty"):
-                name = "guard-" + stock
+                name = group + "-" + stock
                 root = Path(tmp) / name / "PSP"
                 base = root / "FARCRAFT_DEV"
                 base.mkdir(parents=True)
                 a, b = base / "A.FCS", base / "B.FCS"
                 subprocess.run([*program, "--write", stock, a], check=True)
                 initial = a.read_bytes()
-                run(name, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
-                           (4.3, CROSS), (4.6, CROSS), (9.1, START), (9.5, R), (10, L, 0.83),
-                           (12.6, R), (13.2, L, 0.83), (15.8, START), (16.1, DOWN), (16.4, DOWN),
-                           (16.7, DOWN), (17, CROSS), (17.9, START), (18.2, START),
-                           (18.5, UP), (18.8, CROSS)],
-                    [(9.85, name + "-worn"), (12.45, name + "-broken"), (13.05, name + "-next"),
-                     (15.65, name + "-landed"), (17.7, name + "-saved")], 21)
-                if a.read_bytes() != initial:
-                    raise ValueError("guard check overwrote the starting platform")
-                subprocess.run([*program, "--check", stock, b], check=True)
-                verify_guard(dest, stock)
+                first = load + [(9.5, R), (10, L, 0.83)]
+                shots = [(9.85, name + "-worn"), (12.45, name + "-broken")]
+                if group == "guard_reload":
+                    run(name, first + save_and_exit(12.6), shots, 18)
+                    if a.read_bytes() != initial:
+                        raise ValueError("lost original guard save")
+                    subprocess.run([*program, "--checkpoint", stock, b], check=True)
+                    middle = b.read_bytes()
+                    run(name + "-again", load + [(9.7, R), (10.3, L, .83)] + save_and_exit(12.9),
+                        [(9.55, name + "-restored"), (10.15, name + "-next"),
+                         (12.75, name + "-landed"), (14.8, name + "-saved")], 18)
+                    if b.read_bytes() != middle:
+                        raise ValueError("lost broken guard save")
+                    subprocess.run([*program, "--resume", stock, a], check=True)
+                else:
+                    run(name, first + [(12.6, R), (13.2, L, .83)] + save_and_exit(15.8),
+                        shots + [(13.05, name + "-next"), (15.65, name + "-landed"),
+                                 (17.7, name + "-saved")], 21)
+                    if a.read_bytes() != initial:
+                        raise ValueError("guard check overwrote the starting platform")
+                    subprocess.run([*program, "--check", stock, b], check=True)
+                verify_guard(dest, stock, group)
+                if group == "guard_reload":
+                    def same_image(before, after):
+                        if (dest / f"{before}.png").read_bytes() != (dest / f"{after}.png").read_bytes():
+                            raise ValueError(f"guard state differs between {before} and {after}")
+                    same_image(name + "-broken", name + "-restored")
+                    if "guard" in groups:
+                        for stage in ("worn", "broken", "next", "landed"):
+                            same_image(f"guard-{stock}-{stage}", name + "-" + stage)
             root = Path(tmp) / "PSP"
         if "kit" in groups:
             path = root / "FARCRAFT_DEV"

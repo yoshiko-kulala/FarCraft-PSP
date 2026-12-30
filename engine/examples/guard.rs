@@ -37,7 +37,14 @@ fn hold(g: &mut Game, keys: u16, ticks: usize) {
     }
 }
 
-fn route(spare: bool) -> Game {
+#[derive(PartialEq, Clone, Copy)]
+enum Replay {
+    Continuous,
+    Checkpoint,
+    Resume,
+}
+
+fn route(spare: bool, replay: Replay) -> Game {
     let initial = save::encode(&fixture(spare), 1);
     let mut g = Game::new(Terrain::classic(0));
     save::decode(&initial).unwrap().restore(&mut g);
@@ -60,6 +67,18 @@ fn route(spare: bool) -> Game {
             assert_eq!((g.life.hp, g.life.armor), (16, 0));
             assert!(!g.life.equipped(GUARD));
             assert_eq!(g.bag.count(GUARD), u16::from(spare));
+            if replay == Replay::Checkpoint {
+                return g;
+            }
+            if replay == Replay::Resume {
+                let bytes = save::encode(&g, 2);
+                g = Game::new(Terrain::classic(0));
+                save::decode(&bytes).unwrap().restore(&mut g);
+                assert_eq!(save::encode(&g, 2), bytes);
+                assert_eq!(g.life.armor, 0);
+                assert_eq!(g.bag.count(GUARD), u16::from(spare));
+                hold(&mut g, START, 1);
+            }
             hold(&mut g, R, 6);
             hold(&mut g, 0, 30);
             assert_eq!(g.life.armor, if spare { 80 } else { 0 });
@@ -77,7 +96,7 @@ fn route(spare: bool) -> Game {
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [mode, stock, path] = args.as_slice() else {
-        panic!("expected --write or --check, spare or empty, and an isolated save path")
+        panic!("expected a replay mode, spare or empty, and an isolated save path")
     };
     let spare = match stock.as_str() {
         "spare" => true,
@@ -89,11 +108,16 @@ fn main() {
             .unwrap()
             .write_all(&save::encode(&fixture(spare), 1))
             .unwrap(),
-        "--check" => {
+        "--check" | "--checkpoint" | "--resume" => {
+            let (replay, sequence) = match mode.as_str() {
+                "--checkpoint" => (Replay::Checkpoint, 2),
+                "--resume" => (Replay::Resume, 3),
+                _ => (Replay::Continuous, 2),
+            };
             let bytes = fs::read(path).unwrap();
             let saved = save::decode(&bytes).unwrap();
-            let mut g = route(spare);
-            assert_eq!(saved.sequence, 2);
+            let mut g = route(spare, replay);
+            assert_eq!(saved.sequence, sequence);
             assert_eq!(saved.terrain, g.terrain);
             assert!(saved.building && !saved.bag.creative && saved.player.grounded);
             assert_eq!(saved.player.xyz(), g.player.xyz());
@@ -102,7 +126,7 @@ fn main() {
             assert_eq!(saved.bag, g.bag);
             assert_eq!(saved.edits, g.edits);
             saved.restore(&mut g);
-            assert_eq!(save::encode(&g, 2), bytes);
+            assert_eq!(save::encode(&g, sequence), bytes);
             println!(
                 "guard {stock} HP {} DEF {} ticks {}",
                 g.life.hp, g.life.armor, g.ticks
@@ -114,9 +138,21 @@ fn main() {
 
 #[test]
 fn the_last_point_protects_one_landing_and_the_spare_requires_a_press() {
-    let spare = route(true);
-    let empty = route(false);
+    let spare = route(true, Replay::Continuous);
+    let empty = route(false, Replay::Continuous);
     assert_eq!(spare.player.pos, empty.player.pos);
     assert_eq!(spare.edits, empty.edits);
     assert_eq!(spare.bag, empty.bag);
+}
+
+#[test]
+fn resuming_after_the_guard_breaks_preserves_the_next_landing() {
+    for spare in [false, true] {
+        let one = route(spare, Replay::Continuous);
+        let two = route(spare, Replay::Resume);
+        assert_eq!(one.life, two.life);
+        assert_eq!(one.bag, two.bag);
+        assert_eq!(one.edits, two.edits);
+        assert_eq!(one.player.pos, two.player.pos);
+    }
 }
