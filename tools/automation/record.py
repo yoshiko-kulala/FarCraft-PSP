@@ -8,12 +8,24 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from metrics import TOWER_VIEWS, check_tower_reference, cutter_metrics, postwait_metrics, tower_metrics, unload_metrics
+from metrics import SAVE_TRIALS, TOWER_VIEWS, check_trial_reference, current_metrics, check_tower_reference, cutter_metrics, postwait_metrics, tower_metrics, unload_metrics
 from run_benchmark import BANK_TRIALS, CUTTER_TRIALS, FLIGHTS, LIGHTING, LOCAL, ROOT, SEAM_MODES, TERRAIN_PROFILES, TOWER_TRIALS, verify
 
 
 DEPOTS = ("depot", "shuttle")
 YARDS = {"items96": 96, "items192": 192, "mixed192": 192}
+
+
+def current_movie(log, run, reference):
+    player, = [s.split()[3:] for s in log.splitlines() if s.startswith(f"PV {run} PLAYER ")]
+    data, = [s.split()[3:] for s in log.splitlines() if s.startswith(f"PV {run} CURRENT ")]
+    fields = ("ticks", "player_x", "player_y", "player_z", "paused", "impacts")
+    row = dict(zip(fields, map(int, player), strict=True))
+    row.update(current_metrics(data, row))
+    if row["drift_ticks"] != 240:
+        raise ValueError("incomplete channel movie")
+    check_trial_reference(row, reference)
+    return row
 
 
 def tower_movie(log, run, reference, view="tower"):
@@ -200,7 +212,7 @@ def cart_metrics(log, frames, renderer):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("route", choices=(*FLIGHTS, *TOWER_VIEWS, "archive", "workshop", "relamp", "walk", "build", "geology", "underground", "rail", "railstep", *DEPOTS, "herd12", "herd24", "herd48", *YARDS))
+    parser.add_argument("route", choices=(*FLIGHTS, *SAVE_TRIALS, "archive", "workshop", "relamp", "walk", "build", "geology", "underground", "rail", "railstep", *DEPOTS, "herd12", "herd24", "herd48", *YARDS))
     parser.add_argument("--duration", type=int, choices=range(1, 31), default=6)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
@@ -215,7 +227,8 @@ def main():
     args = parser.parse_args()
     if args.renderer in TOWER_TRIALS and args.route not in TOWER_VIEWS:
         parser.error("select the tower recording for tower renderers")
-    if args.route in TOWER_VIEWS and (args.renderer not in ("stable", *TOWER_TRIALS)
+    window_trial = args.route in ("current", "tower-deck") and args.renderer == "window"
+    if args.route in SAVE_TRIALS and ((args.renderer not in ("stable", *TOWER_TRIALS) and not window_trial)
                                   or args.duration != 4 or args.seed != 7 or args.clip != "standard"
                                   or args.terrain != "balanced" or args.budget_ms != 14):
         parser.error("tower requires --duration 4, Balanced, seed 7 and standard clipping")
@@ -223,8 +236,8 @@ def main():
         parser.error("only flight recordings can exceed 15 seconds")
     if args.per_tick and not args.coverage:
         parser.error("per-tick recording requires coverage")
-    if args.route == "tower-deck" and args.renderer != "stable":
-        parser.error("tower-deck uses the stable renderer")
+    if args.route in ("current", "tower-deck") and args.renderer not in ("stable", "window"):
+        parser.error("channel and deck movies support stable and window")
     if (args.route == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
             or args.renderer == "sky-shallows" and args.route != "tower-water"):
         parser.error("select the water channel with sky-cycle or sky-shallows")
@@ -286,7 +299,7 @@ def main():
     with (dest / "build.log").open("wb") as log:
         subprocess.run([ROOT / "tools/setup/build.sh", "rust", "ppsspp", str(args.duration)],
                        env=dict(os.environ, PV_RUN=run, FC_MODE=args.route, FC_CLIP=args.clip, FC_RENDER=args.renderer,
-                                FC_VIEW=args.route if args.route in TOWER_VIEWS else "full",
+                                FC_VIEW=args.route if args.route in SAVE_TRIALS else "full",
                                 FC_COVERAGE=str(int(args.coverage)), FC_PER_TICK=str(int(args.per_tick)),
                                 FC_BUDGET=str(args.budget_ms),
                                 FC_RADIUS=str(radius), FC_FAR=str(far), FC_SCENE="movie", FC_SEED=str(args.seed)),
@@ -303,6 +316,9 @@ def main():
         metrics = terrain_metrics(raw_log, args.terrain)
         metrics.update(route=args.route, renderer=args.renderer, seed=args.seed, frames=args.duration * rate,
                        capture_hz=rate, clip=args.clip, budget_ms=args.budget_ms)
+        if args.route == "current":
+            reference = ROOT / "build/tower" / (run + ".fcs.txt")
+            metrics["current"] = current_movie(raw_log, run, reference.read_text())
         if args.route in TOWER_VIEWS:
             reference = ROOT / "build/tower" / (run + ".fcs.txt")
             metrics["tower"] = tower_movie(raw_log, run, reference.read_text(), args.route)

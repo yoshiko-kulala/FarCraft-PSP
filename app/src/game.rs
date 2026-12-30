@@ -400,7 +400,10 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
         );
     }
     if crate::SCENE == "play"
-        || matches!(crate::VIEW, "workshop" | "relamp" | "tower-deck" | "current")
+        || matches!(
+            crate::VIEW,
+            "workshop" | "relamp" | "tower-deck" | "current"
+        )
         || matches!(crate::MODE, "workshop" | "relamp")
     {
         scene.daylight = game.sun();
@@ -1787,6 +1790,7 @@ pub unsafe fn movie() {
             | "tower-unload"
             | "tower-water"
             | "tower-deck"
+            | "current"
             | "underground"
             | "rail"
             | "railstep"
@@ -1813,7 +1817,8 @@ pub unsafe fn movie() {
     };
     match crate::MODE {
         #[cfg(feature = "tower")]
-        "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water" | "tower-deck" => {}
+        "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water" | "tower-deck"
+        | "current" => {}
         "underground" => underground(&mut g),
         "rail" | "railstep" => rail_course(&mut g),
         "depot" => depot_course(&mut g),
@@ -1870,7 +1875,7 @@ pub unsafe fn movie() {
             g.advance(dt, |tick| match crate::MODE {
                 #[cfg(feature = "tower")]
                 "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water"
-                | "tower-deck" => trial.input(tick),
+                | "tower-deck" | "current" => trial.input(tick),
                 "walk" | "geology" => Input::demo(tick),
                 "build" | "archive" | "workshop" => Input::build(tick),
                 "relamp" => farcraft::benchmark::lamp_input(tick),
@@ -1932,7 +1937,23 @@ pub unsafe fn movie() {
     }
     sceIoClose(fd);
     #[cfg(feature = "tower")]
-    trial.report(&mut g, &mut line);
+    {
+        if crate::MODE == "current" {
+            let [x, y, z] = g.player.xyz();
+            line.clear();
+            writeln!(
+                line,
+                "PV {} PLAYER {} {x} {y} {z} {} {}",
+                crate::RUN,
+                g.ticks,
+                g.paused as u8,
+                g.player.impacts
+            )
+            .unwrap();
+            crate::emit(&line);
+        }
+        trial.report(&mut g, &mut line);
+    }
     #[cfg(feature = "postwait")]
     scene.report_post_wait();
     let stream = scene.stream.as_ref().unwrap();

@@ -998,6 +998,12 @@ class AutomationTest(unittest.TestCase):
         ref = "CURRENT 0 90 14 81 8 1097334784 1234 800\n" + "".join(
             f"CURRENT {i} {i+90} 19 81 8 1078204385 1234 993\n" for i in range(1, 241))
         check_trial_reference(row, ref)
+        from record import current_movie
+        movie = log.replace("328 19", "330 19").replace("CURRENT 238", "CURRENT 240")
+        self.assertEqual(current_movie(movie, "abc", ref)["drift_ticks"], 240)
+        for invalid in (log, movie.replace("993", "990"), movie.replace("330 19", "330 18"), movie+movie):
+            with self.assertRaises(ValueError):
+                current_movie(invalid, "abc", ref)
         for bad in (ref[50:], ref.replace("14 81", "15 81"), ref.replace("993", "996"),
                     ref.replace("4385", "4384"), ref.replace("238 328", "239 328")):
             with self.assertRaises(ValueError):
@@ -1022,7 +1028,7 @@ class AutomationTest(unittest.TestCase):
             argv += ["--renderer", "sky-shallows"]
         for flags in (["--repeat", "2"], ["--capture"], ["--seed", "8"], ["--duration", "10"],
                       ["--partition-mib", "24"], ["--terrain", "quality"], ["--scenario", "build"],
-                      ["--terrain-pass", "detail"], ["--terrain-pass", "horizon"]):
+                      ["--terrain-pass", "detail"], ["--terrain-pass", "horizon"], ["--renderer", "window"]):
             with patch.object(sys, "argv", argv + flags), patch.object(runner, "run_one") as run:
                 with self.assertRaises(SystemExit) as err, redirect_stderr(StringIO()):
                     runner.main()

@@ -385,8 +385,10 @@ def main():
         parser.error("command list diagnostics require PPSSPP and --view fixed")
     if args.renderer in TOWER_TRIALS and args.view not in SAVE_TRIALS:
         parser.error("tower experiments require a tower view")
-    if args.view in ("tower-deck", "current") and args.renderer != "stable":
-        parser.error("the deck and channel trials use the stable renderer")
+    window_trial = (args.target == "ppsspp" and args.view in ("current", "tower-deck")
+                    and args.renderer == "window")
+    if args.view in ("tower-deck", "current") and args.renderer != "stable" and not window_trial:
+        parser.error("the deck and channel use stable, with window available on PPSSPP")
     if (args.view == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
             or args.renderer == "sky-shallows" and args.view != "tower-water"):
         parser.error("select the water channel with sky-cycle or sky-shallows")
@@ -395,7 +397,8 @@ def main():
         parser.error("select a matching tower-lines renderer")
     if args.view in SAVE_TRIALS and (
             args.scenario != "walk" or args.duration != 4 or args.seed != 7 or args.repeat != 1
-            or args.renderer not in ("stable", *TOWER_TRIALS) or args.budget_ms != 14 or args.terrain != "balanced"
+            or (args.renderer not in ("stable", *TOWER_TRIALS) and not window_trial)
+            or args.budget_ms != 14 or args.terrain != "balanced"
             or args.clip != "standard" or args.rust_opt or args.target == "psp" and (
                 args.partition_mib != 55 or args.capture)):
         parser.error("save trial requires one four-second Balanced walk with seed 7, "

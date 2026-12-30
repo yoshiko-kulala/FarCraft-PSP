@@ -169,6 +169,19 @@ def cutter_metrics(values, frames, total=None, *, batch=False):
     return data
 
 
+def current_metrics(values, state):
+    fields = ("drift_ticks", "local_x_bits", "ram_save_bytes", "current_crc32", "hp", "breath",
+              "blocked", "deferred", "ram_restored", "ram_check_us")
+    swim = dict(zip(fields, map(int, values), strict=True))
+    if (not 210 <= swim["drift_ticks"] <= 240 or state["ticks"] != 90 + swim["drift_ticks"]
+            or (state["player_x"], state["player_y"], state["player_z"]) != (19, 81, 8)
+            or state["impacts"] or state["paused"]
+            or swim["hp"] != 20 or swim["breath"] != 100 or swim["blocked"] or swim["deferred"]
+            or swim["ram_restored"] != 1 or swim["ram_check_us"] <= 0):
+        raise ValueError("incomplete channel crossing or restore")
+    return swim
+
+
 def check_trial_reference(row, text):
     if "drift_ticks" not in row:
         return check_tower_reference(row, text)
@@ -251,25 +264,18 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
             raise ValueError("unexpected simulation state")
         result.update(state)
     if view == "current":
-        if (scenario != "walk" or seconds != 4 or seed != 7 or renderer != "stable"
+        if (scenario != "walk" or seconds != 4 or seed != 7 or renderer not in ("stable", "window")
                 or radius != 6 or far != 512 or rows[1][:1] != ["CURRENT"]):
             raise ValueError("missing four-second channel trial")
-        fields = ("drift_ticks", "local_x_bits", "ram_save_bytes", "current_crc32", "hp", "breath",
-                  "blocked", "deferred", "ram_restored", "ram_check_us")
-        swim = dict(zip(fields, map(int, rows.pop(1)[1:]), strict=True))
-        if (not 210 <= swim["drift_ticks"] <= 240 or state["ticks"] != 90 + swim["drift_ticks"]
-                or (state["player_x"], state["player_y"], state["player_z"]) != (19, 81, 8)
-                or state["impacts"] or result["rejected"] or result["center_misses"]
-                or swim["hp"] != 20 or swim["breath"] != 100 or swim["blocked"] or swim["deferred"]
-                or swim["ram_restored"] != 1 or swim["ram_check_us"] <= 0):
-            raise ValueError("incomplete channel crossing or restore")
-        result.update(swim)
+        if result["rejected"] or result["center_misses"]:
+            raise ValueError("incomplete channel terrain")
+        result.update(current_metrics(rows.pop(1)[1:], state))
     if view in TOWER_VIEWS:
         if rows[1][:1] != ["TOWER"] or scenario != "walk" or seconds != 4:
             raise ValueError("missing tower measurements")
         t = tower_metrics(rows.pop(1)[1:], view=view)
         if view == "tower-deck" and (
-                renderer != "stable" or (state["player_x"], state["player_y"], state["player_z"]) != (8, 90, 8)):
+                renderer not in ("stable", "window") or (state["player_x"], state["player_y"], state["player_z"]) != (8, 90, 8)):
             raise ValueError("different night trap observation platform")
         if t["tower_end"] != state["ticks"] or result["rejected"] or result["center_misses"]:
             raise ValueError("invalid tower terrain or tick")

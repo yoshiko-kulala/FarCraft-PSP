@@ -78,8 +78,11 @@ fi
 tower_view='^(tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|current)$'
 if [[ $FC_RENDER =~ ^(${tower_modes})$ && ! $FC_VIEW =~ $tower_view ]]; then exit 2; fi
 if [[ $FC_MODE =~ $tower_view && $FC_VIEW != "$FC_MODE" ]]; then exit 2; fi
-if [[ $FC_VIEW == current && ( $FC_SCENE != walk || $FC_RENDER != stable ) ]]; then exit 2; fi
-if [[ $FC_VIEW == tower-deck && $FC_RENDER != stable ]]; then exit 2; fi
+window_trial=0
+if [[ $FC_VIEW =~ ^(current|tower-deck)$ && $FC_RENDER != stable ]]; then
+    [[ $target == ppsspp && $PV_LINK == 0 && $FC_RENDER == window ]] || exit 2
+    window_trial=1
+fi
 if [[ $FC_VIEW == tower-water && ! $FC_RENDER =~ ^(sky-cycle|sky-shallows)$ ]]; then exit 2; fi
 if [[ $FC_RENDER == sky-shallows && $FC_VIEW != tower-water ]]; then exit 2; fi
 if [[ $FC_VIEW == tower-lines && ! $FC_RENDER =~ ^(sky-window|sky-fair|sky-bank|sky-batch|sky-initial)$ ]]; then exit 2; fi
@@ -88,7 +91,7 @@ if [[ $FC_VIEW =~ $tower_view ]]; then
     [[ $language == rust && ( ( $FC_SCENE == walk && $FC_MODE == baseline ) ||
        ( $target == ppsspp && $FC_SCENE == movie && $FC_MODE == "$FC_VIEW" ) ) &&
        $FC_SEED == 7 && $FC_RADIUS == 6 && $FC_FAR == 512 && $FC_BUDGET == 14 &&
-       $FC_RENDER =~ ^(stable|${tower_modes})$ && $FC_CLIP == standard && $PV_SECONDS == 4 ]] || exit 2
+       ( $FC_RENDER =~ ^(stable|${tower_modes})$ || $window_trial == 1 ) && $FC_CLIP == standard && $PV_SECONDS == 4 ]] || exit 2
     # This ordinary game save is generated on the PC. Only the initial
     # island is embedded in the PRX. Expected results stay on the host.
     mkdir -p build/tower
@@ -200,7 +203,7 @@ if [[ $FC_SCENE != hello ]]; then
         { echo "invalid scene or language" >&2; exit 2; }
     [[ $FC_SEED =~ ^[0-9]{1,10}$ ]] && ((10#$FC_SEED <= 4294967295)) || exit 2
     if [[ $FC_SCENE =~ ^(movie|save)$ && $target != ppsspp ]]; then exit 2; fi
-    if [[ $FC_SCENE == movie && $FC_MODE =~ ^(tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|walk|geology|underground|build|archive|rail|railstep|depot|shuttle|workshop|relamp|herd12|herd24|herd48|items96|items192|mixed192)$ ]]; then
+    if [[ $FC_SCENE == movie && $FC_MODE =~ ^(tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|current|walk|geology|underground|build|archive|rail|railstep|depot|shuttle|workshop|relamp|herd12|herd24|herd48|items96|items192|mixed192)$ ]]; then
         [[ ! $FC_RENDER =~ ^(paced|staged|ahead)$ ]] || exit 2
     elif [[ $FC_SCENE =~ ^(movie|glide)$ ]]; then
         [[ $FC_MODE =~ ^(summit|high|forest|dive|turn|coast|frontier)$ ]] || exit 2
