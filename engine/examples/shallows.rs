@@ -44,6 +44,16 @@ fn island(place: &str) -> Game {
             assert!(!g.bag.creative && g.bag.count(WATER) == 0);
             return g;
         }
+        "cascade" => {
+            g = bend::channel(false);
+            assert!(g.modify([15, 80, 19], 3));
+            g.player.base = [0, 1];
+            g.player.pos = [15.5, 81., 3.5];
+            g.player.yaw = 0.;
+            g.player.pitch = 0.13;
+            assert_eq!(g.current([15, 83, 16]), Some([15, 82, 16]));
+            return g;
+        }
         "bend" | "elbow" => return bend::channel(place == "bend"),
         "drift" => return trace::channel(false),
         "east" | "west" => {
@@ -152,7 +162,7 @@ fn main() {
         }
         assert_eq!(sim.player.velocity, [0.; 3]);
         std::fs::write(&args[4], trace).unwrap();
-    } else if matches!(args[1].as_str(), "east" | "west" | "elbow") {
+    } else if matches!(args[1].as_str(), "east" | "west" | "elbow" | "cascade") {
         let before = sim.player;
         for _ in 0..dt {
             sim.tick(Input::default());

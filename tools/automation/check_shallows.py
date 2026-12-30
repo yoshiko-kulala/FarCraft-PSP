@@ -54,14 +54,14 @@ def turn_inputs(rows, *, refill=False, spring=False):
 CHANNELS = ("east", "west", "drift")
 
 
-def capture(root, place, radius, *, ripples=False, grade=False, renew=False, pack=None, tiles=None):
+def capture(root, place, radius, *, ripples=False, grade=False, renew=False, pack=None, tiles=None, falls=False):
     name = f"shallows-{radius}" if radius else "stable"
     folder = ROOT / f"build/timing-ppsspp-{name}"
     wade = place == "wade"
     if wade:
         folder = folder.with_name(folder.name + "-wade")
-    bank = place in ("east", "west")
-    drift = place == "drift"
+    bank = place in ("east", "west", "elbow", "cascade")
+    drift = place in ("drift", "bend")
     refill = place == "refill"
     spring = place == "spring"
     probe = LOCAL / "renew-check/release/examples/shallows" if renew else PROBE
@@ -69,6 +69,8 @@ def capture(root, place, radius, *, ripples=False, grade=False, renew=False, pac
         folder = folder.with_name(folder.name + "-ripples")
     if grade:
         folder = folder.with_name(folder.name + "-grade")
+    if falls:
+        folder = folder.with_name(folder.name + "-falls")
     if renew:
         folder = folder.with_name(folder.name + "-renew")
     if tiles is not None:
@@ -76,6 +78,8 @@ def capture(root, place, radius, *, ripples=False, grade=False, renew=False, pac
     out = root / (f"{place}-{radius}" + ("-ripples" if ripples else ""))
     if grade:
         out = out.with_name(out.name + "-grade")
+    if falls:
+        out = out.with_name(out.name + "-falls")
     if renew:
         out = out.with_name(out.name + "-renew")
     out.mkdir()
@@ -127,6 +131,8 @@ def capture(root, place, radius, *, ripples=False, grade=False, renew=False, pac
             raise ValueError("unexpected water animation build")
         if log.splitlines().count("FC GRADE") != int(grade):
             raise ValueError("unexpected waterline build")
+        if log.splitlines().count("FC FALLS") != int(falls):
+            raise ValueError("unexpected waterfall build")
         if log.splitlines().count("FC RENEW") != int(renew):
             raise ValueError("wrong source renewal mode")
         if log.splitlines().count("FC WADE") != int(wade):
@@ -352,6 +358,59 @@ def check_drift(root, pack=None):
         print(name, "bank contrast", check_drift_wall(bank_frames(root / name)), flush=True)
     print("matched across builds", len(set(a[3]) & set(b[3])), "camera poses")
     run_pair(root / "drift-4", root / "drift-4-ripples", root / "drift.mp4")
+
+
+def cascade_shift(frames):
+    # Compare the red channel above the crosshair, away from both
+    # edges and the hotbar. Include reverse motion and a still control.
+    samples = [(480*y+x)*3 for y in range(72, 108, 2) for x in range(210, 270, 4)]
+
+    def error(d):
+        step = d * 480 * 3
+        return sum(abs(a[i] - b[i + step]) for a, b in zip(frames, frames[1:]) for i in samples)
+
+    errors = sorted((error(d), d) for d in range(-15, 16))
+    if errors[0][0] == errors[1][0]:
+        raise ValueError("ambiguous cascade direction")
+    return errors[0][1]
+
+
+def check_cascade(still, animated):
+    if len(still) != 80 or len(animated) != 80:
+        raise ValueError("incomplete cascade capture")
+    for a, b in zip(still, animated):
+        # Only the projected wall (including the target outline) can change.
+        if (a[:(480*51+197)*3] != b[:(480*51+197)*3]
+                or a[(480*215+284)*3:] != b[(480*215+284)*3:]):
+            raise ValueError("moving sky or HUD")
+        for y in range(51, 215):
+            outside = slice((480*y+284)*3, (480*(y+1)+197)*3)
+            if a[outside] != b[outside]:
+                raise ValueError("changes outside cascade")
+    shift = cascade_shift(animated)
+    if cascade_shift(still) != 0 or not 8 <= shift <= 12:
+        raise ValueError("wrong cascade motion")
+    return shift
+
+
+def check_falls(root):
+    for place in ("cascade", "elbow", "bend", "east"):
+        control = capture(root, place, 4, ripples=True, grade=True)
+        trial = capture(root, place, 4, ripples=True, grade=True, falls=True)
+        shared = len(set(control[3]) & set(trial[3]))
+        if (control[0] != trial[0] or shared < 180
+                or abs(control[3][-1][0] - trial[3][-1][0]) > 1
+                or control[3][-1][0] == trial[3][-1][0] and control[1] != trial[1]):
+            raise ValueError("waterfall poses or game state changed")
+        print(place, "shared poses", shared, flush=True)
+        left = root / f"{place}-4-ripples-grade"
+        right = root / (left.name + "-falls")
+        if place == "cascade":
+            print("down", check_cascade(bank_frames(left), bank_frames(right)), flush=True)
+        if place in ("elbow", "east") and bank_frames(left) != bank_frames(right):
+            raise ValueError("horizontal flow changed in waterfall build")
+        if place != "east":
+            run_pair(left, right, root / (place + ".mp4"))
 
 
 def run_pair(left, right, output):
@@ -672,6 +731,7 @@ def check_tiles(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     trials = parser.add_mutually_exclusive_group()
+    trials.add_argument("--falls", action="store_true", help="Compare cascade, observer and moving viewpoints")
     trials.add_argument("--renew", action="store_true", help="Compare one and two sources with repeated mining")
     trials.add_argument("--grade", action="store_true", help="Check channel grades, source edits and still water")
     trials.add_argument("--tiles", action="store_true", help="Check a local test tile and fallback paths")
@@ -685,6 +745,8 @@ def main():
     root = ROOT / "results/videos" / f"shallows-{secrets.token_hex(4)}"
     root.mkdir(parents=True)
     print(root, flush=True)
+    if args.falls:
+        return check_falls(root)
     if args.renew:
         return check_renewal(root)
     if args.grade:

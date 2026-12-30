@@ -86,6 +86,8 @@ pub struct Shallows {
     splits: usize,
     #[cfg(feature = "ripples")]
     phase: u8,
+    #[cfg(feature = "water-falls")]
+    falling: bool,
     waiting: bool,
     cached: Vec<Cached>,
     pub direct: bool,
@@ -208,6 +210,10 @@ impl Shallows {
         }
         self.key = Some(key);
         self.radius = 0;
+        #[cfg(feature = "water-falls")]
+        {
+            self.falling = false;
+        }
         self.waiting = false;
         if !matches!(radius, 4 | 8) || !(2..=HEIGHT + DROP as i32).contains(&y) {
             self.columns.clear();
@@ -270,10 +276,28 @@ impl Shallows {
                 }
             }
         }
+        #[cfg(feature = "water-falls")]
+        {
+            // A viewer beside the cascade can see a wall without any
+            // open, supported top. Reuse samples from the published mesh.
+            self.falling = self
+                .columns
+                .iter()
+                .any(|c| c.blocks[1] == STREAM && (c.blocks[0] == STREAM || c.blocks[2] == STREAM));
+            if self.falling {
+                self.radius = radius;
+            }
+        }
         self.direct = self.clearance();
     }
 
     fn clearance(&self) -> bool {
+        #[cfg(feature = "water-falls")]
+        if self.falling {
+            // A side face may extend above the eye, so use the full
+            // clipper and discard camera-space vertices each frame.
+            return false;
+        }
         let fraction = self.eye[1] - self.center[1] as f32;
         self.columns
             .iter()
@@ -347,46 +371,8 @@ impl Shallows {
         }
         let mut start = 0;
         for (k, q) in vertices.as_chunks::<4>().0.iter().enumerate() {
-            // +Y quads advance in Z first. -Y and side faces stay opaque.
-            if !water(q[0].pad) || q[1].xyz[2] <= q[0].xyz[2] || q[2].xyz[0] <= q[0].xyz[0] {
+            if !self.replace_face(q, x, z, view, near) {
                 continue;
-            }
-            let origin = [x, z];
-            if !self
-                .cached
-                .get(self.splits)
-                .is_some_and(|c| c.origin == origin && c.face == *q)
-            {
-                let y = q[0].xyz[1] as i32;
-                if y as f32 + near >= self.eye[1] || y < self.center[1] - DROP as i32 {
-                    continue;
-                }
-                let xs = x + q[0].xyz[0] as i32..x + q[3].xyz[0] as i32;
-                let mut zs = z + q[0].xyz[2] as i32..z + q[3].xyz[2] as i32;
-                if !zs.any(|w| {
-                    xs.clone()
-                        .any(|u| self.eligible(u, y, w, q[0].pad).is_some())
-                }) {
-                    continue;
-                }
-                if self.direct {
-                    self.discard_tail();
-                }
-                let a = self.beds.len();
-                let b = self.surfaces.len();
-                self.dirty = true;
-                if !self.replace(q, x, z, view, near) {
-                    self.beds.truncate(a);
-                    self.surfaces.truncate(b);
-                    continue;
-                }
-                if self.direct {
-                    self.cached.push(Cached {
-                        origin,
-                        face: *q,
-                        end: [self.beds.len(), self.surfaces.len()],
-                    });
-                }
             }
             if start < k * 4 {
                 opaque(&vertices[start..k * 4]);
@@ -426,6 +412,104 @@ impl Shallows {
             }
         }
         y as f32 - f32::from(drop) * 0.125
+    }
+
+    fn replace_face(&mut self, q: &[Vertex; 4], x: i32, z: i32, view: &Mat, near: f32) -> bool {
+        #[cfg(feature = "water-falls")]
+        if self.falling && q[0].pad == STREAM && q[3].xyz[1] > q[0].xyz[1] {
+            return self.falling_wall(q, x, z, view, near);
+        }
+        // +Y quads advance in Z first. Keep other faces opaque.
+        if !water(q[0].pad) || q[1].xyz[2] <= q[0].xyz[2] || q[2].xyz[0] <= q[0].xyz[0] {
+            return false;
+        }
+        let origin = [x, z];
+        if !self
+            .cached
+            .get(self.splits)
+            .is_some_and(|c| c.origin == origin && c.face == *q)
+        {
+            let y = q[0].xyz[1] as i32;
+            if y as f32 + near >= self.eye[1] || y < self.center[1] - DROP as i32 {
+                return false;
+            }
+            let xs = x + q[0].xyz[0] as i32..x + q[3].xyz[0] as i32;
+            let mut zs = z + q[0].xyz[2] as i32..z + q[3].xyz[2] as i32;
+            if !zs.any(|w| {
+                xs.clone()
+                    .any(|u| self.eligible(u, y, w, q[0].pad).is_some())
+            }) {
+                return false;
+            }
+            if self.direct {
+                self.discard_tail();
+            }
+            let a = self.beds.len();
+            let b = self.surfaces.len();
+            self.dirty = true;
+            if !self.replace(q, x, z, view, near) {
+                self.beds.truncate(a);
+                self.surfaces.truncate(b);
+                return false;
+            }
+            if self.direct {
+                self.cached.push(Cached {
+                    origin,
+                    face: *q,
+                    end: [self.beds.len(), self.surfaces.len()],
+                });
+            }
+        }
+        true
+    }
+
+    #[cfg(feature = "water-falls")]
+    fn falling_wall(&mut self, q: &[Vertex; 4], x: i32, z: i32, view: &Mat, near: f32) -> bool {
+        // Replace a single narrow, continuous vertical run. Do not
+        // stretch the V coordinate across neighbouring atlas bands.
+        let [a, h, b] = q[0].xyz.map(i32::from);
+        let [u, top, v] = q[3].xyz.map(i32::from);
+        if !(2..=4).contains(&(top - h)) || (u - a) + (v - b) != 1 {
+            return false;
+        }
+        let vertical_first = q[1].xyz[1] != q[0].xyz[1];
+        let wx = x + a - i32::from(a == u && vertical_first);
+        let wz = z + b - i32::from(b == v && !vertical_first);
+        let [cx, cy, cz] = self.center;
+        if (wx - cx).abs().max((wz - cz).abs()) > self.radius || h > cy || top < cy {
+            return false;
+        }
+        let Some(i) = self.index(wx, wz) else {
+            return false;
+        };
+        let blocks = &self.columns[i].blocks;
+        let start = usize::from(top == cy);
+        let end = ((cy - h + 1) as usize).max(2);
+        if !blocks[start..end].iter().all(|&id| id == STREAM) {
+            return false;
+        }
+        let projection = Projection {
+            view,
+            near,
+            direct: false,
+        };
+        let mut points = [Near::default(); 10];
+        for (i, j) in [0, 1, 3, 2].into_iter().enumerate() {
+            let [dx, y, dz] = q[j].xyz.map(i32::from);
+            let side = dx - a + dz - b;
+            // Keep the existing water tile. Only U repeats. Decreasing
+            // world Y increases U, so a larger phase moves texels down.
+            let uv = [
+                (-8. * y as f32 - self.phase as f32) / 128.,
+                (voxel::surface(STREAM, 3).0 as f32 + 0.5 + 15. * side as f32) / 128.,
+            ];
+            points[i] = projection.point([x + dx, y, z + dz], uv, rgb(q[j].color) | 0xff000000);
+        }
+        if !projection.append(points, &mut self.beds) {
+            return false;
+        }
+        self.dirty = true;
+        true
     }
 
     fn replace(&mut self, q: &[Vertex; 4], x: i32, z: i32, view: &Mat, near: f32) -> bool {
@@ -691,6 +775,88 @@ mod tests {
             original.extend_from_slice(v)
         });
         original
+    }
+
+    #[cfg(feature = "water-falls")]
+    #[test]
+    fn cascade_moves_down_on_all_four_walls_and_preserves_the_original_on_overflow() {
+        use core::f32::consts::{FRAC_PI_2, PI};
+        let mut g = Game::new(Terrain::islands(7));
+        for y in 81..=82 {
+            assert!(g.replace([0, y, 0], STREAM, 1));
+        }
+        for (dir, x, z, yaw) in [
+            (0, -3.5, 0.5, FRAC_PI_2),
+            (1, 4.5, 0.5, -FRAC_PI_2),
+            (4, 0.5, -3.5, PI),
+            (5, 0.5, 4.5, 0.),
+        ] {
+            let eye = [x, 82., z];
+            let mut s = Shallows::default();
+            let v = if dir < 2 {
+                top(0, 0, 2, 1, dir, STREAM)
+            } else {
+                top(0, 0, 1, 2, dir, STREAM)
+            };
+            let draw = |s: &mut Shallows, g: &Game| {
+                s.begin(g, [0, 0], eye, 4);
+                assert!(!s.direct);
+                let mut original = Vec::new();
+                s.filter(&v, 0, 0, &camera::view(eye, yaw, 0.), 0.3, |q| {
+                    original.extend_from_slice(q)
+                });
+                assert!(original.is_empty() && s.dirty && s.surfaces.is_empty());
+                assert_eq!(s.beds.len(), 6);
+                s.beds.clone()
+            };
+            g.ticks = 0;
+            let first = draw(&mut s, &g);
+            g.pending.clear();
+            g.ticks = 3;
+            let second = draw(&mut s, &g);
+            for (a, b) in first.iter().zip(&second) {
+                assert_eq!((a.xyz, a.color, a.uv[1]), (b.xyz, b.color, b.uv[1]));
+                assert_eq!(a.color >> 24, 255);
+                assert!((64.0..80.).contains(&(a.uv[1] * 128.)));
+                assert_eq!(a.uv[0] - b.uv[0], 1. / 128.);
+                assert_eq!(a.uv[0] * 128., -8. * (82. + a.xyz[1]));
+            }
+            g.ticks = 192;
+            let wrap = draw(&mut s, &g);
+            for (a, b) in first.iter().zip(wrap) {
+                assert_eq!(a.uv, b.uv);
+            }
+            s.begin(&g, [0, 0], eye, 4);
+            s.beds.resize(LIMIT, Near::default());
+            assert_eq!(submit(&mut s, &v, 0, 0, yaw), v);
+            assert_eq!(s.beds.len(), LIMIT);
+        }
+    }
+
+    #[cfg(feature = "water-falls")]
+    #[test]
+    fn cascade_leaves_high_distant_wide_and_static_walls_intact() {
+        let mut g = Game::new(Terrain::islands(7));
+        for y in 81..=82 {
+            assert!(g.replace([0, y, 0], STREAM, 1));
+        }
+        let mut s = Shallows::default();
+        for (y, z, width, height, kind) in [
+            (84., 3., 1, 2, STREAM),
+            (82., 5., 1, 2, STREAM),
+            (82., 3., 2, 2, STREAM),
+            (82., 3., 1, 1, STREAM),
+            (82., 3., 1, 5, STREAM),
+            (82., 3., 1, 2, WATER),
+        ] {
+            let v = top(0, 0, width, height, 5, kind);
+            s.begin(&g, [0, 0], [0.5, y, z], 4);
+            assert_eq!(submit(&mut s, &v, 0, 0, 0.), v);
+            assert!(s.beds.is_empty());
+        }
+        assert!(g.modify([0, 81, 0], 3));
+        s.begin(&g, [0, 0], [0.5, 82., 3.], 4);
+        assert!(!s.falling);
     }
 
     #[cfg(feature = "ripples")]

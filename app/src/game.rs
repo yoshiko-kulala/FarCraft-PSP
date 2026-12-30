@@ -1693,6 +1693,8 @@ pub unsafe fn run() {
     crate::emit("FC RIPPLES\n");
     #[cfg(feature = "water-grade")]
     crate::emit("FC GRADE\n");
+    #[cfg(feature = "water-falls")]
+    crate::emit("FC FALLS\n");
     #[cfg(feature = "renew-sources")]
     crate::emit("FC RENEW\n");
     #[cfg(feature = "wade")]

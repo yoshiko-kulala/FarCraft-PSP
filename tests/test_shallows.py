@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/automation"))
 from check_shallows import (
-    bank_shift, check_drift_wall, check_hint_changes, check_refill, check_spring_hud, turn_inputs, water_row,
+    bank_shift, cascade_shift, check_drift_wall, check_hint_changes, check_refill, check_spring_hud, turn_inputs, water_row,
 )
 
 
@@ -103,6 +103,19 @@ class ShallowsTest(unittest.TestCase):
             self.assertEqual(bank_shift([floor, frame(0), floor, frame(dx)]*20), dx)
         with self.assertRaises(ValueError):
             bank_shift([floor]*80)
+
+    def test_cascade_detects_up_and_down_with_static_edges(self):
+        def frame(offset):
+            buf = bytearray(480*124*3)
+            for y in range(56, 124):
+                for x in range(210, 270, 4):
+                    buf[(480*y+x)*3] = ((y-offset)*17) % 256
+            return buf
+
+        for motion in (-10, 0, 10):
+            self.assertEqual(cascade_shift([frame(0), frame(motion)]), motion)
+        with self.assertRaises(ValueError):
+            cascade_shift([bytes(480*124*3)]*2)
 
     def test_shore_hint_must_change_once_in_each_direction(self):
         frames = [b"walk"]*7 + [b"swim"]*62 + [b"walk"]*11
