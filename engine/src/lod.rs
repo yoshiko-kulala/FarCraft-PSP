@@ -336,6 +336,8 @@ pub struct Horizon {
     pub grid: Option<alloc::boxed::Box<SharedGrid>>,
     stride: usize,
     prepared: Option<alloc::boxed::Box<Guard>>,
+    #[cfg(any(test, feature = "splice-prefix"))]
+    upcoming: [Option<alloc::boxed::Box<Guard>>; 2],
     pub predictions: u32,
     pub reused: u32,
     group: usize,
@@ -572,6 +574,8 @@ impl Horizon {
             grid,
             stride,
             prepared: None,
+            #[cfg(any(test, feature = "splice-prefix"))]
+            upcoming: [None, None],
             predictions: 0,
             reused: 0,
             group: 0,
@@ -665,6 +669,8 @@ impl Horizon {
         #[cfg(any(test, feature = "splice-scroll"))]
         let scratch =
             scratch + self.spare_edges.as_ref().map_or(0, Vec::capacity) * size_of::<Edge>();
+        #[cfg(any(test, feature = "splice-prefix"))]
+        let scratch = scratch + self.upcoming.iter().flatten().count() * size_of::<Guard>();
         usize::from(self.prepared.is_some()) * size_of::<Guard>()
             + (self.geometry.capacity() + self.skirts.capacity()) * size_of::<FarVertex>()
             + self.patches.capacity() * size_of::<Patch>()
@@ -754,12 +760,52 @@ impl Horizon {
 
     #[cfg(any(test, feature = "splice-columns"))]
     fn anticipate_in(&mut self, t: Terrain, p: crate::simulation::Player, seconds: f32) {
+        if let Some((key, _)) = self.first_strip(t, p, seconds) {
+            self.prepare_key(t, key);
+        }
+    }
+
+    /// Use up to two idle frames before the usual one-tick prediction.
+    /// An outer strip is consumed in scan order. Prepare the third patch
+    /// three ticks ahead, the second two ticks ahead and then the first.
+    /// Never remove a queued patch or write geometry before the normal sync.
+    #[cfg(any(test, feature = "splice-prefix"))]
+    pub fn predict_strip(&mut self, t: Terrain, p: crate::simulation::Player) {
+        use crate::simulation::DT;
+        if self.deferred != 0 {
+            self.predict_next_tick(t, p);
+            return;
+        }
+        for offset in 0..=2 {
+            let Some((mut key, axis)) = self.first_strip(t, p, (offset + 1) as f32 * DT) else {
+                continue;
+            };
+            if offset == 0 {
+                self.prepare_key(t, key);
+            } else {
+                key[axis] += offset as i32;
+                let slot = offset - 1;
+                core::mem::swap(&mut self.prepared, &mut self.upcoming[slot]);
+                self.prepare_key(t, key);
+                core::mem::swap(&mut self.prepared, &mut self.upcoming[slot]);
+            }
+            break;
+        }
+    }
+
+    #[cfg(any(test, feature = "splice-columns"))]
+    fn first_strip(
+        &self,
+        t: Terrain,
+        p: crate::simulation::Player,
+        seconds: f32,
+    ) -> Option<(Key, usize)> {
         if self.deferred != 0
             || self.terrain != Some(t)
             || !self.columns
             || p.base.map(|c| c.div_euclid(4)) != self.anchor
         {
-            return;
+            return None;
         }
         let mut next = self.anchor;
         for (i, axis) in [(0, 0), (1, 2)] {
@@ -774,22 +820,34 @@ impl Horizon {
             }
         }
         if next == self.anchor {
-            return;
+            return None;
         }
         let [x, z] = next;
         let r = self.radius;
         // A new northern row precedes either side strip. When moving
         // south diagonally, the side strip starts above the new bottom row.
-        let key = if z < self.anchor[1] {
-            [x - r, z - r]
+        Some(if z < self.anchor[1] {
+            ([x - r, z - r], 0)
         } else if x != self.anchor[0] {
-            [x + (x - self.anchor[0]) * r, z - r]
+            ([x + (x - self.anchor[0]) * r, z - r], 1)
         } else {
-            [x - r, z + r]
-        };
-        self.prepare_key(t, key);
+            ([x - r, z + r], 0)
+        })
     }
+
+    #[cfg(any(test, feature = "splice-prefix"))]
+    fn upcoming_slot(&self, t: Terrain, k: Key) -> Option<usize> {
+        self.upcoming.iter().position(|slot| {
+            slot.as_ref()
+                .is_some_and(|p| p.valid && p.key == k && p.terrain == t)
+        })
+    }
+
     fn prepare_key(&mut self, terrain: Terrain, key: Key) {
+        #[cfg(any(test, feature = "splice-prefix"))]
+        if self.upcoming_slot(terrain, key).is_some() {
+            return;
+        }
         if self
             .prepared
             .as_ref()
@@ -958,6 +1016,10 @@ impl Horizon {
         let mut nodes = [(0i16, 0u16); 81];
         let step = self.step;
         let n = 16 / step;
+        #[cfg(any(test, feature = "splice-prefix"))]
+        if let Some(slot) = self.upcoming_slot(t, k) {
+            core::mem::swap(&mut self.prepared, &mut self.upcoming[slot]);
+        }
         let [low, high] = if let Some(cache) = self
             .prepared
             .as_mut()
@@ -3300,6 +3362,91 @@ fn flat_water_fan_retains_boundary_and_area() {
             }
         }
         assert!(land && wet);
+    }
+}
+
+#[test]
+fn predicting_three_patches_keeps_upload_order_and_ignores_a_wrong_island() {
+    use crate::simulation::Player;
+    let t = Terrain::islands(7);
+    for distance in [512, 1024] {
+        let mut s = Stream::new(t, 6, 8 << 20);
+        let (mut normal, mut lead) = (Horizon::new(distance), Horizon::new(distance));
+        for h in [&mut normal, &mut lead] {
+            h.enable_splice();
+            h.enable_packing();
+            h.enable_scroll_reuse(true);
+            h.enable_patch_sampling(true);
+            h.enable_fringe();
+            h.enable_columns();
+            h.enable_strips();
+            h.enable_perimeter();
+        }
+        let mut anchor = [-3, 1];
+        for [dx, dz] in [
+            [0, 1],
+            [1, 0],
+            [-1, 0],
+            [0, -1],
+            [1, 1],
+            [1, -1],
+            [-1, -1],
+            [-1, 1],
+        ] {
+            let mut player = Player::on_ground(anchor.map(|v| 4 * v), [0.25, 200., 0.25]);
+            if dx > 0 {
+                player.base[0] += 3;
+            }
+            if dz > 0 {
+                player.base[1] += 3;
+            }
+            player.velocity = [dx as f32 * 20., 0., dz as f32 * 20.];
+            s.focus(player.base, [0., -1.], [0.; 2]);
+            loop {
+                for h in [&mut normal, &mut lead] {
+                    h.sync(&s, |_| {});
+                }
+                if lead.deferred == 0 {
+                    break;
+                }
+            }
+            let (made, used) = (lead.predictions, lead.reused);
+            for pos in [0.8, 0.5, 0.25] {
+                player.pos[0] = if dx > 0 { 16. - pos } else { pos };
+                player.pos[2] = if dz > 0 { 16. - pos } else { pos };
+                lead.predict_strip(Terrain::islands(11), player);
+                lead.predict_strip(t, player);
+                lead.predict_strip(t, player);
+                assert_eq!(lead.geometry, normal.geometry);
+                assert_eq!(lead.guard, normal.guard);
+            }
+            assert_eq!(lead.predictions, made + 3);
+            assert_eq!(lead.bytes(), normal.bytes() + 3 * size_of::<Guard>());
+            for p in lead.upcoming.iter().flatten() {
+                assert!(lead.upcoming_slot(Terrain::islands(11), p.key).is_none());
+            }
+            anchor[0] += dx;
+            anchor[1] += dz;
+            s.focus(
+                [player.base[0] + dx, player.base[1] + dz],
+                [0., -1.],
+                [0.; 2],
+            );
+            for n in 1..=4 {
+                let (mut a, mut b) = (Vec::new(), Vec::new());
+                normal.sync(&s, |v| a.push(v.to_vec()));
+                lead.sync(&s, |v| b.push(v.to_vec()));
+                assert_eq!(lead.reused, used + n.min(3));
+                assert_eq!(a, b);
+                assert_eq!(lead.geometry, normal.geometry);
+                assert_eq!(lead.skirts, normal.skirts);
+                assert_eq!(lead.guard, normal.guard);
+                if n < 3 {
+                    lead.prepare_guard(t);
+                    assert_eq!(lead.predictions, made + 3);
+                }
+            }
+        }
     }
 }
 

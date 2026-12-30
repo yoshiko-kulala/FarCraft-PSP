@@ -7,10 +7,10 @@ mod graphics;
 mod replay;
 mod scene;
 const RENDER: &str = env!("FC_RENDER");
-/// All perimeter trials use the same mesher, prediction and publication rules.
+/// Collision and prediction trials share the same mesher and publication rules.
 fn seam_renderer() -> &'static str {
     match RENDER {
-        "splice-slide" => "splice-slopes",
+        "splice-slide" | "splice-prefix" => "splice-slopes",
         other => other,
     }
 }

@@ -40,6 +40,7 @@ splice-neighbors = ["splice-perimeter", "splice-rows"]
 splice-corners = ["splice-neighbors"]
 splice-slopes = ["splice-corners", "farcraft/splice-slopes"]
 splice-slide = ["splice-slopes", "farcraft/slide-tile"]
+splice-prefix = ["splice-slide", "farcraft/splice-prefix"]
 splice-rows = ["splice", "farcraft/splice-rows"]
 spans = ["farcraft/spans"]
 
