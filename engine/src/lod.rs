@@ -10,6 +10,7 @@ use crate::{
 use alloc::{vec, vec::Vec};
 #[derive(Copy, Clone, Default, Debug, PartialEq, Eq)]
 #[repr(C)]
+#[cfg_attr(feature = "splice-align", repr(align(4)))]
 pub struct FarVertex {
     pub color: u16,
     pub xyz: [i16; 3],
@@ -77,6 +78,53 @@ fn relief_limit_uses_nearest_depth_and_preserves_holes() {
         }
     }
 }
+// The PSP build of memmove steps by one byte. Keep whole vertices
+// aligned and read each source before writing a potentially overlapping
+// destination. Sources to the right of their destinations move first.
+#[cfg(any(test, feature = "splice-pack"))]
+#[inline(never)]
+fn move_seam(vertices: &mut [FarVertex], a: usize, b: usize, dest: usize) {
+    #[cfg(not(feature = "splice-wide"))]
+    vertices.copy_within(a..b, dest);
+    #[cfg(feature = "splice-wide")]
+    {
+        if dest < a {
+            for i in 0..b - a {
+                vertices[dest + i] = vertices[a + i];
+            }
+        } else {
+            for i in (0..b - a).rev() {
+                vertices[dest + i] = vertices[a + i];
+            }
+        }
+    }
+}
+
+#[test]
+fn packed_moves_allow_overlaps_and_preserve_ge_layout() {
+    assert_eq!(size_of::<FarVertex>(), 8);
+    assert_eq!(
+        core::mem::align_of::<FarVertex>(),
+        if cfg!(feature = "splice-align") { 4 } else { 2 }
+    );
+    assert_eq!(core::mem::offset_of!(FarVertex, xyz), 2);
+    let source: [FarVertex; 16] = core::array::from_fn(|i| FarVertex {
+        color: i as u16 * 401,
+        xyz: [i as i16, i as i16 - 4, -(i as i16)],
+    });
+    for n in 0..=source.len() {
+        for a in 0..=source.len() - n {
+            for dest in 0..=source.len() - n {
+                let mut actual = source;
+                move_seam(&mut actual, a, a + n, dest);
+                let mut expected = source;
+                expected[dest..dest + n].copy_from_slice(&source[a..a + n]);
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+}
+
 // At most one published owner and its four neighbours. All positions
 // refer to the original sorted edge list and the original vertex buffer.
 #[cfg(any(test, feature = "splice-pack"))]
@@ -124,15 +172,16 @@ impl Horizon {
 
         // Sources and destinations are individually ordered and disjoint.
         // Move shrinking gaps from the left, growing gaps from the right.
-        // A leftward move ends before any pending rightward source.
+        // Earlier rightward sources end before the current destination,
+        // and later ones start beyond the end of the current source.
         for &(a, b, dest) in spans {
             if dest < a && a < b {
-                self.skirts.copy_within(a..b, dest);
+                move_seam(&mut self.skirts, a, b, dest);
             }
         }
         for &(a, b, dest) in spans.iter().rev() {
             if dest > a && a < b {
-                self.skirts.copy_within(a..b, dest);
+                move_seam(&mut self.skirts, a, b, dest);
             }
         }
         self.skirts.truncate(size);

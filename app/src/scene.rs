@@ -386,12 +386,21 @@ impl Scene {
         #[cfg(feature = "splice")]
         if matches!(
             crate::RENDER,
-            "splice" | "splice-mask" | "splice-rows" | "splice-fringe" | "splice-pack"
+            "splice"
+                | "splice-mask"
+                | "splice-rows"
+                | "splice-fringe"
+                | "splice-pack"
+                | "splice-align"
+                | "splice-wide"
         ) && cull
         {
             h.enable_splice();
             #[cfg(feature = "splice-pack")]
-            if crate::RENDER == "splice-pack" {
+            if matches!(
+                crate::RENDER,
+                "splice-pack" | "splice-align" | "splice-wide"
+            ) {
                 h.enable_packing();
             }
             #[cfg(feature = "splice-rows")]
