@@ -77,6 +77,91 @@ fn relief_limit_uses_nearest_depth_and_preserves_holes() {
         }
     }
 }
+// At most one published owner and its four neighbours. All positions
+// refer to the original sorted edge list and the original vertex buffer.
+#[cfg(any(test, feature = "splice-pack"))]
+#[derive(Clone, Copy, Default)]
+struct SeamEdit {
+    slot: usize,
+    pos: usize,
+    from: usize,
+    to: usize,
+    src: usize,
+    len: usize,
+    x: i16,
+    z: i16,
+}
+
+#[cfg(any(test, feature = "splice-pack"))]
+impl Horizon {
+    pub fn enable_packing(&mut self) {
+        assert!(self.last.is_none());
+        let work = self.replacement.as_mut().unwrap();
+        // With n present neighbours, 4-n new sides and at most 3n old
+        // sides remain open. Each side emits at most 16 quads.
+        work.reserve_exact(12 * 16 * 4);
+        self.pack_seams = true;
+    }
+
+    fn pack_edits(&mut self, edits: &mut [SeamEdit], work: &[FarVertex]) {
+        // A missing owner may be inserted at the start of another change.
+        // Sorting by the ring slot preserves their reference drawing order.
+        edits.sort_unstable_by_key(|e| e.slot);
+        let mut spans = [(0, 0, 0); 6];
+        let (mut read, mut write) = (0, 0);
+        for (span, e) in spans.iter_mut().zip(edits.iter()) {
+            *span = (read, e.from, write);
+            write += e.from - read + e.len;
+            read = e.to;
+        }
+        let old = self.skirts.len();
+        spans[edits.len()] = (read, old, write);
+        let spans = &spans[..=edits.len()];
+        let size = write + old - read;
+        if size > old {
+            self.skirts.resize(size, FarVertex::default());
+        }
+
+        // Sources and destinations are individually ordered and disjoint.
+        // Move shrinking gaps from the left, growing gaps from the right.
+        // A leftward move ends before any pending rightward source.
+        for &(a, b, dest) in spans {
+            if dest < a && a < b {
+                self.skirts.copy_within(a..b, dest);
+            }
+        }
+        for &(a, b, dest) in spans.iter().rev() {
+            if dest > a && a < b {
+                self.skirts.copy_within(a..b, dest);
+            }
+        }
+        self.skirts.truncate(size);
+        // Install replacements after every live source has been consumed.
+        // Change edge indices back to front to preserve earlier positions.
+        for (e, &(_, _, end)) in edits.iter().zip(&spans[1..]).rev() {
+            self.skirts[end - e.len..end].copy_from_slice(&work[e.src..e.src + e.len]);
+            let old = e.to - e.from;
+            if e.len == 0 {
+                self.edges.remove(e.pos);
+            } else if old == 0 {
+                self.edges.insert(
+                    e.pos,
+                    Edge {
+                        x: e.x,
+                        z: e.z,
+                        end: e.from,
+                    },
+                );
+            }
+            if e.len != old {
+                for edge in &mut self.edges[e.pos..] {
+                    edge.end = edge.end - old + e.len;
+                }
+            }
+        }
+    }
+}
+
 struct Edge {
     x: i16,
     z: i16,
@@ -231,6 +316,8 @@ pub struct Horizon {
     replacement: Option<Vec<FarVertex>>,
     #[cfg(any(test, feature = "splice-rows"))]
     row_seams: bool,
+    #[cfg(any(test, feature = "splice-pack"))]
+    pack_seams: bool,
     pub count: usize,
     pub changes: u32,
     pub fallback: usize,
@@ -442,6 +529,8 @@ impl Horizon {
             replacement: None,
             #[cfg(any(test, feature = "splice-rows"))]
             row_seams: false,
+            #[cfg(any(test, feature = "splice-pack"))]
+            pack_seams: false,
             changes: 0,
             fallback: 0,
             updates: 0,
@@ -961,6 +1050,15 @@ impl Horizon {
             self.changes += 1;
         }
         let mut work = self.replacement.take().unwrap();
+        #[cfg(any(test, feature = "splice-pack"))]
+        let mut edits = [SeamEdit::default(); 5];
+        #[cfg(any(test, feature = "splice-pack"))]
+        let mut used = 0;
+        #[cfg(any(test, feature = "splice-pack"))]
+        let pack = self.pack_seams;
+        #[cfg(not(any(test, feature = "splice-pack")))]
+        let pack = false;
+        work.clear();
         let capacity = self.skirts.capacity();
         let mut first = usize::MAX;
         let mut last = 0;
@@ -986,16 +1084,39 @@ impl Horizon {
             } else {
                 start
             };
-            work.clear();
+            if !pack {
+                work.clear();
+            }
+            let src = work.len();
             if sides != 0 {
                 self.stitch(s, s.center, slot, sides, &mut work);
             }
-            if self.skirts[start..end] == work[..] {
+            if self.skirts[start..end] == work[src..] {
                 continue;
             }
             let old = end - start;
-            let count = work.len();
+            let count = work.len() - src;
             first = first.min(start);
+            #[cfg(any(test, feature = "splice-pack"))]
+            if pack {
+                edits[used] = SeamEdit {
+                    slot,
+                    pos,
+                    from: start,
+                    to: end,
+                    src,
+                    len: count,
+                    x: ((key[0] - s.center[0]) * 16) as i16,
+                    z: ((key[1] - s.center[1]) * 16) as i16,
+                };
+                used += 1;
+                last = if old == count {
+                    last.max(end)
+                } else {
+                    usize::MAX
+                };
+                continue;
+            }
             if count == old {
                 self.skirts[start..end].copy_from_slice(&work);
                 last = last.max(end);
@@ -1018,6 +1139,10 @@ impl Horizon {
             for edge in &mut self.edges[pos..] {
                 edge.end = edge.end - old + count;
             }
+        }
+        #[cfg(any(test, feature = "splice-pack"))]
+        if used > 0 {
+            self.pack_edits(&mut edits[..used], &work);
         }
         self.replacement = Some(work);
         // A growth can relocate the allocation. Flush it in full in that
@@ -1922,6 +2047,75 @@ fn spliced_seams_with_local_masks_match_after_scroll_and_multi_publish() {
 }
 
 #[test]
+fn packed_seams_match_rebuilding_five_ranges_with_and_without_gaps() {
+    // Include insertions sharing an index with a removal, and both
+    // directions of overlap within a single buffer.
+    let mut h = Horizon::new(256);
+    let sizes = [(0, 2), (2, 0), (1, 3), (3, 1), (1, 1)];
+    let vertex = |color: u16| FarVertex { color, xyz: [0; 3] };
+    for gap in [false, true] {
+        for mut code in 0..sizes.len().pow(5) {
+            h.skirts.clear();
+            h.edges.clear();
+            let mut edits = [SeamEdit::default(); 5];
+            let mut work = Vec::new();
+            let mut expected = Vec::new();
+            let mut ends = Vec::new();
+            for (i, change) in edits.iter_mut().enumerate() {
+                let (old, len) = sizes[code % sizes.len()];
+                code /= sizes.len();
+                let x = i as i16 * 2;
+                let start = h.skirts.len();
+                *change = SeamEdit {
+                    slot: i,
+                    pos: h.edges.len(),
+                    from: start,
+                    to: start + old,
+                    src: work.len(),
+                    len,
+                    x,
+                    z: 0,
+                };
+                if old > 0 {
+                    h.skirts.resize(start + old, vertex(i as u16));
+                    h.edges.push(Edge {
+                        x,
+                        z: 0,
+                        end: h.skirts.len(),
+                    });
+                }
+                let value = vertex(10 + i as u16);
+                work.resize(work.len() + len, value);
+                if len > 0 {
+                    expected.resize(expected.len() + len, value);
+                    ends.push((x, expected.len()));
+                }
+                if gap || i == 4 {
+                    let v = vertex(20 + i as u16);
+                    h.skirts.push(v);
+                    h.edges.push(Edge {
+                        x: x + 1,
+                        z: 0,
+                        end: h.skirts.len(),
+                    });
+                    expected.push(v);
+                    ends.push((x + 1, expected.len()));
+                }
+            }
+            edits.reverse();
+            h.pack_edits(&mut edits, &work);
+            assert_eq!(h.skirts, expected);
+            assert!(h.edges.iter().map(|e| (e.x, e.end)).eq(ends));
+        }
+    }
+}
+
+#[test]
+fn spliced_seams_with_packed_edits_preserve_order_and_uploads() {
+    verify_splices(Some(Horizon::enable_packing));
+}
+
+#[test]
 fn spliced_seams_with_ordered_guard_preserve_order_and_uploads() {
     verify_splices(Some(Horizon::enable_fringe));
 }
@@ -1944,7 +2138,9 @@ fn verify_splices(extra: Option<fn(&mut Horizon)>) {
         }
         assert_eq!(
             fast.bytes(),
-            full.bytes() + 256 * size_of::<FarVertex>() + fast.guard.capacity() * size_of::<Key>()
+            full.bytes()
+                + (if fast.pack_seams { 768 } else { 256 }) * size_of::<FarVertex>()
+                + fast.guard.capacity() * size_of::<Key>()
         );
         // Force reallocations. Apply only the actual cache writeback spans
         // to an independent buffer to detect stale or relocated vertices.

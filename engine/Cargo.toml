@@ -9,6 +9,7 @@ license = "MIT"
 aged = []
 aged-ring = ["aged"]
 splice = []
+splice-pack = ["splice"]
 splice-rows = ["splice"]
 fringe = []
 footprint = []

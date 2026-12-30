@@ -769,7 +769,7 @@ class AutomationTest(unittest.TestCase):
     def test_replays_are_rejected_before_device_access(self):
         from contextlib import redirect_stderr
         from io import StringIO
-        for mode in ("paced", "staged", "ahead", "ranges", "crop", "window", "splice", "fringe", "footprint", "splice-mask", "splice-rows", "splice-fringe", "aged", "aged-ring", "carry", "postwait", "postwait30"):
+        for mode in ("paced", "staged", "ahead", "ranges", "crop", "window", "splice", "fringe", "footprint", "splice-mask", "splice-rows", "splice-fringe", "splice-pack", "aged", "aged-ring", "carry", "postwait", "postwait30"):
             argv = ["run_benchmark.py", "--target", "psp", "--scenario", "glide",
                     "--mode", "high", "--renderer", mode]
             with patch.object(sys, "argv", argv), patch.object(runner, "run_one") as run:
