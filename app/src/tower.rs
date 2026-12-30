@@ -1,4 +1,4 @@
-//! A short, read-only benchmark of a running trap.
+//! Short, read-only benchmarks of running traps and channel transport.
 //! Gameplay owns the equipment, creatures, drops and inventory.
 use crate::{clock, emit, game, RUN};
 use alloc::string::String;
@@ -22,6 +22,7 @@ pub(super) struct Trial {
     observed: u32,
     first: [u32; 2],
     stock: [u32; 2],
+    swimmer_x: i32,
     falling: u8,
     peak: usize,
     states: [[u32; 2]; 3],
@@ -64,6 +65,7 @@ impl Trial {
             observed: u32::MAX,
             first,
             stock: first,
+            swimmer_x: g.player.xyz()[0],
             falling: 0,
             peak: 0,
             states: [[0; 2]; 3],
@@ -85,6 +87,10 @@ impl Trial {
     }
 
     pub(super) fn observe(&mut self, g: &Game) {
+        if crate::VIEW == "current" {
+            self.swimmer_x = g.player.xyz()[0];
+            return;
+        }
         // Physical updates happen every sixth tick. Read only the four
         // destination boxes and the active bodies once per observed step.
         if self.observed == g.ticks / 6 {
@@ -140,7 +146,9 @@ impl Trial {
 
     pub(super) unsafe fn hud(&self, line: &mut String) {
         line.clear();
-        if crate::VIEW == "tower-deck" {
+        if crate::VIEW == "current" {
+            write!(line, "CURRENT  X 14 TO {}\0", self.swimmer_x).unwrap();
+        } else if crate::VIEW == "tower-deck" {
             write!(line, "NIGHT TRAP  PLUME {}\0", self.stock[0]).unwrap();
         } else {
             write!(
@@ -165,6 +173,23 @@ impl Trial {
         };
         let us = clock().wrapping_sub(start);
         line.clear();
+        if crate::VIEW == "current" {
+            writeln!(
+                line,
+                "PV {RUN} CURRENT {} {} {} {crc} {} {} {} {} {} {us}",
+                g.ticks - self.start,
+                g.player.pos[0].to_bits(),
+                data.len(),
+                g.life.hp,
+                g.life.breath,
+                g.sim.blocked as u8,
+                g.sim.deferred,
+                recovered as u8
+            )
+            .unwrap();
+            emit(line);
+            return;
+        }
         writeln!(
             line,
             "PV {RUN} TOWER {} {} {} {} {} {} {} {} {} {} {} {} {crc} {} {} {} {} {} {us}",

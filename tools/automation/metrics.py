@@ -113,6 +113,9 @@ def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
 
 
 TOWER_VIEWS = ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck")
+SAVE_TRIALS = (*TOWER_VIEWS, "current")
+CURRENT_FIELDS = ("drift_ticks", "ticks", "player_x", "player_y", "player_z", "local_x_bits",
+                  "ram_save_bytes", "current_crc32")
 TOWER_FIELDS = ("tower_ticks", "tower_end", "upper", "lower", "plume", "grain", "basalt",
                 "nodes", "bodies", "blocked", "deferred", "ram_save_bytes", "tower_crc32")
 
@@ -164,6 +167,18 @@ def cutter_metrics(values, frames, total=None, *, batch=False):
     if not 0 < delivered <= (3 if batch else 1) * frames or total is not None and total != delivered:
         raise ValueError("unaccounted cutter updates")
     return data
+
+
+def check_trial_reference(row, text):
+    if "drift_ticks" not in row:
+        return check_tower_reference(row, text)
+    samples = [line.split()[1:] for line in text.splitlines() if line.startswith("CURRENT ")]
+    if (len(samples) != 241 or any(len(s) != len(CURRENT_FIELDS)
+            or int(s[0]) != i or int(s[1]) != 90+i for i, s in enumerate(samples))
+            or list(map(int, samples[0][2:6])) != [14, 81, 8, 1097334784]):
+        raise ValueError("incomplete channel or different starting position")
+    if [row[k] for k in CURRENT_FIELDS] != list(map(int, samples[row["drift_ticks"]])):
+        raise ValueError("channel save or position disagrees with PC")
 
 
 def check_tower_reference(row, text):
@@ -235,6 +250,20 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 or not 0 <= state["player_y"] <= 384):
             raise ValueError("unexpected simulation state")
         result.update(state)
+    if view == "current":
+        if (scenario != "walk" or seconds != 4 or seed != 7 or renderer != "stable"
+                or radius != 6 or far != 512 or rows[1][:1] != ["CURRENT"]):
+            raise ValueError("missing four-second channel trial")
+        fields = ("drift_ticks", "local_x_bits", "ram_save_bytes", "current_crc32", "hp", "breath",
+                  "blocked", "deferred", "ram_restored", "ram_check_us")
+        swim = dict(zip(fields, map(int, rows.pop(1)[1:]), strict=True))
+        if (not 210 <= swim["drift_ticks"] <= 240 or state["ticks"] != 90 + swim["drift_ticks"]
+                or (state["player_x"], state["player_y"], state["player_z"]) != (19, 81, 8)
+                or state["impacts"] or result["rejected"] or result["center_misses"]
+                or swim["hp"] != 20 or swim["breath"] != 100 or swim["blocked"] or swim["deferred"]
+                or swim["ram_restored"] != 1 or swim["ram_check_us"] <= 0):
+            raise ValueError("incomplete channel crossing or restore")
+        result.update(swim)
     if view in TOWER_VIEWS:
         if rows[1][:1] != ["TOWER"] or scenario != "walk" or seconds != 4:
             raise ValueError("missing tower measurements")

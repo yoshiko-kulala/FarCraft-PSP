@@ -973,8 +973,33 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tower_metrics(bad, view="tower-deck")
 
+    def test_channel_requires_current_tick_pose_and_ram_restore(self):
+        from metrics import check_trial_reference
+        log = ("PV abc START build head\n"
+               "PV abc GE walk baseline 4 2 1 1 24 24000 32 12 100 4 50 100 20 10\n"
+               "PV abc STREAM 7 182 0 0 100 0 0 1\n"
+               "PV abc LOD 512 6 100 1 0 361\n"
+               "PV abc PLAYER 328 19 81 8 0 0\n"
+               "PV abc CURRENT 238 1078204385 1234 993 20 100 0 0 1 400\n"
+               "PV abc US" + " 33366" * 120 + "\n"
+               "PV abc END 120 4003920 2000 1500 222 111 55 1 0 -1\n")
+        def measure(raw):
+            return parse(raw, "abc", "build", "head", 4, "walk", view="current")
+        row = measure(log)
+        ref = "CURRENT 0 90 14 81 8 1097334784 1234 800\n" + "".join(
+            f"CURRENT {i} {i+90} 19 81 8 1078204385 1234 993\n" for i in range(1, 241))
+        check_trial_reference(row, ref)
+        for bad in (ref[50:], ref.replace("14 81", "15 81"), ref.replace("993", "996"),
+                    ref.replace("4385", "4384"), ref.replace("238 328", "239 328")):
+            with self.assertRaises(ValueError):
+                check_trial_reference(row, bad)
+        for old, new in [("238", "237"), ("19 81", "18 81"), ("1 400", "0 400"),
+                         ("20 100", "19 100"), ("0 0 1 400", "0 1 1 400"), ("CURRENT", "TOWER")]:
+            with self.assertRaises(ValueError):
+                measure(log.replace(old, new))
+
     def test_tower_cannot_repeat_or_change_load_on_psp(self):
-        for view in ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck"):
+        for view in ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck", "current"):
             self.check_tower_args(view)
 
     def check_tower_args(self, view):

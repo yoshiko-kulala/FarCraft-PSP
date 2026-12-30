@@ -134,6 +134,7 @@ unsafe fn benchmark() {
             | "tower-unload"
             | "tower-water"
             | "tower-deck"
+            | "current"
     ) {
         farcraft::terrain::Terrain::islands(seed)
     } else {
@@ -189,6 +190,7 @@ unsafe fn benchmark() {
                 | "tower-unload"
                 | "tower-water"
                 | "tower-deck"
+                | "current"
         ) {
             let g = session.as_ref().unwrap();
             scene.preload_with(
@@ -371,6 +373,7 @@ unsafe fn benchmark() {
                         | "tower-unload"
                         | "tower-water"
                         | "tower-deck"
+                        | "current"
                 ) {
                     return tower.input(tick);
                 }

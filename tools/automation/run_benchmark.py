@@ -16,7 +16,7 @@ import sys
 import tempfile
 from time import monotonic, sleep
 
-from metrics import CROSSING_MODES, TOWER_VIEWS, check_power, check_tower_reference, parse, memory_snapshot, postwait_metrics
+from metrics import CROSSING_MODES, SAVE_TRIALS, check_power, check_trial_reference, parse, memory_snapshot, postwait_metrics
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / ".local"
@@ -149,10 +149,10 @@ def device(row, folder, prx, history):
         before = link.call("psp_memory_info")
         row["partition_bytes"], row["free_before"], row["largest_before"] = memory_snapshot(before)
         memory_snapshot(before, row.get("expected_partition"))
-        if row.get("view") in TOWER_VIEWS and (
+        if row.get("view") in SAVE_TRIALS and (
                 not row.get("tower_emulated") or (power["cpuMHz"], power["busMHz"]) != (222, 111)
                 or row["largest_before"] < 48 * 1024 * 1024):
-            raise RuntimeError("tower preflight differs from the tested profile")
+            raise RuntimeError("save trial preflight differs from the tested profile")
         cursor = link.call("psp_get_logs", stream="stdout")["nextCursor"]
         started = monotonic()
         row["phase"] = "launch"
@@ -207,7 +207,7 @@ def emulate(row, folder, output):
                        timeout=row["duration_s"] * 15 + 30)
 
 
-def check_tower_prx(row, folder, output, prx):
+def check_trial_prx(row, folder, output, prx):
     """Exercise the precise HostFS payload in PPSSPP before touching the bridge."""
     fixture = ROOT / "build/tower" / (row["run_id"] + ".fcs")
     if fixture.read_bytes() not in prx:
@@ -219,7 +219,7 @@ def check_tower_prx(row, folder, output, prx):
             or any(s.startswith(("__sceKernelExitGame", "__scePowerSet", "__sceKernelLoadExec", "__sceNet"))
                    for s in imports)
             or {s for s in imports if s.startswith("__sceIo")} - {"__sceIoWrite_stub", "__sceIoChdir_stub"}):
-        raise ValueError("unsafe tower module imports")
+        raise ValueError("unsafe save trial module imports")
     home = folder / "emulator"
     home.mkdir()
     # Self-unload leaves the emulator running without a game. Bound it
@@ -233,9 +233,9 @@ def check_tower_prx(row, folder, output, prx):
                        stdout=f, stderr=subprocess.STDOUT, timeout=55, check=True)
     text = log.read_text()
     sample = parse(text, row["run_id"], row["build_id"], row["git"][:12], 4, "walk", view=row["view"], renderer=row["renderer"])
-    check_tower_reference(sample, fixture.with_suffix(".fcs.txt").read_text())
+    check_trial_reference(sample, fixture.with_suffix(".fcs.txt").read_text())
     if verify(output, "farcraft-psp.prx") != prx:
-        raise ValueError("tower PRX changed during emulation")
+        raise ValueError("save trial PRX changed during emulation")
     row["tower_emulated"] = True
 
 
@@ -260,9 +260,9 @@ def run_one(row, folder, history):
     prx = verify(output, "farcraft-psp.prx" if app else "pvhello.prx")
     row["prx_bytes"] = len(prx)
     row["prx_sha256"] = hashlib.sha256(prx).hexdigest()
-    if row["view"] in TOWER_VIEWS and row["target"] == "psp":
+    if row["view"] in SAVE_TRIALS and row["target"] == "psp":
         row["phase"] = "emulation"
-        check_tower_prx(row, folder, output, prx)
+        check_trial_prx(row, folder, output, prx)
     row["phase"] = "connection"
     if row["target"] == "psp":
         device(row, folder, prx, history)
@@ -279,9 +279,9 @@ def run_one(row, folder, history):
     timeline = [] if row.get("timeline") else None
     row.update(parse(raw_log, row["run_id"], row["build_id"],
                      row["git"][:12], row["duration_s"], row["scenario"], row["mode"], row["seed"], row["view"], row["detail_radius"], row["far_m"], row["renderer"], timeline=timeline))
-    if row["view"] in TOWER_VIEWS:
+    if row["view"] in SAVE_TRIALS:
         oracle = ROOT / "build/tower" / (row["run_id"] + ".fcs.txt")
-        check_tower_reference(row, oracle.read_text())
+        check_trial_reference(row, oracle.read_text())
         row["tower_pc_match"] = True
     if timeline:
         with (folder / "timeline.csv").open("w", newline="") as stream:
@@ -342,7 +342,7 @@ def main():
     parser.add_argument("--capture", action="store_true")
     parser.add_argument("--timeline", action="store_true",
                         help="save per-frame CPU and wait times in a PPSSPP flight")
-    parser.add_argument("--view", choices=("full",*TOWER_VIEWS,"archive","workshop","relamp","geology","underground","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
+    parser.add_argument("--view", choices=("full",*SAVE_TRIALS,"archive","workshop","relamp","geology","underground","still","spin","fixed","faronly","nearonly","nohud","sky"), default="full")
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
@@ -378,22 +378,22 @@ def main():
         parser.error("streaming list replays require PPSSPP, full view, Balanced and 14 ms")
     if args.renderer in ("linear", "direct", "buffered", "pipeline") and (args.view != "fixed" or args.target != "ppsspp"):
         parser.error("command list diagnostics require PPSSPP and --view fixed")
-    if args.renderer in TOWER_TRIALS and args.view not in TOWER_VIEWS:
+    if args.renderer in TOWER_TRIALS and args.view not in SAVE_TRIALS:
         parser.error("tower experiments require a tower view")
-    if args.view == "tower-deck" and args.renderer != "stable":
-        parser.error("tower-deck uses the stable renderer")
+    if args.view in ("tower-deck", "current") and args.renderer != "stable":
+        parser.error("the deck and channel trials use the stable renderer")
     if (args.view == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
             or args.renderer == "sky-shallows" and args.view != "tower-water"):
         parser.error("select the water channel with sky-cycle or sky-shallows")
     if (args.view == "tower-lines" and args.renderer not in CUTTER_TRIALS
             or args.renderer in BANK_TRIALS and args.view != "tower-lines"):
         parser.error("select a matching tower-lines renderer")
-    if args.view in TOWER_VIEWS and (
+    if args.view in SAVE_TRIALS and (
             args.scenario != "walk" or args.duration != 4 or args.seed != 7 or args.repeat != 1
             or args.renderer not in ("stable", *TOWER_TRIALS) or args.budget_ms != 14 or args.terrain != "balanced"
             or args.clip != "standard" or args.rust_opt or args.target == "psp" and (
                 args.partition_mib != 55 or args.capture)):
-        parser.error("tower requires one four-second Balanced walk with seed 7, "
+        parser.error("save trial requires one four-second Balanced walk with seed 7, "
                      "on PSP use --partition-mib 55 without capture")
     if args.view in ("geology","underground") and args.target!="ppsspp":
         parser.error("geology diagnostic requires PPSSPP")

@@ -24,7 +24,7 @@ seam_modes="${seam_traces}|footprint|splice-mask|splice-rows"
 tower_modes='sky-limit|sky-copy|sky-merge|sky-slabs|sky-window|sky-cycle|sky-shallows|sky-fair|sky-bank|sky-batch|sky-initial'
 [[ $FC_RENDER =~ ^(stable|${tower_modes}|carts|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|crop|window|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|tileedges|gridfar|${seam_modes}|aged|aged-ring|postwait|postwait30|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|carry|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
 export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}
-[[ $FC_VIEW =~ ^(full|tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|archive|workshop|relamp|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
+[[ $FC_VIEW =~ ^(full|tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|current|archive|workshop|relamp|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
 [[ $FC_RADIUS =~ ^(4|6|8)$ && $FC_FAR =~ ^(512|1024)$ ]] || exit 2
 if [[ $FC_VIEW =~ ^(geology|underground)$ && $target != ppsspp ]]; then exit 2; fi
 if [[ $FC_RENDER =~ ^(${seam_modes})$ ]]; then
@@ -70,9 +70,10 @@ export FC_PER_TICK=${FC_PER_TICK:-0}
 [[ $FC_PER_TICK == 0 || ( $FC_PER_TICK == 1 && $FC_COVERAGE == 1 ) ]] || exit 2
 export FC_SEED=${FC_SEED:-7}
 export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
-tower_view='^(tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck)$'
+tower_view='^(tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|current)$'
 if [[ $FC_RENDER =~ ^(${tower_modes})$ && ! $FC_VIEW =~ $tower_view ]]; then exit 2; fi
 if [[ $FC_MODE =~ $tower_view && $FC_VIEW != "$FC_MODE" ]]; then exit 2; fi
+if [[ $FC_VIEW == current && ( $FC_SCENE != walk || $FC_RENDER != stable ) ]]; then exit 2; fi
 if [[ $FC_VIEW == tower-deck && $FC_RENDER != stable ]]; then exit 2; fi
 if [[ $FC_VIEW == tower-water && ! $FC_RENDER =~ ^(sky-cycle|sky-shallows)$ ]]; then exit 2; fi
 if [[ $FC_RENDER == sky-shallows && $FC_VIEW != tower-water ]]; then exit 2; fi
@@ -88,6 +89,7 @@ if [[ $FC_VIEW =~ $tower_view ]]; then
     mkdir -p build/tower
     export FC_TOWER="$ROOT/build/tower/$PV_RUN.fcs"
     tower_example=foundry
+    if [[ $FC_VIEW == current ]]; then tower_example=current; fi
     if [[ $FC_VIEW == tower-deck ]]; then tower_example=natural_trap; fi
     cargo run --release --quiet --locked --manifest-path engine/Cargo.toml \
         --features poll-depots --example "$tower_example" -- "--$FC_VIEW" "$FC_TOWER" > "$FC_TOWER.txt"

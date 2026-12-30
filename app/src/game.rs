@@ -400,7 +400,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
         );
     }
     if crate::SCENE == "play"
-        || matches!(crate::VIEW, "workshop" | "relamp" | "tower-deck")
+        || matches!(crate::VIEW, "workshop" | "relamp" | "tower-deck" | "current")
         || matches!(crate::MODE, "workshop" | "relamp")
     {
         scene.daylight = game.sun();
