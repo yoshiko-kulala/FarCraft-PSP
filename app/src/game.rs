@@ -1004,6 +1004,8 @@ pub(crate) unsafe fn overlay(
     }
 }
 pub unsafe fn run() {
+    #[cfg(feature = "play-preview")]
+    crate::emit("FC PREVIEW QUADS\n");
     if env!("PV_LINK") == "0" {
         psp::enable_home_button();
     }
@@ -1145,7 +1147,7 @@ pub unsafe fn run() {
                         // replaces the world. Compare both edit maps here.
                         let mut kept = if !linked
                             && !cold_load
-                            && crate::RENDER == "stable"
+                            && (crate::RENDER == "stable" || cfg!(feature = "play-preview"))
                             && option_env!("FC_ROOM_TRACE") != Some("1")
                             && game.terrain == s.terrain
                             && game.pending.is_empty()

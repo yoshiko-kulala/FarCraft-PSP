@@ -389,7 +389,13 @@ impl Scene {
             h.enable_footprint();
         }
         #[cfg(any(feature = "fringe", feature = "splice"))]
-        let horizon_mode = crate::horizon_renderer();
+        // Dense islands can trade patch vertices for detailed meshes.
+        // The shared grid does not use the per-chunk corner layout.
+        let horizon_mode = if reserved {
+            "stable"
+        } else {
+            crate::horizon_renderer()
+        };
         #[cfg(feature = "fringe")]
         if matches!(
             horizon_mode,
@@ -497,7 +503,7 @@ impl Scene {
             }
         }
         #[cfg(feature = "splice-xz")]
-        if matches!(crate::RENDER, "splice-xz" | "splice-quads") {
+        if !reserved && matches!(crate::RENDER, "splice-xz" | "splice-quads") {
             h.keep_local_axes();
         }
         if matches!(crate::RENDER, "origin" | "batch") {
@@ -514,6 +520,12 @@ impl Scene {
                 detail_upload(&mut self.copies, stream, i);
             }
         }
+        #[cfg(feature = "play-preview")]
+        crate::emit(if reserved {
+            "FC GRID SHARED\n"
+        } else {
+            "FC GRID PATCHES\n"
+        });
         sync(&mut h, stream, &mut self.copies);
         ge::writeback(&h.strip);
         if let Some(grid) = &h.grid {
@@ -644,7 +656,13 @@ impl Scene {
                 return;
             }
         }
-        let horizon_mode = crate::horizon_renderer();
+        let horizon_mode = if cfg!(feature = "play-preview")
+            && self.horizon.as_ref().is_some_and(|h| h.grid.is_some())
+        {
+            "stable"
+        } else {
+            crate::horizon_renderer()
+        };
         let lead = matches!(
             horizon_mode,
             "splice-lead" | "splice-lead-strips" | "splice-cross"
@@ -1303,7 +1321,7 @@ fn sharing_enabled() -> bool {
 fn grid_reserve_enabled() -> bool {
     env!("PV_LINK") == "0"
         && crate::SCENE == "play"
-        && crate::RENDER == "stable"
+        && (crate::RENDER == "stable" || cfg!(feature = "play-preview"))
         && option_env!("FC_ROOM_TRACE") != Some("1")
         && matches!(
             effective_allocation(),

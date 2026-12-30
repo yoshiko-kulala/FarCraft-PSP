@@ -165,7 +165,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     let tracing = option_env!("FC_ROOM_TRACE") == Some("1") && env!("PV_LINK") == "0";
     let stride = tracing && option_env!("FC_ROOM_STRIDE") == Some("1");
     let ordinary = !tracing
-        && crate::RENDER == "stable"
+        && (crate::RENDER == "stable" || cfg!(feature = "play-preview"))
         && env!("PV_LINK") == "0"
         && option_env!("FC_ROOM_LOAD") == Some("reuse");
     let reuse = ordinary || (tracing && option_env!("FC_ROOM_REUSE") == Some("1"));

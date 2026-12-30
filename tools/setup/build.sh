@@ -27,7 +27,10 @@ export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}
 [[ $FC_RADIUS =~ ^(4|6|8)$ && $FC_FAR =~ ^(512|1024)$ ]] || exit 2
 if [[ $FC_VIEW =~ ^(geology|underground)$ && $target != ppsspp ]]; then exit 2; fi
 if [[ $FC_RENDER =~ ^(${seam_modes})$ ]]; then
-    [[ $target == ppsspp && $language == rust && ${FC_SCENE:-} =~ ^(walk|glide|build|movie)$ ]] || exit 2
+    [[ $target == ppsspp && $language == rust &&
+       ( ${FC_SCENE:-} =~ ^(walk|glide|build|movie)$ ||
+         ( ${FC_SCENE:-} == play && $FC_RENDER == splice-quads && $FC_VIEW == full &&
+           $FC_RADIUS == 6 && $FC_FAR == 512 && $FC_BUDGET == 14 && $FC_CLIP == standard ) ) ]] || exit 2
 fi
 if [[ $FC_RENDER =~ ^(linear|direct|buffered|pipeline)$ ]]; then
     [[ $target == ppsspp && $FC_VIEW == fixed && ${FC_SCENE:-} == walk ]] || exit 2
@@ -128,6 +131,9 @@ export FC_ROOM_TRANSFER=${FC_ROOM_TRANSFER:-classic}
 if [[ $FC_ROOM_TRANSFER != classic ]]; then
     [[ $FC_ROOM_TRACE == 1 && $FC_ROOM_TRANSFER =~ ^(packed|paced|auto)$ ]] || exit 2
 fi
+if [[ $FC_SCENE == play && $FC_RENDER == splice-quads ]]; then
+    [[ $FC_ROOM_TRACE == 0 && $FC_RESTORE_TRIAL == off && $FC_POOL == auto ]] || exit 2
+fi
 if [[ $FC_ROOM_TRACE != 0 ]]; then
     [[ $FC_ROOM_TRACE == 1 && $FC_SCENE == play && $target == ppsspp && $language == rust ]] || exit 2
 fi
@@ -172,7 +178,10 @@ else
     if [[ $FC_SCENE != hello ]]; then
         cd app
         out=$ROOT/build/farcraft
-        if [[ $FC_SCENE == play ]]; then out=$ROOT/build/demo-$target; fi
+        if [[ $FC_SCENE == play ]]; then
+            out=$ROOT/build/demo-$target
+            if [[ $FC_RENDER == splice-quads ]]; then out=$ROOT/build/preview-ppsspp; fi
+        fi
         if [[ $FC_ROOM_TRACE == 1 ]]; then
             out=$ROOT/build/trace-ppsspp
             if [[ $FC_ROOM_TRANSFER != classic ]]; then out=$out-$FC_ROOM_TRANSFER; fi
@@ -241,10 +250,17 @@ else
         if [[ $FC_RENDER =~ ^(stride|strata|relight)$ ]]; then
             features+=(--features farcraft/lamp-stride)
         fi
+        if [[ $FC_SCENE == play && $FC_RENDER == splice-quads ]]; then
+            features+=(--features play-preview)
+        fi
         cargo psp --release --locked "${features[@]}"
         cp target/mipsel-sony-psp/release/farcraft-psp.prx "$out/farcraft-psp.prx"
         if [[ $FC_SCENE == play ]]; then
-            mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00001 "FarCraft PSP" "$out/PARAM.SFO"
+            if [[ $FC_RENDER == splice-quads ]]; then
+                mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00002 "FarCraft PSP - PPSSPP Preview" "$out/PARAM.SFO"
+            else
+                mksfoex -d MEMSIZE=1 -s DISC_ID=FCRT00001 "FarCraft PSP" "$out/PARAM.SFO"
+            fi
             pack-pbp "$out/EBOOT.PBP" "$out/PARAM.SFO" NULL NULL NULL NULL NULL "$out/farcraft-psp.prx" NULL
         else
             cp target/mipsel-sony-psp/release/EBOOT.PBP "$out"

@@ -14,6 +14,7 @@ struct Store {
     root: &'static CStr,
     files: [&'static CStr; 2],
 }
+#[cfg(not(feature = "play-preview"))]
 const INTERNAL: Store = Store {
     device: c"ef0:",
     root: c"ef0:/PSP/FARCRAFT_DEV",
@@ -22,6 +23,7 @@ const INTERNAL: Store = Store {
         c"ef0:/PSP/FARCRAFT_DEV/B.FCS",
     ],
 };
+#[cfg(not(feature = "play-preview"))]
 const STICK: Store = Store {
     device: c"ms0:",
     root: c"ms0:/PSP/FARCRAFT_DEV",
@@ -35,7 +37,8 @@ unsafe fn directory(path: &CStr) -> bool {
     let f = sceIoDopen(path.as_ptr().cast());
     f.0 >= 0 && sceIoDclose(f) >= 0
 }
-unsafe fn open(create: bool, world: usize) -> Result<Store, Error> {
+#[cfg(not(feature = "play-preview"))]
+unsafe fn select_store(world: usize) -> Result<Store, Error> {
     let mut s = if directory(c"ef0:/PSP") {
         INTERNAL
     } else {
@@ -62,6 +65,36 @@ unsafe fn open(create: bool, world: usize) -> Result<Store, Error> {
         ],
         _ => return Err(Error::Protected),
     };
+    Ok(s)
+}
+
+#[cfg(feature = "play-preview")]
+unsafe fn select_store(world: usize) -> Result<Store, Error> {
+    // Keep even read-only probes away from the normal save generations.
+    let files = match world {
+        0 => [
+            c"ms0:/PSP/FARCRAFT_PREVIEW/A.FCS",
+            c"ms0:/PSP/FARCRAFT_PREVIEW/B.FCS",
+        ],
+        1 => [
+            c"ms0:/PSP/FARCRAFT_PREVIEW/C.FCS",
+            c"ms0:/PSP/FARCRAFT_PREVIEW/D.FCS",
+        ],
+        2 => [
+            c"ms0:/PSP/FARCRAFT_PREVIEW/E.FCS",
+            c"ms0:/PSP/FARCRAFT_PREVIEW/F.FCS",
+        ],
+        _ => return Err(Error::Protected),
+    };
+    Ok(Store {
+        device: c"ms0:",
+        root: c"ms0:/PSP/FARCRAFT_PREVIEW",
+        files,
+    })
+}
+
+unsafe fn open(create: bool, world: usize) -> Result<Store, Error> {
+    let s = select_store(world)?;
     if !directory(s.root) {
         if !create {
             return Err(Error::Empty);

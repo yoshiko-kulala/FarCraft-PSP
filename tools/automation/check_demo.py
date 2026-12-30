@@ -1,4 +1,4 @@
-"""Replay the normal seed-7 PBP. Use only an isolated emulated memory stick."""
+"""Replay a seed-7 PBP. Use only an isolated emulated memory stick."""
 import hashlib
 import argparse
 import os
@@ -192,8 +192,10 @@ def main():
     islands = ("7", "73", "971", "3419", "8111", "54321")
     parser.add_argument("--shaft-seed", choices=islands, action="append",
                         help="limit --group shafts to specific islands")
+    parser.add_argument("--preview-quads", action="store_true",
+                        help="test the opt-in PPSSPP build with independent saves")
     parser.add_argument("--reuse-pbp", metavar="SHA256",
-                        help="test the existing normal PBP only if it matches this SHA-256")
+                        help="test the existing selected PBP only if it matches this SHA-256")
     args = parser.parse_args()
     groups = set(args.group or ["all"])
     if "all" in groups:
@@ -206,14 +208,22 @@ def main():
     dest = ROOT / "results/screenshots" / f"demo-{secrets.token_hex(4)}"
     dest.mkdir(parents=True)
     print(dest, flush=True)
+    folder = ROOT / ("build/preview-ppsspp" if args.preview_quads else "build/demo-ppsspp")
+    save_folder = "FARCRAFT_PREVIEW" if args.preview_quads else "FARCRAFT_DEV"
     if args.reuse_pbp is None:
         with (dest / "build.log").open("wb") as log:
-            subprocess.run([ROOT / "tools/setup/demo.sh", "7"], check=True, stdout=log, stderr=subprocess.STDOUT)
-    package = (ROOT / "build/demo/EBOOT.PBP").read_bytes()
+            if args.preview_quads:
+                subprocess.run([ROOT / "tools/setup/build.sh", "rust", "ppsspp", "1"],
+                               env=dict(os.environ, FC_SCENE="play", FC_RENDER="splice-quads",
+                                        FC_MODE="baseline", FC_SEED="7"),
+                               check=True, stdout=log, stderr=subprocess.STDOUT)
+            else:
+                subprocess.run([ROOT / "tools/setup/demo.sh", "7"], check=True, stdout=log, stderr=subprocess.STDOUT)
+    source = folder if args.preview_quads else ROOT / "build/demo"
+    package = (source / "EBOOT.PBP").read_bytes()
     digest = hashlib.sha256(package).hexdigest()
     if args.reuse_pbp is not None and digest != args.reuse_pbp:
         parser.error("the existing PBP does not match --reuse-pbp")
-    folder = ROOT / "build/demo-ppsspp"
     verify(folder, "farcraft-psp.prx")
     if package != (folder / "EBOOT.PBP").read_bytes():
         raise ValueError("copied PBP differs")
@@ -236,7 +246,12 @@ def main():
             for _, label in screens:
                 if not (dest / f"{label}.png").is_file():
                     raise ValueError(f"missing capture {label}")
-            if b"FC EXIT" not in (dest / f"{name}.log").read_bytes():
+            trace = (dest / f"{name}.log").read_bytes()
+            if (b"FC PREVIEW QUADS" in trace) != args.preview_quads:
+                raise ValueError("unexpected PBP variant")
+            if args.preview_quads and (root / "FARCRAFT_DEV").exists():
+                raise ValueError("preview accessed the normal save directory")
+            if b"FC EXIT" not in trace:
                 raise ValueError(f"no clean exit in {name}")
             print(name, "ok", flush=True)
 
@@ -244,7 +259,7 @@ def main():
             if location not in groups:
                 continue
             root = Path(tmp) / location / "PSP"
-            base = root / "FARCRAFT_DEV"
+            base = root / save_folder
             base.mkdir(parents=True)
             a, b = base / "A.FCS", base / "B.FCS"
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
@@ -264,7 +279,7 @@ def main():
             root = Path(tmp) / "PSP"
         if "ride" in groups:
             root = Path(tmp) / "ride/PSP"
-            base = root / "FARCRAFT_DEV"
+            base = root / save_folder
             base.mkdir(parents=True)
             a, b = base / "A.FCS", base / "B.FCS"
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
@@ -291,7 +306,7 @@ def main():
             # Give an isolated copy a newer, checksummed generation whose
             # camera is one metre away from its occupied seat.
             root = Path(tmp) / "ride-recovery/PSP"
-            backup = root / "FARCRAFT_DEV"
+            backup = root / save_folder
             backup.mkdir(parents=True)
             detached = bytearray(seated)
             struct.pack_into("<I", detached, 8, 3)
@@ -325,7 +340,7 @@ def main():
             # Pause on a separate copy instead of pressing UP to determine
             # the simulation tick just before the route change.
             root = Path(tmp) / "sort-control" / "PSP"
-            base = root / "FARCRAFT_DEV"
+            base = root / save_folder
             base.mkdir(parents=True)
             a, control = base / "A.FCS", base / "B.FCS"
             subprocess.run([probe, a], check=True)
@@ -334,7 +349,7 @@ def main():
                 [(11.2, "sort-control"), (13.1, "sort-time")], 16)
             subprocess.run([probe, a, control], check=True)
             root = Path(tmp) / "sorting" / "PSP"
-            base = root / "FARCRAFT_DEV"
+            base = root / save_folder
             base.mkdir(parents=True)
             a, b = base / "A.FCS", base / "B.FCS"
             a.write_bytes(initial)
@@ -352,7 +367,7 @@ def main():
             probe = ROOT / "engine/target/release/examples/kiln"
             for case in ("run", "full", "empty"):
                 root = Path(tmp) / f"kiln-{case}" / "PSP"
-                base = root / "FARCRAFT_DEV"
+                base = root / save_folder
                 base.mkdir(parents=True)
                 a, b = base / "A.FCS", base / "B.FCS"
                 subprocess.run([probe, case, a], check=True)
@@ -368,7 +383,7 @@ def main():
             root = Path(tmp) / "PSP"
         if "warehouse" in groups:
             root = Path(tmp) / "warehouse" / "PSP"
-            base = root / "FARCRAFT_DEV"
+            base = root / save_folder
             base.mkdir(parents=True)
             a, b = base / "A.FCS", base / "B.FCS"
             probe = ["cargo", "run", "--quiet", "--locked", "--release",
@@ -399,7 +414,7 @@ def main():
 
             for case in ("stock", "kiln"):
                 root = Path(tmp) / case / "PSP"
-                base = root / "FARCRAFT_DEV"
+                base = root / save_folder
                 base.mkdir(parents=True)
                 a, b = base / "A.FCS", base / "B.FCS"
                 subprocess.run([probe, case, a], check=True)
@@ -407,7 +422,7 @@ def main():
                 control = []
                 if case == "kiln":
                     root = Path(tmp) / "timing" / "PSP"
-                    timing = root / "FARCRAFT_DEV"
+                    timing = root / save_folder
                     timing.mkdir(parents=True)
                     (timing / "A.FCS").write_bytes(original)
                     run("chest-control", load + finish(9.4), [(11.1, "chest-control")], 14)
@@ -448,7 +463,7 @@ def main():
             for n, variant in ((175, ""), (192, ""), (224, ""), (224, "vary"), (224, "scatter")):
                 name = f"dense{n}" + {"": "", "vary": "-unique", "scatter": "-scatter"}[variant]
                 root = Path(tmp) / name / "PSP"
-                base = root / "FARCRAFT_DEV"
+                base = root / save_folder
                 base.mkdir(parents=True)
                 initial = base / "A.FCS"
                 subprocess.check_output([probe, initial, str(n), "--shared", *(["--"+variant] if variant else [])])
@@ -479,7 +494,7 @@ def main():
             for suffix in ("", "-varied"):
                 name = "dense-build"+suffix
                 root = Path(tmp) / name / "PSP"
-                base = root / "FARCRAFT_DEV"
+                base = root / save_folder
                 base.mkdir(parents=True)
                 initial = base / "A.FCS"
                 subprocess.run([probe, "--build"+suffix, initial], check=True)
@@ -517,7 +532,7 @@ def main():
                                         ("unreadable", source, None),
                                         ("repair", source, source[:-13])):
                 root = Path(tmp) / name / "PSP"
-                base = root / "FARCRAFT_DEV"
+                base = root / save_folder
                 base.mkdir(parents=True)
                 (base / "A.FCS").write_bytes(first)
                 if second is None:
@@ -542,7 +557,7 @@ def main():
             root = Path(tmp) / "PSP"
         if "copies" in groups:
             root = Path(tmp) / "copies/PSP"
-            base = root / "FARCRAFT_DEV"
+            base = root / save_folder
             base.mkdir(parents=True)
             slot = base / "A.FCS"
             subprocess.run(["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
@@ -584,7 +599,7 @@ def main():
             struct.pack_into("<I", other, len(other) - 4, zlib.crc32(other[:-4]))
             for key, selected, suffix in [(CROSS, source, ""), (R, other, "-second")]:
                 root = Path(tmp) / f"conflict{suffix}/PSP"
-                branch_dir = root / "FARCRAFT_DEV"
+                branch_dir = root / save_folder
                 branch_dir.mkdir(parents=True)
                 (branch_dir / "A.FCS").write_bytes(source)
                 (branch_dir / "B.FCS").write_bytes(other)
@@ -615,7 +630,7 @@ def main():
             run("race-impact", [(2.8, START), (3.1, UP), (3.4, UP), (3.7, 4096, .32),
                                 (4.1, R, 4.9)] + save_flight(9.2),
                 [(4.5, "impact-start"), (8.9, "impact-stop")], 14)
-            subprocess.run(probe + ["--impact", str(root / "FARCRAFT_DEV/A.FCS")], cwd=ROOT, check=True)
+            subprocess.run(probe + ["--impact", str(root / save_folder / "A.FCS")], cwd=ROOT, check=True)
 
             # Gain altitude in free flight using ordinary buttons before racing.
             root = Path(tmp) / "race/PSP"
@@ -624,9 +639,9 @@ def main():
                          (9, START), (9.3, UP), (9.6, UP), (9.9, 4096, .32),
                          (10.3, R, 4.9)] + save_flight(15.4),
                 [(9.8, "race-menu"), (10.7, "race-start"), (15.1, "race-finish")], 20)
-            subprocess.run(probe + ["--finish", str(root / "FARCRAFT_DEV/A.FCS")], cwd=ROOT, check=True)
+            subprocess.run(probe + ["--finish", str(root / save_folder / "A.FCS")], cwd=ROOT, check=True)
             root = Path(tmp) / "sprint/PSP"
-            base = root / "FARCRAFT_DEV"
+            base = root / save_folder
             base.mkdir(parents=True)
             a, b = base / "A.FCS", base / "B.FCS"
             probe = probe + [str(a)]
@@ -660,7 +675,7 @@ def main():
         ):
             if fixture not in groups:
                 continue
-            path = root / "FARCRAFT_DEV"
+            path = root / save_folder
             path.mkdir(exist_ok=True)
             steps = fixture == "lava_stairs"
             example = "lava_channel" if steps else fixture
@@ -706,7 +721,7 @@ def main():
             for name in ("C.FCS", "D.FCS"):
                 (path / name).unlink()
         if "placement" in groups:
-            path = root / "FARCRAFT_DEV"
+            path = root / save_folder
             path.mkdir(exist_ok=True)
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
                      str(ROOT / "engine/Cargo.toml"), "--example", "placement", "--", str(path / "C.FCS")]
@@ -744,7 +759,7 @@ def main():
             for stock in ("spare", "empty"):
                 name = group + "-" + stock
                 root = Path(tmp) / name / "PSP"
-                base = root / "FARCRAFT_DEV"
+                base = root / save_folder
                 base.mkdir(parents=True)
                 a, b = base / "A.FCS", base / "B.FCS"
                 subprocess.run([*program, "--write", stock, a], check=True)
@@ -781,7 +796,7 @@ def main():
                             same_image(f"guard-{stock}-{stage}", name + "-" + stage)
             root = Path(tmp) / "PSP"
         if "kit" in groups:
-            path = root / "FARCRAFT_DEV"
+            path = root / save_folder
             path.mkdir(exist_ok=True)
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
                      str(ROOT / "engine/Cargo.toml"), "--example", "kit", "--", str(path / "C.FCS")]
@@ -799,7 +814,7 @@ def main():
             for name in ("C.FCS", "D.FCS"):
                 (path / name).unlink()
         if "physics" in groups:
-            path = root / "FARCRAFT_DEV"
+            path = root / save_folder
             path.mkdir(exist_ok=True)
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
                      str(ROOT / "engine/Cargo.toml"), "--example", "workshop", "--", str(path / "E.FCS")]
@@ -815,7 +830,7 @@ def main():
             run("create", worlds + [(4.6, 4096), (4.9, 32768), (5.2, 32768), (8.7, CROSS),
                                     (9.2, START), (9.8, START), (10.1, UP), (10.4, CROSS)],
                 [(5.1, "worlds"), (9, "island-saved"), (9.6, "island")], 12)
-            base = root / "FARCRAFT_DEV"
+            base = root / save_folder
             island = (base / "C.FCS").read_bytes()
             if struct.unpack_from("<III", island, 4) != (2, 1, 73) or (base / "A.FCS").exists():
                 raise ValueError("new island in wrong slot")
@@ -831,7 +846,7 @@ def main():
                          (4.6, DOWN), (4.9, DOWN), (5.2, CROSS), (5.7, START), (6, START),
                          (6.3, UP), (6.6, CROSS)],
                 [(1.1, "title"), (2.6, "explore"), (3.9, "built"), (5.5, "saved"), (6.5, "exit")], 8)
-            slot = root / "FARCRAFT_DEV/A.FCS"
+            slot = root / save_folder / "A.FCS"
             data = slot.read_bytes()
             if (len(data) < 88 or struct.unpack_from("<III", data, 4) != (2, 1, 7)
                     or data[77] != 10 or struct.unpack_from("<I", data, 64)[0] != 1 or zlib.crc32(data[:-4]) != int.from_bytes(data[-4:], "little")):
@@ -891,7 +906,7 @@ def main():
                 routes.append(("worn", "8111", "--worn", "--check-worn"))
             for name, seed, write_mode, check_mode in routes:
                 root = Path(tmp) / name / "PSP"
-                base = root / "FARCRAFT_DEV"
+                base = root / save_folder
                 base.mkdir(parents=True)
                 a, b = base / "A.FCS", base / "B.FCS"
                 script = subprocess.check_output([*program, write_mode, seed, a], text=True)
@@ -921,7 +936,7 @@ def main():
                        str(ROOT / "engine/Cargo.toml"), "--example", "first_tools", "--"]
             script = subprocess.check_output([*program, "--route"], text=True)
             run("first_tools", *survival_route(script), timeout=420)
-            save = root / "FARCRAFT_DEV/A.FCS"
+            save = root / save_folder / "A.FCS"
             subprocess.run([*program, save], check=True)
             original = save.read_bytes()
             run("first-restore", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
@@ -940,7 +955,7 @@ def main():
                  (7.7, CROSS), (8, START), (8.3, DOWN), (8.6, DOWN), (8.9, DOWN),
                  (9.2, CROSS), (9.6, START), (9.9, START), (10.2, UP), (10.5, CROSS)],
                 [(3.6, "style"), (5.35, "mining"), (6, "loot"), (7.55, "craft"), (9.5, "kept")], 12)
-            data = (root / "FARCRAFT_DEV/A.FCS").read_bytes()
+            data = (root / save_folder / "A.FCS").read_bytes()
             n, = struct.unpack_from("<I", data, 64)
             at = 68 + 10*n
             if (not n or data[at] != 1 or data[at+5+1] != 47 or
