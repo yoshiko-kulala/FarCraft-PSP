@@ -13,7 +13,9 @@ fn check_freight(g: &Game) {
     for (x, expected) in [(12, (6, 8)), (16, (0, 0))] {
         let wagon = g
             .sim
-            .active(g.player.base)
+            .regions
+            .values()
+            .flat_map(|r| r.bodies.values())
             .find(|b| b.cell == [x, 81, 2])
             .unwrap();
         assert_eq!(wagon.kind, farcraft::rail::HAUL);
@@ -22,7 +24,11 @@ fn check_freight(g: &Game) {
 }
 
 fn main() {
-    let args: Vec<_> = std::env::args().collect();
+    let mut args: Vec<_> = std::env::args().collect();
+    let long = args[1] == "--long";
+    if long {
+        args.remove(1);
+    }
     let mut g = Game::new(Terrain::islands(7));
     let trace = args[1] == "--world-trace";
     let departure = args[1] == "--seated";
@@ -60,7 +66,8 @@ fn main() {
         }
         return;
     }
-    for x in 14..=47 {
+    let end = if long { 95 } else { 47 };
+    for x in 14..=end {
         assert!(g.modify([x, 80, 4], RAIL));
     }
     for z in [5, 6, 7] {
@@ -115,7 +122,7 @@ fn main() {
                 g.tick(Input::default());
             }
             check_freight(&g);
-            let bodies = g.sim.active(g.player.base);
+            let bodies = g.sim.regions.values().flat_map(|r| r.bodies.values());
             let cars = bodies
                 .filter(|b| matches!(b.kind, farcraft::rail::RIDE | farcraft::rail::HAUL))
                 .count();

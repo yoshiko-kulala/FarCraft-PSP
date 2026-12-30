@@ -35,7 +35,7 @@ cd FarCraft-PSP
 
 通常版では大きな島での建築時に、長く連なる編集記録を 1 件ずつまとめて移動します。`FC_EDIT_SHIFT=bytes ./tools/setup/demo.sh 7` で以前の処理と比較できます。
 
-通常版では 1 人プレイでも共同探索でも、外から見る車両が滑らかに移動します。ゲストにはホストと車両が一緒に確定済みのマスの間を移動して見えます。建築中は判定に使うマスをそのまま表示します。`FC_CARTS=step ./tools/setup/demo.sh 7` で以前の車外表示に戻せます。
+通常版では 1 人プレイでも共同探索でも、外から見る車両が滑らかに移動します。ゲストにはホストと車両が一緒に確定済みのマスの間を移動して見えます。建築中は判定に使うマスをそのまま表示します。ホストが乗車しているときは、線路の脇から進行方向を向いて参加します。稼働範囲から外れたゲストはホストの近くに自由飛行で戻ります。`FC_CARTS=step ./tools/setup/demo.sh 7` で以前の車外表示に戻せます。
 
 PSP go は USB 接続中に `lsblk -o NAME,MODEL,SIZE,FSTYPE,MOUNTPOINT` で内蔵 **SS** を確認します。
 マウント先を MOUNT に設定して `python3 tools/device/install_link.py "$MOUNT" --demo` を実行すると、

@@ -203,6 +203,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     let mut meter = 0;
     let (mut requests, mut wire, mut packed_pages) = (0u32, 0u64, 0u32);
     let mut traced = None;
+    let mut guest_chunk = None;
     g.paused = false;
     loop {
         let now = clock();
@@ -527,6 +528,13 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
             if tracing {
                 if let Some([cell, rider, car]) = scene.peer_cart.take() {
                     line.clear();
+                    if guest_chunk != Some(view.player.base) {
+                        guest_chunk = Some(view.player.base);
+                        let [x, y, z] = view.player.xyz();
+                        let flying = (view.player.mode == farcraft::simulation::Mode::Fly) as u8;
+                        writeln!(line, "FC FOLLOW {} {cell} {x} {y} {z} {flying}", view.ticks)
+                            .unwrap();
+                    }
                     writeln!(line, "FC ROLL {} {cell} {rider} {car}", view.ticks).unwrap();
                     emit(line);
                 }

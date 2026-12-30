@@ -139,10 +139,12 @@ def read_worlds(log, flow):
     return worlds
 
 
-def validate_worlds(peers, example="foundry", plan=(), same=False, turn=False, stride=False):
+def validate_worlds(peers, example="foundry", plan=(), same=False, turn=False, stride=False, long=False):
     ticks = sorted(set().union(*peers))
     steps = [",".join(map(str, row)) for row in plan]
     variant = ["--stride"] if stride else ["--same"] if same else ["--turn"] if turn else []
+    if long:
+        variant = ["--long"]
     output = subprocess.check_output(
         [ROOT / "engine/target/release/examples" / example, *variant,
          "--world-trace", *steps, *map(str, ticks)], text=True)
@@ -216,15 +218,34 @@ def ride_host_sessions(log):
     return sessions
 
 
-def cart_motion(log, mode):
+def follow_cart(log):
+    positions = [tuple(map(int, row.split()[2:])) for row in log.splitlines() if row.startswith("FC FOLLOW ")]
+    if len(positions) != 2 or any(len(row) != 6 for row in positions):
+        raise RuntimeError("expected one catch-up on the long track")
+    first, second = positions
+    t, cell, x, y, z, flying = second
+    # The guest starts in chunk 0, moving east on a raised track at z=4.
+    # At x=48 the host enters chunk 3, so chunk 0 is no longer active.
+    if (not first[0] < t or first[2] // 16 != 0 or first[5] != 1 or cell // 16 != 3
+            or x != 42 or z not in (2, 6) or y <= 81 or flying != 1):
+        raise RuntimeError("guest landed on the wrong side of the active boundary")
+    rolls = {int(row.split()[2]): int(row.split()[3]) for row in log.splitlines()
+             if row.startswith("FC ROLL ")}
+    if any(rolls.get(tick) != host for tick, host, *_ in positions) or max(rolls.values()) < 64:
+        raise RuntimeError("incomplete view after catch-up")
+    return positions
+
+
+def cart_motion(log, mode, long=False):
     frames = [tuple(map(int, row.split()[2:])) for row in log.splitlines() if row.startswith("FC ROLL ")]
     if len(frames) < 2 or any(len(frame) != 4 for frame in frames):
         raise RuntimeError("incomplete guest cart positions")
     times = sorted({frame[0] for frame in frames})
     if times[0] < 0 or times[-1] > 5400:
         raise RuntimeError("ride outside fixture")
+    variant = ["--long"] if long else []
     trace = subprocess.check_output(
-        [ROOT / "engine/target/release/examples/ride", "--world-trace", *map(str, times)], text=True)
+        [ROOT / "engine/target/release/examples/ride", *variant, "--world-trace", *map(str, times)], text=True)
     seats = {int(t): int(x) for t, x in (line.split()[1:] for line in trace.splitlines()
                                        if line.startswith("SEAT "))}
     return check_cart_path(frames, seats, mode)
@@ -372,6 +393,8 @@ def main():
     parser.add_argument("--loss", type=int, default=0, choices=range(0, 21))
     parser.add_argument("--cart-motion", choices=("step", "smooth"),
                         help="check the guest's display for every frame of --ride")
+    parser.add_argument("--cart-long", action="store_true",
+                        help="travel far enough to leave a stationary guest behind")
     parser.add_argument("--cart-rejoin", action="store_true",
                         help="close and reopen the host room during a two-player ride")
     parser.add_argument("--cart-frames", action="store_true",
@@ -379,7 +402,7 @@ def main():
     parser.add_argument("--players", type=int, choices=(2, 3, 4), default=2)
     parser.add_argument("--delay-ms", type=int, choices=range(0, 201), default=0)
     parser.add_argument("--transfer", choices=("classic", "packed", "paced"),
-                        help="measure snapshot traffic in a local foundry recording")
+                        help="measure snapshot traffic in a local foundry or ride recording")
     parser.add_argument("--rows", action="store_true", help="poll the link between rows of distant terrain")
     parser.add_argument("--reuse", action="store_true", help="retain unedited guest terrain on initial join")
     parser.add_argument("--minute", action="store_true",
@@ -391,11 +414,13 @@ def main():
     if options.reuse and not (options.transfer or (options.cancel and options.rows)):
         parser.error("--reuse requires --transfer or --cancel --rows")
     if options.transfer:
-        if not options.foundry:
-            parser.error("--transfer requires --foundry")
+        if not (options.foundry or options.ride):
+            parser.error("--transfer requires --foundry or --ride")
         options.exact = True
     if options.minute and (not options.foundry or options.players != 4):
         parser.error("--minute requires --foundry --players 4")
+    if options.cart_long and (not options.ride or not options.cart_motion or options.players != 2 or options.cart_rejoin):
+        parser.error("--cart-long requires --ride --cart-motion and two players without --cart-rejoin")
     if options.cart_rejoin and (not options.ride or not options.cart_motion or options.players != 2):
         parser.error("--cart-rejoin requires --ride --cart-motion and two players")
     extra = 60 if options.minute else 10 if options.cart_rejoin else 0
@@ -472,6 +497,8 @@ def main():
                         path.mkdir()
                         args = (["--seated"] if options.ride else ["--stride"] if options.stride
                                 else ["--same"] if options.same else ["--turn"] if options.turn else [])
+                        if options.cart_long:
+                            args.insert(0, "--long")
                         subprocess.run([ROOT / "engine/target/release/examples" / fixture, *args,
                                         path / "C.FCS"], check=True)
                         keys="2.8:8:0.1,3.1:64:0.1,3.4:64:0.1,3.7:64:0.1,4:64:0.1,4.3:32:0.1,4.6:16384:0.1,4.9:16384:0.1,8.4:8:0.1,8.8:8:0.1,9.2:32768:0.1"
@@ -497,6 +524,8 @@ def main():
                             keys += ",17.3:64:0.12,18.3:512:0.11,19.5:256:0.11,20.5:32:0.12,21.5:512:0.11"
                     keys += f",{24+extra}:8:0.1,{28+extra}:16:0.1,{28+extra}.4:16384:0.1"
                     moments = [16, 19, 20, 23] if options.joint else [13, 15, 19, 23]
+                    if options.cart_long:
+                        moments = [17, 19, 20, 21, 22, 23]
                     if options.cart_rejoin:
                         moments = [19, 22, 25, 27.5, 30, 33]
                     if options.minute:
@@ -543,6 +572,7 @@ def main():
                     process.terminate()
                     process.wait(timeout=10)
         flows, worlds, plan = [], [], []
+        rides = []
         for role in roles:
             log = (dest / f"{role}.log").read_text(errors="replace")
             if "TIMEOUT" in log.splitlines():
@@ -592,9 +622,9 @@ def main():
                 last, held, first = ride_return(log)
                 print(f"Guest held tick {last} for {held} disconnected frames, resumed at {first}", flush=True)
             if options.cart_motion and role != "host":
-                n, part, held, before, after = cart_motion(log, options.cart_motion)
-                print(f"{role} displayed {n} frames, {part} partial, {held} changed on repeated ticks, "
-                      f"steps of at least 1 m: {before} confirmed, {after} drawn", flush=True)
+                if options.cart_long:
+                    print("Guest changed chunks", follow_cart(log), flush=True)
+                rides.append((role, log))
             if options.cancel and role == "guest":
                 check_cancellation(log, reused=options.reuse)
             co_build = not fixture and not options.cancel
@@ -641,7 +671,13 @@ def main():
         if options.foundry:
             validate_flows(flows)
         if options.exact:
-            validate_worlds(worlds, fixture, plan, options.same, options.turn, options.stride)
+            validate_worlds(worlds, fixture, plan, options.same, options.turn, options.stride, options.cart_long)
+        # A transfer can deliver every world byte correctly but too slowly
+        # for animation. Always report the world comparison first.
+        for role, log in rides:
+            n, part, held, before, after = cart_motion(log, options.cart_motion, options.cart_long)
+            print(f"{role} displayed {n} frames, {part} partial, {held} changed on repeated ticks, "
+                  f"steps of at least 1 m: {before} confirmed, {after} drawn", flush=True)
         if options.minute:
             start, end = continuous_window(flows, 60)
             print(f"Common simulation from tick {start} through {end}, {end-start} ticks")

@@ -87,6 +87,58 @@ fn share(g: &mut Game, guest: &mut Game) {
     guest.ticks = g.ticks;
     guest.sun_offset = g.sun_offset;
 }
+fn arrival(g: &Game, id: usize) -> Player {
+    let world = crate::play::Local {
+        terrain: g.terrain,
+        tile: &g.tile,
+        edits: &g.edits,
+        origin: g.origin,
+    };
+    if let Some(car) = g.rider() {
+        // A rider may look behind the train. Keep guests off the track,
+        // stagger the views and aim a little ahead of the current seat.
+        let [fx, _, fz] = crate::inventory::DIRECTIONS[car.face as usize];
+        let (back, side) = [(6, 2), (6, -3), (6, 5)][id];
+        for lateral in [side, -side] {
+            let dx = -back * fx - lateral * fz;
+            let dz = -back * fz + lateral * fx;
+            for dy in [5, 3, 2] {
+                let [x, y, z] = car.cell;
+                let cell = [x + dx, y + dy, z + dz];
+                let mut p = crate::rail::seated(g.player, cell);
+                if p.blocked(&world, p.pos)
+                    || g.occupied(cell)
+                    || g.occupied(crate::dynamics::above(cell))
+                {
+                    continue;
+                }
+                let a = (5 * fx - dx) as f32;
+                let b = (5 * fz - dz) as f32;
+                p.yaw = libm::atan2f(a, -b);
+                p.pitch = libm::atan2f(-(dy as f32 + 0.6), libm::sqrtf(a * a + b * b));
+                return p;
+            }
+        }
+    }
+    // Start beside a walking or flying host, or when both sides of
+    // the track are obstructed. Stay in the same local coordinate range.
+    let mut p = g.player;
+    let side = if p.pos[0] < 8. { 1. } else { -1. };
+    for dy in [2., 4., 6., 0.] {
+        p.pos[0] = g.player.pos[0]
+            + if dy == 0. {
+                0.
+            } else {
+                (2 + id * 2) as f32 * side
+            };
+        p.pos[1] = (g.player.pos[1] + dy).min(380.);
+        if !p.blocked(&world, p.pos) {
+            break;
+        }
+    }
+    p
+}
+
 impl Host {
     /// Local experiments only. Existing clients always get FCN1 replies.
     pub fn packed(paced: bool) -> Self {
@@ -227,6 +279,17 @@ impl Host {
             self.update_visitors(g, i);
             let s = &mut self.seats[i];
             if let Some(v) = s.visitor.as_mut() {
+                // The host can cross a boundary on this tick. Discard the old aim
+                // before handling any input that would edit a sleeping chunk.
+                if !crate::dynamics::awake(v.player.base, g.player.base) {
+                    v.player = arrival(g, i);
+                    v.player.switch(crate::simulation::Mode::Fly);
+                    v.hit = None;
+                    v.mining = None;
+                    s.input = Input::default();
+                    s.confirmed = None;
+                    s.sent_view = BuildView::Remote(None);
+                }
                 let old = v.player;
                 share(g, v);
                 let view = s
@@ -234,11 +297,7 @@ impl Host {
                     .map_or(BuildView::Remote(None), |(_, view)| view);
                 v.tick_with_view(if age > 15 { Input::default() } else { s.input }, view);
                 if !crate::dynamics::awake(v.player.base, g.player.base) {
-                    v.player = if crate::dynamics::awake(old.base, g.player.base) {
-                        old
-                    } else {
-                        g.player
-                    };
+                    v.player = old;
                 }
                 share(g, v);
             }
@@ -278,27 +337,7 @@ impl Host {
         if s.visitor.is_none() {
             let mut guest = Box::new(Game::new(g.terrain));
             guest.visitor = true;
-            guest.player = g.player;
-            let world = crate::play::Local {
-                terrain: g.terrain,
-                tile: &g.tile,
-                edits: &g.edits,
-                origin: g.origin,
-            };
-            // Start beside the host. Keep a clear view even when the guest descends.
-            let side = if guest.player.pos[0] < 8. { 1. } else { -1. };
-            for dy in [2., 4., 6., 0.] {
-                guest.player.pos[0] = g.player.pos[0]
-                    + if dy == 0. {
-                        0.
-                    } else {
-                        (2 + id * 2) as f32 * side
-                    };
-                guest.player.pos[1] = (g.player.pos[1] + dy).min(380.);
-                if !guest.player.blocked(&world, guest.player.pos) {
-                    break;
-                }
-            }
+            guest.player = arrival(g, id);
             guest.player.switch(crate::simulation::Mode::Fly);
             s.visitor = Some(guest);
         }
@@ -666,6 +705,122 @@ fn mark_changes(g: &mut Game, prev: &edit::Edits) {
 mod tests {
     use super::*;
     use crate::{input::*, pulse::CLOCK, terrain::Terrain};
+    #[test]
+    fn guests_arrive_behind_a_riding_host_even_when_looking_back() {
+        use crate::{
+            inventory::DIRECTIONS,
+            rail::{CART, RAIL},
+        };
+        for (face, [fx, _, fz]) in DIRECTIONS.into_iter().enumerate() {
+            let mut g = Game::new(Terrain::islands(7));
+            let rail = [-16, 80, 15];
+            assert!(g.modify(rail, RAIL));
+            g.bag.facing = face as u8;
+            assert!(g.launch_cart(rail, CART));
+            assert!(g.board(rail));
+            g.player.pitch = 1.;
+            g.player.yaw = libm::atan2f(-fx as f32, fz as f32);
+            let mut host = Host::default();
+            let mut spots = Vec::new();
+            for i in 0..SEATS {
+                let mut link = Client::default();
+                let mut view = Game::new(Terrain::islands(7));
+                let mut installed = false;
+                for _ in 0..4 {
+                    let reply = host
+                        .reply(&mut g, i, &link.request(Input::default()))
+                        .unwrap();
+                    if link.accept(&mut view, &reply).unwrap() {
+                        installed = true;
+                        break;
+                    }
+                }
+                assert!(installed);
+                let at = view.player.xyz();
+                let [x, y, z] = core::array::from_fn(|k| at[k] - g.player.xyz()[k]);
+                assert!(x * fx + z * fz < 0 && x * fz - z * fx != 0 && y > 0);
+                assert!(!spots.contains(&at));
+                spots.push(at);
+                let [a, b, c] = view.player.direction();
+                let dist =
+                    libm::sqrtf((x * x + z * z) as f32 + (y as f32 + 0.6) * (y as f32 + 0.6));
+                assert!((-a * x as f32 - b * (y as f32 + 0.6) - c * z as f32) / dist > 0.92);
+                assert_eq!(view.visitors[0], g.player.xyz());
+                assert_eq!(shared_state(&g), shared_state(&view));
+            }
+        }
+    }
+
+    #[test]
+    fn riding_arrival_checks_tall_obstacles_and_other_visitors() {
+        use crate::rail::{CART, RAIL};
+        let mut g = Game::new(Terrain::islands(7));
+        let rail = [1, 80, 2];
+        assert!(g.modify(rail, RAIL));
+        g.bag.facing = 1;
+        assert!(g.launch_cart(rail, CART));
+        assert!(g.board(rail));
+        assert_eq!(arrival(&g, 0).xyz(), [-5, 86, 4]);
+        g.visitors.push([-5, 84, 4]);
+        assert!(g.modify([-5, 86, 4], 3));
+        assert!(g.modify([-5, 87, 4], 3));
+        // Check the other side, then the existing fallback in the host's chunk.
+        assert_eq!(arrival(&g, 0).xyz(), [-5, 86, 0]);
+        for y in [83, 85, 87] {
+            assert!(g.modify([-5, y, 0], 3));
+        }
+        assert_eq!(arrival(&g, 0).xyz(), [3, 83, 2]);
+    }
+
+    #[test]
+    fn trailing_guest_reenters_beside_the_track_not_in_the_driver_seat() {
+        use crate::rail::{CART, RAIL};
+        let mut g = Game::new(Terrain::islands(7));
+        for x in 47..=50 {
+            assert!(g.modify([x, 80, 1], RAIL));
+        }
+        g.bag.facing = 1;
+        assert!(g.launch_cart([47, 80, 1], CART));
+        assert!(g.board([47, 80, 1]));
+        let mut host = Host::default();
+        let mut link = Client::default();
+        host.reply(&mut g, 0, &link.request(Input::default()))
+            .unwrap();
+        let seat = &mut host.seats[0];
+        let visitor = seat.visitor.as_mut().unwrap();
+        visitor.player.base = [0, 0];
+        visitor.player.pos = [1.5, 83., 1.5];
+        visitor.player.yaw = 0.;
+        visitor.player.pitch = 0.;
+        visitor.building = true;
+        let target = [1, 84, -2];
+        assert!(g.modify(target, 3));
+        let world = crate::play::Local {
+            terrain: g.terrain,
+            tile: &g.tile,
+            edits: &g.edits,
+            origin: g.origin,
+        };
+        let hit = crate::edit::ray(&world, visitor.player).unwrap();
+        assert_eq!(hit.cell, target);
+        seat.sent_view = BuildView::at(&g, Some(hit));
+        seat.confirmed = Some((seat.revision, seat.sent_view));
+        seat.input.keys = L;
+        assert!(crate::dynamics::awake(visitor.player.base, g.player.base));
+        g.ticks = 5;
+        host.tick(&mut g, Input::default());
+        assert_eq!(g.player.xyz(), [48, 81, 1]);
+        assert_eq!(g.block(target), 3);
+        let seat = &host.seats[0];
+        let guest = seat.visitor.as_ref().unwrap().player;
+        assert_eq!(guest.mode, crate::simulation::Mode::Fly);
+        assert_ne!(guest.xyz(), g.player.xyz());
+        assert!(!guest.overlaps(g.rider().unwrap().cell));
+        assert_eq!(g.visitors.as_slice(), &[guest.xyz()]);
+        assert!(seat.confirmed.is_none() && seat.sent_view == BuildView::Remote(None));
+        assert!(crate::dynamics::awake(guest.base, g.player.base));
+    }
+
     #[test]
     fn seated_host_is_visible_even_on_first_guest_snapshot() {
         use crate::rail::{CART, RAIL};

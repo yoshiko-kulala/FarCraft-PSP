@@ -221,6 +221,18 @@ class AutomationTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check_detail_warning(bad, expected)
 
+    def test_long_ride_stays_in_flight_and_off_the_track(self):
+        from check_adhoc import follow_cart
+        log = ("FC FOLLOW 204 26 11 86 6 1\nFC ROLL 204 26 26624 26624\n"
+               "FC FOLLOW 463 48 42 86 6 1\nFC ROLL 463 48 48128 48128\n"
+               "FC ROLL 690 67 68096 68096\n")
+        self.assertEqual(follow_cart(log)[1][2:], (42, 86, 6, 1))
+        for bad in ["48 81 4 0", "42 86 4 1", "42 81 6 1", "42 86 6 0", "10 86 6 1"]:
+            with self.assertRaises(RuntimeError):
+                follow_cart(log.replace("42 86 6 1", bad))
+        with self.assertRaises(RuntimeError):
+            follow_cart(log.replace("690 67", "690 63"))
+
     def test_ride_room_trace_checks_each_host_exit(self):
         from check_adhoc import ride_host_sessions
 
