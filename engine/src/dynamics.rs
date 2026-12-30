@@ -493,7 +493,11 @@ impl Sim {
                         }
                         FALL => !matches!(b.item, 4 | GRAVEL),
                         crate::rail::RIDE => b.flags > 1 || b.item != 0 || b.count != 0,
-                        crate::rail::HAUL => (b.count == 0) != (b.item == 0),
+                        crate::rail::HAUL => {
+                            b.flags != 0
+                                || b.count > crate::rail::CARGO_CAPACITY
+                                || (b.count == 0) != (b.item == 0)
+                        }
                         _ => true,
                     }
                 {

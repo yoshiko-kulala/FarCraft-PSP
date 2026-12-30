@@ -9,7 +9,7 @@ use crate::{
     inventory::{DIRECTIONS, MAX_STACK},
     play::Game,
     pulse::{ahead, behind},
-    rail::HAUL,
+    rail::{CARGO_CAPACITY, HAUL},
 };
 pub use chest::{Chest, Transfer};
 pub use sorter::{Destination, Sorter};
@@ -252,7 +252,7 @@ impl Game {
             };
             if ahead(p, n.face) == track {
                 if n.count > 0 && (b.item == 0 || b.item == n.item) {
-                    let q = n.count.min(64u16.saturating_sub(b.count));
+                    let q = n.count.min(CARGO_CAPACITY.saturating_sub(b.count));
                     if q > 0 {
                         self.consume(p, q);
                         b.item = n.item;

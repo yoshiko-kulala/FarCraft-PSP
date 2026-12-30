@@ -751,6 +751,43 @@ mod tests {
         g
     }
     #[test]
+    fn invalid_cargo_recovers_the_previous_full_wagon() {
+        use crate::{
+            inventory::{BUCKET, LAVA_BUCKET, WATER_BUCKET},
+            rail::{CARGO, RAIL},
+        };
+        let track = [0, 80, 3];
+        for item in [6, BUCKET, WATER_BUCKET, LAVA_BUCKET] {
+            let mut g = Game::new(Terrain::islands(7));
+            assert!(g.modify(track, RAIL));
+            assert!(g.launch_cart(track, CARGO));
+            let set_load = |g: &mut Game, count: u16, flags: u8| {
+                let r = g.sim.regions.get_mut(&[0, 0]).unwrap();
+                let b = r.bodies.values_mut().next().unwrap();
+                b.item = item;
+                b.count = count;
+                b.flags = flags;
+            };
+            set_load(&mut g, 64, 0);
+            let first = encode(&g, 1);
+            assert_eq!(first[4], if item == 6 { 2 } else { 3 });
+            for (count, flags) in [(65, 0), (999, 0), (64, 1), (64, 128), (0, 0)] {
+                set_load(&mut g, count, flags);
+                let next = encode(&g, 2);
+                assert!(
+                    matches!(decode(&next), Err(Error::Invalid)),
+                    "item {item}, count {count}, flags {flags}"
+                );
+                let (slot, state, warning) = newest([Some(&first), Some(&next)]).unwrap();
+                assert_eq!((slot, warning), (0, LoadState::Recovered(Error::Invalid)));
+                state.restore(&mut g);
+                assert_eq!(g.total(item), 64);
+                assert_eq!(encode(&g, 1), first);
+            }
+        }
+    }
+
+    #[test]
     fn seated_saves_reject_detached_or_duplicate_passengers() {
         use crate::rail::{CART, RAIL};
         let mut g = Game::new(Terrain::islands(7));

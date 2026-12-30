@@ -14,6 +14,7 @@ pub const CART: u8 = 38;
 pub const CARGO: u8 = 39;
 pub const RIDE: u8 = 2;
 pub const HAUL: u8 = 3;
+pub const CARGO_CAPACITY: u16 = 64;
 /// Track layout for builders and passengers, with north at the top.
 /// Heights are relative to the currently selected rail.
 #[derive(Debug, PartialEq, Eq)]
