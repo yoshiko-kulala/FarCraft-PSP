@@ -122,3 +122,5 @@ Phase 13・22・23 で[新しい島から精錬と搬送まで](../benchmarks/ex
 [境界を往復した後の補完](../benchmarks/experiments.md#同期の間に境界を往復する)を修正。ba19191 で[11 場面と滑空の比較](../benchmarks/60fps.md#境界を往復したときの修正後)、[PBP での復帰と設備](../benchmarks/experiments.md#通常版のビルドをまたぐ回帰)、[PPSSPP 4 台の同期](multiplayer.md#境界の折り返し修正と設備の同期)を確認。PSPLink 用はビルドまで。実機の通信異常による試験中断を継続する。
 
 [外周の予約と先読みの比較](../benchmarks/optimization-history.md#外周の予約と先読みの費用)で、先読み時間を合計すると、予約だけの場合に比べて PPSSPP の超過が 13 枚増加した。繰り返す X 方向の補間を減らし、同期の計算自体を減らせるか検証する。
+
+PPSSPP の[遠景の補間](../benchmarks/optimization-history.md#地形の補間を列ごとに共有)で 0.5 ms 超が 80 → 12 枚。すべて中心移動と外周生成が重なる。次は外周が変わる最初の 1 パッチだけを事前に準備できるか調べる。実機の通信異常による中断を維持する。
