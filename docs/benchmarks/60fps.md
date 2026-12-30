@@ -783,3 +783,16 @@ d5f8eae、安定版、PPSSPP、VSync あり、13×13、512 m、14 ms、シード
 67a2158 で `python3 tools/automation/ppsspp_baseline.py --duration 2` を実行。PPSSPP、安定版、シード 7、詳細 13×13、遠景 512 m、地形 14 ms。11 条件とも各 120 枚で平均 59.951 fps、1% Low 59.938、VBlank 逸失と中心欠落は 0。前回 95ebdee と条件ごとの全終点画像、フレーム数、tick、補完、待ち件数、面数、頂点数、描画回数、書き戻し量が一致した。2 秒間の平均は試験区間の端点に左右される。実機の 59.94 fps や通常プレイ全体の速度を示さない。
 
 長い試行は [衝突判定用の地形](optimization-history.md#斜めの滑空と衝突判定用の地形)、[外周の予測](optimization-history.md#遠景外周の先頭-3-パッチを先読みする)、[座標の再利用](optimization-history.md#遠景パッチの横方向の座標を再利用する)を参照。
+
+## 斜め滑空で遠景同期が全フレーム 0.5 ms 以内
+
+[414fbaa の A/B](optimization-history.md#接続面を四角形単位で動かす) は PPSSPP、詳細 13×13、遠景 512 m、地形 14 ms、シード 7。次のコマンドで `splice-xz` と `splice-quads` を 1 回ずつ比較した。
+
+```sh
+for renderer in splice-xz splice-quads; do
+  python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide \
+    --mode frontier --renderer "$renderer" --budget-ms 14 --duration 30 --capture --timeline
+done
+```
+
+遠景同期と予測の合計は最大 507 → 401 µs。両方とも平均 59.941 fps、1% Low 59.938。VSync ありの時間計測と同時点の画像 1,800 組の比較を別々に実行した。実機は中断中。通常版は据え置いた。
