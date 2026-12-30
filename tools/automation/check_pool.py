@@ -69,6 +69,20 @@ def stone_counts(folder, *, underwater=False):
             for frame in (raw[i:i+size] for i in range(0, len(raw), size))]
 
 
+def surface_pixels(path):
+    # On the first dry frame this rectangle is entirely below the waterline,
+    # between the survival bars and the placement notice. A clipped top used
+    # to reveal distant trees and then, with walls restored, a stone triangle.
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", path, "-vf", "crop=90:24:225:184",
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "-"
+    ], timeout=30)
+    if len(raw) != 90 * 24 * 3:
+        raise RuntimeError("missing waterline sample")
+    return sum(1 for r, g, b in zip(raw[::3], raw[1::3], raw[2::3])
+               if 50 < r < 120 and 50 < g - r < 105 and 20 < b - g < 48)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wall", action="store_true", help="Place the eye 29 cm from the wall")
@@ -115,6 +129,12 @@ def main():
     low, high = (26, 36) if args.swim else (50, 70)
     if not low <= len(different) <= high or different != list(range(len(different))):
         raise RuntimeError("missing underwater frames or mismatching camera after leaving water")
+    if args.swim:
+        sample = after / f"{len(different):03d}.png"
+        pixels = surface_pixels(sample)
+        print("First dry frame", sample.name, "water pixels", pixels)
+        if pixels != 90 * 24:
+            raise RuntimeError("hole in the top face while surfacing")
     rate = "20" if args.swim else "10"
     subprocess.run(["ffmpeg", "-v", "error", "-n", "-framerate", rate, "-i", before / "%03d.png",
                     "-framerate", rate, "-i", after / "%03d.png", "-filter_complex",

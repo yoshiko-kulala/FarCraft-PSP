@@ -945,17 +945,17 @@ impl Scene {
         sceGuEnable(GuState::Fog);
         let far = self.horizon.as_ref().map_or(95., |h| h.distance as f32);
         let frustum = Frustum::new(&view, far);
+        // The CPU repair pass must reach the same plane as the GE, even
+        // for terrain triangles straddling the camera just above the pool.
+        let clip_near = if pool_walls_enabled() {
+            self.pool.projection_near()
+        } else {
+            0.30
+        };
         if self.horizon.is_some() {
             ge::matrix(
                 MatrixMode::Projection,
-                camera::perspective(
-                    if pool_walls_enabled() {
-                        self.pool.projection_near()
-                    } else {
-                        0.30
-                    },
-                    far + 100.,
-                ),
+                camera::perspective(clip_near, far + 100.),
             );
             sceGuFog(far * 0.34, far, sky);
         } else {
@@ -1054,9 +1054,13 @@ impl Scene {
             let mut submit = |v: &[Vertex]| {
                 if self.horizon.is_some() {
                     if env!("FC_CLIP") == "overlap" {
-                        farcraft::clip::repair_with::<true>(&mut near, v, x, z, eye, &clip_view);
+                        farcraft::clip::repair_with::<true>(
+                            &mut near, v, x, z, eye, &clip_view, clip_near,
+                        );
                     } else {
-                        farcraft::clip::repair(&mut near, v, x, z, eye, &clip_view);
+                        farcraft::clip::repair_with::<false>(
+                            &mut near, v, x, z, eye, &clip_view, clip_near,
+                        );
                     }
                 }
                 let v = if crate::replay::COPIED {

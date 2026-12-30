@@ -1126,6 +1126,7 @@ source tools/setup/env.sh
 cargo build --release --locked --manifest-path engine/Cargo.toml --example team
 ./tools/setup/demo.sh 7
 FC_SCENE=play FC_SEED=7 FC_POOL=off ./tools/setup/build.sh rust ppsspp 1
+FC_SCENE=play FC_SEED=7 FC_POOL=walls ./tools/setup/build.sh rust ppsspp 1
 python3 tools/automation/check_pool.py
 python3 tools/automation/check_pool.py --wall
 ```
@@ -1294,3 +1295,32 @@ ecdb3f6 と 5774db9。PC で境界越しの分岐、ほかの人や天井によ�
 | 99ce1321 | 275 | 87.811 | 100 | 20 | 浮上を維持。入力開始 59 tick の PC と 8,332 B が全バイト一致 |
 
 建築操作がジャンプの最初の入力だけを移動処理へ渡していた。L と R を同時に保持している間は浮上のための R を維持し、地上ジャンプは初回だけに保つ。片方だけ離した場合も意図しない編集を開始しない。PC で途中復元と左右の解放順を検査。保存形式に変更なし。修正後の初回収録は終了前に中断したので、同じ PBP の再実行を採用した。実機では未検証。
+
+## 浮上時に水面から遠景が見える問題
+
+通常版 PBP のみで、目にかかる水と溶岩を判別して深さで色を変える。壁面計算と同じセルを使い、上に連続する同種の流体を最大 4 マス調べる。目のセルが同じでも高さを反映する。描画は 3D の後、HUD の前に 4 頂点。水面そのものの半透明化は未実装。建築で動的な水源を狙うと WATER SOURCE、水中を歩いているときに L+R SWIM UP を表示。回路用の SIGNAL、UP USE を流体には出さない。
+
+[建築中の浮上](#建築中の浮上)と同じボタン入力で 4 秒を 20 Hz で撮影した。水中の 32 枚で色が変わり、浮上後の 48 枚は色付けあり・なしで PNG 一致。両方の保存 8,332 B は PC と全バイト一致した。動画の最初の水上フレームで、左下のゲージと右の案内の間から遠景が見えた。水上に出ると内壁が消え、水面を手前の投影範囲で切り落としていた。上から 30 cm 以内では色を解除しても内壁を維持する。地形の CPU 側の切取りも GE の投影と同じ 10 cm に合わせた。通常の地上は 30 cm のまま。
+
+| PBP の SHA-256 先頭 | 変更 | 画像 032 で水面色の画素数 / 2,160 |
+|---|---|---:|
+| dda9d45f | 水中の色のみ。浮上時に奥の地形が見える | 123 |
+| 4968ef5f | 内壁を保持。岩の三角形が残る | 1,723 |
+| cb82b004 | 切取り位置を一致 | 2,160 |
+
+検査位置は左上 (225, 184) から 90×24。色付けありとなしで各段階の値が一致した。画面最下端には 10 cm 以内のクリップで内壁が細く見える。離れた海中の地形、透過の順序、実機での視認性と負荷は未検証。PSPLink 用の描画にこの追加処理は入れない。
+
+```sh
+source tools/setup/env.sh
+cargo build --release --locked --manifest-path engine/Cargo.toml --example team --example swim
+./tools/setup/demo.sh 7
+FC_SCENE=play FC_SEED=7 FC_POOL=off ./tools/setup/build.sh rust ppsspp 1
+FC_SCENE=play FC_SEED=7 FC_POOL=walls ./tools/setup/build.sh rust ppsspp 1
+python3 tools/automation/check_pool.py
+python3 tools/automation/check_pool.py --wall
+python3 tools/automation/check_pool.py --tint
+python3 tools/automation/check_pool.py --tint --wall
+python3 tools/automation/check_pool.py --swim
+```
+
+FFmpeg を使用する。最初の 2 本は内壁の有無、次の 2 本は色付けの有無。最後は浮上直後の欠け、保存と色の復帰を検査する。

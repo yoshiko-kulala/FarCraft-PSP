@@ -109,7 +109,7 @@ fn clip<const OVERLAP: bool>(mut points: [Near; 10], out: &mut Vec<Near>, near: 
     }
 }
 pub fn repair(out: &mut Vec<Near>, v: &[Vertex], x: i32, z: i32, eye: [f32; 3], m: &Mat) {
-    repair_with::<false>(out, v, x, z, eye, m);
+    repair_with::<false>(out, v, x, z, eye, m, 0.30);
 }
 
 pub fn repair_with<const OVERLAP: bool>(
@@ -119,6 +119,7 @@ pub fn repair_with<const OVERLAP: bool>(
     z: i32,
     eye: [f32; 3],
     m: &Mat,
+    near: f32,
 ) {
     // Only the local 3x3 neighborhood can touch the camera.
     if eye[1] > crate::terrain::HEIGHT as f32 + 18. || x.abs() > 16 || z.abs() > 16 {
@@ -161,13 +162,13 @@ pub fn repair_with<const OVERLAP: bool>(
             let [u, y, w] = xyz;
             clipped |= w >= -0.31 || u.abs() > -6. * w || y.abs() > -6. * w;
             let mut flags = 0;
-            for (a, b) in points[i].distances(0.30).iter().enumerate() {
+            for (a, b) in points[i].distances(near).iter().enumerate() {
                 flags |= ((*b < 0.) as u32) << a;
             }
             all &= flags;
         }
         if clipped && all == 0 {
-            clip::<OVERLAP>(points, out, 0.30);
+            clip::<OVERLAP>(points, out, near);
         }
     }
 }
@@ -252,4 +253,28 @@ fn overlap_expands_both_windings_with_a_bounded_screen_margin() {
     let mut flat = [v[0]; 4];
     overlap(&mut flat);
     assert!(flat.iter().all(|p| p.xyz == v[0].xyz));
+}
+
+#[test]
+fn water_top_repair_reaches_the_pool_projection_plane() {
+    let eye = [8.5, 86.05, 8.5];
+    let view = crate::camera::view(eye, 0., 0.);
+    let top = [[6, 86, 6], [6, 86, 11], [11, 86, 6], [11, 86, 11]].map(|xyz| Vertex {
+        uv: [0, 0],
+        color: 0xffff,
+        xyz,
+        pad: 3,
+    });
+    for near in [0.10, 0.30] {
+        let mut vertices = Vec::new();
+        repair_with::<false>(&mut vertices, &top, 0, 0, eye, &view, near);
+        let closest = vertices
+            .iter()
+            .map(|v| -v.xyz[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!((closest - near).abs() < 0.00001);
+        assert!(vertices
+            .iter()
+            .all(|v| v.distances(near).iter().all(|&d| d > -0.00001)));
+    }
 }

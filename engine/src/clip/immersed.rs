@@ -22,6 +22,7 @@ const ORIGIN: i32 = R + 1;
 pub struct Pool {
     key: Option<(Terrain, Cell)>,
     origin: Cell,
+    near_floor: bool,
     // Kind at the eye and top of a bounded, contiguous column of that fluid.
     column: Option<(u8, i32)>,
     faces: Vec<Face>,
@@ -59,15 +60,22 @@ impl Pool {
         let offset = [base[0] * 16, 0, base[1] * 16];
         let center: Cell = from_fn(|i| offset[i] + libm::floorf(eye[i]) as i32);
         // The rider view can rebase without changing its absolute cell.
-        self.origin = from_fn(|i| center[i] - offset[i] - ORIGIN);
+        self.origin[0] = center[0] - offset[0] - ORIGIN;
+        self.origin[2] = center[2] - offset[2] - ORIGIN;
         let key = (g.terrain, center);
-        if self.key == Some(key) && g.pending.is_empty() {
+        let near_floor = eye[1] - center[1] as f32 <= 0.30;
+        if self.key == Some(key)
+            && g.pending.is_empty()
+            && (self.column.is_some() || self.near_floor == near_floor)
+        {
             return;
         }
         self.key = Some(key);
+        self.near_floor = near_floor;
+        self.origin[1] = center[1] - ORIGIN;
         self.faces.clear();
         self.column = None;
-        if !(1..HEIGHT).contains(&center[1]) {
+        if !(1..=HEIGHT).contains(&center[1]) {
             return;
         }
         let blocks = Local {
@@ -77,8 +85,15 @@ impl Pool {
             origin: g.origin,
         };
         let [x, y, z] = center;
-        let kind = blocks.block(x, y, z);
+        let kind = if y < HEIGHT { blocks.block(x, y, z) } else { 0 };
         if !liquid(kind) {
+            // At the first dry frame the near plane can still cut through
+            // the top face. Keep the submerged walls behind that opening
+            // until the eye clears the surface. No tint above the water.
+            if kind == 0 && near_floor && y > 1 && liquid(blocks.block(x, y - 1, z)) {
+                self.origin[1] -= 1;
+                self.flood(&blocks, [x, y - 1, z]);
+            }
             return;
         }
         let mut top = y + 1;
@@ -249,6 +264,35 @@ mod tests {
         }
         pool.refresh(&g, [0, 0], [8.5, HEIGHT as f32, 8.5]);
         assert_eq!(pool.tint(HEIGHT as f32), None);
+    }
+
+    #[test]
+    fn waterline_keeps_the_inside_wall_but_clears_the_tint() {
+        let (mut g, base, mut eye) = tank();
+        let mut pool = Pool::default();
+        pool.refresh(&g, base, eye);
+        g.pending.clear();
+        for y in [83., 83.05, 83.29, 83.8, 83.02] {
+            eye[1] = y;
+            pool.refresh(&g, base, eye);
+            assert_eq!(pool.tint(y), None);
+            if y > 83.5 {
+                assert!(pool.faces.is_empty());
+                continue;
+            }
+            assert_eq!(pool.faces.len(), 9);
+            for (origin, z) in [(base, 15.5), ([-1, 0], -0.5)] {
+                eye[2] = z;
+                pool.refresh(&g, origin, eye);
+                let mut near = Vec::new();
+                assert!(pool.submit(&mut near, &camera::view(eye, 0., 0.)) > 0);
+                assert!(near.iter().all(|p| p.xyz[1] <= 83. - y + 0.0001));
+            }
+            eye[2] = 15.5;
+        }
+        assert!(g.replace([-1, 82, -1], 0, 0));
+        pool.refresh(&g, base, eye);
+        assert!(pool.faces.is_empty());
     }
 
     #[test]
