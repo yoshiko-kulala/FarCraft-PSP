@@ -55,6 +55,8 @@ class PreviewBuild(unittest.TestCase):
                             "FC_TIMELINE": "1", "FC_LIGHTING": "deferred"}),
                 ("psp", {"FC_RENDER": "stable", "FC_TIMELINE": "1"}),
                 ("ppsspp", {"FC_RENDER": "stable", "FC_TIMELINE": "1", "FC_ROOM_TRACE": "1"}),
+                ("psp", {"FC_RENDER": "stable", "FC_RESTORE_TRIAL": "early"}),
+                ("ppsspp", {"FC_RESTORE_TRIAL": "early"}),
                 ("ppsspp", {"FC_RESTORE_TRIAL": "full"}), ("ppsspp", {"FC_POOL": "off"}),
             ):
                 with self.subTest(target=target, override=override):

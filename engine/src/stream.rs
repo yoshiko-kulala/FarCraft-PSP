@@ -137,14 +137,28 @@ pub enum Allocation {
     /// Keep up to two shared face runs in sections with distinct materials.
     #[cfg(feature = "spans")]
     Spans,
+    /// Start the same capacity projection at 5/16 of the vertex budget.
+    #[cfg(feature = "spans")]
+    EarlySpans,
 }
 impl Allocation {
     fn defers(self) -> bool {
         self == Self::Defer || self.shares()
     }
+    #[cfg(feature = "spans")]
+    fn spans(self) -> bool {
+        matches!(self, Self::Spans | Self::EarlySpans)
+    }
+    fn sharing_threshold(self, limit: usize) -> usize {
+        #[cfg(feature = "spans")]
+        if self == Self::EarlySpans {
+            return limit / 16 * 5;
+        }
+        limit / 2
+    }
     fn shares(self) -> bool {
         #[cfg(feature = "spans")]
-        if self == Self::Spans {
+        if self.spans() {
             return true;
         }
         self == Self::Shared
@@ -292,13 +306,13 @@ impl Stream {
         // Split only under pressure, when a matching section or sufficient
         // identical runs exist in another slot or a live template.
         if !self.allocation.shares()
-            || self.stats.peak < self.limit / 2
+            || self.stats.peak < self.allocation.sharing_threshold(self.limit)
             || !self.path.reusable_sections()
         {
             return None;
         }
         if !self.share_dense {
-            // Estimate full occupancy after half the byte budget is in use.
+            // Estimate full occupancy once there are enough samples.
             // Once activated, keep the same policy across eviction/re-entry.
             let n = self.slots.len() as u64;
             let capacity = self.limit + if self.grid_reserve { GRID_RESERVE } else { 0 };
@@ -315,7 +329,7 @@ impl Stream {
             return m.split_tail(Some(hit)).map(Layer::exact);
         }
         #[cfg(feature = "spans")]
-        if self.allocation == Allocation::Spans {
+        if self.allocation.spans() {
             for base in &self.templates {
                 if let Some(layer) = Layer::split(m, base) {
                     return Some(layer);
@@ -331,7 +345,7 @@ impl Stream {
                 .take(4)
                 .any(|(_, s)| {
                     #[cfg(feature = "spans")]
-                    if self.allocation == Allocation::Spans {
+                    if self.allocation.spans() {
                         return Layer::compatible(m, &s.mesh);
                     }
                     m.same_tail(&s.mesh)

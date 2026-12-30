@@ -307,7 +307,13 @@ impl Scene {
             Some("packed") => Allocation::Pack,
             Some("planned" | "repeat" | "reference" | "frustum") => Allocation::Plan,
             #[cfg(feature = "spans")]
-            Some("spans") if sharing_enabled() => Allocation::Spans,
+            Some("spans") if sharing_enabled() => {
+                if option_env!("FC_RESTORE_TRIAL") == Some("early") {
+                    Allocation::EarlySpans
+                } else {
+                    Allocation::Spans
+                }
+            }
             Some("shared" | "windowed") if sharing_enabled() => Allocation::Shared,
             Some("reserve" | "shared" | "windowed" | "spans") => Allocation::Defer,
             _ => Allocation::Grow,
@@ -1328,6 +1334,7 @@ fn effective_allocation() -> Option<&'static str> {
         Some("off") if crate::SCENE == "play" && env!("PV_LINK") == "0" => {
             option_env!("FC_MESH_ALLOC")
         }
+        Some("early") => Some("spans"),
         trial => trial,
     }
 }

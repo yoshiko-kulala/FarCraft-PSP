@@ -1029,7 +1029,13 @@ pub unsafe fn run() {
     let mut line = String::with_capacity(128);
     // The PSPLink build is a bounded hardware test. No reset or host command is needed to exit.
     let linked = env!("PV_LINK") == "1";
-    let restore_trial = option_env!("FC_RESTORE_TRIAL").unwrap_or("off");
+    let restore_name = option_env!("FC_RESTORE_TRIAL").unwrap_or("off");
+    // Both sharing thresholds use the same load and timing protocol.
+    let restore_trial = if restore_name == "early" {
+        "spans"
+    } else {
+        restore_name
+    };
     // Only the PPSSPP restore trials measure active play after a load.
     // Do not include the pause menu, disk I/O or the initial island.
     let profile_restore = !linked
@@ -1256,7 +1262,7 @@ pub unsafe fn run() {
             line.clear();
             writeln!(
                 line,
-                "FC RESTORE {restore_trial} {kept} {built} {rejected} {load} {total}"
+                "FC RESTORE {restore_name} {kept} {built} {rejected} {load} {total}"
             )
             .unwrap();
             if restore_trial == "far" {

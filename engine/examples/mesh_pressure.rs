@@ -142,13 +142,18 @@ fn main() {
         }
         let compare_reserve = std::env::args().nth(3).as_deref() == Some("--reserve");
         #[cfg(feature = "spans")]
-        let compare_spans = std::env::args().nth(3).as_deref() == Some("--spans");
+        let compare_spans = matches!(
+            std::env::args().nth(3).as_deref(),
+            Some("--spans" | "--early")
+        );
         #[cfg(not(feature = "spans"))]
         let compare_spans = false;
         if compare_spans || std::env::args().nth(3).as_deref() == Some("--shared") {
             let modes = [Allocation::Defer, Allocation::Shared];
             #[cfg(feature = "spans")]
-            let modes = if compare_spans {
+            let modes = if std::env::args().nth(3).as_deref() == Some("--early") {
+                [Allocation::Spans, Allocation::EarlySpans]
+            } else if compare_spans {
                 [Allocation::Shared, Allocation::Spans]
             } else {
                 modes
@@ -172,7 +177,7 @@ fn main() {
                     s.shared_bytes()
                 );
                 #[cfg(feature = "spans")]
-                if mode == Allocation::Spans {
+                if matches!(mode, Allocation::Spans | Allocation::EarlySpans) {
                     let parts = s
                         .slots
                         .iter()
@@ -704,6 +709,51 @@ fn crest_preserves_shared_layers_and_the_dense_budget() {
                 assert_eq!(slot.key, old.key);
                 assert!(slot.mesh.vertices == old.mesh.vertices);
             }
+        }
+    }
+}
+
+#[cfg(feature = "spans")]
+#[test]
+fn early_sharing_keeps_scattered_materials_through_edits_and_return() {
+    let mut g = world(224);
+    scatter(&mut g);
+    for path in [
+        farcraft::stream::Path::Standard,
+        farcraft::stream::Path::Crest,
+    ] {
+        let mut s = Stream::new(g.terrain, 6, DETAIL_LIMIT);
+        s.path = path;
+        s.allocation = Allocation::EarlySpans;
+        s.focus([0; 2], [0., -1.], [0.; 2]);
+        s.preload_balanced(&g.edits, |_, _| {});
+        assert_eq!((s.stats.generated, s.stats.rejected), (169, 0));
+        assert!(s.uses_grid_reserve() && !s.detail_limited);
+        match_geometry(&s, &g);
+        let key = s
+            .slots
+            .iter()
+            .find(|slot| slot.upper().is_some_and(|l| l.private_bytes() > 0))
+            .unwrap()
+            .key
+            .unwrap();
+        let p = g.edits.region(key)[0].cell;
+        let old = g.edits.get(p).unwrap();
+        for id in [0, old] {
+            g.edits.set(g.terrain, p, id);
+            s.dirty_sections(key, 1 << (p[1] / 16));
+            s.focus([0; 2], [0., -1.], [0.; 2]);
+            s.preload_batch(&g.edits, usize::MAX, |_, _| {});
+            match_geometry(&s, &g);
+        }
+        for center in [[-1, -1], [13, -2], [0, 0]] {
+            s.focus(center, [0., -1.], [0.; 2]);
+            if center == [13, -2] {
+                assert_eq!((s.shared_bytes(), s.local_upper_bytes()), (0, 0));
+            }
+            s.preload_batch(&g.edits, usize::MAX, |_, _| {});
+            assert!(!s.detail_limited);
+            match_geometry(&s, &g);
         }
     }
 }
