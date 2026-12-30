@@ -1,4 +1,4 @@
-"""Compare water in three isolated, instrumented PPSSPP play builds."""
+"""Compare shallow water and currents in isolated PPSSPP play builds."""
 import argparse
 import hashlib
 import json
@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import zipfile
 from tempfile import TemporaryDirectory
 
 from play_timing import parse_play, summary
@@ -37,7 +38,10 @@ def turn_inputs(rows):
     return keys
 
 
-def capture(root, place, radius, *, ripples=False):
+CHANNELS = ("east", "west", "drift")
+
+
+def capture(root, place, radius, *, ripples=False, pack=None):
     name = f"shallows-{radius}" if radius else "stable"
     folder = ROOT / f"build/timing-ppsspp-{name}"
     wade = place == "wade"
@@ -54,13 +58,20 @@ def capture(root, place, radius, *, ripples=False):
         mem = Path(tmp)
         saves = mem / "PSP/FARCRAFT_PREVIEW"
         saves.mkdir(parents=True)
-        initial, result = saves / "C.FCS", saves / "D.FCS"
-        subprocess.run([PROBE, place, initial], check=True)
+        slot = 1 if pack is None else CHANNELS.index(place)
+        initial, result = (saves / (slots[slot] + ".FCS") for slots in ("ACE", "BDF"))
+        if pack is None:
+            subprocess.run([PROBE, place, initial], check=True)
+        else:
+            for filename, data in pack.items():
+                (saves / filename).write_bytes(data)
         source = initial.read_bytes()
         pbp = mem / "EBOOT.PBP"
         pbp.write_bytes((folder / "EBOOT.PBP").read_bytes())
         print(place, name, hashlib.sha256(pbp.read_bytes()).hexdigest(), flush=True)
         controls = KEYS.replace("9.4:8192:0.4,10.6:32768:0.4,", "") if wade or bank or drift else KEYS
+        if slot != 1:
+            controls = controls.replace("4.3:32:0.1,", "4.3:128:0.1," if slot else "")
         captures = [(8.7+i/20, f"{i:03d}") for i in range(80)]
         if wade:
             # Drag delays eye immersion until tick 103. Interleave samples
@@ -80,6 +91,10 @@ def capture(root, place, radius, *, ripples=False):
             raise ValueError("wrong analog playback build")
         if "FC EXIT" not in log or initial.read_bytes() != source:
             raise RuntimeError("unclean game exit or changed source save")
+        if pack is not None:
+            actual = {f.name: f.read_bytes() for f in saves.glob("*.FCS") if f != result}
+            if actual != pack:
+                raise ValueError("another channel save was modified")
         marker = [line.split()[2:] for line in log.splitlines() if line.startswith("FC SHALLOWS ")]
         allocated = 0
         if radius:
@@ -266,9 +281,98 @@ def bank_movie(root):
                     "-movflags", "+faststart", root / "ripples.mp4"], check=True, timeout=60)
 
 
+def check_drift_wall(frames):
+    # Through a missing bank the forest below the channel creates fine
+    # contrast. The wall itself and the water have only broad edges.
+    if len(frames) != 80 or any(len(f) != 480 * 272 * 3 for f in frames):
+        raise ValueError("incomplete drift capture")
+    strip = [(480*y+x)*3+1 for y in range(176, 226) for x in range(364, 386)]
+    counts = [sum(abs(f[i]-f[i+3]) >= 8 for i in strip) for f in frames]
+    if min(counts) < 10 or max(counts) > 180:
+        raise ValueError(f"missing or blank right bank: {min(counts)}..{max(counts)}")
+    return min(counts), max(counts)
+
+
+def check_drift(root, pack=None):
+    a = capture(root, "drift", 4, pack=pack)
+    b = capture(root, "drift", 4, ripples=True, pack=pack)
+    if (a[0] != b[0] or len(set(a[3]) & set(b[3])) < 180
+            or abs(a[3][-1][0] - b[3][-1][0]) > 1
+            or a[3][-1][0] == b[3][-1][0] and a[1] != b[1]):
+        raise ValueError("drift timing or camera differs from the reference")
+    for name in ("drift-4", "drift-4-ripples"):
+        print(name, "bank contrast", check_drift_wall(bank_frames(root / name)), flush=True)
+    print("matched across builds", len(set(a[3]) & set(b[3])), "camera poses")
+    subprocess.run(["ffmpeg", "-v", "error", "-n", "-framerate", "20", "-i",
+                    root/"drift-4"/"%03d.png", "-framerate", "20", "-i",
+                    root/"drift-4-ripples"/"%03d.png", "-filter_complex",
+                    "[0:v]crop=480:272:0:0[a];[1:v]crop=480:272:0:0[b];[a][b]hstack",
+                    "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "13",
+                    "-movflags", "+faststart", root/"drift.mp4"], check=True, timeout=60)
+
+
+def check_banks(root, pack=None):
+    for direction in ("east", "west"):
+        ref = capture(root, direction, 4, pack=pack)
+        moved = capture(root, direction, 4, ripples=True, pack=pack)
+        # Each save is checked at its actual tick against PC play.
+        # PAUSE can land one tick earlier on a different build.
+        if (ref[0] != moved[0] or ref[3][0][1:] != moved[3][0][1:]
+                or abs(ref[3][-1][0] - moved[3][-1][0]) > 1
+                or ref[3][-1][0] == moved[3][-1][0] and ref[1] != moved[1]):
+            raise ValueError("different channel, timing or camera")
+        compare_bank(root / f"{direction}-4", root / f"{direction}-4-ripples", direction)
+    bank_movie(root)
+
+
+def check_pack(root):
+    with TemporaryDirectory(dir=LOCAL) as tmp:
+        pack = {}
+        for place, slot in zip(CHANNELS, "ACE"):
+            path = Path(tmp) / (slot + ".FCS")
+            subprocess.run([PROBE, place, path], check=True)
+            pack[path.name] = path.read_bytes()
+    check_drift(root, pack)
+    check_banks(root, pack)
+    hashes = {json.loads((root / f"{place}-4-ripples/metrics.json").read_text())["sha256"]
+              for place in CHANNELS}
+    if len(hashes) != 1:
+        raise ValueError("preview build changed during playback")
+    archive = ROOT / "build" / f"water-{root.name}.zip"
+    with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED) as z:
+        for name, data in pack.items():
+            z.writestr("memstick/PSP/FARCRAFT_PREVIEW/" + name, data)
+        z.writestr("README.txt", f"""FarCraft PSP   PPSSPP only
+build/timing-ppsspp-shallows-4-ripples/EBOOT.PBP
+SHA-256 {hashes.pop()}
+
+Unzip in a new directory. Use memstick as a separate virtual Memory Stick.
+Press START, choose WORLD and select a slot with Left or Right. Press × twice, then START. Leave the stick at rest.
+1 flows right, 2 flows left, 3 carries the player across a chunk boundary.
+
+新しい場所に展開し、memstick を PPSSPP の専用メモリースティックに指定します。
+START で WORLD を選び、左右で枠を選択、× を 2 回、START で再開。
+1 は右向き、2 は左向き。3 はスティックを離すと水流で移動します。
+""")
+    print(archive, flush=True)
+
+
+def check_still(root):
+    for place in ("coast", "tank"):
+        ref = capture(root, place, 4)
+        trial = capture(root, place, 4, ripples=True)
+        if ref != trial:
+            raise ValueError("static comparison needs the same inputs, poses and saves")
+        if bank_frames(root / f"{place}-4") != bank_frames(root / f"{place}-4-ripples"):
+            raise ValueError("animation changed the still water")
+        print(place, "80 still water frames match", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     trials = parser.add_mutually_exclusive_group()
+    trials.add_argument("--still", action="store_true", help="Check the coast and tank for false flow")
+    trials.add_argument("--pack", action="store_true", help="Test and export all three channel slots")
     trials.add_argument("--drift", action="store_true", help="Compare flowing water while drifting")
     trials.add_argument("--ripples", action="store_true", help="Observe both flows from the same bank")
     trials.add_argument("--wade", action="store_true", help="Replay the analog stick at fixed ticks")
@@ -277,34 +381,14 @@ def main():
     root = ROOT / "results/videos" / f"shallows-{secrets.token_hex(4)}"
     root.mkdir(parents=True)
     print(root, flush=True)
+    if args.still:
+        return check_still(root)
+    if args.pack:
+        return check_pack(root)
     if args.drift:
-        a = capture(root, "drift", 4)
-        b = capture(root, "drift", 4, ripples=True)
-        if (a[0] != b[0] or len(set(a[3]) & set(b[3])) < 180
-                or abs(a[3][-1][0] - b[3][-1][0]) > 1
-                or a[3][-1][0] == b[3][-1][0] and a[1] != b[1]):
-            raise ValueError("drift timing or camera differs from the reference")
-        print("matched across builds", len(set(a[3]) & set(b[3])), "camera poses")
-        subprocess.run(["ffmpeg", "-v", "error", "-n", "-framerate", "20", "-i",
-                        root/"drift-4"/"%03d.png", "-framerate", "20", "-i",
-                        root/"drift-4-ripples"/"%03d.png", "-filter_complex",
-                        "[0:v]crop=480:272:0:0[a];[1:v]crop=480:272:0:0[b];[a][b]hstack",
-                        "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "13",
-                        "-movflags", "+faststart", root/"drift.mp4"], check=True, timeout=60)
-        return
+        return check_drift(root)
     if args.ripples:
-        for direction in ("east", "west"):
-            ref = capture(root, direction, 4)
-            moved = capture(root, direction, 4, ripples=True)
-            # Each save is checked at its actual tick against PC play.
-            # PAUSE can land one tick earlier on a different build.
-            if (ref[0] != moved[0] or ref[3][0][1:] != moved[3][0][1:]
-                    or abs(ref[3][-1][0] - moved[3][-1][0]) > 1
-                    or ref[3][-1][0] == moved[3][-1][0] and ref[1] != moved[1]):
-                raise ValueError("different channel, timing or camera")
-            compare_bank(root / f"{direction}-4", root / f"{direction}-4-ripples", direction)
-        bank_movie(root)
-        return
+        return check_banks(root)
     for place in (("wade",) if args.wade else ("coast", "tank")):
         ref = capture(root, place, 0)
         for radius in (4, 8):

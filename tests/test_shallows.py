@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/automation"))
-from check_shallows import bank_shift, check_hint_changes, turn_inputs
+from check_shallows import bank_shift, check_drift_wall, check_hint_changes, turn_inputs
 
 
 def sample(step):
@@ -13,6 +13,20 @@ def sample(step):
 
 
 class ShallowsTest(unittest.TestCase):
+    def test_drift_wall_detects_fine_background_detail_and_missing_images(self):
+        def frame(step):
+            pixels = bytearray(480*272*3)
+            for y in range(176, 226):
+                for x in range(364, 387):
+                    pixels[(y*480+x)*3+1] = 100 + (x//step % 2)*10
+            return pixels
+
+        wall = frame(16)
+        self.assertEqual(check_drift_wall([wall]*80), (100, 100))
+        for broken in (frame(2), frame(512), b""):
+            with self.assertRaises(ValueError):
+                check_drift_wall([wall]*79+[broken])
+
     def test_current_tracking_ignores_the_floor_and_rejects_static_water(self):
         # Repeat a four-frame sequence. The last two are shifted by nine
         # pixels and the stripe beneath them never moves.
