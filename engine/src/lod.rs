@@ -335,6 +335,8 @@ impl SeamRows {
 pub struct Horizon {
     pub grid: Option<alloc::boxed::Box<SharedGrid>>,
     stride: usize,
+    #[cfg(any(test, feature = "splice-xz"))]
+    keep_axes: bool,
     prepared: Option<alloc::boxed::Box<Guard>>,
     #[cfg(any(test, feature = "splice-prefix"))]
     upcoming: [Option<alloc::boxed::Box<Guard>>; 2],
@@ -573,6 +575,8 @@ impl Horizon {
         Self {
             grid,
             stride,
+            #[cfg(any(test, feature = "splice-xz"))]
+            keep_axes: false,
             prepared: None,
             #[cfg(any(test, feature = "splice-prefix"))]
             upcoming: [None, None],
@@ -1041,6 +1045,41 @@ impl Horizon {
         [low, high]
     }
 
+    /// The ungrouped patch is positioned by its model matrix. Its local
+    /// X and Z coordinates stay fixed across reassignments of a ring slot.
+    #[cfg(any(test, feature = "splice-xz"))]
+    pub fn keep_local_axes(&mut self) {
+        assert!(self.last.is_none() && self.group == 0 && self.grid.is_none());
+        self.keep_axes = true;
+    }
+
+    #[cfg(any(test, feature = "splice-xz"))]
+    fn refresh_samples(vertices: &mut [FarVertex], nodes: &Samples, step: i32) {
+        // Expand the 9- or 5-wide grid in the same chunk, cell and corner
+        // order as a cold build. Both grids have a row pitch of 9 samples.
+        const fn indices<const LEN: usize>(n: usize) -> [u8; LEN] {
+            let mut map = [0; LEN];
+            let mut i = 0;
+            while i < LEN {
+                let chunk = i / (4 * n * n);
+                let x = (chunk % 4) * n + (i / 4) % n + (i & 1);
+                let z = (chunk / 4) * n + (i / (4 * n)) % n + ((i / 2) & 1);
+                map[i] = (9 * z + x) as u8;
+                i += 1;
+            }
+            map
+        }
+        const NEAR: [u8; 256] = indices(2);
+        const FAR: [u8; 64] = indices(1);
+        let map: &[u8] = if step == 8 { &NEAR } else { &FAR };
+        debug_assert_eq!(vertices.len(), map.len());
+        for (vertex, &index) in vertices.iter_mut().zip(map) {
+            let (height, color) = nodes[index as usize];
+            vertex.xyz[1] = height;
+            vertex.color = color;
+        }
+    }
+
     fn rebuild(&mut self, t: Terrain, k: Key, i: usize) {
         let mut nodes = [(0i16, 0u16); 81];
         let step = self.step;
@@ -1077,7 +1116,14 @@ impl Horizon {
             k.map(|x| x.rem_euclid(16) * 64)
         };
         let mut out = i * self.stride;
-        if self.grid.is_some() {
+        #[cfg(any(test, feature = "splice-xz"))]
+        let refresh = self.keep_axes && self.group == 0 && self.patches[i].key.is_some();
+        #[cfg(not(any(test, feature = "splice-xz")))]
+        let refresh = false;
+        if refresh {
+            #[cfg(any(test, feature = "splice-xz"))]
+            Self::refresh_samples(&mut self.geometry[out..out + self.stride], &nodes, step);
+        } else if self.grid.is_some() {
             for z in 0..=n * 4 {
                 for x in 0..=n * 4 {
                     let (y, color) = nodes[(z * 9 + x) as usize];
@@ -2828,6 +2874,11 @@ fn advancing_each_edge_by_exact_slopes_preserves_every_vertex_and_upload() {
         h.enable_linear_edges();
     }));
 }
+#[test]
+fn reusing_patch_coordinates_preserves_all_vertices_and_uploads() {
+    verify_splices(Some(Horizon::keep_local_axes));
+}
+
 #[test]
 fn skipping_resident_perimeters_preserves_ordered_uploads() {
     verify_splices(Some(|h| {

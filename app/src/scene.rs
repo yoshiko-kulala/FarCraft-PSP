@@ -496,6 +496,10 @@ impl Scene {
                 }
             }
         }
+        #[cfg(feature = "splice-xz")]
+        if crate::RENDER == "splice-xz" {
+            h.keep_local_axes();
+        }
         if matches!(crate::RENDER, "origin" | "batch") {
             h.group(crate::RENDER == "batch");
         }
@@ -677,7 +681,7 @@ impl Scene {
                             "splice-next" | "splice-next-crest"
                         ) {
                             #[cfg(feature = "splice-prefix")]
-                            if crate::RENDER == "splice-early" {
+                            if matches!(crate::RENDER, "splice-early" | "splice-xz") {
                                 h.predict_early(g.terrain, g.player);
                             } else {
                                 h.predict_strip(g.terrain, g.player);

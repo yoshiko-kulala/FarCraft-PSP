@@ -42,6 +42,7 @@ splice-slopes = ["splice-corners", "farcraft/splice-slopes"]
 splice-slide = ["splice-slopes", "farcraft/slide-tile"]
 splice-prefix = ["splice-slide", "farcraft/splice-prefix"]
 splice-early = ["splice-prefix"]
+splice-xz = ["splice-early", "farcraft/splice-xz"]
 splice-rows = ["splice", "farcraft/splice-rows"]
 spans = ["farcraft/spans"]
 
