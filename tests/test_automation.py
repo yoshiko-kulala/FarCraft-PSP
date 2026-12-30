@@ -25,6 +25,29 @@ def sfo(keys):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_tower_pack_has_only_generated_first_generations(self):
+        from check_demo import export_tower
+        from zipfile import ZipFile
+        inputs = {k: k.encode() for k in "ACE"}
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "tower.zip"
+            for bad, slots in (("../DEV", inputs), ("FARCRAFT_DEV", {"A": b""}),
+                               ("FARCRAFT_PREVIEW", inputs | {"B": b""})):
+                with self.assertRaises(ValueError):
+                    export_tower(archive, bad, slots, "0"*64)
+                self.assertFalse(archive.exists())
+            for folder in ("FARCRAFT_PREVIEW", "FARCRAFT_DEV"):
+                archive = Path(tmp) / (folder + ".zip")
+                export_tower(archive, folder, inputs, "a"*64)
+                with self.assertRaises(FileExistsError):
+                    export_tower(archive, folder, inputs, "b"*64)
+                with ZipFile(archive) as z:
+                    self.assertEqual(set(z.namelist()), {"README.txt"} |
+                                     {f"memstick/PSP/{folder}/{k}.FCS" for k in inputs})
+                    self.assertIn(b"a"*64, z.read("README.txt"))
+                    for key, data in inputs.items():
+                        self.assertEqual(z.read(f"memstick/PSP/{folder}/{key}.FCS"), data)
+
     def test_den_panel_requires_matching_signal_and_light(self):
         from check_demo import check_den_pixels
         frame = bytearray(480*272*3)

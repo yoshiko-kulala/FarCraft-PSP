@@ -241,10 +241,40 @@ def ascent_route(script, buttons, screens, prefix):
     return buttons, screens, int(start + 6)
 
 
+def export_tower(path, folder, inputs, digest):
+    """Package only the three generated inputs, never PPSSPP settings or user saves."""
+    from zipfile import ZIP_DEFLATED, ZipFile
+    if folder not in ("FARCRAFT_DEV", "FARCRAFT_PREVIEW") or set(inputs) != {"A", "C", "E"}:
+        raise ValueError("unexpected tower slots")
+    instructions = f"""FarCraft PSP   PPSSPP
+EBOOT.PBP SHA-256   {digest}
+
+Extract into a new folder. Use memstick as a separate emulated Memory Stick.
+Keep it separate from existing saves. Open the matching EBOOT.PBP.
+START → WORLD → left or right → × twice → START to resume.
+1   Two-floor trap tower and three stone cutters
+2   Upper den ready to spawn
+3   Upper den stopped by a lever, lower floor still running
+
+新しいフォルダーに展開し、memstick を専用の仮想メモリースティックとして使います。
+既存のセーブと混ぜず、上記の EBOOT.PBP を開きます。
+START → WORLD → 左右で選択 → × を 2 回 → START で再開します。
+1   2 階建てのトラップタワーと造石機 3 台
+2   上段の巣が稼働中
+3   上段をレバーで停止、下段は稼働中
+"""
+    with ZipFile(path, "x", compression=ZIP_DEFLATED) as out:
+        out.writestr("README.txt", instructions.encode())
+        for key in "ACE":
+            out.writestr(f"memstick/PSP/{folder}/{key}.FCS", inputs[key])
+
+
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
                "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters")
+    parser.add_argument("--tower-pack", action="store_true",
+                        help="verify three trap tower islands and export fresh PPSSPP saves under build/")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     islands = ("7", "73", "971", "3419", "8111", "54321")
@@ -263,7 +293,9 @@ def main():
     parser.add_argument("--reuse-pbp", metavar="SHA256",
                         help="test the existing selected PBP only if it matches this SHA-256")
     args = parser.parse_args()
-    groups = set(args.group or ["all"])
+    if args.tower_pack and (args.group or args.time_play):
+        parser.error("--tower-pack is a standalone replay without timing")
+    groups = set() if args.tower_pack else set(args.group or ["all"])
     if "all" in groups:
         groups = set(choices)
     if args.edit_frames and (not args.time_play or groups - {"archive", "workshop"}):
@@ -438,24 +470,46 @@ def main():
             if (dest / "ride-recovered.png").read_bytes() != (dest / "ride-resumed.png").read_bytes():
                 raise ValueError("recovered seat differs from clean reload")
             root = Path(tmp) / "PSP"
-        if "den" in groups:
+        if args.tower_pack or "den" in groups:
             subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
                             str(ROOT / "engine/Cargo.toml"), "--example", "foundry"], cwd=ROOT, check=True)
             probe = ROOT / "engine/target/release/examples/foundry"
-            for case in ("live", "stop", "lamp", "wall"):
-                root = Path(tmp) / f"den-{case}" / "PSP"
-                base = root / save_folder
-                base.mkdir(parents=True)
-                a, b = base / "A.FCS", base / "B.FCS"
-                subprocess.run([probe, "--inspect-den", case, a], check=True)
-                run(f"den-{case}", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN),
-                    (4, DOWN), (4.3, CROSS), (4.6, CROSS), (9.4, START),
-                    (21.4, START), (21.7, DOWN), (22, DOWN), (22.3, DOWN), (22.6, CROSS),
-                    (23.4, START), (23.7, START), (24, UP), (24.3, CROSS)],
-                    [(t, f"den-{case}-{label}") for t, label in
-                     [(10.6, "start"), (15.4, "middle"), (21.1, "end"), (23.1, "save")]], 27)
-                subprocess.run([probe, "--inspect-den", case, a, b], check=True)
-                verify_den(dest, case)
+            cases = []
+            inputs = {}
+            for case in (("cutters", "live", "stop") if args.tower_pack else ("live", "stop", "lamp", "wall")):
+                stick = root if args.tower_pack else Path(tmp) / f"den-{case}" / "PSP"
+                base = stick / save_folder
+                base.mkdir(parents=True, exist_ok=True)
+                index = len(cases) if args.tower_pack else 0
+                key = "ACE"[index]
+                a, b = base / f"{key}.FCS", base / ("BDF"[index] + ".FCS")
+                command = [probe, "--cutters"] if case == "cutters" else [probe, "--inspect-den", case]
+                subprocess.run([*command, a], check=True)
+                inputs[key] = a.read_bytes()
+                cases.append((case, stick, index, command, a, b))
+            for case, root, index, command, a, b in cases:
+                load = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN)]
+                if index:
+                    load += [(4.3, 32 if index == 1 else 128), (4.6, CROSS), (4.9, CROSS)]
+                else:
+                    load += [(4.3, CROSS), (4.6, CROSS)]
+                stop = 14 if case == "cutters" else 21.4
+                label = "cutters" if case == "cutters" else f"den-{case}"
+                run(label, load + [(9.4, START), (stop, START), (stop+.3, DOWN), (stop+.6, DOWN),
+                    (stop+.9, DOWN), (stop+1.2, CROSS), (stop+2, START), (stop+2.3, START),
+                    (stop+2.6, UP), (stop+2.9, CROSS)],
+                    [(t, f"{label}-{stage}") for t, stage in
+                     [(10.6, "start"), ((9.4+stop)/2, "middle"), (stop-.3, "end"), (stop+1.7, "save")]],
+                    int(stop)+6)
+                subprocess.run([*command, a, b], check=True)
+                if case != "cutters":
+                    verify_den(dest, case)
+            if args.tower_pack:
+                if any((root / save_folder / f"{k}.FCS").read_bytes() != data for k, data in inputs.items()):
+                    raise ValueError("tower source generation changed")
+                archive = ROOT / "build" / f"tower-{preview or renderer}-{dest.name}.zip"
+                export_tower(archive, save_folder, inputs, digest)
+                print(archive, flush=True)
             root = Path(tmp) / "PSP"
         if "sorting" in groups:
             build = ["cargo", "build", "--release", "--locked", "--manifest-path",
