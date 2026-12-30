@@ -87,7 +87,7 @@ impl Trial {
     }
 
     pub(super) fn observe(&mut self, g: &Game) {
-        if crate::VIEW == "current" {
+        if matches!(crate::VIEW, "current" | "bend") {
             self.swimmer_x = g.player.xyz()[0];
             return;
         }
@@ -146,7 +146,9 @@ impl Trial {
 
     pub(super) unsafe fn hud(&self, line: &mut String) {
         line.clear();
-        if crate::VIEW == "current" {
+        if crate::VIEW == "bend" {
+            write!(line, "BEND  X 14 TO {}\0", self.swimmer_x).unwrap();
+        } else if crate::VIEW == "current" {
             write!(line, "CURRENT  X 14 TO {}\0", self.swimmer_x).unwrap();
         } else if crate::VIEW == "tower-deck" {
             write!(line, "NIGHT TRAP  PLUME {}\0", self.stock[0]).unwrap();
@@ -173,7 +175,7 @@ impl Trial {
         };
         let us = clock().wrapping_sub(start);
         line.clear();
-        if crate::VIEW == "current" {
+        if matches!(crate::VIEW, "current" | "bend") {
             writeln!(
                 line,
                 "PV {RUN} CURRENT {} {} {} {crc} {} {} {} {} {} {us}",

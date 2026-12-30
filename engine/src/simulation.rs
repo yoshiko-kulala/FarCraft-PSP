@@ -7,6 +7,11 @@ use crate::{
 pub const DT: f32 = 1. / 60.;
 pub const BODY: f32 = 1.78;
 pub const RADIUS: f32 = 0.285;
+
+fn solid(id: u8) -> bool {
+    id != 0 && id != crate::motion::OPEN && !crate::fluid::liquid(id)
+}
+
 pub trait Blocks {
     fn block(&self, x: i32, y: i32, z: i32) -> u8;
 }
@@ -149,7 +154,7 @@ impl Player {
                 }
                 for y in lo[1]..=hi[1] {
                     let m = w.block(x, y, z);
-                    if m != 0 && m != crate::motion::OPEN && !crate::fluid::liquid(m) {
+                    if solid(m) {
                         return true;
                     }
                 }
@@ -228,6 +233,31 @@ impl Player {
     }
     fn swim(&mut self, w: &impl Blocks, pad: Input, intent: [f32; 3], push: [f32; 3]) {
         use crate::fluid::{STREAM, WATER};
+        // Feet can cross a cell boundary while the trailing edge of
+        // the body is still over the lip or beside the inside corner.
+        // Push away from the obstruction until that edge is clear. No snaps
+        // or auto-steps, and paddling can always oppose the flow.
+        let mut push = push;
+        if let Some(along) = push.iter().position(|&v| v != 0.) {
+            let mut outlet = self.xyz();
+            outlet[along] += push[along].signum() as i32;
+            for side in [0, 2] {
+                if side == along {
+                    continue;
+                }
+                let offset = self.pos[side] - libm::floorf(self.pos[side]) - 0.5;
+                if offset.abs() < 0.5 - RADIUS {
+                    continue;
+                }
+                let mut corner = outlet;
+                corner[side] += offset.signum() as i32;
+                let [x, y, z] = corner;
+                let id = w.block(x, y, z);
+                if solid(id) {
+                    push[side] = -offset.signum() * push[along].abs();
+                }
+            }
+        }
         let mut step = [false; 3];
         let speed = if pad.keys & L != 0 { 3.5 } else { 2.7 };
         for axis in [0, 2] {

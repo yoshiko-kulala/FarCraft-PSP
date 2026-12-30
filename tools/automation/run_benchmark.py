@@ -408,6 +408,8 @@ def main():
         parser.error("tower experiments require a tower view")
     window_trial = deck_window or (
         args.target == "ppsspp" and args.view == "current" and args.renderer == "window")
+    if args.view == "bend" and args.renderer != "stable":
+        parser.error("bend requires stable")
     if args.view in ("tower-deck", "current") and args.renderer != "stable" and not window_trial:
         parser.error("use stable, or window on the night deck or PPSSPP channel")
     if (args.view == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")

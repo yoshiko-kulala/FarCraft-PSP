@@ -1,6 +1,8 @@
-//! A level survival channel across x=16. Resume without touching the stick.
+//! A level channel or a stepped double bend. Resume without touching the stick.
 use farcraft::{input::Input, play::Game, save};
 
+#[path = "trace/bend.rs"]
+mod bend;
 #[path = "trace/channel.rs"]
 mod trace;
 
@@ -11,9 +13,10 @@ fn channel() -> Game {
 fn main() {
     use std::io::Write;
     let args: Vec<_> = std::env::args().collect();
-    let mut g = channel();
+    let turn = args[1] == "--bend";
+    let mut g = if turn { bend::channel(true) } else { channel() };
     let initial = save::encode(&g, 1);
-    if args[1] == "--current" {
+    if args[1] == "--current" || turn {
         // Only the ordinary save goes in the four-second PRX. The PC keeps
         // the reference for every possible final tick between frames.
         std::fs::File::create_new(&args[2])
@@ -34,6 +37,10 @@ fn main() {
                 g.player.pos[0].to_bits(),
                 bytes.len()
             );
+            if turn && dt >= 210 {
+                assert_eq!([x, y, z], [17, 81, 16]);
+                assert_eq!((g.player.impacts, g.life.hp, g.life.breath), (0, 20, 100));
+            }
             g.tick(Input::default());
             loaded.tick(Input::default());
         }

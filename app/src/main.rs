@@ -145,6 +145,7 @@ unsafe fn benchmark() {
             | "tower-water"
             | "tower-deck"
             | "current"
+            | "bend"
     ) {
         farcraft::terrain::Terrain::islands(seed)
     } else {
@@ -201,6 +202,7 @@ unsafe fn benchmark() {
                 | "tower-water"
                 | "tower-deck"
                 | "current"
+                | "bend"
         ) {
             let g = session.as_ref().unwrap();
             scene.preload_with(
@@ -384,6 +386,7 @@ unsafe fn benchmark() {
                         | "tower-water"
                         | "tower-deck"
                         | "current"
+                        | "bend"
                 ) {
                     return tower.input(tick);
                 }

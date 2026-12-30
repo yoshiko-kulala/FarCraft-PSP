@@ -7,6 +7,8 @@ use farcraft::{
     terrain::Terrain,
 };
 
+#[path = "trace/bend.rs"]
+mod bend;
 #[path = "trace/channel.rs"]
 mod trace;
 
@@ -42,6 +44,7 @@ fn island(place: &str) -> Game {
             assert!(!g.bag.creative && g.bag.count(WATER) == 0);
             return g;
         }
+        "bend" | "elbow" => return bend::channel(place == "bend"),
         "drift" => return trace::channel(false),
         "east" | "west" => {
             g = trace::channel(place == "west");
@@ -84,7 +87,7 @@ fn island(place: &str) -> Game {
             }
             g.player.pos = [8.5, 83., 12.5];
         }
-        _ => panic!("expected coast, wade, tank, spring, refill, drift, east or west"),
+        _ => panic!("unknown shallows fixture {place}"),
     }
     g.player.yaw = -0.45;
     g.player.pitch = -0.55;
@@ -132,16 +135,24 @@ fn main() {
         let inputs = std::fs::read(&args[4]).unwrap();
         assert_eq!(inputs.len(), dt as usize);
         refill(&mut sim, &inputs);
-    } else if args[1] == "drift" {
+    } else if matches!(args[1].as_str(), "drift" | "bend") {
         let mut trace = String::new();
         for _ in 0..dt {
             sim.tick(Input::default());
             record(&sim, &mut trace);
         }
-        assert_eq!(sim.player.xyz(), [19, 81, 8]);
+        if args[1] == "drift" {
+            assert_eq!(sim.player.xyz(), [19, 81, 8]);
+        } else {
+            assert_eq!(sim.player.xyz(), [17, 81, 16]);
+            assert_eq!(
+                (sim.life.hp, sim.life.breath, sim.player.impacts),
+                (20, 100, 0)
+            );
+        }
         assert_eq!(sim.player.velocity, [0.; 3]);
         std::fs::write(&args[4], trace).unwrap();
-    } else if matches!(args[1].as_str(), "east" | "west") {
+    } else if matches!(args[1].as_str(), "east" | "west" | "elbow") {
         let before = sim.player;
         for _ in 0..dt {
             sim.tick(Input::default());
@@ -174,7 +185,7 @@ fn main() {
         bytes.len()
     );
     assert_eq!(actual.player.xyz(), sim.player.xyz());
-    if args[1] != "drift" {
+    if !matches!(args[1].as_str(), "drift" | "bend") {
         assert_eq!(actual.player.xyz(), g.player.xyz());
     }
     assert!(save::encode(&sim, 2) == bytes, "complete save differs");

@@ -998,6 +998,16 @@ class AutomationTest(unittest.TestCase):
         ref = "CURRENT 0 90 14 81 8 1097334784 1234 800\n" + "".join(
             f"CURRENT {i} {i+90} 19 81 8 1078204385 1234 993\n" for i in range(1, 241))
         check_trial_reference(row, ref)
+        bend = log.replace("19 81 8", "17 81 16")
+        turns = ref.replace("14 81 8", "14 83 14").replace("19 81 8", "17 81 16")
+        actual = parse(bend, "abc", "build", "head", 4, "walk", view="bend")
+        check_trial_reference(actual, turns)
+        with self.assertRaises(ValueError):
+            check_trial_reference(actual, ref)
+        with self.assertRaises(ValueError):
+            parse(log, "abc", "build", "head", 4, "walk", view="bend")
+        with self.assertRaises(ValueError):
+            parse(bend, "abc", "build", "head", 4, "walk", view="bend", renderer="window")
         from record import current_movie
         movie = log.replace("328 19", "330 19").replace("CURRENT 238", "CURRENT 240")
         self.assertEqual(current_movie(movie, "abc", ref)["drift_ticks"], 240)
@@ -1014,7 +1024,7 @@ class AutomationTest(unittest.TestCase):
                 measure(log.replace(old, new))
 
     def test_tower_cannot_repeat_or_change_load_on_psp(self):
-        for view in ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck", "current"):
+        for view in ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck", "current", "bend"):
             self.check_tower_args(view)
         self.check_tower_args("tower-deck", window=True)
 

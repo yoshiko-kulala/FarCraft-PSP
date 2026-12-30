@@ -422,7 +422,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     if crate::SCENE == "play"
         || matches!(
             crate::VIEW,
-            "workshop" | "relamp" | "tower-deck" | "current"
+            "workshop" | "relamp" | "tower-deck" | "current" | "bend"
         )
         || matches!(crate::MODE, "workshop" | "relamp")
     {
@@ -906,7 +906,14 @@ fn liquid_text(
         STREAM => {
             let direction = match game.current(cell) {
                 Some(to) if to[1] < cell[1] => "DOWN",
-                Some(_) => COMPASS[n.face as usize],
+                Some(to) => {
+                    let delta = [to[0] - cell[0], 0, to[2] - cell[2]];
+                    let face = farcraft::inventory::DIRECTIONS
+                        .iter()
+                        .position(|d| *d == delta)
+                        .unwrap();
+                    COMPASS[face]
+                }
                 None => "STILL",
             };
             write!(line, "WATER {direction} {}/7", n.level).unwrap();
@@ -1852,6 +1859,7 @@ pub unsafe fn movie() {
             | "tower-water"
             | "tower-deck"
             | "current"
+            | "bend"
             | "underground"
             | "rail"
             | "railstep"
@@ -1879,7 +1887,7 @@ pub unsafe fn movie() {
     match crate::MODE {
         #[cfg(feature = "tower")]
         "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water" | "tower-deck"
-        | "current" => {}
+        | "current" | "bend" => {}
         "underground" => underground(&mut g),
         "rail" | "railstep" => rail_course(&mut g),
         "depot" => depot_course(&mut g),
@@ -1936,7 +1944,7 @@ pub unsafe fn movie() {
             g.advance(dt, |tick| match crate::MODE {
                 #[cfg(feature = "tower")]
                 "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water"
-                | "tower-deck" | "current" => trial.input(tick),
+                | "tower-deck" | "current" | "bend" => trial.input(tick),
                 "walk" | "geology" => Input::demo(tick),
                 "build" | "archive" | "workshop" => Input::build(tick),
                 "relamp" => farcraft::benchmark::lamp_input(tick),
@@ -1999,7 +2007,7 @@ pub unsafe fn movie() {
     sceIoClose(fd);
     #[cfg(feature = "tower")]
     {
-        if crate::MODE == "current" {
+        if matches!(crate::MODE, "current" | "bend") {
             let [x, y, z] = g.player.xyz();
             line.clear();
             writeln!(

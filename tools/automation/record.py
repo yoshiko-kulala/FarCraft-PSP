@@ -16,12 +16,12 @@ DEPOTS = ("depot", "shuttle")
 YARDS = {"items96": 96, "items192": 192, "mixed192": 192}
 
 
-def current_movie(log, run, reference):
+def current_movie(log, run, reference, view="current"):
     player, = [s.split()[3:] for s in log.splitlines() if s.startswith(f"PV {run} PLAYER ")]
     data, = [s.split()[3:] for s in log.splitlines() if s.startswith(f"PV {run} CURRENT ")]
     fields = ("ticks", "player_x", "player_y", "player_z", "paused", "impacts")
     row = dict(zip(fields, map(int, player), strict=True))
-    row.update(current_metrics(data, row))
+    row.update(current_metrics(data, row, view))
     if row["drift_ticks"] != 240:
         raise ValueError("incomplete channel movie")
     check_trial_reference(row, reference)
@@ -316,9 +316,9 @@ def main():
         metrics = terrain_metrics(raw_log, args.terrain)
         metrics.update(route=args.route, renderer=args.renderer, seed=args.seed, frames=args.duration * rate,
                        capture_hz=rate, clip=args.clip, budget_ms=args.budget_ms)
-        if args.route == "current":
+        if args.route in ("current", "bend"):
             reference = ROOT / "build/tower" / (run + ".fcs.txt")
-            metrics["current"] = current_movie(raw_log, run, reference.read_text())
+            metrics["current"] = current_movie(raw_log, run, reference.read_text(), args.route)
         if args.route in TOWER_VIEWS:
             reference = ROOT / "build/tower" / (run + ".fcs.txt")
             metrics["tower"] = tower_movie(raw_log, run, reference.read_text(), args.route)

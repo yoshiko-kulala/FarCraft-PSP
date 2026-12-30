@@ -193,13 +193,13 @@ impl Game {
         }
     }
     pub fn current(&self, p: Cell) -> Option<Cell> {
-        downstream(p, self.sim.node(p)?, |cell| self.block(cell))
+        downstream(&self.sim, p, self.sim.node(p)?, |cell| self.block(cell))
     }
 }
 
 // Loose items, creatures and swimmers agree on the outlet, including
 // waterfalls and blocked channels. Swimmers use a velocity in m/s.
-fn downstream(p: Cell, n: Node, block: impl Fn(Cell) -> u8) -> Option<Cell> {
+fn downstream(sim: &Sim, p: Cell, n: Node, block: impl Fn(Cell) -> u8) -> Option<Cell> {
     if n.kind != STREAM {
         return None;
     }
@@ -207,8 +207,37 @@ fn downstream(p: Cell, n: Node, block: impl Fn(Cell) -> u8) -> Option<Cell> {
     if floor == 0 || liquid(floor) {
         return Some(below(p));
     }
-    let q = plus(p, DIRECTIONS[n.face as usize]);
-    matches!(block(q), 0 | STREAM).then_some(q)
+    // The saved face describes inflow. Prefer straight flow, including
+    // an open end leading to a dry chute. Never push back up a gradient.
+    let forward = plus(p, DIRECTIONS[n.face as usize]);
+    match block(forward) {
+        0 => return Some(forward),
+        STREAM if sim.node(forward).is_some_and(|next| next.level < n.level) => {
+            return Some(forward)
+        }
+        _ => {}
+    }
+    if n.level <= 1 {
+        return None;
+    }
+    // A side channel must already take its supply from this cell.
+    // Two equally valid turns cancel. Include a U-turn below a fall.
+    let mut outlet = None;
+    for (face, d) in DIRECTIONS.into_iter().enumerate() {
+        if face as u8 == n.face {
+            continue;
+        }
+        let q = plus(p, d);
+        if sim.node(q).is_some_and(|next| {
+            next.kind == STREAM && next.level == n.level - 1 && next.face == face as u8
+        }) {
+            if outlet.is_some() {
+                return None;
+            }
+            outlet = Some(q);
+        }
+    }
+    outlet
 }
 
 impl Sim {
@@ -216,7 +245,7 @@ impl Sim {
         let Some(n) = self.node(p) else {
             return [0.; 3];
         };
-        let Some(q) = downstream(p, n, |[x, y, z]| w.block(x, y, z)) else {
+        let Some(q) = downstream(self, p, n, |[x, y, z]| w.block(x, y, z)) else {
             return [0.; 3];
         };
         let speed = 0.85 + 0.15 * strength(n) as f32;
@@ -227,6 +256,46 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::{save, terrain::Terrain};
+    #[test]
+    fn bends_reject_stale_pressure_confluences_and_ambiguous_forks() {
+        let mut g = Game::new(Terrain::islands(7));
+        let p = [-1, 81, -1];
+        let east = [0, 81, -1];
+        let south = [-1, 81, 0];
+        let north = [-1, 81, -2];
+        assert!(g.modify(below(p), 3));
+        for (q, face, level) in [(p, 1, 5), (east, 3, 5), (south, 2, 4), (north, 0, 4)] {
+            assert!(g.replace(q, STREAM, face));
+            g.sim.change(q, |n| n.level = level);
+        }
+        assert_eq!(g.current(p), None);
+        assert_eq!(g.current(east), Some(below(east)));
+        assert!(g.modify(below(east), 3));
+        assert_eq!(g.current(east), None);
+        assert!(g.modify(north, 0));
+        assert_eq!(g.current(p), Some(south));
+        g.sim.change(south, |n| n.face = 3);
+        assert_eq!(g.current(p), None);
+        g.sim.change(south, |n| {
+            n.face = 2;
+            n.level = 3;
+        });
+        assert_eq!(g.current(p), None);
+        g.sim.change(south, |n| n.level = 4);
+        g.sim.change(east, |n| {
+            n.face = 1;
+            n.level = 4;
+        });
+        assert_eq!(g.current(p), Some(east));
+        assert!(g.modify(east, 0));
+        assert_eq!(g.current(p), Some(east));
+        assert!(g.modify(east, 3));
+        for id in [WATER, LAVA, MOLTEN, 0] {
+            assert!(g.modify(south, id));
+            assert_eq!(g.current(p), None);
+        }
+    }
+
     #[test]
     fn sleeping_flow_needs_enough_pressure_to_reach_the_camp() {
         let mut g = Game::new(Terrain::islands(7));
