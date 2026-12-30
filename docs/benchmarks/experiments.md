@@ -1914,3 +1914,19 @@ python3 tools/automation/check_intake.py all
 ```
 
 FFmpeg を使う。PSP 実機への導入は行わない。[既存ワールドへの影響](../development/simulation.md#水源回収の範囲を変える比較)を評価するまで実験扱い。
+
+### バケツのない水路を土で止める
+
+a29ddc9。全水源の回収にバケツを必要とする試験で、合金も空バケツもない既存の島を想定。島 7 に用意した水路を読み直し、サバイバルの通常入力で土 3 個から開始。PPSSPP 用の 4 m 透過、補充あり、全水源制限版 7804a35d を使用。海岸への入力再生が働く島 8111 は使っていない。
+
+```sh
+source tools/setup/env.sh
+FC_SCENE=play FC_TIMELINE=1 FC_SHORE=1 FC_SHALLOWS=4 FC_SEA_REFILL=1 FC_SEA_PAIL=all ./tools/setup/build.sh rust ppsspp 1
+python3 tools/automation/check_intake.py all --plug
+python3 tools/automation/check_intake.py all
+```
+
+- 再開後の 48 tick 付近で R、135 tick 付近で L を各 36 tick 保持。R REPLACE WATER から土 2 個になり、下流に青い水が残る。消えた後に L で土を回収し、土 3 個、床は露出。底の石はこの押下時間では壊れなかった。
+- 480×272、20 Hz の 90 枚を記録。13、17、42、85 枚目の水源側と下流側で水、土、床の色を検査。採掘中のゲージと個数も目視。置いた直後は上の設置候補の緑枠が大きく画面上端にかかる。
+- v2 の第 1 世代は 180 tick、1,114 B のまま。276 tick 後の保存は同じく v2、717 B で PC と全バイト一致。バケツでくむ組も繰り返し、変更前の 78fbe619 と 90 枚すべて、前後の保存が一致した。
+- PC では占有中の置き換え拒否、照準確定後に溶岩に変わる場合、[二人での同時操作](../development/multiplayer.md#同じ水源をふさぐ操作と回収が重なる場合)を検査。通常版は従来の水源採掘を維持。実機は未検証。

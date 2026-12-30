@@ -80,3 +80,5 @@
 - バケツと共有在庫の変更時は[二人で同じ海水を取る](docs/development/multiplayer.md#二人で同じ海水を取る)操作で採掘と回収の順序を入れ替え、訪問者の退出前後の取得個数とホストの保存を検査する。
 
 - 畑、種、光量、成長、収穫の変更時は[バケツで最初の畑を潤す](docs/benchmarks/experiments.md#作ったバケツで畑を潤す)手順で確認。水なしと水ありを分け、通常版の案内、途中保存、収穫後の復元を確認する。[植え直しと食事](docs/benchmarks/experiments.md#収穫した種から次の食事へ)には前回の収穫から得た保存を使い、アイコン、種の残数、空腹ゲージと保存の両世代を照合する。[二層の塔と自動収穫](docs/benchmarks/foundry.md#二層の塔を動かしながら自動農場を見る)は別の専用試験。
+
+全水源の回収規則を変える試験では [バケツを持たない水路](docs/benchmarks/experiments.md#バケツのない水路を土で止める)の止水と回収を両方試す。`check_intake.py all --plug` と `check_intake.py all` で前後の保存と画面を確認し、[同じ水源への同時入力](docs/development/multiplayer.md#同じ水源をふさぐ操作と回収が重なる場合)を PC で確認する。
