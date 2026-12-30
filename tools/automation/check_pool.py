@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from run_benchmark import LOCAL, ROOT, verify
 
 
-def capture(folder, output, source, flags):
+def capture(folder, output, source, flags, *, swim=False):
     output.mkdir()
     verify(folder, "farcraft-psp.prx")
     with TemporaryDirectory(dir=LOCAL) as tmp:
@@ -28,7 +28,12 @@ def capture(folder, output, source, flags):
                 "9.4:8192:2.6,12.4:16384:0.38,13.4:4096:0.38,"
                 "19.4:8:0.1,19.7:64:0.1,20:64:0.1,20.3:64:0.1,20.6:16384:0.1,"
                 "21.2:8:0.1,21.5:8:0.1,21.8:16:0.1,22.1:16384:0.1")
-        times = ",".join(f"{8.7+i/10:.2f}:{output}/{i:03d}.png" for i in range(80))
+        if swim:
+            keys = (keys.split("9.4:", 1)[0] +
+                    "9.4:768:3.8,13:8:0.1,13.3:64:0.1,13.6:64:0.1,13.9:64:0.1,"
+                    "14.2:16384:0.1,14.8:8:0.1,15.1:8:0.1,15.4:16:0.1,15.7:16384:0.1")
+        rate = 20 if swim else 10
+        times = ",".join(f"{8.7+i/rate:.2f}:{output}/{i:03d}.png" for i in range(80))
         with (output / "run.log").open("wb") as log:
             subprocess.run([LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software",
                             f"--memstick={mem}", "--timeout-emulated=24", f"--press={keys}",
@@ -38,12 +43,13 @@ def capture(folder, output, source, flags):
         if b"FC EXIT" not in (output / "run.log").read_bytes():
             raise RuntimeError("unclean game exit")
         result = (saves / "D.FCS").read_bytes()
-        subprocess.run([ROOT / "engine/target/release/examples/team", *flags,
+        probe = "swim" if swim else "team"
+        subprocess.run([ROOT / "engine/target/release/examples" / probe, *flags,
                         saves / "C.FCS", saves / "D.FCS"], check=True)
     return result
 
 
-def stone_counts(folder):
+def stone_counts(folder, *, underwater=False):
     # Inspect the wall just above the crosshair. There are no UI elements
     # in this rectangle and no view of the open top at the initial pitch.
     raw = subprocess.check_output([
@@ -53,31 +59,49 @@ def stone_counts(folder):
     size = 96 * 36 * 3
     if len(raw) != size * 6:
         raise RuntimeError("missing wall samples")
-    return [sum(1 for r, g, b in zip(frame[::3], frame[1::3], frame[2::3])
-                if 25 < g < 190 and g <= r <= b and b - g <= 16)
+
+    def stone(r, g, b):
+        if underwater:
+            return 60 < r < 110 and 22 < g - r < 40 and 15 < b - g < 28
+        return 25 < g < 190 and g <= r <= b and b - g <= 16
+
+    return [sum(1 for rgb in zip(frame[::3], frame[1::3], frame[2::3]) if stone(*rgb))
             for frame in (raw[i:i+size] for i in range(0, len(raw), size))]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wall", action="store_true", help="Place the eye 29 cm from the wall")
+    parser.add_argument("--tint", action="store_true", help="Compare walls with and without tint")
+    parser.add_argument("--swim", action="store_true", help="Surface in build mode with and without tint")
     args = parser.parse_args()
+    if args.swim and (args.wall or args.tint):
+        parser.error("--swim uses its own pool and includes the tint comparison")
+    tinted = args.tint or args.swim
     flags = ["--rescue"] + (["--wall"] if args.wall else [])
+    probe = "swim" if args.swim else "team"
+    if args.swim:
+        flags = []
     os.umask(0o077)
     root = ROOT / "results/videos" / f"pool-{secrets.token_hex(4)}"
     root.mkdir(parents=True)
     print(root, flush=True)
     with TemporaryDirectory(dir=LOCAL) as tmp:
         path = Path(tmp) / "C.FCS"
-        subprocess.run([ROOT / "engine/target/release/examples/team", *flags, path], check=True)
+        subprocess.run([ROOT / "engine/target/release/examples" / probe, *flags, path], check=True)
         source = path.read_bytes()
     before, after = root / "before", root / "after"
-    old = capture(ROOT / "build/pool-off-ppsspp", before, source, flags)
-    new = capture(ROOT / "build/demo-ppsspp", after, source, flags)
+    left = "pool-walls-ppsspp" if tinted else "pool-off-ppsspp"
+    right = "demo-ppsspp" if tinted else "pool-walls-ppsspp"
+    old = capture(ROOT / "build" / left, before, source, flags, swim=args.swim)
+    new = capture(ROOT / "build" / right, after, source, flags, swim=args.swim)
     if old != new:
         raise RuntimeError("save bytes differ")
-    if any(stone_counts(before)) or min(stone_counts(after)) != 96 * 36:
-        raise RuntimeError("the front wall is missing or the reference view changed")
+    if not args.swim:
+        counts = stone_counts(before), stone_counts(after, underwater=tinted)
+        print("Wall pixels", counts, flush=True)
+        if counts != ([96 * 36 if tinted else 0] * 6, [96 * 36] * 6):
+            raise RuntimeError("the front wall is missing or the reference view changed")
 
     def frames(folder):
         values = [(folder / f"{i:03d}.png").read_bytes() for i in range(80)]
@@ -88,14 +112,16 @@ def main():
     a, b = frames(before), frames(after)
     different = [i for i in range(80) if a[i] != b[i]]
     print("Different frames", different, flush=True)
-    if different[:50] != list(range(50)) or different[-1] >= 70:
-        raise RuntimeError("missing walls or mismatching camera after respawn")
-    subprocess.run(["ffmpeg", "-v", "error", "-n", "-framerate", "10", "-i", before / "%03d.png",
-                    "-framerate", "10", "-i", after / "%03d.png", "-filter_complex",
+    low, high = (26, 36) if args.swim else (50, 70)
+    if not low <= len(different) <= high or different != list(range(len(different))):
+        raise RuntimeError("missing underwater frames or mismatching camera after leaving water")
+    rate = "20" if args.swim else "10"
+    subprocess.run(["ffmpeg", "-v", "error", "-n", "-framerate", rate, "-i", before / "%03d.png",
+                    "-framerate", rate, "-i", after / "%03d.png", "-filter_complex",
                     "[0:v]crop=480:272:0:0[left];[1:v]crop=480:272:0:0[right];[left][right]hstack",
                     "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", "-movflags",
                     "+faststart", root / "pool.mp4"], check=True)
-    print("Matched saves and post-respawn views, 80 frame pairs at 10 Hz")
+    print(f"Matched saves and dry views, 80 frame pairs at {rate} Hz")
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 use super::{clip, Mat, Near, MAX_VERTICES};
 use crate::{
     edit::Cell,
-    fluid::liquid,
+    fluid::{hot, liquid},
     meshing::Face,
     play::{Game, Local},
     simulation::Blocks,
@@ -22,6 +22,8 @@ const ORIGIN: i32 = R + 1;
 pub struct Pool {
     key: Option<(Terrain, Cell)>,
     origin: Cell,
+    // Kind at the eye and top of a bounded, contiguous column of that fluid.
+    column: Option<(u8, i32)>,
     faces: Vec<Face>,
 }
 
@@ -37,6 +39,20 @@ impl Pool {
         }
     }
 
+    /// Top and bottom ABGR for the screen layer. Use sub-cell eye height
+    /// even if no new cells were sampled. Cap attenuation at four metres.
+    pub fn tint(&self, eye_y: f32) -> Option<[u32; 2]> {
+        let (kind, top) = self.column?;
+        let depth = (top as f32 - eye_y).clamp(0., 4.);
+        let extra = (depth * 13.) as u32;
+        let pair = if hot(kind) {
+            [0x760c58ef, 0x981128bb]
+        } else {
+            [0x36c39412, 0x68713f06]
+        };
+        Some(pair.map(|c| c + (extra << 24)))
+    }
+
     /// Run before the frame drains dirty sections. A camera turn changes
     /// the projection but not which sides are exposed to the pool.
     pub fn refresh(&mut self, g: &Game, base: [i32; 2], eye: [f32; 3]) {
@@ -50,6 +66,7 @@ impl Pool {
         }
         self.key = Some(key);
         self.faces.clear();
+        self.column = None;
         if !(1..HEIGHT).contains(&center[1]) {
             return;
         }
@@ -59,9 +76,20 @@ impl Pool {
             edits: &g.edits,
             origin: g.origin,
         };
-        if !liquid(blocks.block(center[0], center[1], center[2])) {
+        let [x, y, z] = center;
+        let kind = blocks.block(x, y, z);
+        if !liquid(kind) {
             return;
         }
+        let mut top = y + 1;
+        while top < HEIGHT && top <= y + 4 {
+            let above = blocks.block(x, top, z);
+            if !liquid(above) || hot(above) != hot(kind) {
+                break;
+            }
+            top += 1;
+        }
+        self.column = Some((kind, top));
         self.flood(&blocks, center);
     }
 
@@ -181,6 +209,48 @@ mod tests {
         assert!(g.replace([-1, 80, -1], 3, 0));
         (g, [-1, -1], [15.5, 82.59, 15.5])
     }
+    #[test]
+    fn tint_tracks_the_eye_edits_and_surface_even_without_a_wall() {
+        let (mut g, base, mut eye) = tank();
+        let mut pool = Pool::default();
+        eye[1] = 81.1;
+        pool.refresh(&g, base, eye);
+        let deep = pool.tint(eye[1]).unwrap();
+        assert_eq!(pool.column, Some((WATER, 83)));
+        g.pending.clear();
+        eye[1] = 81.9;
+        pool.refresh(&g, base, eye);
+        let raised = pool.tint(eye[1]).unwrap();
+        assert!(raised[0] >> 24 < deep[0] >> 24);
+        assert!(raised[1] >> 24 < deep[1] >> 24);
+        assert!(g.replace([-1, 82, -1], STREAM, 0));
+        pool.refresh(&g, base, eye);
+        assert_eq!(pool.tint(eye[1]), Some(raised));
+        assert!(g.replace([-1, 82, -1], MOLTEN, 0));
+        pool.refresh(&g, base, eye);
+        assert_eq!(pool.column, Some((WATER, 82)));
+        eye[1] = 82.1;
+        pool.refresh(&g, base, eye);
+        let lava = pool.tint(eye[1]).unwrap();
+        assert!(lava[0] & 255 > (lava[0] >> 16) & 255);
+        assert!(raised[0] & 255 < (raised[0] >> 16) & 255);
+        g.pending.clear();
+        eye[1] = 83.;
+        pool.refresh(&g, base, eye);
+        assert_eq!(pool.tint(eye[1]), None);
+        for y in 89..HEIGHT {
+            assert!(g.replace([8, y, 8], LAVA, 0));
+        }
+        for y in [89., 90., 95.9] {
+            pool.refresh(&g, [0, 0], [8.5, y, 8.5]);
+            assert!(pool.faces.is_empty());
+            assert_eq!(pool.column, Some((LAVA, (y as i32 + 5).min(HEIGHT))));
+            assert!(pool.tint(y).is_some());
+        }
+        pool.refresh(&g, [0, 0], [8.5, HEIGHT as f32, 8.5]);
+        assert_eq!(pool.tint(HEIGHT as f32), None);
+    }
+
     #[test]
     fn inside_pool_sees_four_walls_and_a_floor_across_negative_edges() {
         let (mut g, base, eye) = tank();

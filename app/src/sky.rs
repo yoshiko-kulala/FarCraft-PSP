@@ -52,9 +52,7 @@ unsafe fn gradient(t: i32, b: i32, c0: u32, c1: u32) {
 pub unsafe fn sky(yaw: f32, pitch: f32, haze: u32) {
     cycle(yaw, pitch, haze, 0);
 }
-pub unsafe fn dusk(level: u8) {
-    sceGuDisable(GuState::DepthTest);
-    sceGuDepthMask(1);
+unsafe fn alpha_blend() {
     sceGuEnable(GuState::Blend);
     sceGuBlendFunc(
         BlendOp::Add,
@@ -63,6 +61,18 @@ pub unsafe fn dusk(level: u8) {
         0,
         0,
     );
+}
+/// The caller has finished all 3D work and disabled depth writes.
+/// Draw before the HUD so that the oxygen gauge keeps its normal colour.
+pub unsafe fn immersion([top, bottom]: [u32; 2]) {
+    alpha_blend();
+    gradient(0, 272, top, bottom);
+    sceGuDisable(GuState::Blend);
+}
+pub unsafe fn dusk(level: u8) {
+    sceGuDisable(GuState::DepthTest);
+    sceGuDepthMask(1);
+    alpha_blend();
     rect(0, 0, 480, 272, 0x0030170c | ((level as u32 * 12) << 24));
     sceGuDisable(GuState::Blend);
     sceGuDepthMask(0);

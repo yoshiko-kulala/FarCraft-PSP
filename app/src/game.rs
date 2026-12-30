@@ -432,6 +432,11 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     }
     sceGuDisable(GuState::DepthTest);
     sceGuDepthMask(1);
+    if crate::scene::pool_walls_enabled() && option_env!("FC_POOL") != Some("walls") {
+        if let Some(colors) = scene.pool.tint(p.eye()[1]) {
+            sky::immersion(colors);
+        }
+    }
     scene.junction = None;
     scene.kiln = None;
     scene.harvester = None;
@@ -516,6 +521,15 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
                 if crate::SCENE == "play" && env!("PV_LINK") == "0" && farcraft::rail::track(n.kind)
                 {
                     scene.junction = game.junction(cell);
+                }
+                if show_liquid(n.kind) {
+                    sky::rect(174, 12, 294, 18, 0xff322318);
+                    let stripe = if farcraft::fluid::hot(n.kind) {
+                        0xff2564fe
+                    } else {
+                        0xffe3b360
+                    };
+                    sky::rect(174, 12, 4, 18, stripe);
                 }
                 if show_den(n.kind) {
                     // The den checks its spawn conditions on simulation steps.
@@ -830,6 +844,38 @@ unsafe fn kiln_labels(k: farcraft::life::Kiln, line: &mut String) {
     );
 }
 
+fn show_liquid(kind: u8) -> bool {
+    crate::SCENE == "play" && env!("PV_LINK") == "0" && farcraft::fluid::liquid(kind)
+}
+
+fn liquid_text(
+    game: &Game,
+    cell: farcraft::edit::Cell,
+    n: farcraft::dynamics::Node,
+    line: &mut String,
+) {
+    use farcraft::fluid::{LAVA, MOLTEN, STREAM, WATER};
+    line.clear();
+    match n.kind {
+        WATER => line.push_str("WATER SOURCE"),
+        LAVA => line.push_str("LAVA SOURCE"),
+        MOLTEN => write!(line, "LAVA FLOW {}/4", n.level).unwrap(),
+        STREAM => {
+            let direction = match game.current(cell) {
+                Some(to) if to[1] < cell[1] => "DOWN",
+                Some(_) => COMPASS[n.face as usize],
+                None => "STILL",
+            };
+            write!(line, "WATER {direction} {}/7", n.level).unwrap();
+        }
+        _ => unreachable!(),
+    }
+    if game.player.mode == Mode::Walk && matches!(game.block(game.player.xyz()), WATER | STREAM) {
+        line.push_str("   L+R SWIM UP");
+    }
+    line.push('\0');
+}
+
 pub unsafe fn building_labels(scene: &Scene, line: &mut String) {
     if let Some((_, _, info)) = scene.den {
         den_labels(info, line);
@@ -1025,12 +1071,16 @@ pub(crate) unsafe fn overlay(
                 write!(line, "{}  {}\0", name(id), action).unwrap();
             }
             label(185, 17, line);
-        } else if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)).filter(|n| {
-            !show_kiln(n.kind)
-                && !show_sorter(n.kind)
-                && !show_den(n.kind)
-                && !show_harvester(n.kind)
-        }) {
+        } else if let Some((cell, n)) = game
+            .hit
+            .and_then(|h| game.sim.node(h.cell).map(|n| (h.cell, n)))
+            .filter(|(_, n)| {
+                !show_kiln(n.kind)
+                    && !show_sorter(n.kind)
+                    && !show_den(n.kind)
+                    && !show_harvester(n.kind)
+            })
+        {
             line.clear();
             let tip = if farcraft::depot::container(n.kind) {
                 if n.kind == farcraft::depot::FILTER {
@@ -1068,7 +1118,9 @@ pub(crate) unsafe fn overlay(
             } else {
                 "UP USE"
             };
-            if crate::SCENE == "play"
+            if show_liquid(n.kind) {
+                liquid_text(game, cell, n, line);
+            } else if crate::SCENE == "play"
                 && env!("PV_LINK") == "0"
                 && farcraft::rail::track(n.kind)
                 && n.kind != farcraft::rail::DETECT

@@ -135,7 +135,7 @@ fi
 export FC_EQUIPMENT=${FC_EQUIPMENT:-patterned}
 [[ $FC_EQUIPMENT =~ ^(classic|patterned)$ ]] || exit 2
 export FC_POOL=${FC_POOL:-auto}
-[[ $FC_POOL == auto || ( $FC_POOL == off && $target == ppsspp && $FC_SCENE == play && $language == rust ) ]] || exit 2
+[[ $FC_POOL == auto || ( $FC_POOL =~ ^(off|walls)$ && $target == ppsspp && $FC_SCENE == play && $language == rust ) ]] || exit 2
 export FC_ITEMS=${FC_ITEMS:-parcels}
 [[ $FC_ITEMS =~ ^(inline|singles|parcels)$ ]] || exit 2
 export FC_ANIMALS=${FC_ANIMALS:-cached}
@@ -242,7 +242,7 @@ else
         if [[ $FC_RESTORE_TRIAL != off ]]; then out=$ROOT/build/restore-$FC_RESTORE_TRIAL; fi
         if [[ $FC_SCENE == movie ]]; then out=$ROOT/build/movie; fi
         if [[ $FC_SCENE == save ]]; then out=$ROOT/build/save; fi
-        if [[ $FC_POOL == off ]]; then out=$ROOT/build/pool-off-ppsspp; fi
+        if [[ $FC_POOL != auto ]]; then out=$ROOT/build/pool-$FC_POOL-ppsspp; fi
         mkdir -p "$out"
         features=()
         if [[ $FC_RENDER =~ ^(equipment|carts)$ || ( $FC_SCENE == play && $target == ppsspp && $FC_EQUIPMENT == patterned ) ]]; then

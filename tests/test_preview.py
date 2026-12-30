@@ -73,6 +73,7 @@ class PreviewBuild(unittest.TestCase):
                 ("psp", {"FC_RENDER": "stable", "FC_RESTORE_TRIAL": "early-five"}),
                 ("ppsspp", {"FC_RESTORE_TRIAL": "early"}),
                 ("ppsspp", {"FC_RESTORE_TRIAL": "full"}), ("ppsspp", {"FC_POOL": "off"}),
+                ("ppsspp", {"FC_POOL": "walls"}),
             ):
                 with self.subTest(target=target, override=override):
                     command = ["bash", scripts / "build.sh", "rust", target, "1"]
