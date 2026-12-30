@@ -51,3 +51,53 @@ class RenderSuite(unittest.TestCase):
             with patch("render_baseline.parse", return_value={"fps": 60}):
                 with self.assertRaisesRegex(ValueError, "missing raw counters"):
                     trial(path)
+
+    def test_emulator_collection_has_only_the_eleven_fixed_routes(self):
+        import ppsspp_baseline as runner
+        for route in CASES.values():
+            args = runner.command(route, 2)
+            fields = dict(zip(args[2:-1:2], args[3:-1:2]))
+            self.assertEqual(fields["--target"], "ppsspp")
+            self.assertEqual(fields["--renderer"], "stable")
+            self.assertEqual(fields["--terrain"], "balanced")
+            self.assertEqual(args[-1], "--capture")
+            self.assertEqual(tuple(fields[key] for key in ("--scenario", "--mode", "--view")), route)
+
+    def test_collection_stops_if_a_trial_fails_or_the_revision_changes(self):
+        import ppsspp_baseline as runner
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from subprocess import CalledProcessError, CompletedProcess
+        with redirect_stdout(StringIO()), patch.object(runner.subprocess, "run") as execute:
+            with patch.object(runner, "revision", return_value="abc"):
+                execute.return_value = CompletedProcess([], 1, stdout="failed")
+                with self.assertRaises(CalledProcessError):
+                    runner.collect(2)
+                execute.assert_called_once()
+            execute.reset_mock()
+            with patch.object(runner, "revision", side_effect=["abc", "def"]):
+                execute.return_value = CompletedProcess([], 0, stdout="done")
+                with self.assertRaisesRegex(RuntimeError, "HEAD changed"):
+                    runner.collect(2)
+                execute.assert_called_once()
+
+    def test_collection_binds_raw_logs_to_cases_and_screens(self):
+        import ppsspp_baseline as runner
+        with tempfile.TemporaryDirectory() as tmp, patch.object(runner, "ROOT", Path(tmp)):
+            folders = {key: Path(tmp) / "results" / "batch" / key for key in CASES}
+            rows = {key: row | dict(run_id=key) for key, row in zip(CASES, self.rows)}
+            for path in folders.values():
+                path.mkdir(parents=True)
+                (path / "screen.png").touch()
+            with patch.object(runner, "trial", side_effect=lambda f: rows[f.name]), \
+                    patch.object(runner, "markdown", return_value="tables"):
+                output = runner.summarize("abc", folders, 2)
+                self.assertEqual(output.count("/screen.png"), 11)
+                self.assertNotIn(tmp, output)
+                for key, value in (("target", "psp"), ("run_id", "another"), ("git", "wrong"),
+                                   ("duration_s", 1), ("capture", False), ("view", "spin")):
+                    with patch.dict(rows["still"], {key: value}), self.assertRaises(ValueError):
+                        runner.summarize("abc", folders, 2)
+                (folders["still"] / "screen.png").unlink()
+                with self.assertRaisesRegex(ValueError, "missing final screenshot"):
+                    runner.summarize("abc", folders, 2)
