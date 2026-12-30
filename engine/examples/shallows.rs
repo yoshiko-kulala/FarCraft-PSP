@@ -1,7 +1,8 @@
 //! Reproducible shoreline and stepped basin for the PPSSPP surface experiment.
 use farcraft::{
     fluid::{STREAM, WATER},
-    input::{Input, CIRCLE, L, R, SQUARE},
+    input::{Input, CIRCLE, L, R, RIGHT, SQUARE},
+    inventory::{BUCKET, WATER_BUCKET},
     play::Game,
     save,
     terrain::Terrain,
@@ -11,6 +12,11 @@ use farcraft::{
 mod bend;
 #[path = "trace/channel.rs"]
 mod trace;
+
+// Match the action and the stored item to the selected collection rule.
+// At 24 ticks of L, removal happens on the last tick. A bucket needs one R.
+const PAIL: bool = cfg!(feature = "water-pail");
+const CARRIED: u8 = if PAIL { WATER_BUCKET } else { WATER };
 
 fn island(place: &str) -> Game {
     let mut g = Game::new(Terrain::islands(7));
@@ -24,6 +30,11 @@ fn island(place: &str) -> Game {
         "spring" => {
             g = island("refill");
             g.player.pos[0] = 15.5;
+            if PAIL {
+                assert!(g.bag.add(BUCKET, 1));
+                let next = (g.material + 1) % g.bag.bar.len();
+                g.bag.bar[next] = BUCKET;
+            }
             for x in 13..=19 {
                 let id = match x {
                     13 | 17 => 3,
@@ -40,7 +51,12 @@ fn island(place: &str) -> Game {
             g.player.yaw = 0.;
             g.player.pitch = -1.14;
             g.building = true;
-            g.bag.bar[g.material] = WATER;
+            if PAIL {
+                assert!(g.bag.add(BUCKET, 1));
+                g.bag.bar[g.material] = BUCKET;
+            } else {
+                g.bag.bar[g.material] = WATER;
+            }
             assert!(!g.bag.creative && g.bag.count(WATER) == 0);
             return g;
         }
@@ -212,7 +228,13 @@ fn check_generation(input: &[u8], output: &[u8], place: bool) {
     let seq = if place { 3 } else { 2 };
     assert_eq!((before.sequence, after.sequence), (seq - 1, seq));
     assert!((260..=290).contains(&dt));
-    let (keys, length) = if place { (R, 6) } else { (L, 30) };
+    let (keys, length) = if place {
+        (R, 6)
+    } else if PAIL {
+        (R, 30)
+    } else {
+        (L, 30)
+    };
     let mut matches = 0;
     for start in 47..=55 {
         let mut sim = Game::new(Terrain::islands(7));
@@ -232,7 +254,7 @@ fn check_generation(input: &[u8], output: &[u8], place: bool) {
             continue;
         }
         assert_eq!(sim.edit_count, 1);
-        assert_eq!(sim.bag.count(WATER), u16::from(!place));
+        assert_eq!(sim.bag.count(CARRIED), u16::from(!place));
         assert_eq!(sim.block([13, 81, 8]), if place { WATER } else { 0 });
         for x in 14..=19 {
             let p = [x, 81, 8];
@@ -260,10 +282,16 @@ fn collect_twice(sim: &mut Game, inputs: &[u8]) {
     let before = sim.edit_count;
     let mut removed = 0;
     for (dt, &key) in inputs.iter().enumerate() {
-        assert!(matches!(key, 0 | 3));
+        let keys = match key {
+            0 => 0,
+            3 => L,
+            4 if PAIL => R,
+            5 if PAIL => RIGHT,
+            _ => panic!("unexpected spring input"),
+        };
         let previous = sim.edit_count;
         sim.tick(Input {
-            keys: if key == 3 { L } else { 0 },
+            keys,
             ..Input::default()
         });
         if previous != sim.edit_count {
@@ -272,14 +300,20 @@ fn collect_twice(sim: &mut Game, inputs: &[u8]) {
         if dt == 129 || dt == 249 {
             assert_eq!(sim.block(p), expected);
             assert_eq!(
-                sim.bag.count(WATER),
+                sim.bag.count(CARRIED),
                 if dt == 129 || !renewable { 1 } else { 2 }
             );
         }
     }
-    assert_eq!(removed, 2);
-    assert_eq!(sim.edit_count - before, 2);
-    assert_eq!(sim.bag.count(WATER), if renewable { 2 } else { 1 });
+    // Without renewal, an empty bucket cannot remove the remaining stream.
+    let edits = if PAIL && !renewable { 1 } else { 2 };
+    assert_eq!(removed, edits);
+    assert_eq!(sim.edit_count - before, edits);
+    assert_eq!(sim.bag.count(CARRIED), if renewable { 2 } else { 1 });
+    if PAIL {
+        assert_eq!(sim.bag.count(WATER), 0);
+        assert_eq!(sim.bag.count(BUCKET), u16::from(!renewable));
+    }
     assert_eq!(sim.block(p), expected);
     assert_eq!(sim.sim.nodes, 3);
     for x in 14..=16 {
@@ -290,7 +324,7 @@ fn collect_twice(sim: &mut Game, inputs: &[u8]) {
     assert!(!sim.sim.blocked && sim.sim.deferred == 0);
     println!(
         "renew={renewable} collected={} center={expected}",
-        sim.bag.count(WATER)
+        sim.bag.count(CARRIED)
     );
 }
 
@@ -298,8 +332,14 @@ fn collect_twice(sim: &mut Game, inputs: &[u8]) {
 fn repeated_collection_from_a_supported_channel() {
     let mut sim = island("spring");
     let mut inputs = [0; 275];
-    inputs[51..81].fill(3);
-    inputs[165..195].fill(3);
+    if PAIL {
+        inputs[74..81].fill(4);
+        inputs[135..141].fill(5);
+        inputs[188..195].fill(4);
+    } else {
+        inputs[51..81].fill(3);
+        inputs[165..195].fill(3);
+    }
     collect_twice(&mut sim, &inputs);
 }
 
@@ -319,7 +359,7 @@ fn refill(sim: &mut Game, inputs: &[u8]) {
             keys,
             ..Input::default()
         });
-        if sim.bag.count(WATER) == 1 && (13..=19).all(|x| sim.block([x, 81, 8]) == 0) {
+        if sim.bag.count(CARRIED) == 1 && (13..=19).all(|x| sim.block([x, 81, 8]) == 0) {
             dry.get_or_insert(sim.ticks - start);
         }
         if dry.is_some()
@@ -336,6 +376,10 @@ fn refill(sim: &mut Game, inputs: &[u8]) {
     println!("dry={dry:?} refilled={full:?}");
     assert_eq!(sim.edit_count - before, 2);
     assert_eq!(sim.bag.count(WATER), 0);
+    if PAIL {
+        assert_eq!(sim.bag.count(WATER_BUCKET), 0);
+        assert_eq!(sim.bag.count(BUCKET), 1);
+    }
     assert!(dry.unwrap() < full.unwrap());
     assert_eq!(sim.block([13, 81, 8]), WATER);
     for x in 14..=19 {
@@ -353,7 +397,11 @@ fn mine_source_and_refill_from_the_bank() {
             .restore(&mut sim);
         sim.paused = false;
         let mut inputs = [0; 274];
-        inputs[left..left + 30].fill(3);
+        if PAIL {
+            inputs[left + 23..left + 30].fill(4);
+        } else {
+            inputs[left..left + 30].fill(3);
+        }
         inputs[right..right + 6].fill(4);
         refill(&mut sim, &inputs);
     }
@@ -363,7 +411,8 @@ fn mine_source_and_refill_from_the_bank() {
 fn restore_flow_at_the_same_tick_across_frame_intervals() {
     fn pad(t: u32) -> Input {
         let keys = match t - 90 {
-            51..81 => L,
+            51..81 if !PAIL => L,
+            74..81 if PAIL => R,
             165..171 => R,
             _ => 0,
         };
@@ -382,9 +431,9 @@ fn restore_flow_at_the_same_tick_across_frame_intervals() {
                 .filter(|&x| matches!(control.block([x, 81, 8]), WATER | STREAM))
                 .count();
             match elapsed + 1 {
-                84 => assert!(water > 0 && control.bag.count(WATER) == 1),
-                120 => assert!(water == 0 && control.bag.count(WATER) == 1),
-                180 => assert!((1..7).contains(&water) && control.bag.count(WATER) == 0),
+                84 => assert!(water > 0 && control.bag.count(CARRIED) == 1),
+                120 => assert!(water == 0 && control.bag.count(CARRIED) == 1),
+                180 => assert!((1..7).contains(&water) && control.bag.count(CARRIED) == 0),
                 _ => unreachable!(),
             }
             checkpoints.push(save::encode(&control, 2));
