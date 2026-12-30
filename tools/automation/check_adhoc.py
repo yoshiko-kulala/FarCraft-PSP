@@ -450,6 +450,20 @@ def check_team(log, players, host):
     return int(food == 18)
 
 
+def check_team_mining(log):
+    rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
+            if line.startswith("FC TEAM ")]
+    if not rows or "FC ROOM LOST" in log or any(
+            len(row) != 6 or row[1] not in (1, 2) or row[3:] != (0, 12, 0) for row in rows):
+        raise RuntimeError("unexpected mining party or vitals")
+    full = [row for row in rows if row[1] == 2]
+    if [row[2] for row in full] != [998, 999, 998, 999] or rows[-1][2] != 999:
+        raise RuntimeError(f"expected guest dig, replace, host dig: {rows}")
+    if any(b[0] <= a[0] for a, b in zip(full, full[1:])):
+        raise RuntimeError("out of order shared mining updates")
+    return [row[0] for row in full]
+
+
 def check_rescue(log, players, host):
     rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
             if line.startswith("FC TEAM ")]
@@ -529,6 +543,7 @@ def main():
                         help="run the adaptive PPSSPP preview on one ordinary seat")
     parser.add_argument("--classic-room", choices=("host","guest"),
                         help="use a previous ordinary PBP for one seat and check fallback")
+    layouts.add_argument("--team-mining", action="store_true", help="two miners share one empty slot")
     layouts.add_argument("--team-rescue", action="store_true", help="drown and respawn the host by camp")
     layouts.add_argument("--team", action="store_true", help="craft and consume one shared ration")
     layouts.add_argument("--foundry", action="store_true")
@@ -566,7 +581,9 @@ def main():
     parser.add_argument("--exact", action="store_true", help="compare all edited cells and simulation bytes")
     options = parser.parse_args()
     options.stock |= options.stock_drain
-    options.team |= options.team_rescue
+    if options.team_mining and options.players != 2:
+        parser.error("--team-mining requires two players")
+    options.team |= options.team_rescue or options.team_mining
     if options.team and options.exact:
         parser.error("--team uses the ordinary PBP and a manual save")
     if options.rows and not options.reuse:
@@ -701,6 +718,8 @@ def main():
                             args.append("--clear")
                         if options.team_rescue:
                             args.append("--rescue")
+                        if options.team_mining:
+                            args.append("--mining")
                         if options.stock_drain:
                             args.append("--drain")
                         if options.cart_long:
@@ -746,21 +765,26 @@ def main():
                         moments = [18, 19, 20, 21, 23]
                     screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
                 if options.team:
-                    # All visitors enter survival through the ordinary menu,
-                    # page from EMBER to RATION, craft, assign and eat.
+                    # Enter shared survival through the ordinary menu.
                     if role == "host":
+                        if options.team_mining:
+                            keys += ",18.45:256:3.75"
                         keys += (",24:8:0.1,24.5:64:0.1,24.8:64:0.1,25.1:64:0.1,"
                                  "25.5:16384:0.1,26.5:8:0.1,27:8:0.1")
                     else:
                         keys = ("7.5:8:0.1,7.8:64:0.1,8.1:4096:0.1,8.4:16:0.1,9.2:4096:0.1,"
                                 "14:16384:0.15")
-                        if not options.team_rescue:
+                        if options.team_mining:
+                            keys += ",17:64:0.12,17.45:128:0.12,18:256:1.1,20.15:512:0.12"
+                        elif not options.team_rescue:
                             keys += (",17:64:0.12,17.5:1:0.12,18:256:0.12,18.4:512:0.12,"
                                      "18.8:512:0.12,19.2:512:0.12,19.6:64:0.12,20:8:0.12,"
                                      "21:16384:0.12,22:512:0.12")
                         keys += ",24:8:0.1"
                     keys += ",28:16:0.1,28.4:16384:0.1"
                     moments = [9, 13, 16, 19.9, 20.5, 23, 26]
+                    if options.team_mining:
+                        moments = [17.85, 18.67, 19.5, 20.55, 21.5, 23, 26]
                     screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
                 if options.cart_frames and role == "guest":
                     # Offset from the four existing screenshots, including t=19.
@@ -884,13 +908,15 @@ def main():
                 check_shoulder(log, options.shoulder == "clear")
                 continue
             if options.team:
-                if options.team_rescue:
+                if options.team_mining:
+                    print(role, "shared mining ticks", check_team_mining(log))
+                elif options.team_rescue:
                     check_rescue(log, len(roles), role == "host")
                 else:
                     meals += check_team(log, len(roles), role == "host")
                 directory = Path(tmp) / role / "PSP" / save_folder(role == options.auto_peer)
                 if role == "host":
-                    args = ["--rescue"] if options.team_rescue else []
+                    args = ["--rescue"] if options.team_rescue else ["--mining"] if options.team_mining else []
                     subprocess.run([ROOT / "engine/target/release/examples/team", *args,
                                     directory / "C.FCS", directory / "D.FCS"], check=True)
                 elif list(directory.glob("*.FCS")):
@@ -940,7 +966,9 @@ def main():
                                 raise RuntimeError("wrong wall size in trace")
         if options.shoulder:
             verify_shoulder_images(dest, options.shoulder == "clear", options.classic_room is not None)
-        if options.team_rescue:
+        if options.team_mining:
+            print("Guest replaced basalt, host took the final slot, no guest saves")
+        elif options.team_rescue:
             print("One host rescue, shared recovery of 18 items pending, no guest saves")
         elif options.team:
             if meals != 1:

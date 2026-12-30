@@ -3,7 +3,14 @@
 use farcraft::{life::GRAIN, play::Game, save, simulation::Mode, terrain::Terrain};
 use std::{env, fs, io::Write};
 
-fn start(rescue: bool) -> Game {
+#[derive(Clone, Copy, PartialEq)]
+enum Trial {
+    Meal,
+    Rescue,
+    Mining,
+}
+
+fn start(trial: Trial) -> Game {
     let mut g = Game::new(Terrain::islands(7));
     g.bag.creative = false;
     g.player.switch(Mode::Walk);
@@ -17,7 +24,19 @@ fn start(rescue: bool) -> Game {
             assert!(g.modify([x, 80, z], 3));
         }
     }
-    if rescue {
+    if trial == Trial::Mining {
+        // The host and the first guest can each reach two blocks, but
+        // there is room for only one more in the shared pack.
+        g.building = true;
+        g.material = 8;
+        assert_eq!(g.bag.bar[g.material], 12);
+        for x in [8, 10] {
+            for z in [5, 6] {
+                assert!(g.modify([x, 82, z], 12));
+            }
+        }
+        assert!(g.bag.add(12, 998));
+    } else if trial == Trial::Rescue {
         // Two sources inside a watertight column. The host runs out of
         // breath during the session, well after the initial terrain load.
         for y in [81, 82] {
@@ -41,10 +60,16 @@ fn start(rescue: bool) -> Game {
 
 fn main() {
     let mut args = env::args_os().skip(1).peekable();
-    let rescue = args.next_if(|arg| arg == "--rescue").is_some();
-    let contact = rescue && args.next_if(|arg| arg == "--wall").is_some();
+    let trial = if args.next_if(|arg| arg == "--rescue").is_some() {
+        Trial::Rescue
+    } else if args.next_if(|arg| arg == "--mining").is_some() {
+        Trial::Mining
+    } else {
+        Trial::Meal
+    };
+    let contact = trial == Trial::Rescue && args.next_if(|arg| arg == "--wall").is_some();
     let source = args.next().unwrap();
-    let mut g = start(rescue);
+    let mut g = start(trial);
     if contact {
         g.player.pos[2] = 8.29;
     }
@@ -54,25 +79,36 @@ fn main() {
         let snap = save::decode(&fs::read(saved).unwrap()).unwrap();
         assert_eq!(snap.sequence, 2);
         assert!(snap.ticks > 600 && snap.ticks < 1800);
-        if !rescue {
-            assert!(g.bag.take(GRAIN, 2));
-        }
+        let action = match trial {
+            Trial::Meal => {
+                assert!(g.bag.take(GRAIN, 2));
+                "one ration"
+            }
+            Trial::Rescue => "one rescue",
+            Trial::Mining => {
+                // The guest reinstalls their block. Only the host's
+                // front block should be missing at the manual save.
+                assert!(g.modify([8, 82, 6], 0));
+                assert!(g.bag.add(12, 1));
+                assert_eq!(snap.bag.count(12), 999);
+                "two miners sharing one free slot"
+            }
+        };
         while g.ticks < snap.ticks {
             g.tick(Default::default());
         }
-        if rescue {
+        if trial == Trial::Rescue {
             assert_eq!(g.life.deaths, 1);
             assert_eq!(g.life.lost[6], 18);
             assert_eq!(g.life.grave, [8, 81, 8]);
             assert_eq!(g.player.xyz(), [5, 81, 5]);
         }
-        let mut restored = start(rescue);
+        let mut restored = start(trial);
         snap.restore(&mut restored);
         assert_eq!(save::encode(&g, 2), save::encode(&restored, 2));
         println!(
             "Team host save tick {} matches solo replay after {}",
-            g.ticks,
-            if rescue { "one rescue" } else { "one ration" }
+            g.ticks, action
         );
     } else {
         fs::File::create_new(source)

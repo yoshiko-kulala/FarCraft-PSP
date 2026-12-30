@@ -321,6 +321,18 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 check_shoulder(bad, clear)
 
+    def test_two_miners_must_trade_the_last_space_in_order(self):
+        from check_adhoc import check_team_mining
+        log = ("FC TEAM 101 1 998 0 12 0\nFC TEAM 211 2 998 0 12 0\n"
+               "FC TEAM 299 2 999 0 12 0\nFC TEAM 375 2 998 0 12 0\n"
+               "FC TEAM 421 2 999 0 12 0\nFC TEAM 551 1 999 0 12 0\n")
+        self.assertEqual(check_team_mining(log), [211, 299, 375, 421])
+        for bad in (log.replace("299 2", "299 1"), log.replace("375", "299"),
+                    log.replace("375 2 998", "375 2 999"), log.replace("551 1 999", "551 1 998"),
+                    log.replace("999 0", "999 1"), log + "FC ROOM LOST\n", ""):
+            with self.assertRaises(RuntimeError):
+                check_team_mining(bad)
+
     def test_team_recovery_distinguishes_guest_and_host_life(self):
         from check_adhoc import check_rescue
         host = "FC TEAM 110 2 18 0 6 0\nFC TEAM 390 2 0 18 10 1\n"
