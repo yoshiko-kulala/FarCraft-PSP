@@ -57,7 +57,12 @@ def capture(root, place, radius):
         pbp.write_bytes((folder / "EBOOT.PBP").read_bytes())
         print(place, name, hashlib.sha256(pbp.read_bytes()).hexdigest(), flush=True)
         controls = KEYS.replace("9.4:8192:0.4,10.6:32768:0.4,", "") if wade else KEYS
-        times = ",".join(f"{8.7+i/20:.2f}:{out}/{i:03d}.png" for i in range(80))
+        captures = [(8.7+i/20, f"{i:03d}") for i in range(80)]
+        if wade:
+            # Drag delays eye immersion until tick 103. Interleave samples
+            # during the dive without moving the 20 Hz video or HUD timing.
+            captures += [(8.725+i/20, f"bed-{i-30:03d}") for i in range(30, 40)]
+        times = ",".join(f"{t:.3f}:{out}/{name}.png" for t, name in sorted(captures))
         with (out / "run.log").open("wb") as log:
             subprocess.run([LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software",
                             f"--memstick={mem}", "--timeout-emulated=20", f"--press={controls}",
@@ -107,17 +112,22 @@ def check_seabed(folder):
     # A missing contact used to expose very dark rock and bright sky.
     raw = subprocess.check_output([
         "ffmpeg", "-v", "error", "-i", folder / "%03d.png",
-        "-vf", r"select=between(n\,26\,40),crop=160:16:160:72",
+        "-vf", r"select=between(n\,30\,40),crop=160:16:160:72",
         "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"
     ], timeout=30)
+    extra = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", folder / "bed-%03d.png",
+        "-vf", "crop=160:16:160:72", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"
+    ], timeout=30)
     size = 160 * 16 * 3
-    if len(raw) != size * 15:
+    if len(raw) != size * 11 or len(extra) != size * 10:
         raise ValueError("missing underwater samples")
 
     def sand(frame):
         return sum(1 for r, g, b in zip(frame[::3], frame[1::3], frame[2::3])
                    if r > 48 and 80 < g < 200 and b < 220 and b - g < 65)
 
+    raw += extra
     low = min(sand(raw[i:i+size]) for i in range(0, len(raw), size))
     print(folder.name, "minimum submerged sand pixels", low, flush=True)
     if low < 2500:
