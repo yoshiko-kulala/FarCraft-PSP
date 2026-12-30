@@ -1,4 +1,4 @@
-"""Grow the first grain from the sea.fcs produced by check_shore, in the normal PBP."""
+"""Plant, harvest, replant and eat in the ordinary PBP after the walk to the ocean."""
 import argparse
 import hashlib
 import os
@@ -11,11 +11,11 @@ from check_demo import ascent_route, START, CROSS, UP, DOWN
 from run_benchmark import ROOT, LOCAL, verify
 
 
-def check_crop_strip(rgb, *, green):
+def check_crop_strip(rgb, *, green, wet_field=False):
     """Check both the highlight and text stay inside the 294 by 18 px backing."""
     if len(rgb) != 294*18*3:
         raise ValueError("incomplete crop label")
-    accent = bytes.fromhex("65eba2" if green else "ffdc80")
+    accent = bytes.fromhex("60b3e3" if wet_field else "65eba2" if green else "ffdc80")
     dark = bytes.fromhex("182332")
     ink = 0
     for y in range(18):
@@ -35,29 +35,46 @@ def check_crop_strip(rgb, *, green):
 def check_growth(first, second, ripe):
     for rgb in (first, second, ripe):
         check_crop_strip(rgb, green=True)
-    # Only the one-digit stage can change between the 3/5 and 4/5 labels.
+    # Only the one-digit stage can change between two growing seed labels.
     changed = {i//3 % 294 for i, (a, b) in enumerate(zip(first, second)) if a != b}
     if not changed or not changed <= set(range(51, 59)) or ripe in (first, second):
         raise ValueError("unexpected seed stages")
 
 
-def check_crop_images(dest, case):
-    def strip(label):
-        raw = subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
-                                       "-i", dest / f"{case}-{label}.png",
-                                       "-vf", "crop=294:18:174:12", "-pix_fmt", "rgb24",
-                                       "-f", "rawvideo", "-"], timeout=30)
-        if label not in ("growing", "140", "ripe"):
-            check_crop_strip(raw, green=False)
-        return raw
+def check_meal_food(raw, food):
+    """Each point of food fills three columns on all four HUD rows."""
+    if not 0 <= food <= 20:
+        raise ValueError("invalid food")
+    row = bytes.fromhex("f8d474")*(food*3) + bytes.fromhex("182332")*((20-food)*3)
+    if raw != row*4:
+        raise ValueError(f"expected food {food}/20")
 
-    field, sown = strip("plant"), strip("sown")
-    if field == sown:
-        raise ValueError("planted field still shows the same help")
-    if case == "wet":
-        check_growth(strip("growing"), strip("140"), strip("ripe"))
-    elif strip("finish") != sown:
-        raise ValueError("unexpected dry seed growth")
+
+def check_crop_images(dest, case):
+    def sample(label, area):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
+                                        "-i", dest / f"{case}-{label}.png", "-vf", "crop="+area,
+                                        "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=30)
+
+    def strip(label):
+        return sample(label, "294:18:174:12")
+
+    if case == "meal":
+        # 0.9 s is the jump apex, before the separate R press plants the seed.
+        check_crop_strip(strip("009"), green=False, wet_field=True)
+        check_growth(strip("sprout"), strip("progress"), strip("ripe"))
+        for label, food in (("seeds", 10), ("serve", 10), ("eat", 16), ("restored", 16)):
+            check_meal_food(sample(label, "60:4:108:201"), food)
+    else:
+        field, sown = strip("plant"), strip("sown")
+        check_crop_strip(field, green=False)
+        check_crop_strip(sown, green=False)
+        if field == sown:
+            raise ValueError("planted field still shows the same help")
+        if case == "wet":
+            check_growth(strip("growing"), strip("140"), strip("ripe"))
+        elif strip("finish") != sown:
+            raise ValueError("unexpected dry seed growth")
     if (dest / f"{case}-finish.png").read_bytes() != (dest / f"{case}-restored.png").read_bytes():
         raise ValueError("the harvest view changed on reload")
 
@@ -99,19 +116,21 @@ def check(source, data, package, dest, case):
         pbp.write_bytes(package)
         saves = root / "PSP/FARCRAFT_DEV"
         saves.mkdir(parents=True)
-        sea, field = saves / "B.FCS", saves / "A.FCS"
-        sea.write_bytes(data)
+        previous, current = saves / "B.FCS", saves / "A.FCS"
+        if case == "meal":
+            previous, current = current, previous
+        previous.write_bytes(data)
         run_game(root, dest, pbp, case, route(script, case))
-        if set(saves.glob("*.FCS")) != {sea, field} or sea.read_bytes() != data:
+        if set(saves.glob("*.FCS")) != {previous, current} or previous.read_bytes() != data:
             raise ValueError("lost the previous generation")
-        result = field.read_bytes()
+        result = current.read_bytes()
         (dest / f"{case}.fcs").write_bytes(result)
-        subprocess.run([*program, field], check=True)
+        subprocess.run([*program, current], check=True)
         restore = ([(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                     (4.3, CROSS), (4.6, CROSS), (9.7, START), (10.4, START), (10.7, UP), (11, CROSS)],
                    [(9.85, case+"-restored")], 13)
         run_game(root, dest, pbp, case+"-load", restore)
-        if field.read_bytes() != result or sea.read_bytes() != data or source.read_bytes() != data:
+        if current.read_bytes() != result or previous.read_bytes() != data or source.read_bytes() != data:
             raise ValueError("restoring changed a generation")
         check_crop_images(dest, case)
         print(case, "saved and restored", len(result), "bytes", flush=True)
@@ -119,9 +138,11 @@ def check(source, data, package, dest, case):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path, help="sea.fcs from check_shore.py without --refill")
-    parser.add_argument("--case", choices=("wet", "dry"), action="append")
+    parser.add_argument("source", type=Path, help="sea.fcs from check_shore.py without --refill, or wet.fcs for --case meal")
+    parser.add_argument("--case", choices=("wet", "dry", "meal"), action="append")
     args = parser.parse_args()
+    if args.case and "meal" in args.case and len(set(args.case)) != 1:
+        parser.error("meal requires the first harvest save from --case wet")
     os.umask(0o077)
     source = args.source.resolve()
     data = source.read_bytes()

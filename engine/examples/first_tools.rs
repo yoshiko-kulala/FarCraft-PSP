@@ -425,26 +425,120 @@ fn water_a_field_with_the_first_pail_and_harvest_after_drifting() {
     }
 }
 
+// Continue from the actual harvested generation. A build jump lets us see
+// the top of the field above the incoming stream without another walk.
+fn second_crop(before: &[u8], emit: bool, restart: bool) -> Game {
+    use farcraft::life::{FIELD, GRAIN, RATION, SEED};
+    let current = save::decode(before).unwrap();
+    assert_eq!(current.sequence, 3);
+    let mut r = Run {
+        game: Game::new(Terrain::islands(7)),
+        emit: false,
+    };
+    current.restore(&mut r.game);
+    assert!(r.game.building && !r.game.bag.creative && r.game.paused);
+    assert_eq!(r.game.terrain, Terrain::islands(8111));
+    let bed = [19, 24, 8];
+    let crop = [19, 25, 8];
+    let stock = |g: &Game| [SEED, GRAIN, RATION, BUCKET].map(|id| g.bag.count(id));
+    assert_eq!(stock(&r.game), [1, 1, 0, 1]);
+    assert_eq!(r.game.player.xyz(), [24, 23, 7]);
+    assert_eq!(r.game.block(bed), FIELD);
+    assert_eq!(r.game.block(crop), 0);
+    assert_eq!(r.game.sim.node(bed).unwrap().level, 7);
+    let food = r.game.life.food;
+    assert_eq!(food, 10);
+    let edits = r.game.edits.clone();
+    r.game.tick(Input {
+        keys: START,
+        ..Default::default()
+    });
+    for _ in 0..24 {
+        r.game.tick(Input::default());
+    }
+    r.emit = emit;
+    r.hold(RIGHT, 5, "seeds");
+    assert_eq!(r.game.bag.bar[r.game.material], SEED);
+    r.hold(CROSS, 16, "water");
+    assert_eq!(
+        r.game.block(r.game.hit.unwrap().cell),
+        farcraft::fluid::STREAM
+    );
+    r.hold(L | R, 15, "above");
+    let hit = r.game.hit.unwrap();
+    assert_eq!((hit.cell, hit.adjacent), (bed, crop));
+    assert_eq!(r.game.edits, edits);
+    r.hold(R, 5, "");
+    assert_eq!(r.game.block(crop), SEED);
+    assert_eq!(stock(&r.game), [0, 1, 0, 1]);
+    r.hold(0, 32, "");
+    r.hold(TRIANGLE, 16, "sprout");
+    assert_eq!(r.game.hit.unwrap().cell, crop);
+    r.hold(0, 280, "progress");
+    let level = r.game.sim.node(crop).unwrap().level;
+    assert!((1..=4).contains(&level));
+    if restart {
+        let data = save::encode(&r.game, 4);
+        save::decode(&data).unwrap().restore(&mut r.game);
+        r.game.tick(Input {
+            keys: START,
+            ..Default::default()
+        });
+    }
+    r.hold(0, 323, "ripe");
+    assert_eq!(r.game.block(crop), GRAIN);
+    r.hold(L, 14, "picked");
+    assert_eq!(stock(&r.game), [1, 2, 0, 1]);
+    assert_eq!(r.game.block(crop), 0);
+    assert_eq!(r.game.edits, edits);
+    r.press(&[SELECT, RIGHT]);
+    r.hold(RIGHT, 5, "recipe");
+    r.hold(START, 5, "crafted");
+    assert_eq!(stock(&r.game), [1, 0, 1, 1]);
+    r.hold(CROSS, 5, "serve");
+    assert_eq!(r.game.bag.bar[r.game.material], RATION);
+    assert_eq!(r.game.life.food, food);
+    assert!(r.game.hit.is_none());
+    r.hold(R, 40, "eat");
+    assert_eq!(stock(&r.game), [1, 0, 0, 1]);
+    assert_eq!(r.game.life.food, food + 6);
+    assert_eq!(r.game.life.deaths, 0);
+    assert_eq!(r.game.sim.node(bed).unwrap().level, 7);
+    assert!(!r.game.sim.blocked && r.game.sim.deferred == 0);
+    r.hold(0, 28, "finish");
+    r.game
+}
+
+#[test]
+fn harvest_twice_and_eat_a_meal_from_the_same_field() {
+    let start = save::encode(&play(false, Some("--bucket")), 1);
+    let full = shore_leg(&start, 389, false, false);
+    let first = save::encode(&grow(&full, true, false, false), 3);
+    let meal = second_crop(&first, false, false);
+    let loaded = second_crop(&first, false, true);
+    assert!(save::encode(&meal, 5) == save::encode(&loaded, 5));
+}
+
 fn compare_field() {
     let mut args = std::env::args().skip(2);
-    let wet = match args.next().as_deref() {
-        Some("wet") => true,
-        Some("dry") => false,
-        _ => panic!("expected wet or dry"),
-    };
-    let sea = std::fs::read(args.next().unwrap()).unwrap();
+    let case = args.next().unwrap();
+    let source = std::fs::read(args.next().unwrap()).unwrap();
     let path = args.next();
-    let g = grow(&sea, wet, path.is_none(), false);
+    let (g, sequence) = match case.as_str() {
+        "wet" | "dry" => (grow(&source, case == "wet", path.is_none(), false), 3),
+        "meal" => (second_crop(&source, path.is_none(), false), 4),
+        _ => panic!("expected wet, dry or meal"),
+    };
     if let Some(path) = path {
         let bytes = std::fs::read(path).unwrap();
         let end = save::decode(&bytes).unwrap();
-        assert_eq!(end.sequence, 3);
+        assert_eq!(end.sequence, sequence);
         assert_eq!(end.ticks, g.ticks);
         let mut restored = Game::new(Terrain::islands(7));
         end.restore(&mut restored);
-        assert!(save::encode(&restored, 3) == bytes);
+        assert!(save::encode(&restored, sequence) == bytes);
         println!(
-            "field wet {wet}, PC {} PPSSPP {}, {:?} aim {} {}, bytes {}",
+            "field {case}, PC {} PPSSPP {}, {:?} aim {} {}, bytes {}",
             g.ticks,
             restored.ticks,
             restored.player.eye(),
@@ -452,7 +546,7 @@ fn compare_field() {
             restored.player.pitch,
             bytes.len()
         );
-        let expected = save::encode(&g, 3);
+        let expected = save::encode(&g, sequence);
         if expected != bytes {
             let first = expected.iter().zip(&bytes).position(|(a, b)| a != b);
             panic!(

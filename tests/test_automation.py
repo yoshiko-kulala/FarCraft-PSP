@@ -25,6 +25,16 @@ def sfo(keys):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_food_change_requires_all_four_rows(self):
+        from check_harvest import check_meal_food
+        for food in [0, 10, 16, 20]:
+            row = bytes.fromhex("f8d474")*(3*food) + bytes.fromhex("182332")*(60-3*food)
+            check_meal_food(row*4, food)
+            with self.assertRaises(ValueError):
+                check_meal_food(row*3 + bytes(180), food)
+            with self.assertRaises(ValueError):
+                check_meal_food(row*4, food+1)
+
     def test_field_hints_fit_the_backing_strip_and_change_at_harvest(self):
         from check_harvest import check_crop_strip, check_growth
         dark = bytes.fromhex("182332")
