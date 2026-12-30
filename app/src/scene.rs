@@ -997,6 +997,7 @@ impl Scene {
         if crate::RENDER == "portals" {
             self.portals.update(self.stream.as_ref().unwrap(), eye[1]);
         }
+        let mut clip_splits = 24;
         let mut near = core::mem::take(&mut self.near);
         near.clear();
         #[cfg(feature = "shallows")]
@@ -1062,18 +1063,7 @@ impl Scene {
             detail_models.set([x as f32, 0., z as f32]);
             // Bound per-list command count even for heavily edited terrain.
             let selective = self.horizon.is_some() && self.cull && calls < 800;
-            let mut submit = |v: &[Vertex]| {
-                if self.horizon.is_some() {
-                    if env!("FC_CLIP") == "overlap" {
-                        farcraft::clip::repair_with::<true>(
-                            &mut near, v, x, z, eye, &clip_view, clip_near,
-                        );
-                    } else {
-                        farcraft::clip::repair_with::<false>(
-                            &mut near, v, x, z, eye, &clip_view, clip_near,
-                        );
-                    }
-                }
+            let mut raw = |v: &[Vertex]| {
                 let v = if crate::replay::COPIED {
                     let c = self.copies.as_ref().unwrap();
                     let offset = (v.as_ptr() as usize - mesh.vertices.as_ptr() as usize)
@@ -1112,6 +1102,32 @@ impl Scene {
                     calls += 1;
                     faces += chunk.len() / 4;
                 }
+            };
+            let mut submit = |v: &[Vertex]| {
+                if self.horizon.is_some() {
+                    if env!("FC_CLIP") == "single" {
+                        return farcraft::clip::repair_once(
+                            &mut near,
+                            v,
+                            [x, z],
+                            eye,
+                            &clip_view,
+                            clip_near,
+                            &mut clip_splits,
+                            &mut raw,
+                        );
+                    }
+                    if env!("FC_CLIP") == "overlap" {
+                        farcraft::clip::repair_with::<true>(
+                            &mut near, v, x, z, eye, &clip_view, clip_near,
+                        );
+                    } else {
+                        farcraft::clip::repair_with::<false>(
+                            &mut near, v, x, z, eye, &clip_view, clip_near,
+                        );
+                    }
+                }
+                raw(v);
             };
             #[cfg(feature = "shallows")]
             let mut submit =

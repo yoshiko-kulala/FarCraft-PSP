@@ -68,7 +68,7 @@ fn workshop(g: &Game) {
     }
 }
 
-fn play(emit: bool) -> Game {
+fn play(emit: bool, checkpoint: Option<&str>) -> Game {
     let mut r = Run {
         game: Game::new(Terrain::islands(8111)),
         emit,
@@ -94,6 +94,10 @@ fn play(emit: bool) -> Game {
     assert_eq!(r.game.player.xyz(), [8, 20, 8]);
     assert_eq!((r.game.bag.count(3), r.game.bag.count(12)), (9, 2));
 
+    if checkpoint == Some("--tunnel") {
+        return r.game;
+    }
+
     // Build facing south so the far chest feeds the kiln towards us.
     r.press(&[SELECT, R, R, TRIANGLE, TRIANGLE]);
     r.hold(START, 5, "chests");
@@ -105,6 +109,9 @@ fn play(emit: bool) -> Game {
     r.hold(R, 5, "kiln");
     r.press(&[LEFT, R]);
     r.hold(0, 136, "alloy");
+    if checkpoint == Some("--alloy") {
+        return r.game;
+    }
     r.press(&[UP, SELECT, SQUARE, RIGHT, RIGHT]);
     assert_eq!(r.game.bag.count(ALLOY), 1);
     r.hold(START, 5, "craft");
@@ -145,7 +152,25 @@ fn check(bytes: &[u8], expected: &Game) {
 
 fn main() {
     let arg = std::env::args().nth(1);
-    let expected = play(arg.as_deref() == Some("--route"));
+    if matches!(arg.as_deref(), Some("--tunnel" | "--alloy")) {
+        use std::io::Write;
+        let game = play(false, arg.as_deref());
+        let bytes = save::encode(&game, 1);
+        let mut loaded = Game::new(Terrain::islands(7));
+        save::decode(&bytes).unwrap().restore(&mut loaded);
+        assert_eq!(save::encode(&loaded, 1), bytes);
+        let mut out = std::fs::File::create_new(std::env::args().nth(2).unwrap()).unwrap();
+        out.write_all(&bytes).unwrap();
+        println!(
+            "{} {:?} {} {}",
+            game.ticks,
+            game.player.eye(),
+            game.player.yaw,
+            game.player.pitch
+        );
+        return;
+    }
+    let expected = play(arg.as_deref() == Some("--route"), None);
     check(&save::encode(&expected, 1), &expected);
     if let Some(path) = arg.filter(|s| s != "--route") {
         check(&std::fs::read(path).unwrap(), &expected);
@@ -157,6 +182,6 @@ fn main() {
 
 #[test]
 fn harvest_refine_transport_and_return() {
-    let g = play(false);
+    let g = play(false, None);
     check(&save::encode(&g, 1), &g);
 }

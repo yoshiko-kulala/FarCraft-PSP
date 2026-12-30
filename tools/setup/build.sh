@@ -17,7 +17,7 @@ if [[ $target == standalone ]]; then
     PV_BASELINE=1
 fi
 export FC_CLIP=${FC_CLIP:-standard}
-[[ $FC_CLIP == standard || ( $FC_CLIP =~ ^(ge|overlap)$ && $target == ppsspp && $language == rust ) ]] || exit 2
+[[ $FC_CLIP == standard || ( $FC_CLIP =~ ^(ge|overlap|paired|single)$ && $target == ppsspp && $language == rust ) ]] || exit 2
 export FC_RENDER=${FC_RENDER:-stable} FC_BUDGET=${FC_BUDGET:-14}
 seam_traces='splice|fringe|splice-fringe|splice-pack|splice-align|splice-wide|splice-scroll|splice-retire|splice-lattice|splice-shade|splice-queue|splice-prepare|splice-columns|splice-lead|splice-strips|splice-lead-strips|splice-cross|splice-fused|splice-crest|splice-arrival|splice-next|splice-arrival-crest|splice-next-crest|splice-perimeter|splice-neighbors|splice-corners|splice-slopes|splice-slide|splice-prefix|splice-early|splice-xz|splice-quads'
 seam_modes="${seam_traces}|footprint|splice-mask|splice-rows"
@@ -252,6 +252,16 @@ else
         if [[ $FC_SCENE == movie ]]; then out=$ROOT/build/movie; fi
         if [[ $FC_SCENE == save ]]; then out=$ROOT/build/save; fi
         if [[ $FC_POOL != auto ]]; then out=$ROOT/build/pool-$FC_POOL-ppsspp; fi
+        if [[ $FC_CLIP != standard && $out == "$ROOT/build/demo-ppsspp" ]]; then
+            out=$ROOT/build/clip-$FC_CLIP-ppsspp
+        fi
+        # Keep the baseline PRX and timing experiments on the original path.
+        # FC_CLIP=paired builds the old double submission for comparison.
+        if [[ $FC_SCENE == play && $target == ppsspp && $FC_RENDER == stable &&
+              $FC_TIMELINE == 0 && $FC_CLIP == standard && $FC_RESTORE_TRIAL == off &&
+              $FC_LIGHTING == local && $FC_ROOM_TRACE == 0 ]]; then
+            export FC_CLIP=single
+        fi
         mkdir -p "$out"
         features=()
         if [[ $FC_RENDER =~ ^(equipment|carts)$ || ( $FC_SCENE == play && $target == ppsspp && $FC_EQUIPMENT == patterned ) ]]; then

@@ -136,11 +136,54 @@ pub fn repair_with<const OVERLAP: bool>(
     m: &Mat,
     near: f32,
 ) {
+    find_repairs::<OVERLAP>(out, v, [x, z], eye, m, near, |_| {});
+}
+
+/// Compare a single submission of repaired faces with the normal overlay.
+/// Only omit a quad when the repair buffer could hold the whole polygon.
+/// The split budget bounds extra draw calls across the entire frame.
+pub fn repair_once<'a>(
+    out: &mut Vec<Near>,
+    v: &'a [Vertex],
+    offset: [i32; 2],
+    eye: [f32; 3],
+    m: &Mat,
+    near: f32,
+    budget: &mut usize,
+    mut draw: impl FnMut(&'a [Vertex]),
+) {
+    let mut start = 0;
+    find_repairs::<false>(out, v, offset, eye, m, near, |k| {
+        // Keep the liquid surface at the original depth and colour.
+        // The waterline has its own near-plane repair and visual tests.
+        if *budget == 0 || crate::fluid::liquid(v[k].pad) {
+            return;
+        }
+        if start < k {
+            draw(&v[start..k]);
+            *budget -= 1;
+        }
+        start = k + 4;
+    });
+    if start < v.len() {
+        draw(&v[start..]);
+    }
+}
+
+fn find_repairs<const OVERLAP: bool>(
+    out: &mut Vec<Near>,
+    v: &[Vertex],
+    [x, z]: [i32; 2],
+    eye: [f32; 3],
+    m: &Mat,
+    near: f32,
+    mut repaired: impl FnMut(usize),
+) {
     // Only the local 3x3 neighborhood can touch the camera.
     if eye[1] > crate::terrain::HEIGHT as f32 + 18. || x.abs() > 16 || z.abs() > 16 {
         return;
     }
-    for f in v.chunks_exact(4) {
+    for (index, f) in v.chunks_exact(4).enumerate() {
         let [a, b, c] = f[0].xyz;
         let [e, g, h] = f[3].xyz;
         let d = ((e - a).max(g - b).max(h - c)) as f32 + 2.;
@@ -183,7 +226,11 @@ pub fn repair_with<const OVERLAP: bool>(
             all &= flags;
         }
         if clipped && all == 0 {
+            let before = out.len();
             clip::<OVERLAP>(points, out, near);
+            if before + 21 <= MAX_VERTICES && out.len() > before {
+                repaired(index * 4);
+            }
         }
     }
 }
@@ -238,6 +285,84 @@ fn near_repair_preserves_shared_edge_in_ge_view_space() {
         });
         assert!(fixed.iter().any(|v| v.xyz == expected));
         assert!(!original.iter().any(|v| v.xyz == expected));
+    }
+}
+
+#[test]
+fn only_complete_repairs_replace_their_original_quad() {
+    let eye = [8.5, 36.59, 8.5];
+    let view = crate::camera::view(eye, 0., -0.72);
+    let quad = |pts: [[i8; 3]; 4]| {
+        pts.map(|xyz| Vertex {
+            uv: [0, 0],
+            color: 0xffff,
+            xyz,
+            pad: 3,
+        })
+    };
+    let wall = quad([[5, 35, 5], [5, 35, 10], [5, 36, 5], [5, 36, 10]]);
+    let floor = quad([[5, 35, 5], [9, 35, 5], [5, 36, 5], [9, 36, 5]]);
+    let input = [floor, wall, floor, wall, floor].concat();
+    let mut water = wall;
+    for vertex in &mut water {
+        vertex.pad = crate::fluid::WATER;
+    }
+    let mut raw = Vec::new();
+    let mut wet = Vec::new();
+    let mut budget = 1;
+    repair_once(
+        &mut wet,
+        &water,
+        [0, 0],
+        eye,
+        &view,
+        0.30,
+        &mut budget,
+        |v| raw.extend_from_slice(v),
+    );
+    assert!(!wet.is_empty());
+    assert_eq!(raw, water);
+    assert_eq!(budget, 1);
+
+    let mut reference = Vec::new();
+    repair(&mut reference, &input, 0, 0, eye, &view);
+    assert!(!reference.is_empty());
+    for (available, splits, keep) in [
+        (0, 2, 5),
+        (3, 2, 5),
+        (MAX_VERTICES, 0, 5),
+        (MAX_VERTICES, 1, 4),
+        (MAX_VERTICES, 2, 3),
+    ] {
+        let mut remaining = splits;
+        let mut out = alloc::vec![Near::default(); MAX_VERTICES - available];
+        let mut spans = Vec::new();
+        repair_once(
+            &mut out,
+            &input,
+            [0, 0],
+            eye,
+            &view,
+            0.30,
+            &mut remaining,
+            |v| spans.push(v),
+        );
+        assert!(spans.len() <= splits + 1);
+        assert!(spans.iter().all(|s| !s.is_empty() && s.len() % 4 == 0));
+        let flat = spans.concat();
+        assert_eq!(flat.len(), 4 * keep);
+        match keep {
+            5 => assert_eq!(flat, input),
+            4 => assert_eq!(flat, [floor, floor, wall, floor].concat()),
+            3 => assert_eq!(flat, [floor, floor, floor].concat()),
+            _ => unreachable!(),
+        }
+        if available == MAX_VERTICES {
+            assert_eq!(out.len(), reference.len());
+            for (a, b) in out.iter().zip(&reference) {
+                assert_eq!((a.xyz, a.uv, a.color), (b.xyz, b.uv, b.color));
+            }
+        }
     }
 }
 
