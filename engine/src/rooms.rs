@@ -14,6 +14,7 @@ pub struct Room {
     pub address: Address,
     pub number: u16,
     pub players: u8,
+    pub packed: bool,
     seen: u32,
 }
 impl Room {
@@ -27,6 +28,15 @@ pub fn details(number: u16, players: usize) -> [u8; 12] {
     packet[9..11].copy_from_slice(&number.to_le_bytes());
     packet[11] = players as u8;
     packet
+}
+
+// Send this only alongside the original unicast reply. Older guests
+// ignore longer beacons and can still display the 12-byte room details.
+pub fn packed_details(number: u16, players: usize) -> [u8; 13] {
+    let mut bytes = [0; 13];
+    bytes[..12].copy_from_slice(&details(number, players));
+    bytes[12] = 2;
+    bytes
 }
 
 #[derive(Default)]
@@ -67,7 +77,7 @@ impl Lobby {
         };
         let (number, players) = match body {
             [] => (0, 0),
-            &[a, b, n] if n > 0 && n as usize <= SEATS + 1 => {
+            &[a, b, n] | &[a, b, n, 2] if n > 0 && n as usize <= SEATS + 1 => {
                 let number = u16::from_le_bytes([a, b]);
                 if !(1000..=9999).contains(&number) {
                     return false;
@@ -76,9 +86,11 @@ impl Lobby {
             }
             _ => return false,
         };
+        let packed = body.len() == 4;
         if let Some(room) = self.rooms.iter_mut().find(|r| r.address == address) {
             room.seen = now;
             if number != 0 {
+                room.packed = packed || (room.number == number && room.packed);
                 room.number = number;
                 room.players = players;
             }
@@ -87,6 +99,7 @@ impl Lobby {
                 address,
                 number,
                 players,
+                packed,
                 seen: now,
             });
         } else {
@@ -124,6 +137,32 @@ mod tests {
         assert!(b.expire(TIMEOUT_US + 101));
         b.cycle(false);
         assert!(b.current().is_none());
+    }
+
+    #[test]
+    fn capability_is_per_room_and_survives_reordered_legacy_beacons() {
+        let mut b = Lobby::default();
+        let first = [1; 6];
+        let second = [2; 6];
+        assert!(b.observe(0, first, &details(2000, 1)));
+        assert!(!b.current().unwrap().packed);
+        assert!(b.observe(1, first, &packed_details(2000, 1)));
+        assert!(b.observe(2, second, &details(2000, 1)));
+        assert!(b.observe(3, first, BEACON));
+        assert!(b.observe(4, first, &details(2000, 4)));
+        assert!(b.current().unwrap().packed && b.current().unwrap().full());
+        assert!(!b.entries()[1].packed);
+        assert!(b.observe(5, first, &details(3000, 1)));
+        assert!(!b.current().unwrap().packed);
+        let mut bad = packed_details(3000, 1);
+        bad[12] = 3;
+        assert!(!b.observe(6, first, &bad));
+        assert!(!b.observe(7, first, &packed_details(3000, 5)));
+        assert!(!b.current().unwrap().packed);
+        assert!(b.observe(8, first, &packed_details(3000, 1)));
+        assert!(b.expire(9 + TIMEOUT_US));
+        assert!(b.observe(10 + TIMEOUT_US, first, &details(3000, 1)));
+        assert!(!b.current().unwrap().packed);
     }
 
     #[test]

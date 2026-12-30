@@ -172,12 +172,19 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     let rows = ordinary || (reuse && option_env!("FC_ROOM_ROWS") == Some("1"));
     let mut far_load = farcraft::lod::HorizonLoad::default();
     let transfer = option_env!("FC_ROOM_TRANSFER").unwrap_or("classic");
+    let auto = tracing && transfer == "auto";
     let packed = tracing && matches!(transfer, "packed" | "paced");
-    let (mut host, mut client) = if packed {
-        (Host::packed(transfer == "paced"), Client::packed())
+    let mut host = if packed || auto {
+        Host::packed(transfer == "paced")
     } else {
-        (Host::default(), Client::default())
+        Host::default()
     };
+    let mut client = if packed {
+        Client::packed()
+    } else {
+        Client::default()
+    };
+    let mut deltas = 0u32;
     let mut addresses = [None; SEATS];
     let mut lobby = rooms::Lobby::default();
     let number = 1000 + ((clock() / 1000 + g.terrain.seed % 9000) % 9000) as u16;
@@ -237,10 +244,16 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
             };
             if hosting {
                 if b == QUERY {
-                    link.send(addr, &rooms::details(number, 1 + host.poses().count()));
+                    let players = 1 + host.poses().count();
+                    if auto {
+                        link.send(addr, &rooms::packed_details(number, players));
+                    }
+                    link.send(addr, &rooms::details(number, players));
                     continue;
                 }
-                if b.len() != 18 || !(b.starts_with(b"FCN1") || packed && b.starts_with(b"FCN2")) {
+                if b.len() != 18
+                    || !(b.starts_with(b"FCN1") || (packed || auto) && b.starts_with(b"FCN2"))
+                {
                     continue;
                 }
                 let Some(id) = addresses
@@ -289,6 +302,9 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                     };
                     match installed {
                         Ok(true) => {
+                            if tracing && b.starts_with(b"FCN2") {
+                                deltas += 1;
+                            }
                             if !refreshed {
                                 received_at = Some(clock());
                                 emit("FC ROOM JOINED\n");
@@ -444,6 +460,11 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                         preferred = found;
                         joined = true;
                         picked_at = now;
+                        // Select the format before sending any requests. An
+                        // unanswered discovery query leaves us on FCN1.
+                        if auto && room.packed {
+                            client = Client::packed();
+                        }
                         client.reconnect();
                         last_seen = now;
                         last_send = now.wrapping_sub(30000);
@@ -468,7 +489,11 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                     found = None;
                     lost = true;
                     scene.fleet = Default::default();
-                    client.reconnect();
+                    if auto {
+                        client.reconnect_classic();
+                    } else {
+                        client.reconnect();
+                    }
                     emit("FC ROOM LOST\n");
                 } else if now.wrapping_sub(last_send) >= 30000 {
                     // Keep the guest alive without acting on an unseen world.
@@ -643,6 +668,10 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                 "FC WIRE {transfer} {requests} {count} {packed_pages} {wire}"
             )
             .unwrap();
+            emit(line);
+        } else if auto {
+            line.clear();
+            writeln!(line, "FC DELTAS {deltas}").unwrap();
             emit(line);
         }
         let world = guest.as_deref().unwrap_or(g);

@@ -93,7 +93,7 @@ if [[ $FC_ROOM_STRIDE != 0 ]]; then
 fi
 export FC_ROOM_TRANSFER=${FC_ROOM_TRANSFER:-classic}
 if [[ $FC_ROOM_TRANSFER != classic ]]; then
-    [[ $FC_ROOM_TRACE == 1 && $FC_ROOM_TRANSFER =~ ^(packed|paced)$ ]] || exit 2
+    [[ $FC_ROOM_TRACE == 1 && $FC_ROOM_TRANSFER =~ ^(packed|paced|auto)$ ]] || exit 2
 fi
 if [[ $FC_ROOM_TRACE != 0 ]]; then
     [[ $FC_ROOM_TRACE == 1 && $FC_SCENE == play && $target == ppsspp && $language == rust ]] || exit 2

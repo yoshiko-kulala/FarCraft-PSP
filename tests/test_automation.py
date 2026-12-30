@@ -161,6 +161,30 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             wire_counts("FC WIRE paced 100 100 60 20000", "paced")
 
+    def test_reopened_island_returns_to_classic_until_discovered(self):
+        from check_adhoc import host_traffic
+        first = "FC ROOM HOST\nFC WIRE auto 20 20 13 7000\n"
+        second = "FC ROOM HOST\nFC WIRE auto 8 8 0 3000\n"
+        self.assertEqual(host_traffic(first+second, "auto", rejoin=True),
+                         [(20, 20, 13, 7000), (8, 8, 0, 3000)])
+        for bad in [first, second+first, first+first, second+second, second+first+second]:
+            with self.assertRaises(RuntimeError):
+                host_traffic(bad, "auto", rejoin=True)
+
+    def test_automatic_transfer_requires_agreement_on_both_sides(self):
+        from check_adhoc import verified_deltas, wire_counts
+        for expected in [True, False]:
+            n = 12 if expected else 0
+            traffic = f"FC WIRE auto 20 20 {n} 7000"
+            guest = f"FC DELTAS {n}"
+            self.assertEqual(wire_counts(traffic, "auto", deltas=expected)[2], n)
+            self.assertEqual(verified_deltas(guest, capable=expected), n)
+            with self.assertRaises(RuntimeError):
+                wire_counts(traffic, "auto", deltas=not expected)
+            for bad in ["", guest, "FC DELTAS -1", "FC DELTAS 1 0", guest+"\n"+guest]:
+                with self.assertRaises(RuntimeError):
+                    verified_deltas(bad, capable=not expected)
+
     def test_cancel_requires_a_join_before_the_first_frame(self):
         from check_adhoc import check_cancellation
         good = "FC ROOM JOINED\nFC FINAL 124 0\nFC ROOM END 7 EDITS 0\n"

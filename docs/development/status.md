@@ -42,3 +42,5 @@
 2. `source tools/setup/env.sh` でローカル環境を設定し、`cargo test --locked --release --manifest-path engine/Cargo.toml` と `python3 -m unittest discover -s tests -q` を実行する。
 3. `python3 tools/automation/check_demo.py --group all` が通常版と短時間版を生成し、PPSSPP でボタン操作を再生する。7 設備は [配置と計測](../benchmarks/foundry.md)、通信は [隔離試験](multiplayer.md) と照合する。
 4. 描画実験では [条件一覧](../benchmarks/60fps.md) と [画像・速度の差](../benchmarks/optimization-history.md) を確認する。通常版との比較に使う動画は record.py の --keep-source で生成する。実機の表示達成とは分ける。
+
+[通信形式の選択](multiplayer.md#参加時の転送方式の選択)は PPSSPP 計測版で新旧の同席と再参加を確認。通常版は従来形式。

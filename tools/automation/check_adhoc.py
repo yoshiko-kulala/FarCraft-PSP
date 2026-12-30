@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from run_benchmark import LOCAL, ROOT
 
 
-def wire_counts(log, mode):
+def wire_counts(log, mode, *, deltas=None):
     rows = [line.split() for line in log.splitlines() if line.startswith("FC WIRE ")]
     if len(rows) != 1 or len(rows[0]) != 7 or rows[0][2] != mode:
         raise RuntimeError("missing or wrong transfer build")
@@ -17,9 +17,33 @@ def wire_counts(log, mode):
     if not (0 < replies <= requests and 0 <= packed < replies
             and 18 * requests + 19 * replies <= size <= 18 * requests + 938 * replies):
         raise RuntimeError("inconsistent room traffic")
-    if (mode != "classic") != (packed > 0) or (mode == "paced") != (replies < requests):
+    if deltas is None:
+        deltas = mode != "classic"
+    if deltas != (packed > 0) or (mode == "paced") != (replies < requests):
         raise RuntimeError("transfer mode was not exercised")
     return requests, replies, packed, size
+
+
+def host_traffic(log, mode, *, legacy_guest=False, rejoin=False):
+    if not rejoin:
+        return [wire_counts(log, mode, deltas=mode != "classic" and not legacy_guest)]
+    parts = log.split("FC ROOM HOST\n")
+    if len(parts) != 3 or "FC WIRE " in parts[0]:
+        raise RuntimeError("expected two separate traffic reports")
+    # Auto guests have no fresh capability announcement at reconnect.
+    return [wire_counts(part, mode, deltas=mode != "classic" and not legacy_guest
+                        and (index == 0 or mode != "auto"))
+            for index, part in enumerate(parts[1:])]
+
+
+def verified_deltas(log, *, capable):
+    rows = [line.split()[2:] for line in log.splitlines() if line.startswith("FC DELTAS ")]
+    if len(rows) != 1 or len(rows[0]) != 1:
+        raise RuntimeError("missing guest delta report")
+    count = int(rows[0][0])
+    if count < 0 or (count > 0) != capable:
+        raise RuntimeError("wrong snapshot format for guest")
+    return count
 
 
 def check_cancellation(log, *, reused=False, traced=True):
@@ -401,8 +425,10 @@ def main():
                         help="also capture the guest view at 10 Hz for six seconds")
     parser.add_argument("--players", type=int, choices=(2, 3, 4), default=2)
     parser.add_argument("--delay-ms", type=int, choices=range(0, 201), default=0)
-    parser.add_argument("--transfer", choices=("classic", "packed", "paced"),
+    parser.add_argument("--transfer", choices=("classic", "packed", "paced", "auto"),
                         help="measure snapshot traffic in a local foundry or ride recording")
+    parser.add_argument("--legacy-peer", choices=("host", "guest"),
+                        help="use the classic PBP on one endpoint of an auto transfer")
     parser.add_argument("--normal-load", choices=("full", "reuse"),
                         help="compare regular --foundry or --cancel builds without tracing snapshots")
     parser.add_argument("--rows", action="store_true", help="poll the link between rows of distant terrain")
@@ -415,6 +441,8 @@ def main():
         parser.error("--rows requires --reuse")
     if options.reuse and not (options.transfer or (options.cancel and options.rows)):
         parser.error("--reuse requires --transfer or --cancel --rows")
+    if options.legacy_peer and (options.transfer != "auto" or options.reuse):
+        parser.error("--legacy-peer requires --transfer auto without --reuse")
     if options.transfer:
         if not (options.foundry or options.ride):
             parser.error("--transfer requires --foundry or --ride")
@@ -445,7 +473,7 @@ def main():
     if options.exact and not fixture:
         parser.error("--exact requires --foundry, --joint, --stock or --ride")
     folder = "trace-ppsspp" if options.exact or (options.cancel and not options.normal_load) else "demo-ppsspp"
-    if options.transfer in ("packed", "paced"):
+    if options.transfer in ("packed", "paced", "auto"):
         folder += "-" + options.transfer
     if options.reuse:
         folder += "-reuse"
@@ -456,6 +484,9 @@ def main():
     pbp = ROOT / "build" / folder / "EBOOT.PBP"
     if not pbp.is_file():
         parser.error(f"build {folder} first")
+    legacy_pbp = ROOT / "build/trace-ppsspp/EBOOT.PBP"
+    if options.legacy_peer and not legacy_pbp.is_file():
+        parser.error("build trace-ppsspp first")
     roles = ("host", "guest", "scout", "pilot")[:options.players]
     if (options.choose or options.rejoin or options.cancel) and options.players != 2:
         parser.error("--choose, --rejoin and --cancel have fixed player counts")
@@ -566,7 +597,7 @@ def main():
                         f"--screenshot-at={screens}", f"--timeout-emulated={duration}",f"--adhoc-loss={options.loss}", f"--adhoc-delay={options.delay_ms}", f"--timeout-wall={limit}"]
                 if i == 1:
                     args.append("--adhoc-server")
-                args.append(pbp)
+                args.append(legacy_pbp if role == options.legacy_peer else pbp)
                 with (dest / f"{role}.log").open("wb") as log:
                     processes.append(subprocess.Popen(args, cwd=mem, env=dict(os.environ, HOME=str(mem)),
                                                    stdout=log, stderr=subprocess.STDOUT))
@@ -609,8 +640,18 @@ def main():
             if role not in ("host","harbor") and "FC ROOM JOINED" not in log:
                 raise RuntimeError(f"{role} never received a world")
             if options.transfer and role == "host":
-                requests, replies, packed, size = wire_counts(log, options.transfer)
-                print(f"Host processed {requests} requests, {replies} replies ({packed} packed), {size} bytes")
+                mode = "classic" if options.legacy_peer == "host" else options.transfer
+                one_classic = options.legacy_peer == "guest" and len(roles) == 2
+                for requests, replies, packed, size in host_traffic(
+                        log, mode, legacy_guest=one_classic, rejoin=options.cart_rejoin):
+                    print(f"Host processed {requests} requests, {replies} replies ({packed} packed), {size} bytes")
+            if options.transfer == "auto" and role != "host":
+                if role == options.legacy_peer:
+                    if "FC DELTAS " in log:
+                        raise RuntimeError("expected a classic guest build")
+                else:
+                    deltas = verified_deltas(log, capable=options.legacy_peer != "host")
+                    print(f"{role} applied {deltas} packed updates", flush=True)
             if options.normal_load and any(event in log for event in ("FC FINAL ", "FC WIRE ", "FC ROOM LOST")):
                 raise RuntimeError("expected a regular uninterrupted room")
             if (options.transfer or options.normal_load) and role != "host" and not options.cancel:

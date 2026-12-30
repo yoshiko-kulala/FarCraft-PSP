@@ -524,6 +524,12 @@ impl Client {
         b.extend_from_slice(&pad.pack());
         b
     }
+    /// A reopened island at the same address may use an older host.
+    /// Discard the old base but keep sequence numbers monotonic.
+    pub fn reconnect_classic(&mut self) {
+        self.allow_pack = false;
+        self.reconnect();
+    }
     pub fn reconnect(&mut self) {
         self.partial.clear();
         self.base.clear();
@@ -1000,6 +1006,31 @@ mod tests {
         let mut full = alloc::vec![0;save::MAX_BYTES - 1];
         assert_eq!(unpack(&[1, 2], &[2, 0], &mut full), Err(Error::Invalid));
         assert_eq!(full.len(), save::MAX_BYTES - 1);
+    }
+    #[test]
+    fn reconnect_to_a_classic_host_ignores_previous_packed_replies() {
+        let t = Terrain::islands(7);
+        let mut g = Game::new(t);
+        let mut view = Game::new(t);
+        let mut host = Host::packed(false);
+        let mut client = Client::packed();
+        let pad = Input::default();
+        let raw = host.reply(&mut g, 0, &client.request(pad)).unwrap();
+        assert_eq!(client.accept(&mut view, &raw), Ok(true));
+        host.tick(&mut g, pad);
+        let late = host.reply(&mut g, 0, &client.request(pad)).unwrap();
+        assert_eq!(&late[..4], b"FCN2");
+        client.reconnect_classic();
+        let request = client.request(pad);
+        assert_eq!(&request[..4], b"FCN1");
+        assert_eq!(&request[4..8], &3u32.to_le_bytes());
+        assert_eq!(&request[8..14], &[0; 6]);
+        assert_eq!(client.accept(&mut view, &late), Err(Error::Invalid));
+        assert_eq!(client.accept(&mut view, &raw), Ok(false));
+        let mut classic = Host::default();
+        let fresh = classic.reply(&mut g, 0, &request).unwrap();
+        assert_eq!(client.accept(&mut view, &fresh), Ok(true));
+        assert_eq!(shared_state(&view), shared_state(&g));
     }
     #[test]
     fn packing_is_per_seat_and_requires_a_valid_base() {

@@ -406,3 +406,41 @@ unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --r
 ```
 
 初期状態の島で 169 件を保持したときも、参加操作の 0.18 秒後に START で取り消しできた。ホストとゲストが正常に退出し、ゲストの元の島のポーズ画面を確認した。参加後にホストが離脱した試験では、ゲストが切断を検知して再開した部屋に復帰した。再参加後の 2 件目の建築を両方で確認し、正常終了した。
+
+## 参加時の転送方式の選択
+
+`FC_ROOM_TRANSFER=auto` は PPSSPP 計測版限定。従来の問い合わせに対し、ホストは末尾に 2 を加えた 13 B の応答と従来どおりの 12 B の応答を個別に返す。ホストから定期的に送る告知は 9 B のまま。旧版は 13 B を無視できる。新しいゲストは、参加する相手と部屋番号について対応を確認した場合だけ FCN2 を要求する。能力の通知を逃した場合は従来の FCN1 を使う。探索の通信は表のバイト数には含めない。
+
+最初の状態は全量で、以降も差分が短くなる場合に限り FCN2 で返信する。受信完了していないページを次の基準には使わない。同じアドレスでも番号変更や期限切れで対応の記録を破棄。切断後の再入室では要求番号を維持し、直前の状態と差分の設定を消す。探索で再確認するまで FCN1 を使う。PC で告知の順序逆転、部屋ごとの選択、不正な長さと人数、古い返信の混在を試験した。
+
+PPSSPP の隔離したループバック。遅延 12 ms。旧版には対応通知の追加前に作った計測用の classic を使用。表の更新数はホストから出たページ数と、ゲストが組み立てて反映した回数を区別する。旧版ゲストは反映回数の出力なし。
+
+| 条件 | 応答中の FCN2 | 要求と応答 B | 対応ゲストで反映した差分 | PC と一致した共有状態 |
+|---|---:|---:|---:|---:|
+| 長い線路、対応 2 台 | 273 / 279 | 47,259 | 264 | 22 |
+| 通常の線路、旧ホスト | 0 / 278 | 252,697 | 0 | 22 |
+| 通常の線路、対応ホストと新旧ゲスト | 274 / 556 | 303,505 | 264 | 32 |
+| 乗車中に開き直す前 → 後 | 170 / 173 → 0 / 118 | 27,413 → 108,004 | 合計 163 | 合計 25 |
+| 7 設備、4 台、地形再利用と遠景の分割 | 710 / 825 | 366,909 | 160 / 162 / 165 | 45 |
+
+7 設備では全員が 150 チャンクを再利用。準備中に 5 回ずつ新しい状態を受け取り、時刻差は 50〜52 tick、交換まで 0.934〜0.968 秒。設備観測 41 件は 13 時点、共有状態は 16 時点で一致。同じ再利用条件の [classic](#地形再利用と初回の遠景生成) と比べて要求と応答の合計が 52.1% 減り、最初の交換は約 17 ms 遅れた。再利用できない地形では以前の packed の初回遅延の懸念が残る。通常版の通信は引き続き FCN1。
+
+長い線路では手動で FCN2 に固定した比較と同じ転送量となり、457 枚中 411 枚で補間した。1 m 以上の飛びは 39 回から 1 回になった。乗車中に再参加する試験では切断中の 400 枚で 485 tick の姿勢を保持し、487 tick で復帰した。
+
+```sh
+source tools/setup/env.sh
+cargo build --release --locked --manifest-path engine/Cargo.toml --example ride --example foundry
+FC_ROOM_TRACE=1 FC_SCENE=play ./tools/setup/build.sh rust ppsspp 1
+FC_ROOM_TRACE=1 FC_SCENE=play FC_ROOM_TRANSFER=auto ./tools/setup/build.sh rust ppsspp 1
+FC_ROOM_TRACE=1 FC_SCENE=play FC_ROOM_TRANSFER=auto FC_ROOM_REUSE=1 FC_ROOM_ROWS=1 ./tools/setup/build.sh rust ppsspp 1
+run_island_trial() {
+  unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --delay-ms 12 --transfer auto "$@"
+}
+run_island_trial --ride --cart-motion smooth --cart-long
+run_island_trial --ride --cart-motion smooth --legacy-peer host
+run_island_trial --ride --cart-motion smooth --legacy-peer guest --players 3
+run_island_trial --ride --cart-motion smooth --cart-rejoin
+run_island_trial --foundry --players 4 --reuse --rows
+```
+
+再ビルドした classic は従来形式の通信を再現する。追加前の実行ファイルを含む検査では、旧ソースから生成済みの `build/trace-ppsspp/EBOOT.PBP` を保持して最初の classic のビルドを省く。
