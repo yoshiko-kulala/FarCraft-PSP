@@ -273,16 +273,16 @@ def verify_placement(folder, stages):
         print(stage, check_placement_pixels(frame, stage), "wire pixels", flush=True)
 
 
-def survival_route(script):
+def survival_route(script, prefix="first"):
     """Create island 8111 through WORLD, then replay the host controller trace."""
     buttons = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                (4.3, 4096), (4.6, 4096), (4.9, 4096), (5.2, 4096),
                (5.5, 32768), (5.8, 32768), (9.7, START)]
-    screens = [(9.55, "first-island")]
-    return ascent_route(script, buttons, screens, "first")
+    screens = [(9.55, prefix + "-island")]
+    return ascent_route(script, buttons, screens, prefix, record=prefix == "forged")
 
 
-def ascent_route(script, buttons, screens, prefix):
+def ascent_route(script, buttons, screens, prefix, *, record=False):
     # Each press is followed by seven released ticks in the Rust simulation.
     tick = 0
     for event in script.splitlines():
@@ -294,6 +294,9 @@ def ascent_route(script, buttons, screens, prefix):
             screens.append((round(10.1 + (tick + length + 4) / 59.94, 5), prefix + "-" + label[0]))
         tick += length + 7
     start = 10.1 + tick / 59.94
+    if record:
+        # Sample the descent, workshop and return to daylight at 5 Hz.
+        screens += [(10.12+i/5, f"{prefix}-{i:03}") for i in range(int((start-10.12)*5))]
     for i, key in enumerate((START, DOWN, DOWN, DOWN, CROSS, START, START, UP, CROSS)):
         buttons.append((round(start + 0.4 * i, 4), key))
     screens.extend([(round(start + 0.25, 5), prefix + "-controls"), (round(start + 1.92, 5), prefix + "-save")])
@@ -340,7 +343,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 
 def main():
     parser = argparse.ArgumentParser()
-    choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
+    choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "first_bucket", "shafts", "replacement", "race",
                "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "refill", "bucket")
     packs = parser.add_mutually_exclusive_group()
     packs.add_argument("--natural-pack", action="store_true",
@@ -1373,22 +1376,27 @@ def main():
                 else:
                     print("FFmpeg missing, skipping equipment pixel check", flush=True)
             root = Path(tmp) / "PSP"
-        if "first_tools" in groups:
-            root = Path(tmp) / "first_tools/PSP"
+        for route in ("first_tools", "first_bucket"):
+            if route not in groups:
+                continue
+            bucket = route == "first_bucket"
+            prefix = "forged" if bucket else "first"
+            root = Path(tmp) / route / "PSP"
             root.mkdir(parents=True)
             program = ["cargo", "run", "--quiet", "--locked", "--manifest-path",
                        str(ROOT / "engine/Cargo.toml"), "--example", "first_tools", "--"]
-            script = subprocess.check_output([*program, "--route"], text=True)
-            run("first_tools", *survival_route(script), timeout=420)
+            script = subprocess.check_output([*program, "--bucket-route" if bucket else "--route"], text=True)
+            buttons, shots, end = survival_route(script, prefix)
+            run(route, buttons, sorted(shots), end, timeout=420)
             save = root / save_folder / "A.FCS"
-            subprocess.run([*program, save], check=True)
+            subprocess.run([*program, *(["--bucket"] if bucket else []), save], check=True)
             original = save.read_bytes()
-            run("first-restore", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+            run(prefix+"-restore", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                  (4.3, CROSS), (4.6, CROSS), (9.7, START), (10.4, START), (10.7, UP), (11, CROSS)],
-                [(10.1, "first-restored")], 13)
+                [(10.1, prefix+"-restored")], 13)
             if save.read_bytes() != original or save.with_name("B.FCS").exists():
                 raise ValueError("restoring changed the survival save")
-            if (dest / "first-surface.png").read_bytes() != (dest / "first-restored.png").read_bytes():
+            if (dest / f"{prefix}-surface.png").read_bytes() != (dest / f"{prefix}-restored.png").read_bytes():
                 raise ValueError("restoring changed the survival view")
         if "survival" in groups:
             root = Path(tmp) / "survival/PSP"

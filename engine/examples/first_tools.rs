@@ -3,6 +3,7 @@
 use farcraft::{
     depot::{CHEST, PIPE},
     input::*,
+    inventory::BUCKET,
     life::{ALLOY, KILN},
     play::Game,
     save,
@@ -52,12 +53,21 @@ fn workshop(g: &Game) {
     assert_eq!(g.terrain, Terrain::islands(8111));
     assert!(g.building && !g.bag.creative);
     assert_eq!(g.life.deaths, 0);
+    let pail = g.bag.count(BUCKET) == 1;
+    if pail {
+        assert_eq!(g.bag.bar[g.material], BUCKET);
+        assert_eq!(g.block([8, 21, 7]), 0);
+        assert_eq!(g.bag.count(ALLOY), 0);
+    }
     for (z, kind, item, count) in [
         (4, CHEST, 0, 0),
         (5, KILN, 0, 0),
         (6, CHEST, 0, 0),
         (7, PIPE, ALLOY, 1),
     ] {
+        if pail && kind == PIPE {
+            continue;
+        }
         let cell = [8, 21, z];
         let node = g.sim.node(cell).unwrap();
         assert_eq!(g.block(cell), kind);
@@ -98,6 +108,17 @@ fn play(emit: bool, checkpoint: Option<&str>) -> Game {
         return r.game;
     }
 
+    let bucket = checkpoint == Some("--bucket");
+    if bucket {
+        // The descent took two pieces of basalt. Reach the edge of the
+        // same vein through the north wall of the shaft for the third.
+        r.hold(TRIANGLE, 44, "roof");
+        r.hold(L, 146, "ore");
+        assert_eq!(r.game.bag.count(12), 3);
+        r.hold(TRIANGLE, 15, "");
+        r.hold(CROSS, 50, "");
+    }
+
     // Build facing south so the far chest feeds the kiln towards us.
     r.press(&[SELECT, R, R, TRIANGLE, TRIANGLE]);
     r.hold(START, 5, "chests");
@@ -108,6 +129,28 @@ fn play(emit: bool, checkpoint: Option<&str>) -> Game {
     ]);
     r.hold(R, 5, "kiln");
     r.press(&[LEFT, R]);
+    if bucket {
+        r.hold(0, 385, "alloy");
+        r.press(&[UP, SELECT, SQUARE, R, DOWN, RIGHT, RIGHT]);
+        assert_eq!(r.game.bag.count(ALLOY), 3);
+        r.hold(START, 5, "craft");
+        r.press(&[CROSS]);
+        assert_eq!(r.game.bag.count(BUCKET), 1);
+        r.hold(CROSS, 65, "");
+        r.press(&[RIGHT, RIGHT]);
+        r.climb(5);
+        r.press(&[RIGHT, RIGHT, RIGHT]);
+        r.climb(4);
+        r.press(&[LEFT]);
+        r.climb(1);
+        r.press(&[LEFT, LEFT, LEFT, LEFT]);
+        r.hold(TRIANGLE, 48, "");
+        r.hold(0, 15, "surface");
+        assert_eq!(r.game.edit_count, 39);
+        assert_eq!(r.game.player.xyz(), [8, 30, 8]);
+        workshop(&r.game);
+        return r.game;
+    }
     r.hold(0, 136, "alloy");
     if checkpoint == Some("--alloy") {
         return r.game;
@@ -170,6 +213,16 @@ fn main() {
         );
         return;
     }
+    if matches!(arg.as_deref(), Some("--bucket-route" | "--bucket")) {
+        let expected = play(arg.as_deref() == Some("--bucket-route"), Some("--bucket"));
+        if arg.as_deref() == Some("--bucket") {
+            let bytes = std::fs::read(std::env::args().nth(2).unwrap()).unwrap();
+            check(&bytes, &expected);
+            assert_eq!(bytes[4], 3);
+            println!("Fresh island 8111: tree, shaft, 3 basalt, kiln, 3 alloy, bucket, ascent, restored {} bytes",bytes.len());
+        }
+        return;
+    }
     let expected = play(arg.as_deref() == Some("--route"), None);
     check(&save::encode(&expected, 1), &expected);
     if let Some(path) = arg.filter(|s| s != "--route") {
@@ -184,4 +237,52 @@ fn main() {
 fn harvest_refine_transport_and_return() {
     let g = play(false, None);
     check(&save::encode(&g, 1), &g);
+}
+
+#[test]
+fn fresh_island_to_sea_and_back_to_the_sand() {
+    use farcraft::{
+        fluid::{STREAM, WATER},
+        inventory::WATER_BUCKET,
+    };
+    let g = play(false, Some("--bucket"));
+    let bytes = save::encode(&g, 1);
+    check(&bytes, &g);
+    let mut r = Run {
+        game: Game::new(Terrain::islands(7)),
+        emit: false,
+    };
+    save::decode(&bytes).unwrap().restore(&mut r.game);
+    r.press(&[START]);
+    r.hold(CIRCLE, 40, "");
+    r.hold(CROSS, 19, "");
+    for _ in 0..157 {
+        r.game.tick(Input {
+            y: -127,
+            ..Input::default()
+        });
+    }
+    r.hold(0, 35, "");
+    let sea = r.game.hit.unwrap().cell;
+    assert_eq!(sea, [24, 22, 8]);
+    assert!(r.game.sim.node(sea).is_none());
+    assert_eq!(r.game.block(sea), WATER);
+    r.press(&[R]);
+    assert_eq!(r.game.block(sea), 0);
+    assert_eq!(r.game.bag.count(WATER_BUCKET), 1);
+    let full = save::encode(&r.game, 2);
+    save::decode(&full).unwrap().restore(&mut r.game);
+    r.press(&[START]);
+    r.hold(CIRCLE, 80, "");
+    let sand = r.game.hit.unwrap();
+    assert_eq!(r.game.block(sand.cell), 4);
+    r.press(&[R]);
+    assert_eq!(r.game.bag.count(BUCKET), 1);
+    assert_eq!(r.game.bag.count(WATER_BUCKET), 0);
+    assert_eq!(r.game.sim.node(sand.adjacent).unwrap().kind, WATER);
+    assert_eq!(r.game.block([20, 24, 8]), STREAM);
+    assert_eq!(r.game.life.deaths, 0);
+    let flow = save::encode(&r.game, 3);
+    save::decode(&flow).unwrap().restore(&mut r.game);
+    assert_eq!(save::encode(&r.game, 3), flow);
 }
