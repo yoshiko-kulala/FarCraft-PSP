@@ -12,6 +12,29 @@ use crate::{
 use alloc::{boxed::Box, vec::Vec};
 use core::mem::swap;
 
+// One byte per remote body. X and Z cover the foot cell and at most
+// one neighbour each. At a vertical boundary the epsilon in Player::bounds
+// can move the lower limit up one cell. Keep that case distinct.
+const BOUNDS: u32 = u32::from_le_bytes(*b"FCN3");
+const TEAM_BOUNDS: u32 = u32::from_le_bytes(*b"FCT2");
+
+fn pack_body(p: edit::Cell, (lo, hi): (edit::Cell, edit::Cell)) -> u8 {
+    let side = |i: usize| u8::from(lo[i] < p[i]) | (u8::from(hi[i] > p[i]) << 1);
+    side(0) | (side(2) << 2) | (u8::from(lo[1] > p[1]) << 4) | (u8::from(hi[1] > p[1] + 1) << 5)
+}
+
+fn unpack_body(p: edit::Cell, code: u8) -> Result<(edit::Cell, edit::Cell), Error> {
+    if code & 0xc0 != 0 || code & 3 == 3 || code & 12 == 12 || code & 0x30 == 0x10 {
+        return Err(Error::Invalid);
+    }
+    let [x, y, z] = p;
+    let bit = |m: u8| i32::from(code & m != 0);
+    Ok((
+        [x - bit(1), y + bit(16), z - bit(4)],
+        [x + bit(2), y + 1 + bit(32), z + bit(8)],
+    ))
+}
+
 pub const SEATS: usize = 3;
 pub const PAGE: usize = 920;
 mod team;
@@ -82,6 +105,7 @@ pub struct Seat {
     pending: Vec<u8>,
     issued: u32,
     packed: bool,
+    precise: bool,
 }
 fn share(g: &mut Game, guest: &mut Game) {
     // Return ownership before another seat may act or a reply is sent.
@@ -172,12 +196,14 @@ impl Host {
     }
     pub fn accepts(&self, packet: &[u8]) -> bool {
         if self.team {
-            packet.starts_with(b"FCT1")
+            packet.starts_with(b"FCT1") || packet.starts_with(b"FCT2")
         } else {
-            packet.starts_with(b"FCN1") || self.allow_pack && packet.starts_with(b"FCN2")
+            packet.starts_with(b"FCN1")
+                || packet.starts_with(b"FCN3")
+                || self.allow_pack && packet.starts_with(b"FCN2")
         }
     }
-    /// Local experiments only. Existing clients always get FCN1 replies.
+    /// Local experiments only. Clients requesting FCN1 keep that layout.
     pub fn packed(paced: bool) -> Self {
         Self {
             allow_pack: true,
@@ -386,6 +412,13 @@ impl Host {
             return None;
         }
         let s = self.seats.get_mut(id)?;
+        let precise = matches!(version, BOUNDS | TEAM_BOUNDS);
+        let switching = precise != s.precise;
+        // Change layout only with a fresh, unpaged request. A retry
+        // cannot reinterpret any bytes of a previously queued revision.
+        if switching && (page != 0 || ack != 0) {
+            return None;
+        }
         if s.visitor.is_none() {
             let mut guest = Box::new(Game::new(g.terrain));
             guest.visitor = true;
@@ -419,7 +452,12 @@ impl Host {
         {
             return None;
         }
-        if page == 0 && (s.pending.is_empty() || ack == s.revision || ack == 0 && s.revision > 1) {
+        if page == 0
+            && (switching
+                || s.pending.is_empty()
+                || ack == s.revision
+                || ack == 0 && s.revision > 1)
+        {
             self.update_visitors(g, id);
             let s = &mut self.seats[id];
             let v = s.visitor.as_mut()?;
@@ -432,8 +470,12 @@ impl Host {
             v.panel.put(&mut payload);
             (v.cursor as u8).put(&mut payload);
             (v.visitors.len() as u8).put(&mut payload);
-            for x in &v.visitors {
+            s.precise = precise;
+            for (i, x) in v.visitors.iter().enumerate() {
                 x.put(&mut payload);
+                if precise {
+                    pack_body(*x, v.peer_bounds[i]).put(&mut payload);
+                }
             }
             let base = if ack == 0 { &[][..] } else { &s.sent };
             let (skipped, packed) = delta(base, &bytes, &mut payload, version == PACKED);
@@ -449,7 +491,9 @@ impl Host {
             return None;
         }
         let mut out = Vec::with_capacity(PAGE + 20);
-        (if self.team {
+        (if s.precise {
+            version
+        } else if self.team {
             TEAM
         } else if s.packed {
             PACKED
@@ -556,6 +600,7 @@ fn unpack(base: &[u8], mut data: &[u8], full: &mut Vec<u8>) -> Result<(), Error>
 #[derive(Default)]
 pub struct Client {
     team: bool,
+    precise: bool,
     seq: u32,
     received: u32,
     pub revision: u32,
@@ -580,10 +625,22 @@ impl Client {
             ..Self::default()
         }
     }
+    /// Select the optional body layout only at discovery, before any pages.
+    pub fn with_bounds(mut self) -> Self {
+        assert!(!self.allow_pack && self.revision == 0 && self.partial.is_empty());
+        self.precise = true;
+        self
+    }
     pub fn request(&mut self, pad: Input) -> Vec<u8> {
         self.seq = self.seq.wrapping_add(1).max(1);
         let mut b = Vec::new();
-        (if self.team {
+        (if self.precise {
+            if self.team {
+                TEAM_BOUNDS
+            } else {
+                BOUNDS
+            }
+        } else if self.team {
             TEAM
         } else if self.allow_pack {
             PACKED
@@ -601,6 +658,7 @@ impl Client {
     /// Discard the old base but keep sequence numbers monotonic.
     pub fn reconnect_classic(&mut self) {
         self.allow_pack = false;
+        self.precise = false;
         self.reconnect();
     }
     pub fn reconnect(&mut self) {
@@ -623,8 +681,10 @@ impl Client {
     fn receive(&mut self, g: &mut Game, mut r: &[u8], cold: bool) -> Result<bool, Error> {
         use Error::Invalid;
         let packed = match u32::read(&mut r)? {
-            TEAM if self.team => false,
-            MAGIC if !self.team => false,
+            TEAM_BOUNDS if self.precise && self.team => false,
+            BOUNDS if self.precise && !self.team => false,
+            TEAM if !self.precise && self.team => false,
+            MAGIC if !self.precise && !self.team => false,
             PACKED if self.allow_pack => true,
             _ => return Err(Invalid),
         };
@@ -677,10 +737,14 @@ impl Client {
             return Err(Invalid);
         }
         let mut visitors = Vec::new();
+        let mut bounds = Vec::new();
         for _ in 0..n {
             let p = <[i32; 3]>::read(&mut r)?;
             if p.iter().any(|x| x.unsigned_abs() > LIMIT as u32) {
                 return Err(Invalid);
+            }
+            if self.precise {
+                bounds.push(unpack_body(p, u8::read(&mut r)?)?);
             }
             visitors.push(p);
         }
@@ -740,7 +804,7 @@ impl Client {
         g.hit = g.crosshair();
         g.pending = pending;
         g.paused = false;
-        g.peer_bounds.clear();
+        g.peer_bounds = bounds;
         g.visitors = visitors;
         g.visitor = true;
         g.panel = panel;
@@ -1403,5 +1467,164 @@ mod tests {
             }
         }
         assert!(corrupted && save::encode(&other, 1) == old);
+    }
+}
+
+#[cfg(test)]
+mod precise {
+    use super::*;
+    use crate::{edit::Hit, life::Placement, terrain::Terrain};
+
+    fn snapshot(host: &mut Host, g: &mut Game, link: &mut Client, world: &mut Game) {
+        for _ in 0..64 {
+            let p = host.reply(g, 0, &link.request(Input::default())).unwrap();
+            if link.accept(world, &p).unwrap() {
+                return;
+            }
+        }
+        panic!("guest snapshot did not finish");
+    }
+
+    #[test]
+    fn guest_outline_must_reject_a_block_crossing_the_host_shoulder() {
+        let t = Terrain::islands(7);
+        let mut g = Game::new(t);
+        g.player = Player::on_ground([-1, -1], [15.9, 81.52, 15.9]);
+        let mut host = Host::default();
+        let mut link = Client::default().with_bounds();
+        let mut view = Game::new(t);
+        snapshot(&mut host, &mut g, &mut link, &mut view);
+        let hit = Hit {
+            cell: [0, 82, 0],
+            adjacent: [0, 83, 0],
+        };
+        assert!(g.player.overlaps(hit.adjacent));
+        assert!(!view.player.overlaps(hit.adjacent));
+        assert!(matches!(view.placement(hit, 3), Placement::Blocked));
+    }
+    #[test]
+    fn body_code_round_trips_at_both_sides_of_an_island_boundary() {
+        let offsets = [0., 0.1, 0.285, 0.5, 0.91, 15.99];
+        for x in offsets {
+            for z in offsets {
+                for y in [81., 81.25, 81.99, 81.99995] {
+                    let p = Player::on_ground([-1, 1], [x, y, z]);
+                    let bounds = p.bounds(p.pos);
+                    assert_eq!(
+                        unpack_body(p.xyz(), pack_body(p.xyz(), bounds)).unwrap(),
+                        bounds
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn old_and_new_guests_can_share_a_room_and_fall_back_on_reconnect() {
+        for team in [false, true] {
+            let t = Terrain::islands(7);
+            let mut g = Game::new(t);
+            g.bag.creative = !team;
+            let mut host = if team { Host::team() } else { Host::default() };
+            let make = || {
+                if team {
+                    Client::team()
+                } else {
+                    Client::default()
+                }
+            };
+            let mut old = make();
+            let mut view = Game::new(t);
+            for _ in 0..64 {
+                let reply = host
+                    .reply(&mut g, 1, &old.request(Input::default()))
+                    .unwrap();
+                assert!(reply.starts_with(if team { b"FCT1" } else { b"FCN1" }));
+                if old.accept(&mut view, &reply).unwrap() {
+                    break;
+                }
+            }
+            assert_eq!(view.visitors.len(), 1);
+            assert!(view.peer_bounds.is_empty());
+            let mut link = make().with_bounds();
+            snapshot(&mut host, &mut g, &mut link, &mut view);
+            let other = host.seats[1].visitor.as_ref().unwrap().player;
+            assert_eq!(
+                view.peer_bounds,
+                [g.player.bounds(g.player.pos), other.bounds(other.pos)]
+            );
+            let bytes = host.state(0).unwrap().to_vec();
+            link.reconnect_classic();
+            snapshot(&mut host, &mut g, &mut link, &mut view);
+            assert_eq!(view.visitors.len(), 2);
+            assert!(view.peer_bounds.is_empty());
+            assert!(!host.seats[0].precise);
+            assert_eq!(bytes.len(), host.state(0).unwrap().len());
+        }
+    }
+
+    #[test]
+    fn invalid_body_never_replaces_the_displayed_view() {
+        for code in [0xc0, 3, 12, 16] {
+            let t = Terrain::islands(7);
+            let mut g = Game::new(t);
+            let mut host = Host::default();
+            let mut link = Client::default().with_bounds();
+            let mut view = Game::new(t);
+            snapshot(&mut host, &mut g, &mut link, &mut view);
+            let before = view.peer_bounds.clone();
+            let cells = view.visitors.clone();
+            g.player.pos[0] += 1.;
+            let mut rejected = false;
+            for i in 0..64 {
+                let mut reply = host
+                    .reply(&mut g, 0, &link.request(Input::default()))
+                    .unwrap();
+                if i == 0 {
+                    assert_eq!(reply[20], 1);
+                    reply[18 + 3 + 12] = code;
+                }
+                match link.accept(&mut view, &reply) {
+                    Ok(false) => (),
+                    Ok(true) => panic!("accepted bad body"),
+                    Err(_) => {
+                        rejected = true;
+                        break;
+                    }
+                }
+            }
+            assert!(rejected && link.revision == 0);
+            assert_eq!(view.peer_bounds, before);
+            assert_eq!(view.visitors, cells);
+            snapshot(&mut host, &mut g, &mut link, &mut view);
+            assert_eq!(view.visitors, [g.player.xyz()]);
+        }
+    }
+
+    #[test]
+    fn never_switch_body_layout_between_pages() {
+        let t = Terrain::islands(7);
+        let mut g = Game::new(t);
+        for i in 0..150 {
+            assert!(g.modify([i, 90, 12], 3));
+        }
+        let mut host = Host::default();
+        let mut link = Client::default().with_bounds();
+        let mut view = Game::new(t);
+        let first = host
+            .reply(&mut g, 0, &link.request(Input::default()))
+            .unwrap();
+        assert!(!link.accept(&mut view, &first).unwrap());
+        let mut next = link.request(Input::default());
+        assert_eq!(next[12], 1);
+        next[..4].copy_from_slice(b"FCN1");
+        assert!(host.reply(&mut g, 0, &next).is_none());
+        next[12] = 0;
+        next[8] = 1;
+        assert!(host.reply(&mut g, 0, &next).is_none());
+        assert!(view.peer_bounds.is_empty());
+        snapshot(&mut host, &mut g, &mut link, &mut view);
+        assert_eq!(view.peer_bounds, [g.player.bounds(g.player.pos)]);
+        assert_eq!(view.edits.0.len(), 150);
     }
 }

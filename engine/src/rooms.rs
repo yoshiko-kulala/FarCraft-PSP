@@ -17,6 +17,7 @@ pub struct Room {
     pub number: u16,
     pub players: u8,
     pub packed: bool,
+    pub bounds: bool,
     seen: u32,
 }
 impl Room {
@@ -45,6 +46,15 @@ pub fn packed_details(number: u16, players: usize) -> [u8; 13] {
     bytes[..12].copy_from_slice(&details(number, players));
     bytes[12] = 2;
     bytes
+}
+
+// Send alongside the original twelve-byte details. A legacy guest can
+// ignore this packet without losing the room name or occupancy.
+pub fn body_details(details: [u8; 12]) -> [u8; 13] {
+    let mut b = [0; 13];
+    b[..12].copy_from_slice(&details);
+    b[12] = 3;
+    b
 }
 
 #[derive(Default)]
@@ -91,15 +101,15 @@ impl Lobby {
     }
     pub fn observe(&mut self, now: u32, address: Address, packet: &[u8]) -> bool {
         let beacon = if self.team { TEAM_BEACON } else { BEACON };
-        if self.team && packet.len() > 12 {
-            return false;
-        }
         let Some(body) = packet.strip_prefix(beacon) else {
             return false;
         };
         let (number, players) = match body {
             [] => (0, 0),
-            &[a, b, n] | &[a, b, n, 2] if n > 0 && n as usize <= SEATS + 1 => {
+            &[a, b, n] | &[a, b, n, 2 | 3] if n > 0 && n as usize <= SEATS + 1 => {
+                if self.team && body.get(3) == Some(&2) {
+                    return false;
+                }
                 let number = u16::from_le_bytes([a, b]);
                 if !(1000..=9999).contains(&number) {
                     return false;
@@ -108,11 +118,13 @@ impl Lobby {
             }
             _ => return false,
         };
-        let packed = body.len() == 4;
+        let packed = body.get(3) == Some(&2);
+        let bounds = body.get(3) == Some(&3);
         if let Some(room) = self.rooms.iter_mut().find(|r| r.address == address) {
             room.seen = now;
             if number != 0 {
                 room.packed = packed || (room.number == number && room.packed);
+                room.bounds = bounds || (room.number == number && room.bounds);
                 room.number = number;
                 room.players = players;
             }
@@ -122,6 +134,7 @@ impl Lobby {
                 number,
                 players,
                 packed,
+                bounds,
                 seen: now,
             });
         } else {
@@ -134,6 +147,30 @@ impl Lobby {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn optional_bounds_survive_legacy_details_but_not_a_new_island() {
+        for team in [false, true] {
+            let mut lobby = if team {
+                Lobby::team()
+            } else {
+                Lobby::default()
+            };
+            let make = if team { team_details } else { details };
+            let address = [12; 6];
+            let old = make(1234, 2);
+            assert!(lobby.observe(1, address, &old));
+            assert!(!lobby.current().unwrap().bounds);
+            assert!(lobby.observe(2, address, &body_details(old)));
+            assert!(lobby.observe(3, address, &old));
+            let room = lobby.current().unwrap();
+            assert!(room.bounds && !room.packed);
+            let mut invalid = body_details(old);
+            invalid[12] = 4;
+            assert!(!lobby.observe(4, address, &invalid));
+            assert!(lobby.observe(5, address, &make(1235, 1)));
+            assert!(!lobby.current().unwrap().bounds);
+        }
+    }
     #[test]
     fn team_islands_do_not_mix_modes_or_negotiate_packing() {
         let mut lobby = Lobby::team();
@@ -194,7 +231,7 @@ mod tests {
         assert!(b.observe(5, first, &details(3000, 1)));
         assert!(!b.current().unwrap().packed);
         let mut bad = packed_details(3000, 1);
-        bad[12] = 3;
+        bad[12] = 4;
         assert!(!b.observe(6, first, &bad));
         assert!(!b.observe(7, first, &packed_details(3000, 5)));
         assert!(!b.current().unwrap().packed);

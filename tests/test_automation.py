@@ -112,6 +112,25 @@ class AutomationTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, f"byte {i}"):
                     validate_worlds([state, damaged])
 
+    def test_guest_bounds_are_opt_in_and_block_only_occupied_corners(self):
+        from check_adhoc import check_bounds, check_shoulder
+        joined = "FC ROOM JOINED\n"
+        bounds = "FC ROOM BOUNDS\n"
+        wall = "FC ROOM EDITS 1 BODIES 0\n"
+        built = wall + "FC ROOM EDITS 2 BODIES 0\n"
+        check_bounds(joined, False)
+        check_bounds(joined + bounds, True)
+        for bad in (joined, bounds + joined, joined + bounds * 2):
+            with self.assertRaises(RuntimeError):
+                check_bounds(bad, True)
+        with self.assertRaises(RuntimeError):
+            check_bounds(joined + bounds, False)
+        check_shoulder(wall, False)
+        check_shoulder(built, True)
+        for bad, clear in ((wall, True), (built, False), (built + "FC ROOM LOST", True)):
+            with self.assertRaises(RuntimeError):
+                check_shoulder(bad, clear)
+
     def test_team_recovery_distinguishes_guest_and_host_life(self):
         from check_adhoc import check_rescue
         host = "FC TEAM 110 2 18 0 6 0\nFC TEAM 390 2 0 18 10 1\n"

@@ -269,6 +269,9 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                     } else {
                         rooms::details(number, players)
                     };
+                    if !tracing {
+                        link.send(addr, &rooms::body_details(info));
+                    }
                     link.send(addr, &info);
                     continue;
                 }
@@ -327,6 +330,9 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                             if !refreshed {
                                 received_at = Some(clock());
                                 emit("FC ROOM JOINED\n");
+                                if b.starts_with(b"FCN3") || b.starts_with(b"FCT2") {
+                                    emit("FC ROOM BOUNDS\n");
+                                }
                             } else if lost {
                                 // REJOIN can still draw the last snapshot.
                                 // Never connect that pose to the resumed room.
@@ -480,9 +486,11 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                         joined = true;
                         picked_at = now;
                         // Select the format before sending any requests. An
-                        // unanswered discovery query leaves us on FCN1.
+                        // unanswered query keeps the original room format.
                         if auto && room.packed {
                             client = Client::packed();
+                        } else if !tracing && room.bounds {
+                            client = client.with_bounds();
                         }
                         client.reconnect();
                         last_seen = now;
@@ -508,7 +516,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                     found = None;
                     lost = true;
                     scene.fleet = Default::default();
-                    if auto {
+                    if auto || !tracing {
                         client.reconnect_classic();
                     } else {
                         client.reconnect();

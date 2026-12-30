@@ -429,9 +429,27 @@ def check_rescue(log, players, host):
         raise RuntimeError(f"missing or duplicated team rescue: {rows}")
 
 
+def check_bounds(log, enabled):
+    events = [line for line in log.splitlines() if line in ("FC ROOM JOINED", "FC ROOM BOUNDS")]
+    if events != (["FC ROOM JOINED", "FC ROOM BOUNDS"] if enabled else ["FC ROOM JOINED"]):
+        raise RuntimeError(f"unexpected guest collision layout: {events}")
+
+
+def check_shoulder(log, clear):
+    edits = [int(line.split()[3]) for line in log.splitlines() if line.startswith("FC ROOM EDITS ")]
+    if edits != ([1, 2] if clear else [1]) or "FC ROOM LOST" in log:
+        raise RuntimeError(f"unexpected guest placement: {edits}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     layouts = parser.add_mutually_exclusive_group()
+    layouts.add_argument("--shoulder", choices=("blocked", "clear"),
+                         help="guest aims at the corner of a host standing across a chunk boundary")
+    parser.add_argument("--require-bounds", action="store_true",
+                        help="check every initial guest negotiated the collision layout")
+    parser.add_argument("--classic-room", choices=("host","guest"),
+                        help="use a previous ordinary PBP for one seat and check fallback")
     layouts.add_argument("--team-rescue", action="store_true", help="drown and respawn the host by camp")
     layouts.add_argument("--team", action="store_true", help="craft and consume one shared ration")
     layouts.add_argument("--foundry", action="store_true")
@@ -497,6 +515,10 @@ def main():
         fixture = "joint"
     if options.stock:
         fixture = "stock"
+    if options.shoulder:
+        if options.players != 2 or options.exact:
+            parser.error("--shoulder requires two ordinary players")
+        fixture = "shoulder"
     if options.team:
         fixture = "team"
     if options.cart_frames and not options.cart_motion:
@@ -508,6 +530,10 @@ def main():
     if options.exact and not fixture:
         parser.error("--exact requires --foundry, --joint, --stock or --ride")
     folder = "trace-ppsspp" if options.exact or (options.cancel and not options.normal_load) else "demo-ppsspp"
+    if (options.require_bounds or options.classic_room) and folder != "demo-ppsspp":
+        parser.error("collision layout checks use the ordinary PBP")
+    if options.require_bounds and options.classic_room:
+        parser.error("a classic PBP cannot negotiate collision bounds")
     if options.transfer in ("packed", "paced", "auto"):
         folder += "-" + options.transfer
     if options.reuse:
@@ -522,6 +548,10 @@ def main():
     legacy_pbp = ROOT / "build/trace-ppsspp/EBOOT.PBP"
     if options.legacy_peer and not legacy_pbp.is_file():
         parser.error("build trace-ppsspp first")
+    if options.classic_room:
+        legacy_pbp = ROOT / "build/demo-ppsspp-classic/EBOOT.PBP"
+        if not legacy_pbp.is_file() or legacy_pbp.read_bytes() == pbp.read_bytes():
+            parser.error("provide a distinct previous PBP in build/demo-ppsspp-classic")
     roles = ("host", "guest", "scout", "pilot")[:options.players]
     if (options.choose or options.rejoin or options.cancel) and options.players != 2:
         parser.error("--choose, --rejoin and --cancel have fixed player counts")
@@ -567,6 +597,8 @@ def main():
                         path.mkdir()
                         args = (["--seated"] if options.ride else ["--stride"] if options.stride
                                 else ["--same"] if options.same else ["--turn"] if options.turn else [])
+                        if options.shoulder == "clear":
+                            args.append("--clear")
                         if options.team_rescue:
                             args.append("--rescue")
                         if options.cart_long:
@@ -578,6 +610,8 @@ def main():
                         keys="8.8:8:0.1,9.2:4096:0.1,14:16384:0.15,18:256:0.3"
                     if options.cart_rejoin and role == "host":
                         keys += ",20.5:8:0.1,26.5:32768:0.1"
+                    if options.shoulder and role == "guest":
+                        keys = "8.8:8:0.1,9.2:4096:0.1,14:16384:0.15,17:64:0.12,20:512:0.12"
                     if options.stock and role != "host":
                         keys = ("8.8:8:0.1,9.2:4096:0.1,14:16384:0.15,17.3:64:0.12,"
                                 "18.5:16:0.17,20.5:256:0.11")
@@ -652,7 +686,7 @@ def main():
                         f"--screenshot-at={screens}", f"--timeout-emulated={duration}",f"--adhoc-loss={options.loss}", f"--adhoc-delay={options.delay_ms}", f"--timeout-wall={limit}"]
                 if i == 1:
                     args.append("--adhoc-server")
-                args.append(legacy_pbp if role == options.legacy_peer else pbp)
+                args.append(legacy_pbp if role in (options.legacy_peer, options.classic_room) else pbp)
                 with (dest / f"{role}.log").open("wb") as log:
                     processes.append(subprocess.Popen(args, cwd=mem, env=dict(os.environ, HOME=str(mem)),
                                                    stdout=log, stderr=subprocess.STDOUT))
@@ -695,6 +729,8 @@ def main():
                 raise RuntimeError("missing players")
             if role not in ("host","harbor") and "FC ROOM JOINED" not in log:
                 raise RuntimeError(f"{role} never received a world")
+            if (options.require_bounds or options.classic_room) and role not in ("host", "harbor"):
+                check_bounds(log, options.classic_room not in ("host", role))
             if options.transfer and role == "host":
                 mode = "classic" if options.legacy_peer == "host" else options.transfer
                 one_classic = options.legacy_peer == "guest" and len(roles) == 2
@@ -736,6 +772,9 @@ def main():
             co_build = not fixture and not options.cancel
             if "FC EXIT" not in log or "FC ROOM END" not in log or (co_build and "FC ROOM EDITS 2" not in log):
                 raise RuntimeError("room or co-build not confirmed")
+            if options.shoulder:
+                check_shoulder(log, options.shoulder == "clear")
+                continue
             if options.team:
                 if options.team_rescue:
                     check_rescue(log, len(roles), role == "host")
