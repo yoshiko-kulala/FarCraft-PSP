@@ -38,6 +38,8 @@ fn horizon_renderer() -> &'static str {
 const VIEW: &str = env!("FC_VIEW");
 mod sky;
 mod storage;
+#[cfg(feature = "tower")]
+mod tower;
 mod trial;
 mod ui;
 use alloc::{string::String, vec::Vec};
@@ -120,12 +122,23 @@ unsafe fn benchmark() {
     let panorama = SCENE == "panorama" || stream;
     let mut landscape = panorama.then(scene::Scene::new);
     let seed = env!("FC_SEED").parse::<u32>().unwrap();
-    let world = if matches!(VIEW, "geology" | "underground" | "workshop" | "relamp") {
+    let world = if matches!(
+        VIEW,
+        "geology" | "underground" | "workshop" | "relamp" | "tower"
+    ) {
         farcraft::terrain::Terrain::islands(seed)
     } else {
         farcraft::terrain::Terrain::classic(seed)
     };
     let mut session = interactive.then(|| farcraft::play::Game::new(world));
+    #[cfg(feature = "tower")]
+    let mut tower = match session.as_mut().and_then(tower::Trial::load) {
+        Some(trial) => trial,
+        None => {
+            emit("FC INVALID TOWER\n");
+            return;
+        }
+    };
     if VIEW == "underground" {
         let g = session.as_mut().unwrap();
         game::underground(g);
@@ -157,7 +170,7 @@ unsafe fn benchmark() {
     let mut sim_us = 0;
     if stream {
         let scene = landscape.as_mut().unwrap();
-        if matches!(VIEW, "workshop" | "relamp") {
+        if matches!(VIEW, "workshop" | "relamp" | "tower") {
             let g = session.as_ref().unwrap();
             scene.preload_with(
                 world,
@@ -335,7 +348,7 @@ unsafe fn benchmark() {
                 } else if SCENE == "build" {
                     farcraft::input::Input::build(tick)
                 } else if SCENE == "glide"
-                    || matches!(VIEW, "still" | "spin" | "underground" | "fixed")
+                    || matches!(VIEW, "still" | "spin" | "underground" | "fixed" | "tower")
                 {
                     farcraft::input::Input::default()
                 } else {
@@ -349,6 +362,8 @@ unsafe fn benchmark() {
                     g.ticks as f32
                 } * (0.8 / 60.);
             }
+            #[cfg(feature = "tower")]
+            tower.observe(g);
             sim_us += clock().wrapping_sub(prev);
             last_us = elapsed;
             if buffered {
@@ -472,6 +487,8 @@ unsafe fn benchmark() {
                 submitted.0,
                 &mut line,
             );
+            #[cfg(feature = "tower")]
+            tower.hud(&mut line);
         } else if !interactive && MODE != "overlap" {
             cpu_task(id);
         }
@@ -621,6 +638,8 @@ unsafe fn benchmark() {
         )
         .unwrap();
         emit(&line);
+        #[cfg(feature = "tower")]
+        tower.report(&mut g, &mut line);
         if SCENE == "build" {
             let land = landscape.as_ref().unwrap();
             line.clear();

@@ -740,6 +740,46 @@ class AutomationTest(unittest.TestCase):
             runner.check_sfo(sfo(keys + [b"APP_VER"])[:-4] + bytes(4))
 
 
+    def test_tower_requires_both_shafts_storage_and_reference_at_the_actual_tick(self):
+        from metrics import check_tower_reference
+        raw = ("PV abc START build head\n"
+               "PV abc GE walk baseline 4 2 1 1 24 0 32 12 100 4 50 100 20 10\n"
+               "PV abc STREAM 7 169 0 0 100 0 0 1\n"
+               "PV abc LOD 512 6 100 1 0 361\n"
+               "PV abc PLAYER 3191 25 84 29 0 0\n"
+               "PV abc TOWER 239 3191 7 7 14 4 185 133 4 0 0 10358 1234 6 6 3 5 1 9489\n"
+               "PV abc US" + " 33367" * 120 + "\n"
+               "PV abc END 120 4004040 2000 1500 222 111 90 1 0 -1\n")
+
+        def measure(log):
+            return parse(log, "abc", "build", "head", 4, "walk", view="tower")
+
+        ref = "\n".join(f"TOWER {dt} {2952+dt} " + ("6 6" if dt == 0 else "7 7")
+                        + " 14 4 185 133 4 0 0 10358 1234" for dt in range(301))
+        row = measure(raw)
+        check_tower_reference(row, ref)
+        for old, new in [("239 3191", "239 3192"), ("7 7 14", "6 7 14"), ("7 7 14", "7 6 14"),
+                         ("3 5 1", "1 5 1"), ("3 5 1", "3 5 0"), ("4 0 0 10358", "4 0 1 10358")]:
+            with self.assertRaises(ValueError):
+                measure(raw.replace(old, new))
+        for bad in [ref.replace("1234", "9999"), ref.replace("2952 6 6", "2952 6 5"),
+                    ref.split("\n", 1)[1], ref.replace("TOWER 239 ", "TOWER 238 ")]:
+            with self.assertRaises(ValueError):
+                check_tower_reference(row, bad)
+
+    def test_tower_cannot_repeat_or_change_load_on_psp(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        argv = ["run_benchmark.py", "--target", "psp", "--scenario", "walk", "--view", "tower",
+                "--duration", "4", "--partition-mib", "55"]
+        for flags in (["--repeat", "2"], ["--capture"], ["--seed", "8"], ["--duration", "10"],
+                      ["--partition-mib", "24"], ["--terrain", "quality"], ["--scenario", "build"]):
+            with patch.object(sys, "argv", argv + flags), patch.object(runner, "run_one") as run:
+                with self.assertRaises(SystemExit) as err, redirect_stderr(StringIO()):
+                    runner.main()
+                self.assertEqual(err.exception.code, 2)
+                run.assert_not_called()
+
     def test_archive_requires_seeded_edits_and_verified_save(self):
         raw = ("PV abc START build head\n"
                "PV abc GE build baseline 4 2 1 1 24 24000 32 12 100 4 50 100 20 10\n"

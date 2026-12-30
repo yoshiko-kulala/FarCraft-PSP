@@ -250,6 +250,36 @@ fn run(restore: bool, boundary: bool) -> Vec<u8> {
 #[path = "trace/room_hour.rs"]
 mod room_hour;
 mod trace;
+// Generate the exact same island as the normal PPSSPP test. The benchmark
+// PRX embeds only this first generation, never the expected results.
+fn tower_reference(path: &str, mut continuous: Game) {
+    let input = save::encode(&continuous, 1);
+    std::fs::write(path, &input).unwrap();
+    let mut loaded = Game::new(continuous.terrain);
+    save::decode(&input).unwrap().restore(&mut loaded);
+    loaded.paused = false;
+    for dt in 0..=300 {
+        let bytes = save::encode(&loaded, 2);
+        assert_eq!(bytes, save::encode(&continuous, 2));
+        let crc = u32::from_le_bytes(bytes[bytes.len() - 4..].try_into().unwrap());
+        let [upper, lower] = chests(&loaded);
+        println!(
+            "TOWER {dt} {} {upper} {lower} {} {} {} {} {} {} {} {} {crc}",
+            loaded.ticks,
+            loaded.total(PLUME),
+            loaded.total(GRAIN),
+            loaded.total(12),
+            loaded.sim.nodes,
+            loaded.sim.bodies,
+            loaded.sim.blocked as u8,
+            loaded.sim.deferred,
+            bytes.len()
+        );
+        loaded.tick(Input::default());
+        continuous.tick(Input::default());
+    }
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     if let Some(path) = args.get(1) {
@@ -267,6 +297,16 @@ fn main() {
         let mut g = start();
         g.player.pos = [8.5, 83., 14.5];
         g.player.pitch = -0.24;
+        if path == "--tower" {
+            // The standard close-up crops the shafts. Back up in free
+            // flight, keeping every active machine in simulation range.
+            g.player.base = [1, 1];
+            g.player.pos = [9.5, 84., 13.5];
+            g.player.yaw = -0.60;
+            g.player.pitch = -0.37;
+            tower_reference(&args[2], g);
+            return;
+        }
         if matches!(path.as_str(), "--trace" | "--world-trace") {
             // Guests observe this fixture without modifying the equipment.
             // Recreate the host simulation at each reported tick, including

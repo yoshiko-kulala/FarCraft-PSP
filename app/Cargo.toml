@@ -6,6 +6,7 @@ publish = false
 license = "MIT"
 
 [features]
+tower = ["farcraft/poll-depots"]
 movie-coverage = []
 play-preview = ["splice-quads"]
 postwait = []

@@ -451,6 +451,11 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
         };
         sky::rect(12, 12, width, 18, 0xff322318);
         sky::rect(12, 12, 4, 18, 0xffa2eb65);
+        #[cfg(feature = "tower")]
+        {
+            sky::rect(238, 12, 230, 18, 0xff322318);
+            sky::rect(238, 12, 4, 18, 0xff80dcff);
+        }
         sky::rect(235, 135, 11, 3, 0xff382819);
         sky::rect(239, 131, 3, 11, 0xff382819);
         sky::rect(236, 136, 9, 1, 0xffffffff);

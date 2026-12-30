@@ -112,6 +112,22 @@ def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
     return trace
 
 
+TOWER_FIELDS = ("tower_ticks", "tower_end", "upper", "lower", "plume", "grain", "basalt",
+                "nodes", "bodies", "blocked", "deferred", "ram_save_bytes", "tower_crc32")
+
+
+def check_tower_reference(row, text):
+    """Cross-check the final snapshot with a PC replay at the actual game tick."""
+    samples = [line.split()[1:] for line in text.splitlines() if line.startswith("TOWER ")]
+    if len(samples) != 301 or any(len(s) != len(TOWER_FIELDS) or int(s[0]) != i
+                                  for i, s in enumerate(samples)):
+        raise ValueError("incomplete tower replay")
+    if list(map(int, samples[0][1:4])) != [row["ticks"] - row["tower_ticks"], row["upper_start"], row["lower_start"]]:
+        raise ValueError("different starting island")
+    if [row[k] for k in TOWER_FIELDS] != list(map(int, samples[row["tower_ticks"]])):
+        raise ValueError("tower snapshot disagrees with PC")
+
+
 def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7, view="full",
           radius=6, far=512, renderer="stable", *, timeline=None):
     anticipatory = renderer in ("splice-lead", "splice-lead-strips")
@@ -169,6 +185,20 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 or not 0 <= state["player_y"] <= 384):
             raise ValueError("unexpected simulation state")
         result.update(state)
+    if view == "tower":
+        if rows[1][:1] != ["TOWER"] or scenario != "walk" or seconds != 4:
+            raise ValueError("missing tower measurements")
+        fields = TOWER_FIELDS + ("upper_start", "lower_start", "fall_mask", "observed_bodies",
+                                 "ram_restored", "ram_check_us")
+        t = dict(zip(fields, map(int, rows.pop(1)[1:]), strict=True))
+        if (min(t.values()) < 0 or not 192 <= t["tower_ticks"] <= 240 or t["tower_end"] != state["ticks"]
+                or t["upper"] <= t["upper_start"] or t["lower"] <= t["lower_start"]
+                or t["upper"] + t["lower"] > t["plume"] or t["fall_mask"] != 3
+                or t["blocked"] or t["deferred"] or t["observed_bodies"] < t["bodies"]
+                or t["ram_restored"] != 1 or not t["ram_check_us"] or result["rejected"]
+                or result["center_misses"]):
+            raise ValueError("incomplete two-floor tower run")
+        result.update(t)
     if scenario == "build":
         if rows[1][:1] != ["EDIT"]:
             raise ValueError("missing editing counters")

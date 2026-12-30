@@ -1,0 +1,121 @@
+//! A short, read-only benchmark of a running two-floor trap.
+//! Gameplay owns the equipment, creatures, drops and inventory.
+use crate::{clock, emit, game, RUN};
+use alloc::string::String;
+use core::fmt::Write;
+use farcraft::{
+    life::{GRAIN, PLUME},
+    play::Game,
+    save,
+    wild::KEEL,
+};
+
+pub(super) struct Trial {
+    start: u32,
+    observed: u32,
+    first: [u32; 2],
+    stock: [u32; 2],
+    falling: u8,
+    peak: usize,
+}
+
+fn chests(g: &Game) -> [u32; 2] {
+    [(55, 0), (53, 5)].map(|(y, z)| {
+        [9, 11]
+            .into_iter()
+            .filter_map(|x| g.sim.node([x, y, z]))
+            .filter(|n| n.item == PLUME)
+            .map(|n| u32::from(n.count))
+            .sum()
+    })
+}
+
+impl Trial {
+    pub(super) fn load(g: &mut Game) -> Option<Self> {
+        let input = include_bytes!(env!("FC_TOWER"));
+        save::decode(input).ok()?.restore(g);
+        g.paused = false;
+        if save::encode(g, 1).as_slice() != input {
+            return None;
+        }
+        let first = chests(g);
+        let mut trial = Self {
+            start: g.ticks,
+            observed: u32::MAX,
+            first,
+            stock: first,
+            falling: 0,
+            peak: 0,
+        };
+        trial.observe(g);
+        Some(trial)
+    }
+
+    pub(super) fn observe(&mut self, g: &Game) {
+        // Physical updates happen every sixth tick. Read only the four
+        // destination boxes and the active bodies once per observed step.
+        if self.observed == g.ticks / 6 {
+            return;
+        }
+        self.observed = g.ticks / 6;
+        self.stock = chests(g);
+        self.peak = self.peak.max(g.sim.bodies);
+        for b in g.sim.active(g.player.base) {
+            if b.kind == KEEL && b.fall > 0 && b.cell[0] == 7 {
+                self.falling |= match b.cell[2] {
+                    0 => 1,
+                    5 => 2,
+                    _ => 0,
+                };
+            }
+        }
+    }
+
+    pub(super) unsafe fn hud(&self, line: &mut String) {
+        line.clear();
+        write!(
+            line,
+            "TRAP TOWER   TOP {}   LOW {}\0",
+            self.stock[0], self.stock[1]
+        )
+        .unwrap();
+        game::label(250, 17, line);
+    }
+
+    pub(super) fn report(&self, g: &mut Game, line: &mut String) {
+        let start = clock();
+        let data = save::encode(g, 2);
+        let crc = u32::from_le_bytes(data[data.len() - 4..].try_into().unwrap());
+        let recovered = if let Ok(state) = save::decode(&data) {
+            state.restore(g);
+            save::encode(g, 2) == data
+        } else {
+            false
+        };
+        let us = clock().wrapping_sub(start);
+        line.clear();
+        writeln!(
+            line,
+            "PV {RUN} TOWER {} {} {} {} {} {} {} {} {} {} {} {} {crc} {} {} {} {} {} {us}",
+            g.ticks - self.start,
+            g.ticks,
+            self.stock[0],
+            self.stock[1],
+            g.total(PLUME),
+            g.total(GRAIN),
+            g.total(12),
+            g.sim.nodes,
+            g.sim.bodies,
+            g.sim.blocked as u8,
+            g.sim.deferred,
+            data.len(),
+            self.first[0],
+            self.first[1],
+            self.falling,
+            self.peak,
+            recovered as u8
+        )
+        .unwrap();
+        emit(line);
+    }
+}
