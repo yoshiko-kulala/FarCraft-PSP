@@ -126,13 +126,27 @@ impl Game {
             return;
         }
         let [x, y, z] = self.player.xyz();
+        // Use the occupied storey while standing on a constructed floor.
+        // Otherwise a draw far below the deck can consume the only spawn.
+        // Never scan all heights or give a column a second attempt.
+        let on_deck = self.player.grounded
+            && self
+                .edits
+                .get([x, y - 1, z])
+                .is_some_and(|id| id != 0 && !crate::fluid::liquid(id))
+            && y > self.terrain.column(x, z).crest() + 1;
         for i in 0..4 {
             let h = hash(self.terrain.seed, self.ticks as i32, i);
             let a = x + ((h & 31) as i32) - 16;
             let b = z + (((h >> 5) & 31) as i32) - 16;
             let column = self.terrain.column(a, b);
             let mut q = [a, column.crest() + 1, b];
-            if y + 3 < column.ground as i32 {
+            // A low porch must not suppress the adjacent natural ground.
+            // Outside the same three-cell band as the underground check,
+            // restrict a raised host to its current level, even above air.
+            let raised =
+                on_deck && y > q[1] && (y - q[1] > 3 || self.edits.get([a, y - 1, b]).is_some());
+            if y + 3 < column.ground as i32 || raised {
                 q[1] = y;
             }
             if !valid(q) || distance(q, [x, y, z]) < 6 {
@@ -461,6 +475,53 @@ mod tests {
                 .find(|b| b.cell == cell)
                 .map(|b| b.kind);
             assert_eq!(kind, expected, "at {tick} plus {offset}");
+        }
+    }
+
+    #[test]
+    fn raised_floor_keeps_nearby_ground_and_respects_host_distance() {
+        let t = Terrain::islands(7);
+        // First draw is (+2,+4) at 39000 and (-1,-4) at 24000.
+        for (tick, dx, dz, height, floor, expected) in [
+            (39_000, 2, 4, 1, false, Some(0)),
+            (39_000, 2, 4, 3, false, Some(0)),
+            (39_000, 2, 4, 4, false, None),
+            (39_000, 2, 4, 3, true, Some(3)),
+            (39_000, 2, 4, 16, true, Some(16)),
+            (24_000, -1, -4, 16, true, None),
+        ] {
+            let mut g = Game::new(t);
+            g.ticks = tick;
+            g.sun_offset = (54_000 - tick) % crate::light::DAY;
+            let [x, z] = (0..16)
+                .map(|x| [x, 8])
+                .find(|&[x, z]| {
+                    let top = t.column(x + dx, z + dz).crest();
+                    top >= t.column(x, z).crest() && top + height + 1 < HEIGHT
+                })
+                .unwrap();
+            let (a, b) = (x + dx, z + dz);
+            let ground = t.column(a, b).crest();
+            let y = ground + height + 1;
+            g.player.pos = [x as f32 + 0.5, y as f32, z as f32 + 0.5];
+            g.player.grounded = true;
+            assert!(g.modify([x, y - 1, z], 3));
+            if g.block([a, ground, b]) != 3 {
+                assert!(g.modify([a, ground, b], 3));
+            }
+            if floor {
+                assert!(g.modify([a, y - 1, b], 3));
+            }
+            g.wildlife();
+            let found = g
+                .sim
+                .active(g.player.base)
+                .find(|v| v.kind == KEEL && v.cell[0] == a && v.cell[2] == b)
+                .map(|v| v.cell[1] - ground - 1);
+            assert_eq!(
+                found, expected,
+                "tick {tick}, height {height}, floor {floor}"
+            );
         }
     }
 

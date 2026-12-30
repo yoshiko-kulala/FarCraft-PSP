@@ -25,6 +25,21 @@ def sfo(keys):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_open_lane_requires_the_nighttime_crossing(self):
+        from check_demo import check_deck_pixels
+        empty = bytes(148 * 40 * 3)
+        a, b = bytearray(empty), bytearray(empty)
+        a[60*3:80*3] = b"x" * 60
+        b[45*3:65*3] = b"x" * 60
+        def flow(first, last):
+            return empty * 5 + first * 3 + last * 3 + empty * 49
+        check_deck_pixels(empty * 60, False)
+        check_deck_pixels(flow(a, b), True)
+        for data, night in [(empty * 59, False), (flow(a, b), False),
+                            (empty * 60, True), (flow(b, a), True), (flow(a, a), True)]:
+            with self.assertRaises(ValueError):
+                check_deck_pixels(data, night)
+
     def test_tower_pack_has_only_generated_first_generations(self):
         from check_demo import export_tower
         from zipfile import ZipFile

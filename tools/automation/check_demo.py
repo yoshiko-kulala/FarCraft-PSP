@@ -29,6 +29,36 @@ def check_junction_pixels(frame, chosen, *, blocked=False):
             raise ValueError(f"wrong junction marker at {x},{y}")
 
 
+def check_deck_pixels(raw, night):
+    """The front lane faces left. The body briefly clears its opaque surface."""
+    width, size = 148, 148 * 40 * 3
+    if len(raw) != size * 60:
+        raise ValueError("incomplete deck capture")
+    frames = [raw[i:i+size] for i in range(0, len(raw), size)]
+    visible = []
+    for i, frame in enumerate(frames):
+        if frame == frames[0]:
+            continue
+        xs = [j // 3 % width for j in range(0, size, 3) if frame[j:j+3] != frames[0][j:j+3]]
+        if not night or not 1 <= i < 20 or not 20 <= len(xs) <= 200:
+            raise ValueError("unexpected changes above the lane")
+        visible.append((i, sum(xs) / len(xs)))
+    if night and (len(visible) < 2 or visible[0][1] - visible[-1][1] < 6):
+        raise ValueError("missing downstream motion")
+    print("visible above lane", len(visible), "of 60", flush=True)
+
+
+def verify_deck(folder, name):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("FFmpeg missing, skipping deck pixel checks", flush=True)
+        return
+    raw = subprocess.check_output([ffmpeg, "-v", "error", "-i", folder / f"{name}-%03d.png",
+                                    "-vf", "crop=148:40:160:96", "-pix_fmt", "rgb24",
+                                    "-f", "rawvideo", "-"], timeout=45)
+    check_deck_pixels(raw, name == "deck_night")
+
+
 def check_turnout_frames(folder, prefix, passenger):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -301,7 +331,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night")
     parser.add_argument("--tower-pack", action="store_true",
                         help="verify three trap tower islands and export fresh PPSSPP saves under build/")
     parser.add_argument("--group", choices=("all", *choices), action="append",
@@ -928,6 +958,8 @@ def main():
             ("lava_stairs", ("stairs-load", "stairs-escape", "stairs-bank", "stairs-save")),
             ("lava_basin", ("basin-load", "basin-escape", "basin-bank", "basin-save")),
             ("natural_trap", ("natural-load", "natural-falling", "natural-taken", "natural-save")),
+            ("deck_day", ("day-load", "day-water", "day-outlet", "day-saved")),
+            ("deck_night", ("night-load", "night-water", "night-outlet", "night-saved")),
             ("dive", ("dive-load", "dive-start", "dive-end", "dive-save")),
             ("swim", ("swim-load", "swim-start", "swim-end", "swim-save")),
             ("rescue", ("rescue-load", "descent", "respawn", "rescue-save")),
@@ -946,6 +978,9 @@ def main():
             steps = fixture == "lava_stairs"
             passenger = fixture == "passenger"
             example = "lava_channel" if steps else "turnout" if passenger else fixture
+            deck = fixture in ("deck_day", "deck_night")
+            if deck:
+                example = "natural_trap"
             if fixture == "cutters":
                 example = "foundry"
             if fixture == "dive":
@@ -953,7 +988,8 @@ def main():
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
                      str(ROOT / "engine/Cargo.toml"), "--example", example, "--",
                      *(["--stairs"] if steps else ["--passenger"] if passenger else []),
-                     *(["--cutters"] if fixture == "cutters" else []), str(path / "C.FCS")]
+                     *(["--cutters"] if fixture == "cutters" else []),
+                     *(["--" + fixture.replace("_", "-")] if deck else []), str(path / "C.FCS")]
             subprocess.run(probe, cwd=ROOT, check=True)
             flooded = fixture == "flooded_camp"
             end = 17.4 if flooded else 13.0
@@ -968,6 +1004,8 @@ def main():
             if example == "turnout":
                 prefix = "seat" if passenger else "fork"
                 shots += [(10, f"{prefix}-east"), (11, f"{prefix}-north-again"), (12, f"{prefix}-east-again")]
+            if deck:
+                shots += [(9.3 + i / 30, f"{fixture}-{i:03}") for i in range(60)]
             if fixture == "natural_trap":
                 actions = [(11.4, UP)]
                 shots += [(9.25, "natural-landing"), (10.4, "natural-collected")]
@@ -988,6 +1026,8 @@ def main():
                           *actions, (end, START), (end + .3, DOWN), (end + .6, DOWN), (end + .9, DOWN),
                           (end + 1.2, CROSS), (end + 1.8, START), (end + 2.1, START),
                           (end + 2.4, UP), (end + 2.7, CROSS)], sorted(shots), int(end)+4)
+            if deck:
+                verify_deck(dest, fixture)
             if example == "turnout":
                 check_turnout_frames(dest, prefix, passenger)
                 north, east, north_again, east_again = [
