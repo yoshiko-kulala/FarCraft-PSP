@@ -2,6 +2,14 @@
 
 [Phase 10 まで](progress.md) ・ [完了条件](backlog.md) ・ [性能表](../benchmarks/scoreboard.md) ・ [実験](../benchmarks/experiments.md)
 
+## 通常プレイの監査
+
+[完成度と環境別の確認](feature-audit.md) ・ [操作・資源・保存の設計](gameplay.md) ・ [優先順](backlog.md#共通の優先順と検証経路)
+
+各 Phase の表は到達点の記録。完了判定には個別の監査を使う。実機で [DEN の塔と満杯の箱の復旧](../benchmarks/foundry.md#実機で満杯の中央の箱を空ける)を確認。自然出現の塔は別課題。建築中に水底から浮上を続けられない問題を[修正して PC と PPSSPP で保存照合](../benchmarks/experiments.md#建築中の浮上)。水面の形状、透過、水中の視認性と操作案内は要改善。既存の手続き生成は仮素材。長期の進行と素材交換は設計段階。
+
+## Phase ごとの到達点
+
 再開時は Git の差分と AGENTS.md を先に確認する。試験環境を PC、PPSSPP、PSP go に分ける。
 表に明記しない完了条件は未実装または未検証。従来の機能については Phase 10 の記録を参照。
 実機は既存の PSPLink とブリッジを維持し、通常版や通信試験を起動しない。
