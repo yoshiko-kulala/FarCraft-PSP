@@ -41,7 +41,13 @@ pub const fn shade(material: u8, dir: u8) -> u32 {
 
 #[inline]
 const fn shade_direct(material: u8, dir: u8) -> u32 {
-    let color = if material == 48 {
+    let color = if material == crate::inventory::BUCKET {
+        0xffc5b9aa
+    } else if material == crate::inventory::WATER_BUCKET {
+        0xfff5b646
+    } else if material == crate::inventory::LAVA_BUCKET {
+        0xff246afa
+    } else if material == 48 {
         0xff72cbde
     } else if material == 47 {
         0xff65c479

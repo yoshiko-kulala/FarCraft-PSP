@@ -2,7 +2,7 @@
 use crate::{
     codec::{self, Value},
     flight::Sprint,
-    inventory::Bag,
+    inventory::{Bag, BLOCK_IDS, ITEMS},
 };
 use crate::{
     edit::{order, Change, Edits, MATERIALS, MAX_EDITS},
@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 const TAG: &[u8; 8] = b"FCPS\x01\0\0\0";
 pub const BASE: usize = 72;
 const EXT: &[u8; 8] = b"FCPS\x02\0\0\0";
+const WIDE: &[u8; 8] = b"FCPS\x03\0\0\0";
 pub const MAX_BYTES: usize = BASE + 10 * MAX_EDITS + 512 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -85,6 +86,21 @@ pub(crate) fn crc(bytes: &[u8]) -> u32 {
     }
     !c
 }
+// Old builds must recognize a newer world as protected even when the only
+// remaining bucket is in a wagon or the routing rule of an empty filter.
+fn wide_items(bag: &Bag, life: &crate::life::Life, sim: &crate::dynamics::Sim) -> bool {
+    bag.bar.iter().any(|&id| id as usize >= BLOCK_IDS)
+        || bag.counts[BLOCK_IDS..]
+            .iter()
+            .chain(&life.lost[BLOCK_IDS..])
+            .any(|&n| n != 0)
+        || sim.regions.values().any(|r| {
+            r.nodes.values().any(|n| {
+                n.item as usize >= BLOCK_IDS
+                    || (n.kind == crate::depot::FILTER && crate::inventory::bucket(n.setting))
+            }) || r.bodies.values().any(|b| b.item as usize >= BLOCK_IDS)
+        })
+}
 pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
     let mut v = Vec::with_capacity(BASE + 10 * g.edits.0.len());
     let p = g.player;
@@ -119,8 +135,10 @@ pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
         v.extend([y as u8, change.material]);
     }
     let base = v.len();
+    let wide = wide_items(&g.bag, &g.life, &g.sim);
+    let width = if wide { ITEMS } else { BLOCK_IDS };
     if g.bag != Bag::default() {
-        codec::field(&mut v, 1, &g.bag);
+        g.bag.put_stacks(&mut v, 1, width);
     }
     if g.terrain.islands {
         codec::field(&mut v, 2, &1u8);
@@ -132,7 +150,7 @@ pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
         codec::field(&mut v, 5, &g.sim);
     }
     if g.life != Default::default() {
-        codec::field(&mut v, 6, &g.life);
+        g.life.put_stacks(&mut v, 6, width);
     }
     if g.sprint != Sprint::default() {
         codec::field(&mut v, 7, &g.sprint);
@@ -140,10 +158,10 @@ pub fn encode(g: &Game, sequence: u32) -> Vec<u8> {
     // Even with the original hotbar and no running devices, a static
     // post-v1 block (e.g. CAMP) requires a v2 record.
     if extended_material && v.len() == base {
-        codec::field(&mut v, 1, &g.bag);
+        g.bag.put_stacks(&mut v, 1, width);
     }
     if v.len() != base {
-        v[..8].copy_from_slice(EXT);
+        v[..8].copy_from_slice(if wide { WIDE } else { EXT });
     }
     v.extend(crc(&v).to_le_bytes());
     v
@@ -159,7 +177,9 @@ pub(crate) fn decode_for(v: &[u8], peers: Option<&[crate::edit::Cell]>) -> Resul
     if v.len() < 8 || &v[..4] != b"FCPS" {
         return Err(Invalid);
     }
-    if &v[..8] != TAG && &v[..8] != EXT {
+    let wide = &v[..8] == WIDE;
+    let width = if wide { ITEMS } else { BLOCK_IDS };
+    if &v[..8] != TAG && &v[..8] != EXT && !wide {
         return Err(Error::Version);
     }
     if !(BASE..=MAX_BYTES).contains(&v.len()) {
@@ -193,7 +213,7 @@ pub(crate) fn decode_for(v: &[u8], peers: Option<&[crate::edit::Cell]>) -> Resul
         last = tag;
         match tag {
             1 => {
-                bag = Bag::read(&mut data)?;
+                bag = Bag::read_stacks(&mut data, width)?;
                 if !bag.valid() {
                     return Err(Invalid);
                 }
@@ -208,7 +228,7 @@ pub(crate) fn decode_for(v: &[u8], peers: Option<&[crate::edit::Cell]>) -> Resul
             4 => sim = crate::dynamics::Sim::decode(&mut data, false)?,
             5 if sim == Default::default() => sim = crate::dynamics::Sim::read(&mut data)?,
             6 => {
-                life = crate::life::Life::read(&mut data)?;
+                life = crate::life::Life::read_stacks(&mut data, width)?;
                 if !life.valid() {
                     return Err(Invalid);
                 }
@@ -219,6 +239,9 @@ pub(crate) fn decode_for(v: &[u8], peers: Option<&[crate::edit::Cell]>) -> Resul
         if !data.is_empty() {
             return Err(Invalid);
         }
+    }
+    if wide != wide_items(&bag, &life, &sim) {
+        return Err(Invalid);
     }
     let sequence = word(8);
     let terrain = Terrain {
@@ -444,7 +467,7 @@ fn protected_sibling(state: LoadState, other: Option<&[u8]>) -> bool {
     matches!(
         state,
         LoadState::Conflict(_) | LoadState::Recovered(Error::Io | Error::Version)
-    ) || other.is_some_and(|v| !v.starts_with(TAG) && !v.starts_with(EXT))
+    ) || other.is_some_and(|v| !v.starts_with(TAG) && !v.starts_with(EXT) && !v.starts_with(WIDE))
 }
 
 #[test]
@@ -483,7 +506,7 @@ fn an_unrecognized_sibling_keeps_the_source_read_only_even_if_removed() {
     for t in [Terrain::islands(7), Terrain::classic(7)] {
         let data = encode(&Game::new(t), 19);
         let ok = Ok(Some(data.as_slice()));
-        for unknown in [b"foreign".as_slice(), b"FCPS\x03\0\0\0", b""] {
+        for unknown in [b"foreign".as_slice(), b"FCPS\x04\0\0\0", b""] {
             let bad = Ok(Some(unknown));
             for records in [[bad, ok], [ok, bad]] {
                 let (_, status, stamp) = resume(records, None).unwrap();
@@ -877,4 +900,75 @@ fn custom_inventory_round_trip_and_forward_protection() {
     let sum = crc(&new[..end]);
     new[end..].copy_from_slice(&sum.to_le_bytes());
     assert_eq!(destination([Some(&old), Some(&new)]), Err(Error::Protected));
+}
+
+#[test]
+fn bucket_width_is_driven_by_every_owner_and_old_arrays_stay_byte_exact() {
+    use crate::{
+        depot::{CHEST, FILTER},
+        inventory::{BUCKET, LAVA_BUCKET, WATER_BUCKET},
+    };
+    let mut g = Game::new(Terrain::classic(73));
+    g.bag.creative = false;
+    g.bag.facing = 3;
+    g.bag.invert = true;
+    g.life.deaths = 0x11223344;
+    assert!(g.bag.add(59, 2));
+    let old = encode(&g, 1);
+    assert_eq!(&old[..8], EXT);
+    // Hand-assemble the two legacy fields using their original widths.
+    let mut fields = alloc::vec::Vec::new();
+    fields.extend([1, 140, 0, 0, 0]);
+    fields.extend(g.bag.bar);
+    let mut counts = [0u16; 64];
+    counts[59] = 2;
+    counts.put(&mut fields);
+    fields.extend([3, 1, 0]);
+    fields.extend([6, 162, 0, 0, 0]);
+    fields.extend([20, 100, 12, 0, 0, 0]);
+    fields.extend([0; 24 + 128]);
+    fields.extend(0x11223344u32.to_le_bytes());
+    assert_eq!(&old[68..old.len() - 4], fields);
+    let cell = [16, 84, -1];
+    for owner in 0..6 {
+        decode(&old).unwrap().restore(&mut g);
+        assert_eq!(encode(&g, 1), old);
+        match owner {
+            0 => g.bag.bar[8] = BUCKET,
+            1 => assert!(g.bag.add(WATER_BUCKET, 999)),
+            2 => {
+                g.life.grave = cell;
+                g.life.lost[LAVA_BUCKET as usize] = 2;
+            }
+            3 => {
+                assert!(g.modify(cell, CHEST));
+                assert!(g.deposit(cell, BUCKET, 1));
+            }
+            4 => assert!(g.drop_stack(cell, LAVA_BUCKET, 1)),
+            _ => {
+                assert!(g.modify(cell, FILTER));
+                g.sim.change(cell, |n| n.setting = WATER_BUCKET);
+            }
+        }
+        let new = encode(&g, 2);
+        assert_eq!(&new[..8], WIDE);
+        assert_eq!(destination([Some(&old), Some(&new)]), Ok((0, 3)));
+        decode(&new).unwrap().restore(&mut g);
+        assert_eq!(encode(&g, 2), new);
+        for cut in 0..new.len() {
+            assert!(decode(&new[..cut]).is_err());
+        }
+        // A valid checksum does not make an incorrectly sized field valid.
+        let mut bad = new.clone();
+        bad[..8].copy_from_slice(EXT);
+        let end = bad.len() - 4;
+        let sum = crc(&bad[..end]);
+        bad[end..].copy_from_slice(&sum.to_le_bytes());
+        assert_eq!(decode(&bad).unwrap_err(), Error::Invalid);
+    }
+    g.bag.counts[BUCKET as usize] = 1000;
+    assert_eq!(decode(&encode(&g, 3)).unwrap_err(), Error::Invalid);
+    g.bag.counts[BUCKET as usize] = 0;
+    g.life.lost[WATER_BUCKET as usize] = 1000;
+    assert_eq!(decode(&encode(&g, 3)).unwrap_err(), Error::Invalid);
 }

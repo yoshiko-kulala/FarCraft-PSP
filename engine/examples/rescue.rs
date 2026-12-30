@@ -12,7 +12,7 @@ fn main() {
         assert_eq!(g.player.xyz(), [8, 81, 7]);
         assert_eq!(g.life.hp, 20);
         assert_eq!(g.bag.count(6), 18);
-        assert_eq!(g.life.lost, [0; 64]);
+        assert_eq!(g.life.lost, [0; farcraft::inventory::ITEMS]);
         assert_eq!(g.life.grave, [0; 3]);
         assert_eq!(bytes, save::encode(&g, 2));
         println!("survival recovery verified at {} ticks", g.ticks);

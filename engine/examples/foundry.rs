@@ -289,7 +289,9 @@ fn run(restore: bool, boundary: bool) -> Vec<u8> {
     let out = save::encode(&g, 11);
     let end = chests(&g);
     let delta = [end[0] - initial[0], end[1] - initial[1]];
-    let all: usize = (1..64).map(|i| g.total(i)).sum();
+    let all: usize = (1..farcraft::inventory::ITEMS as u8)
+        .map(|i| g.total(i))
+        .sum();
     println!("restore={restore} ticks=216000 wall_ms={} p50_ns={} p99_ns={} max_ns={} peak_B={peak} save_B={} plume={delta:?} total_plume={} grain={} basalt={} all_items={all} entities={} peak_entities={high} edges={edges} blocked={} deferred={}",elapsed.as_millis(),times[17999],times[35639],times[35999],out.len(),g.total(PLUME),g.total(GRAIN)-before[0],g.total(12)-before[1],g.sim.bodies,g.sim.blocked,g.sim.deferred);
     assert!(delta.iter().all(|&n| n > 1100));
     assert!(edges > 11000 && !g.sim.blocked);

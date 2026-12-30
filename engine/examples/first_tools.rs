@@ -75,7 +75,7 @@ fn play(emit: bool, checkpoint: Option<&str>) -> Game {
     };
     r.press(&[START, DOWN, TRIANGLE, START, DOWN]);
     assert!(r.game.building && !r.game.bag.creative);
-    assert_eq!(r.game.bag.counts, [0; 64]);
+    assert_eq!(r.game.bag.counts, [0; farcraft::inventory::ITEMS]);
     assert!(r.game.edits.0.is_empty());
 
     // Clear the trunk and part of the crown to the southwest.

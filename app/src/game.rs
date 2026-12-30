@@ -321,6 +321,15 @@ unsafe fn outline(game: &Game) -> Option<PlacementHint> {
             wire(game, cell, 0xffabea67);
             return None;
         }
+        Placement::Bucket { cell, material, .. } => {
+            if material != 0 {
+                wire(game, cell, 0xffabea67);
+            }
+            return None;
+        }
+        Placement::NeedSource => "AIM AT SOURCE\0",
+        Placement::BucketFull => "AIM AT LAND\0",
+        Placement::PackFull => "PACK FULL\0",
         Placement::Personal | Placement::Equipped | Placement::HostOnly => return None,
         Placement::Supply => "NOT A BLOCK\0",
         Placement::Empty => return Some(PlacementHint::EmptyBagItem(selected)),
@@ -1073,6 +1082,15 @@ pub(crate) unsafe fn overlay(
             })
         {
             write!(line, "{}   SELECT CHEST\0", name(m)).unwrap();
+        } else if farcraft::inventory::bucket(m) {
+            let action = if !game.bag.creative && game.bag.count(m) == 0 {
+                "NO STOCK"
+            } else if m == farcraft::inventory::BUCKET {
+                "R FILL"
+            } else {
+                "R POUR"
+            };
+            write!(line, "{}  {}  SELECT\0", name(m), action).unwrap();
         } else if game.host_gear(m) {
             write!(line, "{}  HOST ONLY  SELECT BAG\0", name(m)).unwrap();
         } else if game.life.equipped(m) {

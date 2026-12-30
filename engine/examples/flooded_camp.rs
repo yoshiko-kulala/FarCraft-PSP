@@ -47,7 +47,7 @@ fn replay(ticks: u32) -> Game {
     assert_eq!(g.life.home, HOME);
     assert_eq!(g.life.hp, 20);
     assert_eq!(g.life.grave, [0; 3]);
-    assert_eq!(g.life.lost, [0; 64]);
+    assert_eq!(g.life.lost, [0; farcraft::inventory::ITEMS]);
     assert_eq!(g.bag.count(6), 18);
     assert_eq!(g.player.xyz(), [8, 82, 7]);
     g

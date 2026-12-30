@@ -132,7 +132,9 @@ fn mine(seed: u32, logs: u16) -> (Game, [i32; 3]) {
     for key in [START, DOWN, TRIANGLE, START, 0] {
         hold(&mut g, key, 1);
     }
-    assert!(!g.bag.creative && g.edits.0.is_empty() && g.bag.counts == [0; 64]);
+    assert!(
+        !g.bag.creative && g.edits.0.is_empty() && g.bag.counts == [0; farcraft::inventory::ITEMS]
+    );
 
     // Turn, first pitch adjustment, second pitch adjustment, trunk x/z.
     let (yaw, lo, up, tree): (i32, i32, u32, [i32; 2]) = match seed {

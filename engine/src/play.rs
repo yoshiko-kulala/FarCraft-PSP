@@ -1,6 +1,7 @@
 use crate::{
     edit::{self, Edits, Hit, MATERIALS},
     input::*,
+    inventory::{pack_cursor, pack_item, PACK_LEN},
     simulation::{Blocks, Mode, Player},
     stream::Key,
     terrain::{Terrain, Tile},
@@ -413,14 +414,14 @@ impl Game {
                 return;
             }
             if pressed & START != 0 {
-                self.craft((self.cursor + 1) as u8);
+                self.craft(pack_item(self.cursor));
                 return;
             }
             if pressed & (SELECT | CIRCLE) != 0 {
                 self.panel = false;
                 return;
             }
-            let n = crate::inventory::NAMES.len() - 1;
+            let n = PACK_LEN;
             if pressed & L != 0 {
                 self.cursor = self.cursor.saturating_sub(15);
             }
@@ -439,7 +440,7 @@ impl Game {
                 self.bag.facing = (self.bag.facing + 1) % 4;
             }
             if pressed & SQUARE != 0 {
-                let m = (self.cursor + 1) as u8;
+                let m = pack_item(self.cursor);
                 let p = crate::pulse::ahead(self.player.xyz(), self.bag.facing);
                 if self.block(p) == 0
                     && (self.bag.creative || self.bag.count(m) > 0)
@@ -450,7 +451,7 @@ impl Game {
                 }
             }
             if pressed & CROSS != 0 {
-                self.bag.bar[self.material] = (self.cursor + 1) as u8;
+                self.bag.bar[self.material] = pack_item(self.cursor);
                 self.panel = false;
             }
             return;
@@ -593,7 +594,7 @@ impl Game {
                 } else {
                     None
                 };
-                self.cursor = self.bag.bar[self.material] as usize - 1;
+                self.cursor = pack_cursor(self.bag.bar[self.material]);
                 return;
             }
             self.debug = !self.debug;
@@ -740,12 +741,18 @@ impl Game {
                     matches!(keys, L | R) && (pressed & keys != 0 || self.repeat == 0)
                 };
                 let selected = self.bag.bar[self.material];
+                let using_bucket = keys == R && crate::inventory::bucket(selected);
+                if using_bucket {
+                    // The returned container replaces the selected item. A
+                    // held button must never perform the inverse operation.
+                    self.consumed_buttons |= R;
+                }
                 if keys == R && crate::life::personal(selected) {
                     // Never auto-repeat food on a held shoulder button.
                     if pressed & R != 0 {
                         self.use_item(selected);
                     }
-                } else if ready {
+                } else if ready && (!using_bucket || pressed & R != 0) {
                     self.repeat = 11;
                     // Consume the press even when another builder has
                     // changed the target. Never retarget it through the wall.

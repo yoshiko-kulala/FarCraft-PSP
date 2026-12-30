@@ -50,13 +50,51 @@ macro_rules! record {
         }
     }}
 }
-record!(crate::inventory::Bag, bar, counts, facing, invert, creative);
+// Only the inventory arrays grew in v3. Keep the other fields in place
+// and read exactly the width specified by the file header, never by guessing
+// from the remaining bytes in a potentially truncated field.
+macro_rules! stack_record {
+    ($t:ty, [$($before:ident),+], $stacks:ident, [$($after:ident),+]) => {
+        impl $t {
+            pub(crate) fn put_stacks(&self, b: &mut Vec<u8>, key: u8, width: usize) {
+                field_with(b, key, |b| {
+                    $(self.$before.put(b);)+
+                    for n in &self.$stacks[..width] {
+                        n.put(b);
+                    }
+                    $(self.$after.put(b);)+
+                });
+            }
+            pub(crate) fn read_stacks(r: &mut &[u8], width: usize) -> Result<Self, Error> {
+                $(let $before = Value::read(r)?;)+
+                let mut stacks = [0; crate::inventory::ITEMS];
+                for n in &mut stacks[..width] {
+                    *n = u16::read(r)?;
+                }
+                Ok(Self {
+                    $($before,)+
+                    $stacks: stacks,
+                    $($after: Value::read(r)?,)+
+                })
+            }
+        }
+    };
+}
+stack_record!(
+    crate::inventory::Bag,
+    [bar],
+    counts,
+    [facing, invert, creative]
+);
 
 pub fn field(b: &mut Vec<u8>, key: u8, v: &impl Value) {
+    field_with(b, key, |b| v.put(b));
+}
+fn field_with(b: &mut Vec<u8>, key: u8, write: impl FnOnce(&mut Vec<u8>)) {
     b.push(key);
     let at = b.len();
     0u32.put(b);
-    v.put(b);
+    write(b);
     let len = (b.len() - at - 4) as u32;
     b[at..at + 4].copy_from_slice(&len.to_le_bytes());
 }
@@ -98,16 +136,9 @@ record!(
     flags
 );
 
-record!(
+stack_record!(
     crate::life::Life,
-    hp,
-    breath,
-    food,
-    wear,
-    armor,
-    cooldown,
-    home,
-    grave,
+    [hp, breath, food, wear, armor, cooldown, home, grave],
     lost,
-    deaths
+    [deaths]
 );

@@ -310,6 +310,55 @@ mod tests {
     }
 
     #[test]
+    fn two_guests_cannot_fill_the_last_empty_bucket_twice() {
+        use crate::{
+            fluid::WATER,
+            inventory::{pack_cursor, BUCKET, WATER_BUCKET},
+        };
+        let mut g = island();
+        let mut host = Host::team();
+        let mut clients = [Client::team(), Client::team()];
+        let mut view = island();
+        assert!(g.bag.add(BUCKET, 1));
+        let cells = [[-4, 81, 0], [1, 81, 0]];
+        for (id, c) in clients.iter_mut().enumerate() {
+            assert!(g.modify(cells[id], WATER));
+            sync(&mut host, &mut g, c, &mut view, id, 0);
+            let v = host.seats[id].visitor.as_mut().unwrap();
+            let x = cells[id][0];
+            v.player = Player::on_ground(
+                [x.div_euclid(16), 0],
+                [x.rem_euclid(16) as f32 + 0.5, 81., 1.5],
+            );
+            v.player.pitch = -1.14;
+            v.building = true;
+            v.bag.bar[v.material] = BUCKET;
+            v.cursor = pack_cursor(BUCKET);
+            sync(&mut host, &mut g, c, &mut view, id, 0);
+            assert_eq!(view.cursor, pack_cursor(BUCKET));
+            sync(&mut host, &mut g, c, &mut view, id, R);
+        }
+        host.tick(&mut g, Input::default());
+        assert_eq!(g.block(cells[0]), 0);
+        assert_eq!(g.block(cells[1]), WATER);
+        assert_eq!(g.bag.count(BUCKET), 0);
+        assert_eq!(g.bag.count(WATER_BUCKET), 1);
+        for (id, c) in clients.iter_mut().enumerate() {
+            sync(&mut host, &mut g, c, &mut view, id, 0);
+            assert_eq!(view.bag.count(WATER_BUCKET), 1);
+            assert_eq!(view.bag.bar[view.material], [WATER_BUCKET, BUCKET][id]);
+            host.leave(id);
+        }
+        assert_eq!(
+            save::decode(&save::encode(&g, 2))
+                .unwrap()
+                .bag
+                .count(WATER_BUCKET),
+            1
+        );
+    }
+
+    #[test]
     fn guest_straddling_chunk_edge_blocks_rock_until_leaving() {
         let mut g = island();
         let mut h = Host::team();

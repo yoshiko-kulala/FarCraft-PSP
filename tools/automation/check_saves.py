@@ -95,7 +95,7 @@ def main():
         # An unsupported generation and a recognized but incomplete file
         # have different ownership rules. Try both file positions.
         future = bytearray(third)
-        struct.pack_into("<I", future, 4, 3)
+        struct.pack_into("<I", future, 4, 4)
         struct.pack_into("<I", future, len(future)-4, zlib.crc32(future[:-4]))
         a.write_bytes(future)
         run(9, f"4 1 {args.changes} ", "Err(Protected)")

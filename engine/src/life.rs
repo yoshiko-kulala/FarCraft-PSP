@@ -1,3 +1,4 @@
+mod bucket;
 mod kiln;
 use crate::{
     dynamics::*,
@@ -31,7 +32,7 @@ pub struct Life {
     pub cooldown: u8,
     pub home: Cell,
     pub grave: Cell,
-    pub lost: [u16; 64],
+    pub lost: [u16; crate::inventory::ITEMS],
     pub deaths: u32,
 }
 impl Default for Life {
@@ -45,7 +46,7 @@ impl Default for Life {
             cooldown: 0,
             home: [0; 3],
             grave: [0; 3],
-            lost: [0; 64],
+            lost: [0; crate::inventory::ITEMS],
             deaths: 0,
         }
     }
@@ -75,6 +76,7 @@ impl Life {
 // Two ingredients per recipe. Zero means an unused second input.
 pub fn recipe(item: u8) -> Option<[(u8, u16); 2]> {
     let costs = match item {
+        crate::inventory::BUCKET => [(ALLOY, 3), (0, 0)],
         PICK => [(6, 2), (3, 2)],
         GUARD => [(ALLOY, 2), (6, 1)],
         SAIL => [(PLUME, 2), (6, 3)],
@@ -101,6 +103,14 @@ pub enum Craft {
 pub enum Placement {
     Block(Cell),
     Vehicle(Cell),
+    Bucket {
+        cell: Cell,
+        material: u8,
+        output: u8,
+    },
+    NeedSource,
+    BucketFull,
+    PackFull,
     Personal,
     Equipped,
     HostOnly,
@@ -193,6 +203,9 @@ impl Game {
         if !self.bag.creative && self.bag.count(id) == 0 {
             return Placement::Empty;
         }
+        if crate::inventory::bucket(id) {
+            return self.bucket_action(hit, id);
+        }
         if personal(id) {
             return Placement::Personal;
         }
@@ -214,7 +227,9 @@ impl Game {
             }
             return Placement::Vehicle(p);
         }
-        let p = hit.adjacent;
+        self.block_placement(hit.adjacent, id)
+    }
+    fn block_placement(&self, p: Cell, id: u8) -> Placement {
         if !valid(p) || self.occupied(p) || self.block(p) != 0 {
             return Placement::Blocked;
         }
@@ -262,6 +277,25 @@ impl Game {
         let ok = match self.placement(hit, id) {
             Placement::Personal => return self.use_item(id),
             Placement::Block(p) => self.modify(p, id),
+            Placement::Bucket {
+                cell,
+                material,
+                output,
+            } => {
+                // The input and output were both checked by bucket_action.
+                // Only commit inventory and hotbar after the world accepts it.
+                if !self.modify(cell, material) {
+                    return false;
+                }
+                if !self.bag.creative {
+                    let exchanged = self.bag.take(id, 1) && self.bag.add(output, 1);
+                    debug_assert!(exchanged);
+                }
+                if self.bag.bar[self.material] == id {
+                    self.bag.bar[self.material] = output;
+                }
+                return true;
+            }
             Placement::Vehicle(_) => self.launch_cart(hit.cell, id),
             Placement::Capacity => {
                 self.sim.blocked = true;

@@ -765,7 +765,7 @@ impl Client {
         let panel = bool::read(&mut r)?;
         let cursor = u8::read(&mut r)? as usize;
         let n = u8::read(&mut r)? as usize;
-        if cursor >= crate::inventory::NAMES.len() - 1 || n > SEATS {
+        if cursor >= crate::inventory::PACK_LEN || n > SEATS {
             return Err(Invalid);
         }
         let mut visitors = Vec::new();

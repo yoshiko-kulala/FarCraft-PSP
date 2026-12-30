@@ -445,7 +445,7 @@ impl Sim {
                     || n.face >= 4
                     || n.level > 7
                     || n.signal > 15
-                    || n.item >= 64
+                    || n.item as usize >= crate::inventory::ITEMS
                     || n.count > 999
                     || (n.item == 0) != (n.count == 0)
                     || n.order > s.sequence
@@ -484,7 +484,7 @@ impl Sim {
                     || !ids.insert(b.id)
                     || s.bodies >= MAX_BODIES
                     || b.face >= 4
-                    || b.item >= 64
+                    || b.item as usize >= crate::inventory::ITEMS
                     || b.count > 999
                     || match b.kind {
                         crate::depot::DROP => b.item == 0 || b.count == 0,

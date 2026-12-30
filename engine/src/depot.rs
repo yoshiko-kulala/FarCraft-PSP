@@ -52,7 +52,7 @@ impl Game {
         };
         if !container(dst.kind)
             || item == 0
-            || item >= 64
+            || item as usize >= crate::inventory::ITEMS
             || count == 0
             || (dst.item != 0 && dst.item != item)
             || count > MAX_STACK - dst.count
@@ -165,7 +165,11 @@ impl Game {
         false
     }
     pub fn drop_stack(&mut self, p: Cell, item: u8, count: u16) -> bool {
-        if item == 0 || item >= 64 || !(1..=MAX_STACK).contains(&count) || !valid(p) {
+        if item == 0
+            || item as usize >= crate::inventory::ITEMS
+            || !(1..=MAX_STACK).contains(&count)
+            || !valid(p)
+        {
             return false;
         }
         self.merge(p, item, count)

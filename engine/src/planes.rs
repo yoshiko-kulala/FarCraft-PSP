@@ -129,7 +129,7 @@ impl Planes {
             let rows = self.faces[dir * 16 + layer];
             if rows.iter().any(|&v| v != 0) {
                 if classified {
-                    self.materials.resize(crate::inventory::ITEMS, [0; 16]);
+                    self.materials.resize(crate::inventory::BLOCK_IDS, [0; 16]);
                     crate::meshing::classified(s, dir, layer, rows, &mut self.materials, &mut emit);
                 } else {
                     crate::meshing::rectangles(s, dir / 2, layer, dir % 2 == 1, rows, &mut emit);

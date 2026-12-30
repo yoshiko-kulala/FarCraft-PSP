@@ -1,6 +1,30 @@
 //! Stable item IDs. Slot contents are independent of the selected hotbar index.
 use crate::edit::MATERIALS;
-pub const ITEMS: usize = 64;
+// The first 64 slots retain their on-disk indices. 60..=63 are world
+// states (moving machine parts and flowing liquids), never pack choices.
+pub const BLOCK_IDS: usize = 64;
+pub const BUCKET: u8 = 64;
+pub const WATER_BUCKET: u8 = 65;
+pub const LAVA_BUCKET: u8 = 66;
+pub const ITEMS: usize = LAVA_BUCKET as usize + 1;
+pub const PACK_LEN: usize = NAMES.len() - 1 + ITEMS - BLOCK_IDS;
+pub fn bucket(id: u8) -> bool {
+    matches!(id, BUCKET | WATER_BUCKET | LAVA_BUCKET)
+}
+pub fn pack_item(cursor: usize) -> u8 {
+    if cursor < NAMES.len() - 1 {
+        (cursor + 1) as u8
+    } else {
+        (BLOCK_IDS + cursor - (NAMES.len() - 1)) as u8
+    }
+}
+pub fn pack_cursor(item: u8) -> usize {
+    if bucket(item) {
+        NAMES.len() - 1 + (item - BUCKET) as usize
+    } else {
+        item as usize - 1
+    }
+}
 pub const MAX_STACK: u16 = 999;
 pub const NAMES: [&str; 60] = [
     "AIR", "MEADOW", "EARTH", "SLATE", "SAND", "WATER", "CEDAR", "PINE", "DUNE", "SNOW", "EMBER",
@@ -11,7 +35,12 @@ pub const NAMES: [&str; 60] = [
     "BOOST", "CAMP", "DEN", "REAPER", "CUTTER", "ALLOY", "PLUME",
 ];
 pub fn name(m: u8) -> &'static str {
-    NAMES.get(m as usize).copied().unwrap_or("?")
+    match m {
+        BUCKET => "BUCKET",
+        WATER_BUCKET => "WATER PAIL",
+        LAVA_BUCKET => "LAVA PAIL",
+        _ => NAMES.get(m as usize).copied().unwrap_or("?"),
+    }
 }
 pub const DIRECTIONS: [[i32; 3]; 4] = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]];
 pub const COMPASS: [&str; 4] = ["N", "E", "S", "W"];
@@ -57,7 +86,7 @@ impl Bag {
             && self
                 .bar
                 .iter()
-                .all(|&m| m > 0 && (m as usize) < NAMES.len())
+                .all(|&m| (m > 0 && (m as usize) < NAMES.len()) || bucket(m))
             && self.counts[0] == 0
             && self.counts.iter().all(|&n| n <= MAX_STACK)
     }

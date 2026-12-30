@@ -7,7 +7,7 @@ use alloc::string::String;
 use core::fmt::Write;
 use farcraft::{
     camera,
-    inventory::{COMPASS, NAMES},
+    inventory::{bucket, name, pack_item, COMPASS, LAVA_BUCKET, NAMES, PACK_LEN, WATER_BUCKET},
     life::Craft,
     play::{Game, Notice},
     simulation::Mode,
@@ -274,6 +274,23 @@ pub unsafe fn text(g: &Game, line: &mut String, copy_only: bool) {
 }
 
 pub unsafe fn swatch(x: i32, y: i32, id: u8) {
+    if bucket(id) {
+        // 16px silhouette, bright rim, inset contents and a raised handle.
+        rect(x, y, 16, 16, INK);
+        rect(x + 4, y + 1, 8, 2, 0xffd5cabe);
+        rect(x + 2, y + 3, 2, 3, 0xffd5cabe);
+        rect(x + 12, y + 3, 2, 3, 0xffd5cabe);
+        rect(x + 2, y + 6, 12, 7, 0xffb5a494);
+        rect(x + 3, y + 13, 10, 2, 0xff98836c);
+        rect(x + 1, y + 5, 14, 2, 0xfffcf6e9);
+        let fill = match id {
+            WATER_BUCKET => 0xfff5b646,
+            LAVA_BUCKET => 0xff246afa,
+            _ => PANEL,
+        };
+        rect(x + 4, y + 6, 8, 6, fill);
+        return;
+    }
     let color = farcraft::voxel::shade(id, 3);
     rect(x, y, 16, 16, farcraft::voxel::shade(id, 4));
     rect(x, y, 16, 10, color);
@@ -402,7 +419,7 @@ pub unsafe fn bag(g: &Game) {
     rect(16, 14, 448, 244, INK);
     rect(16, 14, 448, 3, MINT);
     let start = g.cursor / 15 * 15;
-    for i in 0..15.min(NAMES.len() - 1 - start) {
+    for i in 0..15.min(PACK_LEN - start) {
         let x = 28 + (i % 3) as i32 * 143;
         let y = 54 + (i / 3) as i32 * 31;
         let selected = start + i == g.cursor;
@@ -410,7 +427,7 @@ pub unsafe fn bag(g: &Game) {
         if selected {
             rect(x, y, 3, 28, SUN);
         }
-        swatch(x + 8, y + 6, (start + i + 1) as u8);
+        swatch(x + 8, y + 6, pack_item(start + i));
     }
 }
 pub unsafe fn bag_text(g: &Game, line: &mut String) {
@@ -423,7 +440,7 @@ pub unsafe fn bag_text(g: &Game, line: &mut String) {
         line,
         "PACK {}/{}   /  SLOT {}   /  {}   /  FACING {}\0",
         start / 15 + 1,
-        (NAMES.len() - 1).div_ceil(15),
+        PACK_LEN.div_ceil(15),
         g.material + 1,
         if g.bag.creative {
             "UNLIMITED"
@@ -434,19 +451,19 @@ pub unsafe fn bag_text(g: &Game, line: &mut String) {
     )
     .unwrap();
     label(32, 31, line);
-    for i in 0..15.min(NAMES.len() - 1 - start) {
-        let id = start + i + 1;
+    for i in 0..15.min(PACK_LEN - start) {
+        let id = pack_item(start + i);
         line.clear();
         if g.bag.creative {
-            write!(line, "{}\0", NAMES[id]).unwrap();
+            write!(line, "{}\0", name(id)).unwrap();
         } else {
-            write!(line, "{} {}\0", NAMES[id], g.bag.count(id as u8)).unwrap();
+            write!(line, "{} {}\0", name(id), g.bag.count(id)).unwrap();
         }
         label(58 + (i % 3) as i32 * 143, 64 + (i / 3) as i32 * 31, line);
     }
     label(32, 214, "D-PAD CHOOSE    L/R PAGE    TRIANGLE ROTATE\0");
     label(32, 227, "X ASSIGN        SQUARE DROP        O BACK\0");
-    let item = (g.cursor + 1) as u8;
+    let item = pack_item(g.cursor);
     if let Some((status, costs)) = g.ingredients(item) {
         line.clear();
         line.push_str(match status {
@@ -463,6 +480,7 @@ pub unsafe fn bag_text(g: &Game, line: &mut String) {
         label(32, 242, line);
     } else if !g.bag.creative {
         let hint = match item {
+            WATER_BUCKET | LAVA_BUCKET => "FILL BUCKET AT SOURCE    R POUR ON LAND\0",
             farcraft::life::ALLOY => "KILN   REFINE SHALE OR BASALT\0",
             farcraft::life::GRAIN => "PLANT SEED ON FIELD AND HARVEST\0",
             farcraft::life::PLUME => "HUNT TUFT OR KEEL AND COLLECT DROPS\0",
