@@ -146,6 +146,31 @@ class CoverageTest(unittest.TestCase):
         trace = []
         info = parse(log, *args, timeline=trace)
         self.assertEqual(info["peak_work_us"], 17500)
+        self.assertNotIn("horizon_us", info)
+        with_events = log.replace("PV id FRAME", "PV id PRELOAD 168 360 0\nPV id FRAME").replace(
+            "4 3 2\nPV id US", "4 3 2 501 1 1 1 1 18\nPV id US")
+        frames = []
+        extra = parse(with_events, *args, timeline=frames)
+        self.assertEqual((extra["horizon_us"], extra["marks_us"], extra["peak_horizon_us"],
+                          extra["over_500us_frames"]), (501, 199, 501, 1))
+        self.assertEqual(frames[0]["marks_us"], 199)
+        self.assertEqual(frames[0]["deferred"], 18)
+        self.assertEqual(parse(with_events.replace("501 ", "500 "), *args,
+                               timeline=[])["over_500us_frames"], 0)
+        for old, new in [("PRELOAD 168 360 0", x) for x in (
+                "PRELOAD 169 360 0", "PRELOAD 168 361 0", "PRELOAD 168 360 1",
+                "PRELOAD 168 360", "PRELOAD 168 360 -1", "PRELOAD 168 360 0 0",
+                "PRELOAD 168 360 0\nPV id PRELOAD 168 360 0", "ignored")] + [
+                ("501 1 1", "701 1 1"), ("501 1 1", "501 2 1"), ("501 1 1", "501 1 2"),
+                ("1 18\nPV id US", "1\nPV id US")]:
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                parse(with_events.replace(old, new), *args, timeline=[])
+        from compare import horizon_table, regressions
+        self.assertEqual(horizon_table(trace), "")
+        self.assertIn("中心移動 ＋ 詳細反映 ＋ 遠景再生成", horizon_table(frames))
+        self.assertIn("<td>501.0</td><td>501</td><td>1</td>", horizon_table(frames))
+        with self.assertRaisesRegex(ValueError, "instrumentation"):
+            regressions(info, extra)
         with self.assertRaises(ValueError):
             parse(log, *args)
         with self.assertRaises(ValueError):

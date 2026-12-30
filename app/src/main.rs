@@ -252,6 +252,10 @@ unsafe fn benchmark() {
     let (mut elapsed, mut cpu_us, mut sync_us, mut blank_us, mut dl) = (0, 0, 0, 0, 0);
     let mut totals = [0u64; 5];
     let mut max_pending = 0;
+    #[cfg(feature = "timeline")]
+    let initial = landscape.as_ref().unwrap().terrain_counters();
+    #[cfg(feature = "timeline")]
+    let mut previous = initial;
     ge::reset_counts();
     let mut blank_count = sceDisplayGetVcount();
     let mut vblanks = 0u32;
@@ -455,7 +459,9 @@ unsafe fn benchmark() {
         blank_us += w.wrapping_sub(v);
         #[cfg(feature = "timeline")]
         {
-            let profile = landscape.as_ref().unwrap().profile;
+            let scene = landscape.as_ref().unwrap();
+            let profile = scene.profile;
+            let current = scene.terrain_counters();
             let phase = |i: usize| profile[i].wrapping_sub(before.1[i]);
             let draws = |i: usize| (totals[i] - before.2[i]) as u32;
             // Use the same four timestamps as the summary. Recording cost
@@ -476,7 +482,14 @@ unsafe fn benchmark() {
                 draws(2),
                 draws(3),
                 draws(4),
+                scene.horizon_us,
+                u32::from(current.0 != previous.0),
+                current.1 - previous.1,
+                current.2 - previous.2,
+                current.3 - previous.3,
+                scene.horizon.as_ref().unwrap().deferred as u32,
             ]);
+            previous = current;
         }
         let now = clock().wrapping_sub(start);
         frames.push(now - elapsed);
@@ -684,6 +697,17 @@ unsafe fn benchmark() {
         writeln!(
             line,
             "PV {RUN} DETAIL {f} {v} {c} {m} {t} {w} {h} {q} {max_pending} {vblanks} {missed}"
+        )
+        .unwrap();
+        emit(&line);
+    }
+    #[cfg(feature = "timeline")]
+    {
+        line.clear();
+        writeln!(
+            line,
+            "PV {RUN} PRELOAD {} {} {}",
+            initial.1, initial.2, initial.3
         )
         .unwrap();
         emit(&line);

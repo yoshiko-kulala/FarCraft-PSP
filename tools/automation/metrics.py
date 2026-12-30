@@ -46,15 +46,25 @@ FRAME_FIELDS = ("index", "vblanks", "before_wait_us", "after_wait_us", "ge_wait_
                 "faces", "vertices", "calls", "fallback", "pending")
 
 
-def frame_timeline(rows, samples, summary):
+LOD_FIELDS = ("horizon_us", "moved", "published", "rebuilt", "mask_changes", "deferred")
+
+
+def frame_timeline(rows, samples, summary, *, preload=None):
     """Match ordered PPSSPP flight samples to the independent per-run counters."""
     if not rows or len(rows) != len(samples):
         raise ValueError("missing flight timeline")
+    # Older captures lack the extra clock read and the PRELOAD record.
+    fields = FRAME_FIELDS if preload is None else FRAME_FIELDS + LOD_FIELDS
     trace = []
     for i, (row, duration) in enumerate(zip(rows, samples, strict=True)):
-        entry = dict(zip(FRAME_FIELDS, map(int, row), strict=True))
+        entry = dict(zip(fields, map(int, row), strict=True))
         if entry["index"] != i or min(entry.values()) < 0:
             raise ValueError("invalid flight frame")
+        if preload is not None:
+            if (entry["horizon_us"] > entry["lod_us"] or entry["moved"] > 1
+                    or entry["published"] > 1):
+                raise ValueError("invalid horizon frame")
+            entry["marks_us"] = entry["lod_us"] - entry["horizon_us"]
         phases = sum(entry[k] for k in ("sim_us", "survey_us", "meshing_us", "lod_us", "submit_us"))
         cpu = entry["before_wait_us"] + entry["after_wait_us"]
         work = cpu + entry["ge_wait_us"]
@@ -76,6 +86,13 @@ def frame_timeline(rows, samples, summary):
         raise ValueError("timeline disagrees with peak fallback")
     if sum(e["pending"] > 0 for e in trace) != summary.get("pending_frames"):
         raise ValueError("timeline disagrees with pending frames")
+    if preload is not None:
+        if len(preload) != 3 or min(preload) < 0:
+            raise ValueError("invalid terrain preload")
+        for start, field, total in zip(preload, ("published", "rebuilt", "mask_changes"),
+                                       ("generated", "tiles", "switches"), strict=True):
+            if start + sum(e[field] for e in trace) != summary.get(total):
+                raise ValueError(f"timeline disagrees with {total}")
     return trace
 
 
@@ -226,6 +243,9 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         result.update(terrain_format_sets=sets, reused_formats=reused, saved_format_bytes=4 * reused)
     samples = []
     timings = []
+    preload = None
+    if timeline is not None and rows[1][:1] == ["PRELOAD"]:
+        preload = tuple(map(int, rows.pop(1)[1:]))
     for row in rows[1:-1]:
         if timeline is not None and row[:1] == ["FRAME"] and not samples:
             timings.append(row[1:])
@@ -239,7 +259,11 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
     if timeline is not None:
         if scenario != "glide" or view != "full":
             raise ValueError("timeline requires a full flight")
-        records = frame_timeline(timings, samples, result)
+        records = frame_timeline(timings, samples, result, preload=preload)
+        if preload is not None:
+            horizon = [r["horizon_us"] for r in records]
+            result.update(horizon_us=sum(horizon), marks_us=result["lod_us"] - sum(horizon),
+                          peak_horizon_us=max(horizon), over_500us_frames=sum(t > 500 for t in horizon))
         peak = max(records, key=lambda r: r["work_us"])
         result.update(peak_work_frame=peak["index"], peak_work_us=peak["work_us"])
         timeline.extend(records)

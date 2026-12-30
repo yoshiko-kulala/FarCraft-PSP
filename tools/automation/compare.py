@@ -38,7 +38,8 @@ def read(folder, *, frame_rows=None):
 
 
 def regressions(a, b):
-    if bool(a.get("timeline")) != bool(b.get("timeline")):
+    if (bool(a.get("timeline")) != bool(b.get("timeline"))
+            or ("horizon_us" in a) != ("horizon_us" in b)):
         raise ValueError("different flight instrumentation")
     if ("ahead_frames" in a) != ("ahead_frames" in b):
         raise ValueError("different simulation clocks")
@@ -158,6 +159,26 @@ def flight_chart(rows, queue_limit):
             f'<polyline stroke="#88dfc5" fill="none" points="{" ".join(queue)}"/></svg>')
 
 
+def horizon_table(rows):
+    """Separate center changes, new detail meshes and far patch generation."""
+    if not rows or "horizon_us" not in rows[0]:
+        return ""
+    buckets = {}
+    for r in rows:
+        key = (bool(r["moved"]), bool(r["published"]), bool(r["rebuilt"]))
+        buckets.setdefault(key, []).append(r["horizon_us"])
+    lines = ['<table><caption>遠景同期と転送　µs</caption>'
+             '<tr><th>同じフレームで発生した更新</th><th>枚数</th><th>平均</th>'
+             '<th>最大</th><th>500 µs 超</th></tr>']
+    for flags, times in sorted(buckets.items()):
+        label = " ＋ ".join(k for k, active in zip(("中心移動", "詳細反映", "遠景再生成"), flags)
+                           if active) or "更新なし"
+        lines.append(f"<tr><td>{label}</td><td>{len(times)}</td><td>{sum(times)/len(times):.1f}</td>"
+                     f"<td>{max(times)}</td><td>{sum(t > 500 for t in times)}</td></tr>")
+    lines.append("</table>")
+    return "".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("before", type=Path)
@@ -216,6 +237,7 @@ def main():
         report.append(f'<polyline stroke="{color}" fill="none" points="{" ".join(points)}"/></svg>')
         if samples:
             report.append(flight_chart(samples, max(1, a["peak_pending"], b["peak_pending"])))
+            report.append(horizon_table(samples))
     if before_frames:
         report.append("<p>各条件の上段は画面交換間隔、紫は VBlank 待ちに入るまでの時間、緑は生成待ちの区画数。GE 完了待ちは CPU が同期待ちした時間。GPU の実行時間は未測定。予算超過は測量とメッシュ生成の合計と設定値で比較し、繰り越しで使える分も超過に含める。</p>")
         change = b["sum_fallback"] / b["frames"] - a["sum_fallback"] / a["frames"]
@@ -229,6 +251,7 @@ def main():
                 "peak_work_frame", "peak_work_us", "peak_preparation_us", "over_budget_frames",
                 "missed_vblanks", "peak_pending", "pending_frames", "sum_fallback", "final_pending",
                 "center_misses", "rejected", "sim_us", "survey_us", "meshing_us", "lod_us", "submit_us",
+                "horizon_us", "marks_us", "peak_horizon_us", "over_500us_frames",
                 "lod_us_per_frame", "guard_us_per_frame", "total_lod_us_per_frame",
                 "guard_prepared", "guard_used", "display_list_bytes", "matrix_sets_per_frame",
                 "partial_matrix_sets", "saved_matrix_bytes", "terrain_format_sets",

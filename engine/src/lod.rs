@@ -1922,6 +1922,11 @@ fn spliced_seams_with_local_masks_match_after_scroll_and_multi_publish() {
 }
 
 #[test]
+fn spliced_seams_with_ordered_guard_preserve_order_and_uploads() {
+    verify_splices(Some(Horizon::enable_fringe));
+}
+
+#[test]
 fn spliced_seams_with_row_neighbors_preserve_order_and_uploads() {
     verify_splices(Some(Horizon::enable_seam_rows));
 }
@@ -1937,7 +1942,10 @@ fn verify_splices(extra: Option<fn(&mut Horizon)>) {
         if let Some(enable) = extra {
             enable(&mut fast);
         }
-        assert_eq!(fast.bytes(), full.bytes() + 256 * size_of::<FarVertex>());
+        assert_eq!(
+            fast.bytes(),
+            full.bytes() + 256 * size_of::<FarVertex>() + fast.guard.capacity() * size_of::<Key>()
+        );
         // Force reallocations. Apply only the actual cache writeback spans
         // to an independent buffer to detect stale or relocated vertices.
         fast.skirts = Vec::new();
@@ -1965,6 +1973,8 @@ fn verify_splices(extra: Option<fn(&mut Horizon)>) {
                 }
             }
             assert_eq!(ge, full.skirts);
+            assert_eq!(fast.updates, full.updates);
+            assert_eq!(fast.geometry, full.geometry);
             assert_eq!(fast.skirts, full.skirts);
             let edge = |b: &Edge| (b.x, b.z, b.end);
             assert!(fast.edges.iter().map(edge).eq(full.edges.iter().map(edge)));
@@ -1972,11 +1982,12 @@ fn verify_splices(extra: Option<fn(&mut Horizon)>) {
                 (fast.changes, fast.deferred, fast.fallback),
                 (full.changes, full.deferred, full.fallback)
             );
+            let patch = |p: &Patch| (p.key, p.mask, p.heights);
             assert!(fast
                 .patches
                 .iter()
-                .zip(&full.patches)
-                .all(|(a, b)| (a.key, a.mask) == (b.key, b.mask)));
+                .map(patch)
+                .eq(full.patches.iter().map(patch)));
         };
         for center in [[0, 0], [-1, -1], [0, 0], [4, 3], [4, 4], [-1300, 1099]] {
             s.focus(center, [0., -1.], [0.; 2]);

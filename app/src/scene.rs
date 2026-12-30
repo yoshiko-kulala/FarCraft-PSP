@@ -100,6 +100,8 @@ pub struct Scene {
     frame_start: u32,
     front_us: u32,
     pub profile: [u32; 4],
+    #[cfg(feature = "timeline")]
+    pub horizon_us: u32,
     pub guard_us: u32,
     pub edit_started: Option<u32>,
     pub edit_worst: u32,
@@ -111,6 +113,13 @@ pub struct Scene {
     palette: psp::Align16<[u32; 16]>,
 }
 impl Scene {
+    #[cfg(feature = "timeline")]
+    pub fn terrain_counters(&self) -> (Key, u32, u32, u32) {
+        let stream = self.stream.as_ref().unwrap();
+        let h = self.horizon.as_ref().unwrap();
+        (stream.center, stream.stats.generated, h.updates, h.changes)
+    }
+
     pub fn new() -> Self {
         let palette = core::array::from_fn(|i| 0xff000000 | (150 + i as u32 * 7) * 0x010101);
         const PIXELS: [u8; farcraft::voxel::BYTES] = farcraft::voxel::atlas();
@@ -151,6 +160,8 @@ impl Scene {
             frame_start: 0,
             front_us: 0,
             profile: [0; 4],
+            #[cfg(feature = "timeline")]
+            horizon_us: 0,
             guard_us: 0,
             edit_started: None,
             edit_worst: 0,
@@ -369,11 +380,15 @@ impl Scene {
             h.enable_footprint();
         }
         #[cfg(feature = "fringe")]
-        if crate::RENDER == "fringe" && cull {
+        if matches!(crate::RENDER, "fringe" | "splice-fringe") && cull {
             h.enable_fringe();
         }
         #[cfg(feature = "splice")]
-        if matches!(crate::RENDER, "splice" | "splice-mask" | "splice-rows") && cull {
+        if matches!(
+            crate::RENDER,
+            "splice" | "splice-mask" | "splice-rows" | "splice-fringe"
+        ) && cull
+        {
             h.enable_splice();
             #[cfg(feature = "splice-rows")]
             if crate::RENDER == "splice-rows" {
@@ -465,6 +480,10 @@ impl Scene {
         if let Some(h) = &mut self.horizon {
             let t0 = crate::clock();
             sync(h, stream, &mut self.copies);
+            #[cfg(feature = "timeline")]
+            {
+                self.horizon_us = crate::clock().wrapping_sub(t0);
+            }
             let changed = if matches!(crate::RENDER, "ranges" | "words")
                 || (crate::SCENE == "play" && env!("PV_LINK") == "0")
             {
