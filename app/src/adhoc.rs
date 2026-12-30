@@ -427,6 +427,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                     let before = host.building_counts(g);
                     let presses = host.building_presses(g, input);
                     let stock = host.stock_presses(g);
+                    let [loaded, drained] = host.pipe_holds(g);
                     let yaw = (presses != 0).then(|| host.building_yaws(g));
                     let poses = stride.then(|| host.building_poses(g));
                     host.tick(g, input);
@@ -452,6 +453,11 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                         if after[i].wrapping_sub(before[i]) == 1 {
                             applied |= 1 << i;
                         }
+                    }
+                    if loaded | drained != 0 {
+                        line.clear();
+                        writeln!(line, "FC PIPE {} {loaded} {drained}", g.ticks).unwrap();
+                        emit(line);
                     }
                     if stock != 0 {
                         line.clear();

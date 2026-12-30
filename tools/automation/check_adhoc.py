@@ -164,12 +164,14 @@ def read_worlds(log, flow):
     return worlds
 
 
-def validate_worlds(peers, example="foundry", plan=(), same=False, turn=False, stride=False, long=False):
+def validate_worlds(peers, example="foundry", plan=(), same=False, turn=False, stride=False, long=False, drain=False):
     ticks = sorted(set().union(*peers))
     steps = [",".join(map(str, row)) for row in plan]
     variant = ["--stride"] if stride else ["--same"] if same else ["--turn"] if turn else []
     if long:
         variant = ["--long"]
+    if drain:
+        variant = ["--drain"]
     output = subprocess.check_output(
         [ROOT / "engine/target/release/examples" / example, *variant,
          "--world-trace", *steps, *map(str, ticks)], text=True)
@@ -327,6 +329,33 @@ def check_stock_presses(log, guests):
         if [event[0] for event in events] != ["STOCK", "PRESS"] or events[1][1] <= events[0][1]:
             raise RuntimeError(f"missing guest withdrawal or removal attempt {seen}")
     return seen
+
+
+def check_pipe_holds(log, guests):
+    """Confirm a single L press spans a full-to-empty transition for every seat."""
+    attempts = check_stock_presses(log, guests)
+    spans = [([], []) for _ in attempts]
+    previous = 0
+    for line in log.splitlines():
+        if not line.startswith("FC PIPE "):
+            continue
+        tick, full, empty = map(int, line.split()[2:])
+        if (tick <= previous or not 0 < (full | empty) < 2 << guests or full & empty
+                or (full | empty) & 1):
+            raise RuntimeError("invalid pipe sample")
+        previous = tick
+        for i, (loaded, drained) in enumerate(spans):
+            if full & (2 << i):
+                loaded.append(tick)
+            if empty & (2 << i):
+                drained.append(tick)
+    results = []
+    for events, (loaded, drained) in zip(attempts, spans):
+        if (not loaded or not drained or loaded[0] != events[-1][1] or loaded[-1] >= drained[0]
+                or len(drained) < 24 or drained[-1] - drained[0] + 1 != len(drained)):
+            raise RuntimeError(f"incomplete removal hold across transfer: {events} {loaded} {drained}")
+        results.append((loaded[0], loaded[-1], drained[0], drained[-1]))
+    return results
 
 
 def seat_events(log, tag):
@@ -489,6 +518,7 @@ def main():
     layouts.add_argument("--stride", action="store_true", help="move and turn through two-layer builds")
     layouts.add_argument("--turn", action="store_true", help="four builders turn across a face boundary")
     layouts.add_argument("--same", action="store_true", help="four builders target the same face")
+    layouts.add_argument("--stock-drain", action="store_true", help="hold L while a pipe empties into a chest")
     layouts.add_argument("--stock", action="store_true", help="guests try to empty and mine stocked chests")
     layouts.add_argument("--ride", action="store_true", help="join a moving passenger cart and verify all world bytes")
     layouts.add_argument("--rejoin", action="store_true", help="host leaves and opens the same island again")
@@ -517,6 +547,7 @@ def main():
                         help="observe at least 3600 common ticks in the four-player foundry")
     parser.add_argument("--exact", action="store_true", help="compare all edited cells and simulation bytes")
     options = parser.parse_args()
+    options.stock |= options.stock_drain
     options.team |= options.team_rescue
     if options.team and options.exact:
         parser.error("--team uses the ordinary PBP and a manual save")
@@ -635,6 +666,8 @@ def main():
                             args.append("--clear")
                         if options.team_rescue:
                             args.append("--rescue")
+                        if options.stock_drain:
+                            args.append("--drain")
                         if options.cart_long:
                             args.insert(0, "--long")
                         subprocess.run([ROOT / "engine/target/release/examples" / fixture, *args,
@@ -647,8 +680,9 @@ def main():
                     if options.shoulder and role == "guest":
                         keys = "8.8:8:0.1,9.2:4096:0.1,14:16384:0.15,17:64:0.12,20:512:0.12"
                     if options.stock and role != "host":
+                        mine = "19.2:256:3.0" if options.stock_drain else "20.5:256:0.11"
                         keys = ("8.8:8:0.1,9.2:4096:0.1,14:16384:0.15,17.3:64:0.12,"
-                                "18.5:16:0.17,20.5:256:0.11")
+                                f"18.5:16:0.17,{mine}")
                     if options.joint:
                         if role != "host":
                             keys = "8.8:8:0.1,9.2:4096:0.1,14:16384:0.15"
@@ -665,6 +699,8 @@ def main():
                     if not options.team:
                         keys += f",{24+extra}:8:0.1,{28+extra}:16:0.1,{28+extra}.4:16384:0.1"
                     moments = [16, 19, 20, 23] if options.joint else [13, 15, 19, 23]
+                    if options.stock_drain:
+                        moments = [15, 19, 20, 21, 22, 23]
                     if options.cart_long:
                         moments = [17, 19, 20, 21, 22, 23]
                     if options.cart_rejoin:
@@ -833,8 +869,12 @@ def main():
                 # LIVE counts wildlife too. Verify the cars by comparing the
                 # complete simulation with the replay at the same tick.
                 if options.stock and role == "host":
-                    attempts = check_stock_presses(log, len(roles) - 1)
-                    print(f"Stocked chests, guest attempts {attempts}", flush=True)
+                    if options.stock_drain:
+                        holds = check_pipe_holds(log, len(roles) - 1)
+                        print(f"Guest L holds on loaded then empty pipes {holds}", flush=True)
+                    else:
+                        attempts = check_stock_presses(log, len(roles) - 1)
+                        print(f"Stocked chests, guest attempts {attempts}", flush=True)
                 if options.joint:
                     rows = (stride_holds(log, role == "host") if options.stride else
                             joint_strokes(log, role == "host", options.same, options.turn))
@@ -871,7 +911,7 @@ def main():
         if options.foundry:
             validate_flows(flows)
         if options.exact:
-            validate_worlds(worlds, fixture, plan, options.same, options.turn, options.stride, options.cart_long)
+            validate_worlds(worlds, fixture, plan, options.same, options.turn, options.stride, options.cart_long, options.stock_drain)
         # A transfer can deliver every world byte correctly but too slowly
         # for animation. Always report the world comparison first.
         for role, log in rides:

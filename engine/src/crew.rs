@@ -254,6 +254,38 @@ impl Host {
         }
         mask
     }
+    /// Trace only a continuous L hold on the same acknowledged pipe.
+    /// Count stocked and empty views separately, after checking the host too.
+    pub fn pipe_holds(&self, g: &Game) -> [u8; 2] {
+        use crate::{
+            depot::PIPE,
+            input::{L, R},
+            play::TargetState,
+        };
+        let mut masks = [0; 2];
+        for (i, s) in self.seats.iter().enumerate() {
+            let Some(v) = s.visitor.as_ref() else {
+                continue;
+            };
+            let Some((_, BuildView::Remote(Some((hit, PIPE, TargetState::Stock(_, count)))))) =
+                s.confirmed
+            else {
+                continue;
+            };
+            if v.building
+                && !v.panel
+                && v.hit == Some(hit)
+                && self.frames.wrapping_add(1).wrapping_sub(s.last) <= 15
+                && s.input.keys & (L | R) == L
+                && g.sim
+                    .node(hit.cell)
+                    .is_some_and(|n| n.kind == PIPE && (n.count == 0) == (count == 0))
+            {
+                masks[usize::from(count == 0)] |= 2 << i;
+            }
+        }
+        masks
+    }
     /// Rising L/R inputs for comparing attempted and successful edits in a trace.
     pub fn building_presses(&self, g: &Game, pad: Input) -> u8 {
         fn edit_pressed(v: &Game, pad: Input) -> u8 {

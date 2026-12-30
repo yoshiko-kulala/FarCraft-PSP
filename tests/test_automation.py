@@ -194,6 +194,18 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 check_stock_presses(bad, 3)
 
+    def test_pipe_requires_held_l_on_both_sides_of_the_last_transfer(self):
+        from check_adhoc import check_pipe_holds
+        log = "FC STOCK 100 6\nFC PRESS 120 6\nFC PIPE 120 6 0\n"
+        log += "".join(f"FC PIPE {tick} 0 6\n" for tick in range(124, 148))
+        self.assertEqual(check_pipe_holds(log, 2), [(120, 120, 124, 147)] * 2)
+        for bad in (log.replace("120 6 0", "120 4 2"), log.replace("130 0 6", "130 0 4"),
+                    log.replace("130 0 6", "130 2 6"), log.replace("130 0 6", "130 0 8"),
+                    log.replace("130 0 6", "130 0 7"), log.replace("130 0 6", "129 0 6"),
+                    log + "FC STROKE 150 4\n", log + "FC PRESS 155 2\n"):
+            with self.assertRaises(RuntimeError):
+                check_pipe_holds(bad, 2)
+
     def test_four_builder_strokes_must_include_each_seat_and_all_three_stages(self):
         from check_adhoc import joint_strokes
         wall = "".join(f"FC ROOM EDITS {n} BODIES 0\n" for n in [45, 46, 49, 45, 48, 49])
