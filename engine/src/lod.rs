@@ -345,6 +345,8 @@ pub struct Horizon {
     skip_submerged: bool,
     #[cfg(any(test, feature = "splice-columns"))]
     columns: bool,
+    #[cfg(any(test, feature = "splice-perimeter"))]
+    trim_edges: bool,
     #[cfg(any(test, feature = "splice-strips"))]
     new_strips: bool,
     border: bool,
@@ -567,6 +569,8 @@ impl Horizon {
             skip_submerged: false,
             #[cfg(any(test, feature = "splice-columns"))]
             columns: false,
+            #[cfg(any(test, feature = "splice-perimeter"))]
+            trim_edges: false,
             #[cfg(any(test, feature = "splice-strips"))]
             new_strips: false,
             border: false,
@@ -820,6 +824,29 @@ impl Horizon {
     ) -> ([i16; 2], u32) {
         let w = 4 * N;
         let step = 16 / N as i32;
+        self.copy_edges::<N>([x, z], nodes);
+        let (mut low, mut high, mut shared) = (i16::MAX, 0, 0);
+        for v in 0..=w {
+            for u in 0..=w {
+                let node = &mut nodes[v * 9 + u];
+                // Heights include one block and are always positive.
+                if node.0 == 0 {
+                    *node = sample(t, x * 64 + u as i32 * step, z * 64 + v as i32 * step);
+                } else {
+                    shared += 1;
+                }
+                low = low.min(node.0);
+                high = high.max(node.0);
+            }
+        }
+        ([low, high], shared)
+    }
+
+    #[inline]
+    fn copy_edges<const N: usize>(&self, [x, z]: Key, nodes: &mut Samples) -> ([i32; 4], [i16; 2]) {
+        let w = 4 * N;
+        let mut trim = [0; 4];
+        let (mut low, mut high) = (i16::MAX, 0);
         for (edge, key) in [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
             .into_iter()
             .enumerate()
@@ -837,23 +864,18 @@ impl Horizon {
                     _ => (w * 9 + n, n, 0),
                 };
                 nodes[at] = Self::corner::<N>(patch, u, v);
+                low = low.min(nodes[at].0);
+                high = high.max(nodes[at].0);
             }
+            trim[edge] = 1;
         }
-        let (mut low, mut high, mut shared) = (i16::MAX, 0, 0);
-        for v in 0..=w {
-            for u in 0..=w {
-                let node = &mut nodes[v * 9 + u];
-                // Heights include one block and are always positive.
-                if node.0 == 0 {
-                    *node = sample(t, x * 64 + u as i32 * step, z * 64 + v as i32 * step);
-                } else {
-                    shared += 1;
-                }
-                low = low.min(node.0);
-                high = high.max(node.0);
-            }
-        }
-        ([low, high], shared)
+        (trim, [low, high])
+    }
+
+    #[cfg(any(test, feature = "splice-perimeter"))]
+    pub fn enable_perimeter(&mut self) {
+        assert!(self.last.is_none() && self.columns && self.grid.is_none());
+        self.trim_edges = true;
     }
     #[cfg(any(test, feature = "splice-lattice"))]
     pub fn enable_patch_sampling(&mut self, skip_submerged: bool) {
@@ -879,6 +901,21 @@ impl Horizon {
     #[inline]
     fn lattice_grid(&self, t: Terrain, k: Key, nodes: &mut Samples) -> [i16; 2] {
         let step = self.step;
+        #[cfg(any(test, feature = "splice-perimeter"))]
+        if self.trim_edges && self.terrain == Some(t) {
+            let (trim, [mut low, mut high]) = if step == 8 {
+                self.copy_edges::<2>(k, nodes)
+            } else {
+                self.copy_edges::<1>(k, nodes)
+            };
+            t.patch_rect(k, step, trim, |i, a, b| {
+                let node = lit(a, || b.unwrap().surface());
+                low = low.min(node.0);
+                high = high.max(node.0);
+                nodes[i] = node;
+            });
+            return [low, high];
+        }
         let (mut low, mut high) = (i16::MAX, 0);
         let visit = |i: usize, a, b: Option<crate::terrain::Column>| {
             let node = lit(a, || b.unwrap().surface());
@@ -1323,8 +1360,17 @@ impl Horizon {
                 Some((slot, range))
             })
             .peekable();
+        // Reuse the same zero-bordered rows as the full pass. Always
+        // rebuild the bits from the new owners, including the arrival.
+        #[cfg(any(test, feature = "splice-rows"))]
+        let rows = self.row_seams.then(|| SeamRows::new(s));
         for (i, slot) in s.slots.iter().enumerate() {
             let Some([x, z]) = slot.key else { continue };
+            #[cfg(any(test, feature = "splice-rows"))]
+            let open = rows
+                .as_ref()
+                .map_or_else(|| Self::sides(s, [x, z]), |r| r.sides([x, z]));
+            #[cfg(not(any(test, feature = "splice-rows")))]
             let open = Self::sides(s, [x, z]);
             if open == 0 {
                 continue;
@@ -2597,6 +2643,35 @@ fn complete_strips_preserve_uploads_through_interruptions() {
 }
 
 #[test]
+fn scrolling_with_row_bits_and_an_arrival_keeps_the_original_masks() {
+    verify_splices(Some(|h| {
+        h.enable_packing();
+        h.enable_scroll_reuse(true);
+        h.enable_arrival();
+        h.enable_patch_sampling(true);
+        h.enable_fringe();
+        h.enable_columns();
+        h.enable_strips();
+        h.enable_perimeter();
+        h.enable_seam_rows();
+    }));
+}
+
+#[test]
+fn skipping_resident_perimeters_preserves_ordered_uploads() {
+    verify_splices(Some(|h| {
+        h.enable_packing();
+        h.enable_scroll_reuse(true);
+        h.enable_arrival();
+        h.enable_patch_sampling(true);
+        h.enable_fringe();
+        h.enable_columns();
+        h.enable_strips();
+        h.enable_perimeter();
+    }));
+}
+
+#[test]
 fn column_interpolation_preserves_every_ordered_upload() {
     verify_splices(Some(|h| {
         h.enable_packing();
@@ -3165,6 +3240,7 @@ fn first_strip_prediction_matches_all_directions_and_rejects_stale_samples() {
             h.enable_columns();
         }
         lead.enable_strips();
+        lead.enable_perimeter();
         let mut anchor = [-2, 1];
         for (index, [dx, dz]) in [
             [0, 1],
@@ -3588,4 +3664,51 @@ fn publication_before_or_after_a_crossing_updates_only_the_surviving_owner() {
     s.focus([-1, -1], [0., 1.], [0.; 2]);
     s.preload_batch(&edits, 2, |_, _| {});
     check(&s, false);
+}
+
+#[test]
+fn every_neighbour_pattern_replaces_private_scratch_and_preserves_extrema() {
+    for distance in [512, 1024] {
+        let t = Terrain::islands(73);
+        let mut h = Horizon::new(distance);
+        h.enable_splice();
+        h.enable_packing();
+        h.enable_scroll_reuse(true);
+        h.enable_patch_sampling(true);
+        h.enable_fringe();
+        h.enable_columns();
+        h.enable_perimeter();
+        h.terrain = Some(t);
+        let w = 64 / h.step as usize;
+        for [x, z] in [[-4, -1], [3, 5], [-11, 19]] {
+            let k = [x, z];
+            let mut expected = [(0, 0); 81];
+            let range = grid(t, k, h.step, &mut expected);
+            let adjacent = [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]];
+            for key in adjacent {
+                h.rebuild(t, key, h.patch_index(key));
+            }
+            for mask in 0..16 {
+                for (bit, key) in adjacent.into_iter().enumerate() {
+                    let slot = h.patch_index(key);
+                    h.patches[slot].key = (mask & (1 << bit) != 0).then_some(key);
+                }
+                let mut actual = [(-1, 0xffff); 81];
+                assert_eq!(h.lattice_grid(t, k, &mut actual), range);
+                for j in 0..=w {
+                    let r = j * 9..=j * 9 + w;
+                    assert_eq!(actual[r.clone()], expected[r]);
+                }
+            }
+            // Same coordinates, different seed: old patch values cannot leak in.
+            let other = Terrain::islands(8);
+            let mut actual = [(0, 0); 81];
+            let mut target = [(0, 0); 81];
+            assert_eq!(
+                h.lattice_grid(other, k, &mut actual),
+                grid(other, k, h.step, &mut target)
+            );
+            assert_eq!(actual, target);
+        }
+    }
 }

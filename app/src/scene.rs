@@ -315,7 +315,7 @@ impl Scene {
         if crate::RENDER == "occlusion" {
             stream.occlusion = Some(alloc::boxed::Box::new(farcraft::occlusion::Field::new(r)));
         }
-        stream.path = match crate::RENDER {
+        stream.path = match crate::detail_renderer() {
             "portals" => farcraft::stream::Path::Portals,
             "patchbits" => farcraft::stream::Path::PatchBits,
             "materials" => farcraft::stream::Path::Materials,
@@ -434,7 +434,7 @@ impl Scene {
                 h.enable_scroll_reuse(horizon_mode != "splice-scroll");
                 #[cfg(feature = "splice-arrival")]
                 if matches!(
-                    crate::RENDER,
+                    crate::detail_renderer(),
                     "splice-arrival" | "splice-next" | "splice-arrival-crest" | "splice-next-crest"
                 ) {
                     h.enable_arrival();
@@ -465,6 +465,10 @@ impl Scene {
                     | "splice-cross"
             ) {
                 h.enable_columns();
+                #[cfg(feature = "splice-perimeter")]
+                if matches!(crate::RENDER, "splice-perimeter" | "splice-neighbors") {
+                    h.enable_perimeter();
+                }
                 #[cfg(feature = "splice-strips")]
                 if matches!(
                     horizon_mode,
@@ -474,7 +478,7 @@ impl Scene {
                 }
             }
             #[cfg(feature = "splice-rows")]
-            if horizon_mode == "splice-rows" {
+            if matches!(crate::RENDER, "splice-rows" | "splice-neighbors") {
                 h.enable_seam_rows();
             }
         }
@@ -654,7 +658,10 @@ impl Scene {
                     if lead {
                         // Include even the checks that predict no crossing.
                         #[cfg(feature = "splice-lead")]
-                        if matches!(crate::RENDER, "splice-next" | "splice-next-crest") {
+                        if matches!(
+                            crate::detail_renderer(),
+                            "splice-next" | "splice-next-crest"
+                        ) {
                             h.predict_next_tick(g.terrain, g.player);
                         } else if horizon_mode == "splice-cross" && h.deferred > 0 {
                             h.prepare_crossing(g.terrain, g.player);

@@ -251,8 +251,22 @@ impl Terrain {
     #[cfg(any(test, feature = "splice-columns"))]
     pub(crate) fn patch_columns(
         self,
+        key: [i32; 2],
+        step: i32,
+        visit: impl FnMut(usize, Column, Option<Column>),
+    ) {
+        self.patch_rect(key, step, [0; 4], visit);
+    }
+
+    // Each trim corresponds to a complete edge read from a resident patch.
+    // Keep the original grid origin for river intervals and both light probes.
+    #[cfg(any(test, feature = "splice-columns"))]
+    #[inline(always)]
+    pub(crate) fn patch_rect(
+        self,
         [a, b]: [i32; 2],
         step: i32,
+        [west, east, north, south]: [i32; 4],
         mut visit: impl FnMut(usize, Column, Option<Column>),
     ) {
         let (x, z) = (a * 64, b * 64);
@@ -270,11 +284,11 @@ impl Terrain {
             let g = grain.row(z, probe);
             move |i, x| self.profile(x, z, [w(i), r(i), hills(i), g(i)], offset(x))
         };
-        for j in 0..=64 / step {
+        for j in north..=64 / step - south {
             let z = z + j * step;
             let base = row(z, 0);
             let shade = row(z + 3, 1);
-            for i in 0..=64 / step {
+            for i in west..=64 / step - east {
                 let x = x + i * step;
                 let c = base(i as usize, x);
                 let probe = (c.ground as i32 > SEA).then(|| shade(i as usize, x + 5));

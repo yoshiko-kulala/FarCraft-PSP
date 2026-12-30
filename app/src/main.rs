@@ -7,9 +7,15 @@ mod graphics;
 mod replay;
 mod scene;
 const RENDER: &str = env!("FC_RENDER");
-/// Isolate the detail mesher while holding all horizon choices fixed.
-fn horizon_renderer() -> &'static str {
+/// Both perimeter trials use the same mesher, prediction and publication rules.
+fn detail_renderer() -> &'static str {
     match RENDER {
+        "splice-perimeter" | "splice-neighbors" => "splice-next-crest",
+        other => other,
+    }
+}
+fn horizon_renderer() -> &'static str {
+    match detail_renderer() {
         "splice-fused"
         | "splice-crest"
         | "splice-arrival"
