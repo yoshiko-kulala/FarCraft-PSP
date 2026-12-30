@@ -802,6 +802,30 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_tower_reference(row, bad)
 
+    def test_tower_lines_check_visible_rock_and_ignore_alpha_and_padding(self):
+        from record import cutter_images
+        counts = {f"cutter_{i}_switches": i for i in range(3)}
+        a = bytearray(512 * 272 * 4)
+        b = a.copy()
+        b[4*(512*140+100)+3] = 255
+        b[4*(512*140+500)] = 255
+        b[4*(512*140+230)+1] = 8
+        b[4*(512*140+370)+2] = 16
+        c = b.copy()
+        c[4*(512*140+370)+2] = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "frames.rgba"
+            path.write_bytes(a+b+c)
+            self.assertEqual(cutter_images(path, counts, 3), [0, 1, 2])
+            for n in (2, 4):
+                with self.assertRaises(ValueError):
+                    cutter_images(path, counts, n)
+            for value in (16, 17):
+                c[4*(512*140+370)+2] = value
+                path.write_bytes(a+b+c)
+                with self.assertRaises(ValueError):
+                    cutter_images(path, counts, 3)
+
     def test_tower_cannot_repeat_or_change_load_on_psp(self):
         for view in ("tower", "tower-pass", "tower-lines"):
             self.check_tower_args(view)

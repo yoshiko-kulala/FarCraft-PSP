@@ -6,11 +6,14 @@ use crate::{
 };
 use alloc::{rc::Rc, vec::Vec};
 
+#[cfg(feature = "fair-edits")]
+const EDIT_CREDIT: u32 = 6;
+
 // Bound the head start for idle slots and repeated edits. Keep the full
 // waiting time while a replacement is queued, including cancelled jobs.
 #[cfg(feature = "fair-edits")]
 fn cap_edit_credit(last: u32, now: u32) -> u32 {
-    now.wrapping_sub(now.wrapping_sub(last).min(6))
+    now.wrapping_sub(now.wrapping_sub(last).min(EDIT_CREDIT))
 }
 
 /// Preparation time in microseconds. Issue one allowance at the start of
@@ -584,7 +587,11 @@ impl Stream {
                 // the resident may already look right. This is only a bounded
                 // scheduling hint, never permission to skip a rebuild.
                 let age = self.stats.generated.wrapping_sub(slot.last_edit);
-                let credit = age.min(65535) as i32 + 3 * i32::from(slot.unpaired);
+                // The alternation hint is for recent, recurring work. At
+                // equal full credit keep positional priority, even if a
+                // second edit cancelled a staged mesh before its first swap.
+                let promote = slot.unpaired || age >= EDIT_CREDIT;
+                let credit = age.min(65535) as i32 + 3 * i32::from(promote);
                 score + credit * 4096
             } else {
                 score

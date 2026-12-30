@@ -28,6 +28,36 @@ def tower_movie(log, run, reference):
     return row
 
 
+def cutter_images(raw, tower, frames):
+    """Check the three visible machines independently of their delivery totals."""
+    # These rectangles enclose the three rock faces and their shadows in the
+    # fixed seed-7 camera. Ignore PSP framebuffer alpha and the 32 padded columns.
+    boxes = ((96, 120), (226, 246), (355, 382))
+    changes = [0] * 3
+    previous = [None] * 3
+    states = [set() for _ in boxes]
+    size = 512 * 272 * 4
+    with raw.open("rb") as source:
+        for _ in range(frames):
+            frame = source.read(size)
+            if len(frame) != size:
+                raise ValueError("incomplete cutter frame")
+            for i, (left, right) in enumerate(boxes):
+                tile = b"".join(frame[(512*y + left)*4:(512*y + right)*4] for y in range(138, 165))
+                rgb = (tile[0::4], tile[1::4], tile[2::4])
+                changes[i] += int(previous[i] is not None and previous[i] != rgb)
+                previous[i] = rgb
+                states[i].add(rgb)
+        if source.read(1):
+            raise ValueError("unexpected extra cutter frame")
+    for i, count in enumerate(changes):
+        # The first visible image can predate the first mesh publication.
+        switches = tower[f"cutter_{i}_switches"]
+        if len(states[i]) > 2 or count not in (switches, switches + 1):
+            raise ValueError(f"cutter {i} pixels disagree with mesh deliveries")
+    return changes
+
+
 def terrain_metrics(log, profile):
     """Check the sizes actually resident in the movie renderer."""
     rows = [line.split()[2:] for line in log.splitlines() if line.startswith("FC MOVIE ")]
@@ -274,6 +304,9 @@ def main():
                 (counts,) = [line.split()[3:] for line in raw_log.splitlines()
                              if line.startswith(f"PV {run} CUTTERS ")]
                 metrics["tower"].update(cutter_metrics(counts, metrics["frames"]))
+                metrics["cutter_image_changes"] = cutter_images(raw, metrics["tower"], metrics["frames"])
+                if args.renderer == "sky-fair" and min(metrics["cutter_image_changes"]) < 2:
+                    raise ValueError("a stone cutter never completed a visible cycle")
         if args.renderer in ("postwait", "postwait30"):
             metrics.update(postwait_metrics(raw_log, metrics["frames"]))
         if args.coverage:
