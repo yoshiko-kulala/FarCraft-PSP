@@ -132,6 +132,7 @@ unsafe fn benchmark() {
             | "tower-pass"
             | "tower-lines"
             | "tower-unload"
+            | "tower-water"
     ) {
         farcraft::terrain::Terrain::islands(seed)
     } else {
@@ -179,7 +180,13 @@ unsafe fn benchmark() {
         let scene = landscape.as_mut().unwrap();
         if matches!(
             VIEW,
-            "workshop" | "relamp" | "tower" | "tower-pass" | "tower-lines" | "tower-unload"
+            "workshop"
+                | "relamp"
+                | "tower"
+                | "tower-pass"
+                | "tower-lines"
+                | "tower-unload"
+                | "tower-water"
         ) {
             let g = session.as_ref().unwrap();
             scene.preload_with(
@@ -356,7 +363,7 @@ unsafe fn benchmark() {
                 #[cfg(feature = "tower")]
                 if matches!(
                     VIEW,
-                    "tower" | "tower-pass" | "tower-lines" | "tower-unload"
+                    "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water"
                 ) {
                     return tower.input(tick);
                 }
@@ -667,6 +674,21 @@ unsafe fn benchmark() {
             let stream = landscape.as_ref().unwrap().stream.as_ref().unwrap();
             line.clear();
             writeln!(line, "PV {RUN} RECALL {}", stream.stats.recalled).unwrap();
+            emit(&line);
+        }
+        #[cfg(feature = "shallows")]
+        {
+            let s = &landscape.as_ref().unwrap().shallows;
+            line.clear();
+            writeln!(
+                line,
+                "PV {RUN} SHALLOWS 4 {} {} {} {}",
+                s.beds.len(),
+                s.surfaces.len(),
+                s.bytes(),
+                s.fallbacks
+            )
+            .unwrap();
             emit(&line);
         }
         if SCENE == "build" {

@@ -815,6 +815,19 @@ class AutomationTest(unittest.TestCase):
             log = raw.replace("169 0 0", "208 0 0").replace("PV abc US", f"PV abc RECALL {n}\nPV abc US")
             return parse(log, "abc", "build", "head", 4, "walk", view="tower", renderer="sky-cycle")
 
+        def channel(values):
+            log = raw.replace("169 0 0", "208 0 0").replace(
+                "PV abc US", f"PV abc RECALL 19\nPV abc SHALLOWS {values}\nPV abc US")
+            return parse(log, "abc", "build", "head", 4, "walk",
+                         view="tower-water", renderer="sky-shallows")
+
+        self.assertEqual(channel("4 36 18 8192 0")["water_vertices"], 18)
+        for bad in ("8 36 18 8192 0", "4 36 0 8192 0", "4 0 18 8192 0",
+                    "4 36 18 8192 1", "4 36 17 8192 0", "4 36 18 64 0",
+                    "4 36 18 262145 0", "4 36 18 8192"):
+            with self.assertRaises(ValueError):
+                channel(bad)
+
         def cutters(values, published=59, reuse=None, renderer=None):
             log = raw.replace("169 0 0", f"{169+published} 0 0").replace("PV abc US", f"PV abc CUTTERS {values}\nPV abc US")
             if reuse is not None:
@@ -917,7 +930,7 @@ class AutomationTest(unittest.TestCase):
                 unload_metrics(counts, n)
 
     def test_tower_cannot_repeat_or_change_load_on_psp(self):
-        for view in ("tower", "tower-pass", "tower-lines", "tower-unload"):
+        for view in ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water"):
             self.check_tower_args(view)
 
     def check_tower_args(self, view):
@@ -927,6 +940,8 @@ class AutomationTest(unittest.TestCase):
                 "--duration", "4", "--partition-mib", "55"]
         if view == "tower-lines":
             argv += ["--renderer", "sky-fair"]
+        if view == "tower-water":
+            argv += ["--renderer", "sky-shallows"]
         for flags in (["--repeat", "2"], ["--capture"], ["--seed", "8"], ["--duration", "10"],
                       ["--partition-mib", "24"], ["--terrain", "quality"], ["--scenario", "build"]):
             with patch.object(sys, "argv", argv + flags), patch.object(runner, "run_one") as run:

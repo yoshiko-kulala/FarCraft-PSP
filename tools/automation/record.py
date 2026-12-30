@@ -223,6 +223,9 @@ def main():
         parser.error("only flight recordings can exceed 15 seconds")
     if args.per_tick and not args.coverage:
         parser.error("per-tick recording requires coverage")
+    if (args.route == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
+            or args.renderer == "sky-shallows" and args.route != "tower-water"):
+        parser.error("select the water channel with sky-cycle or sky-shallows")
     if (args.route == "tower-lines" and args.renderer not in CUTTER_TRIALS
             or args.renderer in BANK_TRIALS and args.route != "tower-lines"):
         parser.error("select a matching tower-lines renderer")

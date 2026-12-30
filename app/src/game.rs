@@ -369,14 +369,18 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     let speed = libm::sqrtf(p.velocity[0] * p.velocity[0] + p.velocity[2] * p.velocity[2]).max(1.);
     if crate::scene::pool_walls_enabled() {
         scene.pool.refresh(game, p.base, p.eye());
-        #[cfg(feature = "shallows")]
-        scene.shallows.begin(
-            game,
-            p.base,
-            p.eye(),
-            if env!("FC_SHALLOWS") == "4" { 4 } else { 8 },
-        );
     }
+    #[cfg(feature = "shallows")]
+    scene.shallows.begin(
+        game,
+        p.base,
+        p.eye(),
+        if crate::RENDER == "sky-shallows" || env!("FC_SHALLOWS") == "4" {
+            4
+        } else {
+            8
+        },
+    );
     if !game.pending.is_empty() {
         scene.den = None;
         scene.edit_started.get_or_insert(clock());
@@ -1759,6 +1763,7 @@ pub unsafe fn movie() {
             | "tower-pass"
             | "tower-lines"
             | "tower-unload"
+            | "tower-water"
             | "underground"
             | "rail"
             | "railstep"
@@ -1785,7 +1790,7 @@ pub unsafe fn movie() {
     };
     match crate::MODE {
         #[cfg(feature = "tower")]
-        "tower" | "tower-pass" | "tower-lines" | "tower-unload" => {}
+        "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water" => {}
         "underground" => underground(&mut g),
         "rail" | "railstep" => rail_course(&mut g),
         "depot" => depot_course(&mut g),
@@ -1841,7 +1846,9 @@ pub unsafe fn movie() {
         } else {
             g.advance(dt, |tick| match crate::MODE {
                 #[cfg(feature = "tower")]
-                "tower" | "tower-pass" | "tower-lines" | "tower-unload" => trial.input(tick),
+                "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water" => {
+                    trial.input(tick)
+                }
                 "walk" | "geology" => Input::demo(tick),
                 "build" | "archive" | "workshop" => Input::build(tick),
                 "relamp" => farcraft::benchmark::lamp_input(tick),

@@ -1022,6 +1022,7 @@ impl Scene {
             "window"
                 | "sky-window"
                 | "sky-cycle"
+                | "sky-shallows"
                 | "sky-fair"
                 | "sky-bank"
                 | "sky-batch"

@@ -320,7 +320,7 @@ SEAM_TRACES = ("splice", "fringe", "splice-fringe", "splice-pack", "splice-align
 SEAM_MODES = (*SEAM_TRACES, "footprint", "splice-mask", "splice-rows")
 BANK_TRIALS = ("sky-bank", "sky-batch", "sky-initial")
 CUTTER_TRIALS = ("sky-window", "sky-fair", *BANK_TRIALS)
-TOWER_TRIALS = ("sky-limit", "sky-copy", "sky-merge", "sky-slabs", "sky-cycle", *CUTTER_TRIALS)
+TOWER_TRIALS = ("sky-limit", "sky-copy", "sky-merge", "sky-slabs", "sky-cycle", "sky-shallows", *CUTTER_TRIALS)
 LIGHTING = ("lamps", "roofs", "lit", "reach", "lightwork", "litmask", "retain", "stride", "strata", "late", "relight")
 TERRAIN_PROFILES = {"performance": (4, 512), "balanced": (6, 512), "quality": (8, 512), "extreme": (6, 1024)}
 FLIGHTS = ("summit", "high", "forest", "dive", "turn", "coast", "frontier")
@@ -380,6 +380,9 @@ def main():
         parser.error("command list diagnostics require PPSSPP and --view fixed")
     if args.renderer in TOWER_TRIALS and args.view not in TOWER_VIEWS:
         parser.error("tower experiments require a tower view")
+    if (args.view == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
+            or args.renderer == "sky-shallows" and args.view != "tower-water"):
+        parser.error("select the water channel with sky-cycle or sky-shallows")
     if (args.view == "tower-lines" and args.renderer not in CUTTER_TRIALS
             or args.renderer in BANK_TRIALS and args.view != "tower-lines"):
         parser.error("select a matching tower-lines renderer")

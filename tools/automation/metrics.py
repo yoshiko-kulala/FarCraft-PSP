@@ -112,7 +112,7 @@ def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
     return trace
 
 
-TOWER_VIEWS = ("tower", "tower-pass", "tower-lines", "tower-unload")
+TOWER_VIEWS = ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water")
 TOWER_FIELDS = ("tower_ticks", "tower_end", "upper", "lower", "plume", "grain", "basalt",
                 "nodes", "bodies", "blocked", "deferred", "ram_save_bytes", "tower_crc32")
 
@@ -246,13 +246,21 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 raise ValueError("missing cutter updates")
             result.update(cutter_metrics(rows.pop(1)[1:], result["frames"], result["generated"] - 169,
                                          batch=renderer in ("sky-batch", "sky-initial")))
-        if renderer in ("sky-cycle", "sky-bank", "sky-batch", "sky-initial"):
+        if renderer in ("sky-cycle", "sky-shallows", "sky-bank", "sky-batch", "sky-initial"):
             if rows[1][:1] != ["RECALL"] or len(rows[1]) != 2:
                 raise ValueError("missing mesh reuse count")
             count = int(rows.pop(1)[1])
             if not 0 < count <= result["generated"] - 169:
                 raise ValueError("invalid mesh reuse count")
             result["mesh_recalled"] = count
+        if renderer == "sky-shallows":
+            if view != "tower-water" or rows[1][:1] != ["SHALLOWS"]:
+                raise ValueError("missing water geometry")
+            radius, beds, tops, size, overflow = map(int, rows.pop(1)[1:])
+            if (radius != 4 or not 0 < beds <= 4096 or not 0 < tops <= 4096
+                    or beds % 3 or tops % 3 or not 24 * (beds + tops) <= size <= 256 * 1024 or overflow):
+                raise ValueError("incomplete or oversized water geometry")
+            result.update(water_radius=radius, bed_vertices=beds, water_vertices=tops, water_bytes=size)
     if scenario == "build":
         if rows[1][:1] != ["EDIT"]:
             raise ValueError("missing editing counters")

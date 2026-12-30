@@ -474,6 +474,19 @@ fn main() {
         let mut g = start();
         g.player.pos = [8.5, 83., 14.5];
         g.player.pitch = -0.24;
+        if path == "--tower-water" {
+            // Look into the running cutter's supply channel. Keep both
+            // falls, the rail line, and the rest of the island active.
+            g.player.base = [0, 0];
+            g.player.pos = [3.5, 83., 12.5];
+            g.player.yaw = 0.;
+            g.player.pitch = -0.72;
+            assert_eq!(g.block([1, 82, 10]), farcraft::fluid::WATER);
+            assert_eq!(g.block([2, 82, 10]), farcraft::fluid::STREAM);
+            assert_eq!(g.block([5, 82, 10]), farcraft::fluid::LAVA);
+            tower_reference(&args[2], g, path);
+            return;
+        }
         if matches!(path.as_str(), "--tower" | "--tower-pass") {
             tower_view(&mut g);
             tower_reference(&args[2], g, path);
