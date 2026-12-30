@@ -668,9 +668,13 @@ def main():
                 raise ValueError("recovered seat differs from clean reload")
             root = Path(tmp) / "PSP"
         if args.tower_pack or groups & {"den", "unload", "machine", "quarry"}:
+            # build.sh can relink the same example with poll-depots while
+            # PPSSPP is running. Keep the event-driven oracle independent.
+            target = ROOT / "engine/target/demo-events"
             subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
-                            str(ROOT / "engine/Cargo.toml"), "--example", "foundry"], cwd=ROOT, check=True)
-            probe = ROOT / "engine/target/release/examples/foundry"
+                            str(ROOT / "engine/Cargo.toml"), "--target-dir", target,
+                            "--example", "foundry"], cwd=ROOT, check=True)
+            probe = target / "release/examples/foundry"
         if "quarry" in groups:
             root = Path(tmp) / "quarry" / "PSP"
             base = root / save_folder
