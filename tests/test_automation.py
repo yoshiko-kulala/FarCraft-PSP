@@ -438,6 +438,14 @@ class AutomationTest(unittest.TestCase):
         mine = fill + "FC TEAM 363 2 2 0 12 0\n"
         check_team_shore(fill, "fill")
         check_team_shore(mine, "mine")
+        for log, mode, qty in [(fill, "fill", 1), (mine, "mine", 2)]:
+            left = log + f"FC TEAM 625 1 {qty} 0 12 0\n"
+            check_team_shore(left, mode, leave=True)
+            check_team_shore(log.split("\n", 1)[1], mode, leave=True, host=False)
+            for stage in [log, left.replace("625", "99"), left.replace("625 1", "625 2"),
+                          left.replace(f"625 1 {qty}", "625 1 3")]:
+                with self.assertRaises(RuntimeError):
+                    check_team_shore(stage, mode, leave=True)
         for bad, mode in [(fill, "mine"), (mine, "fill"), (mine + "FC ROOM LOST\n", "mine"),
                           (mine.replace("363 2", "363 1"), "mine"),
                           (mine + "FC TEAM 381 2 3 0 12 0\n", "mine"), ("", "fill")]:

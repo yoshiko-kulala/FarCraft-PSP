@@ -579,7 +579,7 @@ def verify_team_shore(dest, first):
         check_shore_frames(raw, role == "host", first)
 
 
-def check_team_shore(log, first):
+def check_team_shore(log, first, *, leave=False, host=True):
     rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
             if line.startswith("FC TEAM ")]
     if not rows or "FC ROOM LOST" in log or any(
@@ -590,6 +590,12 @@ def check_team_shore(log, first):
     expected = [1] if first == "fill" else [1, 2]
     if [r[2] for r in rows if r[1] == 2] != expected or rows[-1][2] != expected[-1]:
         raise RuntimeError(f"unexpected shore inventory: {rows}")
+    # The room is still running when the visitor returns to their own island.
+    # A host staying in the room must recover the slot with unchanged stock.
+    seats = ([1] if host else []) + [2]*len(expected) + ([1] if host and leave else [])
+    if [row[1] for row in rows] != seats or any(
+            later[0] <= earlier[0] for earlier, later in zip(rows, rows[1:])):
+        raise RuntimeError(f"unexpected shore seat history: {rows}")
 
 
 def check_team_rack(log, *, leave=False, host=True):
@@ -729,6 +735,8 @@ def main():
                         help="travel far enough to leave a stationary guest behind")
     parser.add_argument("--cart-rejoin", action="store_true",
                         help="close and reopen the host room during a two-player ride")
+    parser.add_argument("--shore-leave", action="store_true",
+                        help="exit --team-shore after collection and wait for the host to recover the slot")
     parser.add_argument("--rack-leave", action="store_true",
                         help="leave --team-rack after mining, before the host confirms")
     parser.add_argument("--cart-frames", action="store_true",
@@ -748,6 +756,8 @@ def main():
     parser.add_argument("--exact", action="store_true", help="compare all edited cells and simulation bytes")
     options = parser.parse_args()
     options.stock |= options.stock_drain
+    if options.shore_leave and not options.team_shore:
+        parser.error("--shore-leave requires --team-shore")
     if options.rack_leave and not options.team_rack:
         parser.error("--rack-leave requires --team-rack")
     if (options.team_mining or options.team_rack or options.team_shore) and options.players != 2:
@@ -963,7 +973,7 @@ def main():
                             keys += (",17:64:0.12,17.5:1:0.12,18:256:0.12,18.4:512:0.12,"
                                      "18.8:512:0.12,19.2:512:0.12,19.6:64:0.12,20:8:0.12,"
                                      "21:16384:0.12,22:512:0.12")
-                        keys += ",19.8:8:0.1" if options.rack_leave else ",24:8:0.1"
+                        keys += ",19.8:8:0.1" if options.rack_leave or options.shore_leave else ",24:8:0.1"
                     keys += ",28:16:0.1,28.4:16384:0.1"
                     moments = [9, 13, 16, 19.9, 20.5, 23, 26]
                     if options.team_shore:
@@ -1106,7 +1116,7 @@ def main():
                 continue
             if options.team:
                 if options.team_shore:
-                    check_team_shore(log, options.team_shore)
+                    check_team_shore(log, options.team_shore, leave=options.shore_leave, host=role == "host")
                 elif options.team_rack:
                     events = check_team_rack(log, leave=options.rack_leave, host=role == "host")
                     print(role, "shared rack ticks", events)
@@ -1124,7 +1134,7 @@ def main():
                     if options.team_rack:
                         args = ["--team-rack"]
                     extra = list(map(str, events)) if options.team_rack else []
-                    if options.rack_leave:
+                    if options.rack_leave or options.shore_leave:
                         extra.append("--lost")
                     subprocess.run([ROOT / "engine/target/release/examples" / fixture, *args,
                                     directory / "C.FCS", directory / "D.FCS", *extra], check=True)

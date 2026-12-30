@@ -46,16 +46,25 @@ fn beach() -> Game {
     g
 }
 
-fn replay_beach(g: &mut Game, bucket_first: bool, end: u32) {
+fn replay_beach(g: &mut Game, bucket_first: bool, end: u32, lost: bool) {
     use farcraft::{
-        crew::{Client, Host},
+        crew::{Client, Host, TIMEOUT},
         input::{Input, CROSS, DOWN, L, R},
     };
     let mut h = Host::team();
     let mut c = Client::team().with_mining();
     let mut v = Game::new(g.terrain);
+    // Lose all subsequent packets while the guest is still holding L.
+    // In the emulator the guest exits after seeing the new stock.
+    let stop = if !lost {
+        550
+    } else if bucket_first {
+        355
+    } else {
+        364
+    };
     for t in 1..=end {
-        if (100..550).contains(&t) {
+        if (100..stop).contains(&t) {
             let key = match t {
                 150 => DOWN,
                 200..227 => CROSS,
@@ -85,7 +94,7 @@ fn replay_beach(g: &mut Game, bucket_first: bool, end: u32) {
                 assert_eq!(v.hit.unwrap().cell, SEA);
                 assert_eq!(g.hit.unwrap().cell, SEA);
             }
-        } else if t == 550 {
+        } else if !lost && t == stop {
             h.leave(0);
         }
         let fill = if bucket_first { 354 } else { 375 };
@@ -96,6 +105,10 @@ fn replay_beach(g: &mut Game, bucket_first: bool, end: u32) {
                 ..Default::default()
             },
         );
+        if lost && t >= stop {
+            assert_eq!(h.active(0), t < stop + TIMEOUT - 1);
+            assert_eq!(g.block(SEA), 0);
+        }
         if t == 374 {
             assert_eq!(g.hit.unwrap().cell, [25, 22, 8]);
         }
@@ -114,9 +127,9 @@ fn replay_beach(g: &mut Game, bucket_first: bool, end: u32) {
 #[cfg(not(feature = "sea-refill"))]
 #[test]
 fn two_seats_contest_one_sea_cell() {
-    for first in [true, false] {
+    for (first, lost) in [(true, false), (false, false), (true, true), (false, true)] {
         let mut g = beach();
-        replay_beach(&mut g, first, 697);
+        replay_beach(&mut g, first, 697, lost);
         let bytes = save::encode(&g, 2);
         save::decode(&bytes).unwrap().restore(&mut g);
         assert!(bytes == save::encode(&g, 2));
@@ -203,7 +216,12 @@ fn main() {
         assert!(snap.ticks > 600 && snap.ticks < 1800);
         let action = match trial {
             Trial::Shore(first) => {
-                replay_beach(&mut g, first, snap.ticks - 1);
+                replay_beach(
+                    &mut g,
+                    first,
+                    snap.ticks - 1,
+                    args.next_if(|arg| arg == "--lost").is_some(),
+                );
                 println!(
                     "coast {} ticks, WATER {} BUCKET {} WATER PAIL {}",
                     g.ticks,
