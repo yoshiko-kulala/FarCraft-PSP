@@ -18,6 +18,7 @@ pub struct Room {
     pub players: u8,
     pub packed: bool,
     pub bounds: bool,
+    pub mining: bool,
     seen: u32,
 }
 impl Room {
@@ -55,6 +56,14 @@ pub fn body_details(details: [u8; 12]) -> [u8; 13] {
     b[..12].copy_from_slice(&details);
     b[12] = 3;
     b
+}
+
+// Team only. Send before the older bounds and room details so a new
+// guest can choose the progress layout without excluding older guests.
+pub fn mining_details(number: u16, players: usize) -> [u8; 13] {
+    let mut packet = body_details(team_details(number, players));
+    packet[12] = 4;
+    packet
 }
 
 #[derive(Default)]
@@ -106,8 +115,9 @@ impl Lobby {
         };
         let (number, players) = match body {
             [] => (0, 0),
-            &[a, b, n] | &[a, b, n, 2 | 3] if n > 0 && n as usize <= SEATS + 1 => {
-                if self.team && body.get(3) == Some(&2) {
+            &[a, b, n] | &[a, b, n, 2..=4] if n > 0 && n as usize <= SEATS + 1 => {
+                if (self.team && body.get(3) == Some(&2)) || (!self.team && body.get(3) == Some(&4))
+                {
                     return false;
                 }
                 let number = u16::from_le_bytes([a, b]);
@@ -119,12 +129,14 @@ impl Lobby {
             _ => return false,
         };
         let packed = body.get(3) == Some(&2);
-        let bounds = body.get(3) == Some(&3);
+        let mining = body.get(3) == Some(&4);
+        let bounds = mining || body.get(3) == Some(&3);
         if let Some(room) = self.rooms.iter_mut().find(|r| r.address == address) {
             room.seen = now;
             if number != 0 {
                 room.packed = packed || (room.number == number && room.packed);
                 room.bounds = bounds || (room.number == number && room.bounds);
+                room.mining = mining || (room.number == number && room.mining);
                 room.number = number;
                 room.players = players;
             }
@@ -135,6 +147,7 @@ impl Lobby {
                 players,
                 packed,
                 bounds,
+                mining,
                 seen: now,
             });
         } else {
@@ -147,6 +160,35 @@ impl Lobby {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mining_advertisement_is_scoped_to_the_selected_team_and_rechecked() {
+        let mut lobby = Lobby::team();
+        let address = [1; 6];
+        let details = mining_details(1313, 2);
+        assert!(lobby.observe(1, address, &details));
+        assert!(lobby.observe(2, address, &body_details(team_details(1313, 2))));
+        assert!(lobby.observe(3, address, &team_details(1313, 2)));
+        assert!(lobby.current().unwrap().mining);
+        assert!(lobby.current().unwrap().bounds);
+        assert!(lobby.observe(4, address, &team_details(1414, 2)));
+        assert!(!lobby.current().unwrap().mining);
+        let mut check = Recheck::default();
+        let selected = Some(address);
+        assert_eq!(
+            check.observe(5, selected, address, TEAM_BEACON, true),
+            Notice::Query
+        );
+        assert_eq!(
+            check.observe(6, selected, [2; 6], &details, true),
+            Notice::Ignore
+        );
+        assert_eq!(
+            check.observe(7, selected, address, &details, true),
+            Notice::Mining
+        );
+        assert!(check.fallback(TIMEOUT_US).is_none());
+    }
+
     #[test]
     fn optional_bounds_survive_legacy_details_but_not_a_new_island() {
         for team in [false, true] {
@@ -165,7 +207,7 @@ mod tests {
             let room = lobby.current().unwrap();
             assert!(room.bounds && !room.packed);
             let mut invalid = body_details(old);
-            invalid[12] = 4;
+            invalid[12] = if team { 5 } else { 4 };
             assert!(!lobby.observe(4, address, &invalid));
             assert!(lobby.observe(5, address, &make(1235, 1)));
             assert!(!lobby.current().unwrap().bounds);
@@ -273,6 +315,7 @@ pub enum Notice {
     Ignore,
     Query,
     Bounds,
+    Mining,
 }
 
 impl Recheck {
@@ -303,11 +346,14 @@ impl Recheck {
                 } else {
                     Lobby::default()
                 };
-                if fresh.observe(now, sender, packet)
-                    && fresh.current().is_some_and(|room| room.bounds)
-                {
+                fresh.observe(now, sender, packet);
+                if let Some(room) = fresh.current().filter(|r| r.bounds) {
                     self.0 = None;
-                    return Notice::Bounds;
+                    return if room.mining {
+                        Notice::Mining
+                    } else {
+                        Notice::Bounds
+                    };
                 }
                 Notice::Ignore
             }

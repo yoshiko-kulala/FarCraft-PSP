@@ -550,15 +550,10 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             sky::rect(108, 201, game.life.food as i32 * 3, 4, 0xff74d4f8);
             sky::rect(173, 201, game.life.breath as i32 * 2 / 5, 4, 0xfffce380);
         }
-        if let Some(m) = game.mining {
+        let progress = game.mining_percent();
+        if progress != 0 {
             sky::rect(215, 152, 50, 3, 0xff35271e);
-            sky::rect(
-                215,
-                152,
-                50 * m.ticks as i32 / game.mining_time(m.material) as i32,
-                3,
-                0xff80dcff,
-            );
+            sky::rect(215, 152, i32::from(progress) / 2, 3, 0xff80dcff);
         }
         if !game.building
             && p.mode == Mode::Walk

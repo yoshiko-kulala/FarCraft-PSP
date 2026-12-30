@@ -16,6 +16,7 @@ use core::mem::swap;
 // one neighbour each. At a vertical boundary the epsilon in Player::bounds
 // can move the lower limit up one cell. Keep that case distinct.
 const BOUNDS: u32 = u32::from_le_bytes(*b"FCN3");
+const TEAM_MINING: u32 = u32::from_le_bytes(*b"FCT3");
 const TEAM_BOUNDS: u32 = u32::from_le_bytes(*b"FCT2");
 
 fn pack_body(p: edit::Cell, (lo, hi): (edit::Cell, edit::Cell)) -> u8 {
@@ -106,6 +107,7 @@ pub struct Seat {
     issued: u32,
     packed: bool,
     precise: bool,
+    mining: bool,
 }
 fn share(g: &mut Game, guest: &mut Game) {
     // Return ownership before another seat may act or a reply is sent.
@@ -196,7 +198,9 @@ impl Host {
     }
     pub fn accepts(&self, packet: &[u8]) -> bool {
         if self.team {
-            packet.starts_with(b"FCT1") || packet.starts_with(b"FCT2")
+            packet.starts_with(b"FCT1")
+                || packet.starts_with(b"FCT2")
+                || packet.starts_with(b"FCT3")
         } else {
             packet.starts_with(b"FCN1")
                 || packet.starts_with(b"FCN3")
@@ -474,8 +478,9 @@ impl Host {
             return None;
         }
         let s = self.seats.get_mut(id)?;
-        let precise = matches!(version, BOUNDS | TEAM_BOUNDS);
-        let switching = precise != s.precise;
+        let mining = version == TEAM_MINING;
+        let precise = matches!(version, BOUNDS | TEAM_BOUNDS | TEAM_MINING);
+        let switching = precise != s.precise || mining != s.mining;
         // Change layout only with a fresh, unpaged request. A retry
         // cannot reinterpret any bytes of a previously queued revision.
         if switching && (page != 0 || ack != 0) {
@@ -525,12 +530,24 @@ impl Host {
             let v = s.visitor.as_mut()?;
             s.revision = s.revision.wrapping_add(1).max(1);
             share(g, v);
-            s.sent_view = BuildView::at(v, v.crosshair());
+            let hit = v.crosshair();
+            s.sent_view = BuildView::at(v, hit);
+            // 0 idle, 1 held, 2..100 held with 1..99 percent progress.
+            // A later seat may have interposed a closer block.
+            let dig = if mining && v.digging() {
+                1 + if hit == v.hit { v.mining_percent() } else { 0 }
+            } else {
+                0
+            };
             let bytes = save::encode(v, s.revision);
             share(g, v);
             let mut payload = Vec::new();
             v.panel.put(&mut payload);
             (v.cursor as u8).put(&mut payload);
+            s.mining = mining;
+            if mining {
+                dig.put(&mut payload);
+            }
             (v.visitors.len() as u8).put(&mut payload);
             s.precise = precise;
             for (i, x) in v.visitors.iter().enumerate() {
@@ -663,6 +680,7 @@ fn unpack(base: &[u8], mut data: &[u8], full: &mut Vec<u8>) -> Result<(), Error>
 pub struct Client {
     team: bool,
     precise: bool,
+    mining: bool,
     seq: u32,
     received: u32,
     pub revision: u32,
@@ -693,10 +711,18 @@ impl Client {
         self.precise = true;
         self
     }
+    /// Selected only by a team guest after the host advertises FCT3.
+    pub fn with_mining(mut self) -> Self {
+        assert!(self.team);
+        self.mining = true;
+        self.with_bounds()
+    }
     pub fn request(&mut self, pad: Input) -> Vec<u8> {
         self.seq = self.seq.wrapping_add(1).max(1);
         let mut b = Vec::new();
-        (if self.precise {
+        (if self.mining {
+            TEAM_MINING
+        } else if self.precise {
             if self.team {
                 TEAM_BOUNDS
             } else {
@@ -721,6 +747,7 @@ impl Client {
     pub fn reconnect_classic(&mut self) {
         self.allow_pack = false;
         self.precise = false;
+        self.mining = false;
         self.reconnect();
     }
     pub fn reconnect(&mut self) {
@@ -743,7 +770,8 @@ impl Client {
     fn receive(&mut self, g: &mut Game, mut r: &[u8], cold: bool) -> Result<bool, Error> {
         use Error::Invalid;
         let packed = match u32::read(&mut r)? {
-            TEAM_BOUNDS if self.precise && self.team => false,
+            TEAM_MINING if self.mining => false,
+            TEAM_BOUNDS if self.precise && self.team && !self.mining => false,
             BOUNDS if self.precise && !self.team => false,
             TEAM if !self.precise && self.team => false,
             MAGIC if !self.precise && !self.team => false,
@@ -794,6 +822,10 @@ impl Client {
         let mut r = &self.partial[..];
         let panel = bool::read(&mut r)?;
         let cursor = u8::read(&mut r)? as usize;
+        let dig = if self.mining { u8::read(&mut r)? } else { 0 };
+        if dig > 100 || (panel && dig != 0) {
+            return Err(Invalid);
+        }
         let n = u8::read(&mut r)? as usize;
         if cursor >= crate::inventory::PACK_LEN || n > SEATS {
             return Err(Invalid);
@@ -838,7 +870,10 @@ impl Client {
             full.extend_from_slice(&r[cut..]);
         }
         let snap = save::decode_for(&full, Some(&visitors))?;
-        if snap.sequence != self.assembling || snap.bag.creative == self.team {
+        if snap.sequence != self.assembling
+            || snap.bag.creative == self.team
+            || (dig != 0 && !snap.building)
+        {
             return Err(Invalid);
         }
         let prev = core::mem::take(&mut g.edits);
@@ -864,6 +899,8 @@ impl Client {
         g.sun_offset = snap.sun_offset;
         g.ticks = snap.ticks;
         g.hit = g.crosshair();
+        g.mining = None;
+        g.guest_mining = dig.checked_sub(1);
         g.pending = pending;
         g.paused = false;
         g.peer_bounds = bounds;

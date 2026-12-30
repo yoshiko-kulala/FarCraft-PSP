@@ -271,6 +271,9 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                         rooms::details(number, players)
                     };
                     if !tracing {
+                        if team {
+                            link.send(addr, &rooms::mining_details(number, players));
+                        }
                         link.send(addr, &rooms::body_details(info));
                     }
                     link.send(addr, &info);
@@ -323,6 +326,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                                 continue;
                             }
                             rooms::Notice::Bounds => client = client.with_bounds(),
+                            rooms::Notice::Mining => client = client.with_mining(),
                         }
                     }
                     found = Some(addr);
@@ -342,10 +346,12 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                             if tracing && b.starts_with(b"FCN2") {
                                 deltas += 1;
                             }
+                            let mining = b.starts_with(b"FCT3");
+                            let bounds = mining || b.starts_with(b"FCN3") || b.starts_with(b"FCT2");
                             if !refreshed {
                                 received_at = Some(clock());
                                 emit("FC ROOM JOINED\n");
-                                if b.starts_with(b"FCN3") || b.starts_with(b"FCT2") {
+                                if bounds {
                                     emit("FC ROOM BOUNDS\n");
                                 }
                             } else if lost {
@@ -353,9 +359,12 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                                 // Never connect that pose to the resumed room.
                                 scene.fleet = Default::default();
                                 emit("FC ROOM RESUMED\n");
-                                if b.starts_with(b"FCN3") || b.starts_with(b"FCT2") {
+                                if bounds {
                                     emit("FC ROOM RENEWED\n");
                                 }
+                            }
+                            if mining && (!refreshed || lost) {
+                                emit("FC ROOM MINING\n");
                             }
                             lost = false;
                             // The returning host may have loaded a different
@@ -513,6 +522,8 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                         // unanswered query keeps the original room format.
                         if auto && room.packed {
                             client = Client::packed();
+                        } else if !tracing && room.mining {
+                            client = client.with_mining();
                         } else if !tracing && room.bounds {
                             client = client.with_bounds();
                         }

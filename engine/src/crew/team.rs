@@ -444,6 +444,67 @@ mod tests {
     }
 
     #[test]
+    fn only_the_mining_layout_carries_a_bar_and_it_cannot_charge_a_dig() {
+        use crate::input::L;
+        let (mut g, mut h, mut c, mut v) = miners(998);
+        c.reconnect_classic();
+        c = c.with_mining();
+        sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+        assert!(!v.digging());
+        assert_eq!(v.peer_bounds.len(), 1);
+        for t in 1..45 {
+            sync(&mut h, &mut g, &mut c, &mut v, 0, L);
+            h.tick(&mut g, Input::default());
+            sync(&mut h, &mut g, &mut c, &mut v, 0, L);
+            assert!(v.digging());
+            assert_eq!(u16::from(v.mining_percent()), t * 100 / 45);
+            assert_eq!(v.mining, None);
+        }
+        h.tick(&mut g, Input::default());
+        sync(&mut h, &mut g, &mut c, &mut v, 0, L);
+        assert!(v.digging());
+        assert_eq!(v.mining_percent(), 0);
+        assert_eq!(v.bag.count(12), 999);
+        assert_eq!(v.hit.unwrap().cell, [0, 82, -5]);
+        let saved = save::encode(&v, 1);
+        c.reconnect_classic();
+        c = c.with_bounds();
+        sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+        assert!(!v.digging());
+        assert_eq!(v.guest_mining, None);
+        assert_eq!(save::encode(&v, 1), saved);
+        assert_eq!(v.peer_bounds.len(), 1);
+    }
+
+    #[test]
+    fn guest_keeps_previous_world_on_invalid_progress_or_changed_layout() {
+        let (mut g, mut h, mut c, mut v) = miners(1);
+        c.reconnect_classic();
+        c = c.with_mining();
+        sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+        let original = save::encode(&v, 1);
+        h.tick(&mut g, Input::default());
+        for invalid in [101, 255] {
+            let mut page = h.reply(&mut g, 0, &c.request(Input::default())).unwrap();
+            assert!(page.starts_with(b"FCT3"));
+            page[18 + 2] = invalid;
+            let mut next = c.accept(&mut v, &page);
+            while next == Ok(false) {
+                let mut request = c.request(Input::default());
+                request[..4].copy_from_slice(b"FCT2");
+                assert!(h.reply(&mut g, 0, &request).is_none());
+                let data = h.reply(&mut g, 0, &c.request(Input::default())).unwrap();
+                next = c.accept(&mut v, &data);
+            }
+            assert_eq!(next, Err(save::Error::Invalid));
+            assert_eq!(save::encode(&v, 1), original);
+            assert_eq!(v.guest_mining, None);
+        }
+        sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+        assert_eq!(v.ticks, g.ticks);
+    }
+
+    #[test]
     fn two_guests_cannot_fill_the_last_empty_bucket_twice() {
         use crate::{
             fluid::WATER,

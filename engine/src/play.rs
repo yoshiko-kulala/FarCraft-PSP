@@ -122,6 +122,8 @@ pub struct Game {
     pub sprint: crate::flight::Sprint,
     pub life: crate::life::Life,
     pub mining: Option<Mining>,
+    // A received bar is visual only. It can never advance a local dig.
+    pub(crate) guest_mining: Option<u8>,
     aim_dirty: bool,
     pub sim: crate::dynamics::Sim,
     pub world: usize,
@@ -182,6 +184,7 @@ impl Game {
             life: Default::default(),
             sprint: Default::default(),
             mining: None,
+            guest_mining: None,
             aim_dirty: false,
             world: 0,
             save_target: 0,
@@ -425,7 +428,14 @@ impl Game {
             && !self.bag.creative
             && !self.panel
             && !self.paused
-            && self.old & !self.consumed_buttons & (L | R) == L
+            && (self.guest_mining.is_some() || self.old & !self.consumed_buttons & (L | R) == L)
+    }
+    pub fn mining_percent(&self) -> u8 {
+        self.guest_mining.unwrap_or_else(|| {
+            self.mining.map_or(0, |m| {
+                (100 * u16::from(m.ticks) / u16::from(self.mining_time(m.material))) as u8
+            })
+        })
     }
     fn dig(&mut self, cell: edit::Cell) -> bool {
         let material = self.block(cell);
