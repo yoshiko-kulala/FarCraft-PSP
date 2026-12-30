@@ -20,6 +20,8 @@ cd FarCraft-PSP
 
 Open **`build/demo/EBOOT.PBP`** in PPSSPP, or copy it into a new `PSP/GAME/FARCRAFT/` folder on a homebrew-capable PSP. The build argument is the world seed. The separate `build/demo/farcraft-psp.prx` is a short PSPLink test that unloads itself.
 
+For the optional PPSSPP terrain preview, run `FC_SCENE=play FC_RENDER=splice-quads ./tools/setup/build.sh rust ppsspp 1` and open `build/preview-ppsspp/EBOOT.PBP` in PPSSPP. This build keeps 13×13 detailed chunks and a 512 m horizon. It uses its own three islands under `ms0:/PSP/FARCRAFT_PREVIEW`. To return to the standard renderer and saves, open `build/demo/EBOOT.PBP`. [Timed comparisons (ja)](docs/benchmarks/60fps.md#操作中の画面交換と同じ視点の比較) include missed refreshes while building. The preview is for PPSSPP only.
+
 The PBP adds 15 original patterns to distinguish rails, crates and machinery. Run `FC_EQUIPMENT=classic ./tools/setup/demo.sh 7` to build it with the earlier textures. The short PSPLink build always uses the earlier textures.
 
 Rooms with many PEARL lights update nearby shadows when you build. To compare the original lighting code, use `FC_LIGHTING=classic ./tools/setup/demo.sh 7`. The short PSPLink build keeps the earlier settings.
