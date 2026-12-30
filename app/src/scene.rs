@@ -70,6 +70,7 @@ pub struct Scene {
     pub junction: Option<farcraft::rail::Junction>,
     pub kiln: Option<farcraft::life::Kiln>,
     pub sorter: Option<farcraft::depot::Sorter>,
+    pub den: Option<(farcraft::edit::Cell, u32, farcraft::wild::DenInfo)>,
     pub detail_warning: bool,
     pub placement_hint: Option<&'static str>,
     pub fleet: farcraft::rail::model::Fleet,
@@ -135,6 +136,7 @@ impl Scene {
             junction: None,
             kiln: None,
             sorter: None,
+            den: None,
             detail_warning: false,
             placement_hint: None,
             fleet: Default::default(),
@@ -254,6 +256,7 @@ impl Scene {
         }
     }
     fn reset_overlays(&mut self) {
+        self.den = None;
         self.pool = Default::default();
         self.edit_started = None;
         self.copies = None;

@@ -15,6 +15,25 @@ use alloc::vec::Vec;
 pub const TUFT: u8 = 5;
 pub const KEEL: u8 = 6;
 pub const MAX_WILD: usize = 48;
+pub const DEN_LIGHT_LIMIT: u8 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DenState {
+    Sleeping,
+    Powered,
+    Blocked,
+    Bright,
+    Occupied,
+    Full,
+    Ready,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DenInfo {
+    pub power: u8,
+    pub light: Option<u8>,
+    pub state: DenState,
+}
 fn distance(a: Cell, b: Cell) -> i32 {
     (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs()
 }
@@ -22,17 +41,61 @@ pub fn creature(b: &Body) -> bool {
     matches!(b.kind, KEEL | TUFT)
 }
 impl Game {
-    pub fn wild(&mut self, p: Cell, kind: u8) -> bool {
-        if !matches!(kind, TUFT | KEEL)
-            || self.occupied(p)
-            || !matches!(self.block(p), 0 | 62)
-            || self
-                .sim
-                .active(self.player.base)
-                .filter(|b| creature(b))
-                .count()
-                >= MAX_WILD
+    fn wild_space(&self, p: Cell) -> Option<DenState> {
+        if self.occupied(p) {
+            Some(DenState::Occupied)
+        } else if !matches!(self.block(p), 0 | 62) {
+            Some(DenState::Blocked)
+        } else if self
+            .sim
+            .active(self.player.base)
+            .filter(|b| creature(b))
+            .count()
+            >= MAX_WILD
         {
+            Some(DenState::Full)
+        } else {
+            None
+        }
+    }
+
+    fn den_light(&self, q: Cell) -> u8 {
+        Field::default().amount(self.terrain, &self.edits, q, self.sun())
+    }
+
+    /// Inspect the next possible spawn without consuming an event, allocating
+    /// an entity ID or setting the simulation's capacity warning.
+    pub fn den_info(&self, p: Cell) -> Option<DenInfo> {
+        if self.sim.node(p)?.kind != DEN {
+            return None;
+        }
+        let q = above(p);
+        let power = self.power(p);
+        let light = valid(q).then(|| self.den_light(q));
+        let state = if !awake(chunk(p), self.player.base) {
+            DenState::Sleeping
+        } else if power != 0 {
+            DenState::Powered
+        } else if light.is_none() || !matches!(self.block(q), 0 | 62) {
+            DenState::Blocked
+        } else if light.is_some_and(|v| v > DEN_LIGHT_LIMIT) {
+            DenState::Bright
+        } else if let Some(reason) = self.wild_space(q) {
+            reason
+        } else if self.sim.bodies >= MAX_BODIES || self.sim.issued == u32::MAX {
+            DenState::Full
+        } else {
+            DenState::Ready
+        };
+        Some(DenInfo {
+            power,
+            light,
+            state,
+        })
+    }
+
+    pub fn wild(&mut self, p: Cell, kind: u8) -> bool {
+        if !matches!(kind, TUFT | KEEL) || self.wild_space(p).is_some() {
             return false;
         }
         self.sim.spawn(Body {
@@ -44,10 +107,7 @@ impl Game {
     }
     pub(crate) fn den(&mut self, p: Cell) {
         let q = above(p);
-        if self.power(p) == 0
-            && valid(q)
-            && Field::default().amount(self.terrain, &self.edits, q, self.sun()) <= 4
-        {
+        if self.power(p) == 0 && valid(q) && self.den_light(q) <= DEN_LIGHT_LIMIT {
             self.wild(q, KEEL);
         }
         self.sim.schedule(p, 30);
@@ -291,6 +351,78 @@ mod tests {
             .active([0; 2])
             .any(|b| creature(b) && distance(b.cell, g.player.xyz()) > 1));
     }
+    #[test]
+    fn inspecting_a_den_distinguishes_obstacles_without_consuming_a_spawn() {
+        let mut g = Game::new(Terrain::islands(7));
+        let p = [-1, 80, 1];
+        let q = above(p);
+        let check = |g: &Game, state| {
+            let snapshot = crate::save::encode(g, 1);
+            let info = g.den_info(p).unwrap();
+            assert_eq!(info.state, state);
+            assert_eq!(info.power, g.power(p));
+            assert!(snapshot == crate::save::encode(g, 1));
+            info.light.unwrap()
+        };
+        assert!(g.den_info(p).is_none());
+        assert!(g.modify(p, DEN));
+        assert_eq!(check(&g, DenState::Bright), 15);
+        assert!(g.modify(above(q), 3));
+        assert_eq!(check(&g, DenState::Ready), 0);
+        assert!(g.modify([0, 81, 1], crate::light::PEARL));
+        assert!(check(&g, DenState::Bright) > DEN_LIGHT_LIMIT);
+        assert!(g.modify([0, 81, 1], 0));
+        assert!(g.modify(q, 3));
+        check(&g, DenState::Blocked);
+        assert!(g.modify(q, 0));
+        g.player.base = [-5, 0];
+        check(&g, DenState::Sleeping);
+        g.player.base = [0, 0];
+        g.visitors.push(q);
+        check(&g, DenState::Occupied);
+        g.visitors.clear();
+        assert!(g.modify(below(p), crate::pulse::LEVER));
+        assert!(g.interact(below(p)));
+        g.dynamics();
+        check(&g, DenState::Powered);
+        assert_eq!(g.sim.bodies, 0);
+        assert!(g.interact(below(p)));
+        g.dynamics();
+        g.dynamics();
+        assert_eq!(g.sim.bodies, 1);
+        let roof = [4, HEIGHT - 1, 2];
+        assert!(g.modify(roof, DEN));
+        assert_eq!(g.den_info(roof).unwrap().light, None);
+        assert_eq!(g.den_info(roof).unwrap().state, DenState::Blocked);
+    }
+
+    #[test]
+    fn den_inspection_agrees_at_the_light_and_population_limits() {
+        let p = [15, 83, 0];
+        let mut g = Game::new(Terrain::islands(7));
+        assert!(g.modify(p, DEN));
+        for (offset, light, state) in [
+            (12_000, DEN_LIGHT_LIMIT + 1, DenState::Bright),
+            (12_200, DEN_LIGHT_LIMIT, DenState::Ready),
+        ] {
+            g.sun_offset = offset;
+            let info = g.den_info(p).unwrap();
+            assert_eq!((info.light, info.state), (Some(light), state));
+            g.den(p);
+            assert_eq!(g.sim.bodies, usize::from(state == DenState::Ready));
+        }
+        assert_eq!(g.den_info(p).unwrap().state, DenState::Occupied);
+
+        let mut g = Game::new(Terrain::islands(7));
+        herd(&mut g, MAX_WILD as i32);
+        assert!(g.modify(p, DEN));
+        assert!(g.modify(above(above(p)), 3));
+        assert_eq!(g.den_info(p).unwrap().state, DenState::Full);
+        g.den(p);
+        assert_eq!(g.sim.bodies, MAX_WILD);
+        assert!(!g.sim.blocked);
+    }
+
     #[test]
     fn dark_den_obeys_lamp_and_power() {
         let mut g = Game::new(Terrain::islands(7));

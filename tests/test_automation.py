@@ -25,6 +25,24 @@ def sfo(keys):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_den_panel_requires_matching_signal_and_light(self):
+        from check_demo import check_den_pixels
+        frame = bytearray(480*272*3)
+        for y in range(12,74):
+            i=(y*480+292)*3
+            frame[i:i+12] = bytes.fromhex("f47975") * 4
+        for y in range(45,49):
+            i=(y*480+302)*3
+            frame[i:i+450] = (bytes.fromhex("f47975")*40 + b"\xff"*3
+                              + bytes.fromhex("f47975")*89 + bytes.fromhex("3a4659")*20)
+        check_den_pixels(frame, "lamp")
+        for case in ("live","wall","stop"):
+            with self.assertRaises(ValueError):
+                check_den_pixels(frame, case)
+        frame[(46*480+342)*3] = 0
+        with self.assertRaises(ValueError):
+            check_den_pixels(frame, "lamp")
+
     def test_junction_map_checks_the_direction_and_passenger_clearance(self):
         from check_demo import check_junction_pixels
         frame = bytearray(480*272*3)

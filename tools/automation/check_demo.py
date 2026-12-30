@@ -111,6 +111,38 @@ def verify_guard(folder, stock, group):
         check_guard_pixels(frame, hp, action)
 
 
+def check_den_pixels(frame, case):
+    if len(frame) != 480 * 272 * 3:
+        raise ValueError("incomplete den frame")
+    accent = {"live": ("65eba2", "80e3fc"), "stop": ("ffdc80",),
+              "wall": ("f47975",), "lamp": ("f47975",)}[case]
+    for y in range(12, 74):
+        begin = (y*480 + 292)*3
+        if frame[begin:begin+12] not in [bytes.fromhex(c)*4 for c in accent]:
+            raise ValueError(f"{case}: wrong den status color")
+    for y in range(45, 49):
+        for x in range(150):
+            rgb = "f47975" if case == "lamp" and x < 130 else "3a4659"
+            if x == 40:
+                rgb = "ffffff"
+            begin = (y*480 + 302+x)*3
+            if not frame.startswith(bytes.fromhex(rgb), begin):
+                raise ValueError(f"{case}: wrong den light at {x}, {y}")
+
+
+def verify_den(folder, case):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("FFmpeg missing, skipping den pixel checks", flush=True)
+        return
+    for stage in ("start", "middle", "end"):
+        frame = subprocess.check_output([ffmpeg, "-v", "error", "-i", folder / f"den-{case}-{stage}.png",
+                                         "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                         "-f", "rawvideo", "-"])
+        check_den_pixels(frame, case)
+    print(case, "den panel checked", flush=True)
+
+
 def check_sorter_pixels(frame, jammed):
     if len(frame) != 480 * 272 * 3:
         raise ValueError("incomplete filter frame")
@@ -211,7 +243,7 @@ def ascent_route(script, buttons, screens, prefix):
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     islands = ("7", "73", "971", "3419", "8111", "54321")
@@ -405,6 +437,25 @@ def main():
                 raise ValueError("recovery changed an input generation")
             if (dest / "ride-recovered.png").read_bytes() != (dest / "ride-resumed.png").read_bytes():
                 raise ValueError("recovered seat differs from clean reload")
+            root = Path(tmp) / "PSP"
+        if "den" in groups:
+            subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
+                            str(ROOT / "engine/Cargo.toml"), "--example", "foundry"], cwd=ROOT, check=True)
+            probe = ROOT / "engine/target/release/examples/foundry"
+            for case in ("live", "stop", "lamp", "wall"):
+                root = Path(tmp) / f"den-{case}" / "PSP"
+                base = root / save_folder
+                base.mkdir(parents=True)
+                a, b = base / "A.FCS", base / "B.FCS"
+                subprocess.run([probe, "--inspect-den", case, a], check=True)
+                run(f"den-{case}", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN),
+                    (4, DOWN), (4.3, CROSS), (4.6, CROSS), (9.4, START),
+                    (21.4, START), (21.7, DOWN), (22, DOWN), (22.3, DOWN), (22.6, CROSS),
+                    (23.4, START), (23.7, START), (24, UP), (24.3, CROSS)],
+                    [(t, f"den-{case}-{label}") for t, label in
+                     [(10.6, "start"), (15.4, "middle"), (21.1, "end"), (23.1, "save")]], 27)
+                subprocess.run([probe, "--inspect-den", case, a, b], check=True)
+                verify_den(dest, case)
             root = Path(tmp) / "PSP"
         if "sorting" in groups:
             build = ["cargo", "build", "--release", "--locked", "--manifest-path",

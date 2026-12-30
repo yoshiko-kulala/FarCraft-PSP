@@ -314,6 +314,60 @@ fn tower_reference(path: &str, mut continuous: Game, moving: bool) {
     }
 }
 
+const UPPER_DEN: [i32; 3] = [4, 89, 0];
+
+fn inspect_den(case: &str) -> Game {
+    use farcraft::wild::DenState;
+    let mut g = start();
+    g.player.pos = [4.5, 88., 3.5];
+    g.player.yaw = 0.;
+    g.player.pitch = -0.03;
+    g.building = true;
+    let want = match case {
+        "live" => DenState::Ready,
+        "stop" => {
+            assert!(g.interact(below(UPPER_DEN)));
+            DenState::Powered
+        }
+        "lamp" => {
+            assert!(g.modify([4, 91, 0], farcraft::light::PEARL));
+            DenState::Bright
+        }
+        "wall" => {
+            assert!(g.modify(above(UPPER_DEN), 3));
+            DenState::Blocked
+        }
+        _ => panic!("unknown den case"),
+    };
+    advance(&mut g, 18);
+    assert_eq!(g.hit.map(|h| h.cell), Some(UPPER_DEN));
+    let info = g.den_info(UPPER_DEN).unwrap();
+    println!("{case} {info:?} boxes={:?}", chests(&g));
+    assert_eq!(info.state, want);
+    g
+}
+
+#[test]
+fn inspect_both_levels_when_the_upper_spawn_is_blocked() {
+    for case in ["live", "stop", "lamp", "wall"] {
+        let mut g = inspect_den(case);
+        let first = chests(&g);
+        let data = save::encode(&g, 1);
+        save::decode(&data).unwrap().restore(&mut g);
+        g.paused = false;
+        advance(&mut g, 720);
+        let end = chests(&g);
+        println!("{case} at 12s {end:?}");
+        assert!(end[1] > first[1]);
+        if case == "live" {
+            assert!(end[0] > first[0] + 1);
+        } else {
+            // A creature already in the shaft can still reach the intake.
+            assert!(end[0] <= first[0] + 1);
+        }
+    }
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     if let Some(path) = args.get(1) {
@@ -326,6 +380,32 @@ fn main() {
                 path == "--paced-hour",
                 path == "--bounds-hour",
             );
+            return;
+        }
+        if path == "--inspect-den" {
+            let mut g = inspect_den(&args[2]);
+            let initial = save::encode(&g, 1);
+            if let Some(file) = args.get(4) {
+                assert_eq!(std::fs::read(&args[3]).unwrap(), initial);
+                let saved = std::fs::read(file).unwrap();
+                let mut copy = Game::new(g.terrain);
+                save::decode(&saved).unwrap().restore(&mut copy);
+                let dt = copy.ticks - g.ticks;
+                assert!((690..=750).contains(&dt));
+                advance(&mut g, dt);
+                assert!(saved == save::encode(&g, 2));
+                let [upper, lower] = chests(&g);
+                assert!(lower >= 9);
+                if args[2] == "live" {
+                    assert!(upper >= 9);
+                } else {
+                    assert_eq!(upper, 7);
+                }
+                assert_eq!(g.hit.map(|h| h.cell), Some(UPPER_DEN));
+                println!("den replay {dt} ticks exact, boxes={:?}", chests(&g));
+            } else {
+                std::fs::write(&args[3], initial).unwrap();
+            }
             return;
         }
         if path == "--tower-lines" {

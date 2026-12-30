@@ -364,6 +364,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
         scene.pool.refresh(game, p.base, p.eye());
     }
     if !game.pending.is_empty() {
+        scene.den = None;
         scene.edit_started.get_or_insert(clock());
         let stream = scene.stream.as_mut().unwrap();
         for (k, mask) in game.pending.drain(..) {
@@ -434,6 +435,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     scene.junction = None;
     scene.kiln = None;
     scene.sorter = None;
+    let previous_den = scene.den.take();
     scene.detail_warning = crate::SCENE == "play"
         && env!("PV_LINK") == "0"
         && !game.panel
@@ -505,19 +507,33 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             scene.junction = game.rider_junction();
         }
         if game.building {
-            if let Some(n) = game.hit.and_then(|h| game.sim.node(h.cell)) {
+            if let Some((cell, n)) = game
+                .hit
+                .and_then(|h| game.sim.node(h.cell).map(|n| (h.cell, n)))
+            {
                 if crate::SCENE == "play" && env!("PV_LINK") == "0" && farcraft::rail::track(n.kind)
                 {
-                    scene.junction = game.hit.and_then(|h| game.junction(h.cell));
+                    scene.junction = game.junction(cell);
+                }
+                if show_den(n.kind) {
+                    // The den checks its spawn conditions on simulation steps.
+                    // Sample light only while aiming, once per six ticks or on edits.
+                    let step = game.ticks / 6;
+                    scene.den = previous_den
+                        .filter(|&(key, at, _)| key == cell && at == step)
+                        .or_else(|| game.den_info(cell).map(|info| (cell, step, info)));
+                    if let Some((_, _, info)) = scene.den {
+                        den_panel(info);
+                    }
                 }
                 if show_kiln(n.kind) {
-                    scene.kiln = game.hit.and_then(|h| game.kiln(h.cell));
+                    scene.kiln = game.kiln(cell);
                     if let Some(k) = scene.kiln {
                         kiln_panel(k);
                     }
                 }
                 if show_sorter(n.kind) {
-                    scene.sorter = game.hit.and_then(|h| game.sorter(h.cell));
+                    scene.sorter = game.sorter(cell);
                     if let Some(s) = scene.sorter {
                         sorter_panel(s);
                     }
@@ -588,6 +604,59 @@ unsafe fn junction_map(route: &farcraft::rail::Junction) {
         sky::rect(u - 2, v - 2, 5, 5, color);
     }
     sky::rect(x - 3, y - 3, 7, 7, 0xff80dcff);
+}
+
+fn show_den(kind: u8) -> bool {
+    crate::SCENE == "play" && env!("PV_LINK") == "0" && kind == farcraft::life::DEN
+}
+
+unsafe fn den_panel(info: farcraft::wild::DenInfo) {
+    use farcraft::wild::{DenState, DEN_LIGHT_LIMIT};
+    let accent = match info.state {
+        DenState::Ready => 0xffa2eb65,
+        DenState::Occupied => 0xfffce380,
+        DenState::Powered | DenState::Sleeping => 0xff80dcff,
+        _ => 0xff7579f4,
+    };
+    sky::rect(292, 12, 176, 62, 0xff322318);
+    sky::rect(292, 12, 4, 62, accent);
+    sky::rect(302, 45, 150, 4, 0xff59463a);
+    if let Some(v) = info.light.filter(|&v| v != 0) {
+        let tint = if v <= DEN_LIGHT_LIMIT {
+            0xffa2eb65
+        } else {
+            0xff7579f4
+        };
+        sky::rect(302, 45, 10 * i32::from(v), 4, tint);
+    }
+    sky::rect(302 + 10 * i32::from(DEN_LIGHT_LIMIT), 43, 1, 8, 0xffffffff);
+}
+
+unsafe fn den_labels(info: farcraft::wild::DenInfo, line: &mut String) {
+    use farcraft::wild::{DenState, DEN_LIGHT_LIMIT};
+    line.clear();
+    write!(line, "KEEL DEN   SIGNAL {:2}\0", info.power).unwrap();
+    label(302, 18, line);
+    line.clear();
+    if let Some(v) = info.light {
+        write!(line, "LIGHT {:2}     MAX {:2}\0", v, DEN_LIGHT_LIMIT).unwrap();
+    } else {
+        line.push_str("HEIGHT LIMIT\0");
+    }
+    label(302, 31, line);
+    label(
+        302,
+        57,
+        match info.state {
+            DenState::Ready => "READY TO SPAWN\0",
+            DenState::Powered => "SIGNAL STOPS SPAWN\0",
+            DenState::Blocked => "CLEAR SPACE ABOVE\0",
+            DenState::Bright => "TOO BRIGHT\0",
+            DenState::Occupied => "SPACE OCCUPIED\0",
+            DenState::Sleeping => "OUT OF RANGE\0",
+            DenState::Full => "POPULATION LIMIT\0",
+        },
+    );
 }
 
 fn show_sorter(kind: u8) -> bool {
@@ -705,6 +774,9 @@ unsafe fn kiln_labels(k: farcraft::life::Kiln, line: &mut String) {
 }
 
 pub unsafe fn building_labels(scene: &Scene, line: &mut String) {
+    if let Some((_, _, info)) = scene.den {
+        den_labels(info, line);
+    }
     if let Some(s) = scene.sorter {
         sorter_labels(s, line);
     }
@@ -896,7 +968,7 @@ pub(crate) unsafe fn overlay(
         } else if let Some(n) = game
             .hit
             .and_then(|h| game.sim.node(h.cell))
-            .filter(|n| !show_kiln(n.kind) && !show_sorter(n.kind))
+            .filter(|n| !show_kiln(n.kind) && !show_sorter(n.kind) && !show_den(n.kind))
         {
             line.clear();
             let tip = if farcraft::depot::container(n.kind) {
