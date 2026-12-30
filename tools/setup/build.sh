@@ -76,7 +76,6 @@ if [[ $FC_TERRAIN_PASS != both ]]; then
        $FC_VIEW =~ ^(current|tower-deck)$ && $FC_SCENE == walk && $FC_RENDER == stable ]] || exit 2
 fi
 tower_view='^(tower|tower-pass|tower-lines|tower-unload|tower-water|tower-deck|current|bend)$'
-if [[ $FC_VIEW == bend && $FC_RENDER != stable ]]; then exit 2; fi
 if [[ $FC_RENDER =~ ^(${tower_modes})$ && ! $FC_VIEW =~ $tower_view ]]; then exit 2; fi
 if [[ $FC_MODE =~ $tower_view && $FC_VIEW != "$FC_MODE" ]]; then exit 2; fi
 # The console exception is only the four-second, full night deck.
@@ -87,7 +86,7 @@ if [[ $FC_VIEW == tower-deck && $FC_RENDER == window && $target == psp &&
     deck_window=1
 fi
 window_trial=0
-if [[ $FC_VIEW =~ ^(current|tower-deck)$ && $FC_RENDER != stable ]]; then
+if [[ $FC_VIEW =~ ^(current|bend|tower-deck)$ && $FC_RENDER != stable ]]; then
     [[ ( $target == ppsspp && $PV_LINK == 0 && $FC_RENDER == window ) || $deck_window == 1 ]] || exit 2
     window_trial=1
 fi

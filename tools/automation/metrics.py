@@ -267,8 +267,6 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
             raise ValueError("unexpected simulation state")
         result.update(state)
     if view in ("current", "bend"):
-        if view == "bend" and renderer != "stable":
-            raise ValueError("unexpected bend renderer")
         if (scenario != "walk" or seconds != 4 or seed != 7 or renderer not in ("stable", "window")
                 or radius != 6 or far != 512 or rows[1][:1] != ["CURRENT"]):
             raise ValueError("missing four-second channel trial")

@@ -227,7 +227,7 @@ def main():
     args = parser.parse_args()
     if args.renderer in TOWER_TRIALS and args.route not in TOWER_VIEWS:
         parser.error("select the tower recording for tower renderers")
-    window_trial = args.route in ("current", "tower-deck") and args.renderer == "window"
+    window_trial = args.route in ("current", "bend", "tower-deck") and args.renderer == "window"
     if args.route in SAVE_TRIALS and ((args.renderer not in ("stable", *TOWER_TRIALS) and not window_trial)
                                   or args.duration != 4 or args.seed != 7 or args.clip != "standard"
                                   or args.terrain != "balanced" or args.budget_ms != 14):
@@ -236,7 +236,7 @@ def main():
         parser.error("only flight recordings can exceed 15 seconds")
     if args.per_tick and not args.coverage:
         parser.error("per-tick recording requires coverage")
-    if args.route in ("current", "tower-deck") and args.renderer not in ("stable", "window"):
+    if args.route in ("current", "bend", "tower-deck") and args.renderer not in ("stable", "window"):
         parser.error("channel and deck movies support stable and window")
     if (args.route == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
             or args.renderer == "sky-shallows" and args.route != "tower-water"):

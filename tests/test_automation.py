@@ -1006,8 +1006,10 @@ class AutomationTest(unittest.TestCase):
             check_trial_reference(actual, ref)
         with self.assertRaises(ValueError):
             parse(log, "abc", "build", "head", 4, "walk", view="bend")
+        compared = parse(bend, "abc", "build", "head", 4, "walk", view="bend", renderer="window")
+        check_trial_reference(compared, turns)
         with self.assertRaises(ValueError):
-            parse(bend, "abc", "build", "head", 4, "walk", view="bend", renderer="window")
+            parse(bend, "abc", "build", "head", 4, "walk", view="bend", renderer="sky-cycle")
         from record import current_movie
         movie = log.replace("328 19", "330 19").replace("CURRENT 238", "CURRENT 240")
         self.assertEqual(current_movie(movie, "abc", ref)["drift_ticks"], 240)
