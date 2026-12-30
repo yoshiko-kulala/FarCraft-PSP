@@ -73,7 +73,7 @@ pub struct Scene {
     pub sorter: Option<farcraft::depot::Sorter>,
     pub den: Option<(farcraft::edit::Cell, u32, farcraft::wild::DenInfo)>,
     pub detail_warning: bool,
-    pub placement_hint: Option<&'static str>,
+    pub(crate) placement_hint: Option<crate::game::PlacementHint>,
     pub fleet: farcraft::rail::model::Fleet,
     pub guest_us: u32,
     pub peer_cart: Option<[i32; 3]>,

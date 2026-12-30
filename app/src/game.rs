@@ -299,7 +299,13 @@ unsafe fn cuboid(center: [f32; 3], scale: [f32; 3], id: u8) {
         v.cast(),
     );
 }
-unsafe fn outline(game: &Game) -> Option<&'static str> {
+#[derive(Clone, Copy)]
+pub(crate) enum PlacementHint {
+    Message(&'static str),
+    EmptyBagItem(u8),
+}
+
+unsafe fn outline(game: &Game) -> Option<PlacementHint> {
     use farcraft::life::Placement;
     let hit = game.hit?;
     wire(game, hit.cell, 0xff87ffff);
@@ -309,20 +315,21 @@ unsafe fn outline(game: &Game) -> Option<&'static str> {
         }
         return None;
     }
-    match game.placement(hit, game.bag.bar[game.material]) {
+    let selected = game.bag.bar[game.material];
+    let message = match game.placement(hit, selected) {
         Placement::Vehicle(cell) | Placement::Block(cell) => {
             wire(game, cell, 0xffabea67);
-            None
+            return None;
         }
-        Placement::Personal | Placement::Equipped => None,
-        Placement::HostOnly => None,
-        Placement::Supply => Some("NOT A BLOCK\0"),
-        Placement::Empty => Some("OUT OF STOCK\0"),
-        Placement::NeedField => Some("PLANT ON FIELD\0"),
-        Placement::NeedTrack => Some("AIM AT TRACK\0"),
-        Placement::Blocked => Some("SPACE BLOCKED\0"),
-        Placement::Capacity => Some("WORLD LIMIT\0"),
-    }
+        Placement::Personal | Placement::Equipped | Placement::HostOnly => return None,
+        Placement::Supply => "NOT A BLOCK\0",
+        Placement::Empty => return Some(PlacementHint::EmptyBagItem(selected)),
+        Placement::NeedField => "PLANT ON FIELD\0",
+        Placement::NeedTrack => "AIM AT TRACK\0",
+        Placement::Blocked => "SPACE BLOCKED\0",
+        Placement::Capacity => "WORLD LIMIT\0",
+    };
+    Some(PlacementHint::Message(message))
 }
 unsafe fn wire(game: &Game, [x, y, z]: [i32; 3], color: u32) {
     let [a, b] = game.player.base;
@@ -893,7 +900,15 @@ pub unsafe fn building_labels(scene: &Scene, line: &mut String) {
         label(22, 91, "DETAIL LIMIT\0");
     }
     if let Some(hint) = scene.placement_hint {
-        label(338, 211, hint);
+        let message = match hint {
+            PlacementHint::Message(message) => message,
+            PlacementHint::EmptyBagItem(item) => {
+                line.clear();
+                write!(line, "BAG {} X0\0", name(item)).unwrap();
+                line.as_str()
+            }
+        };
+        label(338, 211, message);
     }
     let Some(route) = &scene.junction else { return };
     label(321, 35, "N\0");
@@ -1089,7 +1104,7 @@ pub(crate) unsafe fn overlay(
                     if game.bag.creative || game.bag.count(m) > 0 {
                         "UP STORE ONE"
                     } else {
-                        "NO STOCK"
+                        "EMPTY"
                     }
                 } else if game.visitor {
                     "HOST ONLY"
