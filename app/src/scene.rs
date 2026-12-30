@@ -348,6 +348,10 @@ impl Scene {
         } else {
             Horizon::new(distance)
         };
+        #[cfg(feature = "footprint")]
+        if crate::RENDER == "footprint" && cull {
+            h.enable_footprint();
+        }
         #[cfg(feature = "fringe")]
         if crate::RENDER == "fringe" && cull {
             h.enable_fringe();

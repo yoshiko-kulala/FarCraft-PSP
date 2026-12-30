@@ -355,3 +355,15 @@ python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
 ```
 
 前後の計測ディレクトリを `before` と `after` に、録画ディレクトリを `left` と `right` に指定する。建築の計測は `--check-building` でも比較する。
+
+## 詳細と遠景の重なり
+
+[中央 5×5 のマスク更新](../research/psp-rendering.md#詳細地形を覆うパッチだけ調べる)だけを有効にする。PPSSPP 用の実験であり、`fringe` と同時に有効にしない。
+
+```sh
+source tools/setup/env.sh
+cargo test --locked --manifest-path engine/Cargo.toml --lib local_footprint
+cargo run --locked --release --manifest-path engine/Cargo.toml --features footprint --example horizon -- --footprint
+```
+
+[外周の再走査](#外周の再走査)の PPSSPP の比較手順で `for renderer in stable footprint` として、条件ごとに静止画と描画回数を確認する。高空・沿岸・建築は動画も比較する。

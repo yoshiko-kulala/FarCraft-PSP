@@ -177,6 +177,8 @@ pub struct Horizon {
     guard: Vec<Key>,
     #[cfg(any(test, feature = "fringe"))]
     ordered_guard: bool,
+    #[cfg(any(test, feature = "footprint"))]
+    local_masks: bool,
     pub distance: i32,
     pub patches: Vec<Patch>,
     pub geometry: Vec<FarVertex>,
@@ -334,6 +336,11 @@ impl Horizon {
         // A turn during a previous refresh can leave all four sides pending.
         self.guard.reserve_exact(8 * self.radius as usize);
     }
+    #[cfg(any(test, feature = "footprint"))]
+    pub fn enable_footprint(&mut self) {
+        assert!(self.last.is_none() && !self.incremental);
+        self.local_masks = true;
+    }
     pub fn shared_grid(distance: i32) -> Self {
         Self::build(distance, true)
     }
@@ -370,6 +377,8 @@ impl Horizon {
             guard: Vec::new(),
             #[cfg(any(test, feature = "fringe"))]
             ordered_guard: false,
+            #[cfg(any(test, feature = "footprint"))]
+            local_masks: false,
             distance,
             radius,
             deferred: 0,
@@ -1027,6 +1036,82 @@ impl Horizon {
         self.last = None;
         true
     }
+    #[inline]
+    fn update_masks(&mut self, stream: &Stream, _old: Option<(Key, u32)>) {
+        // The first sync, including after a retained island, has no
+        // reliable previous centre. Clear any old masks with a full scan.
+        #[cfg(any(test, feature = "footprint"))]
+        if let Some((previous, _)) = _old.filter(|_| self.local_masks) {
+            return self.update_footprint(stream, previous);
+        }
+        let center = stream.center;
+        self.fallback = stream.slots.iter().filter(|s| s.key.is_none()).count();
+        // Only patches touched by the near square need a mask.
+        for p in &mut self.patches {
+            let [x, z] = p.key.unwrap().map(|c| c * 4);
+            let mut mask = 0;
+            if x <= center[0] + stream.radius
+                && x + 3 >= center[0] - stream.radius
+                && z <= center[1] + stream.radius
+                && z + 3 >= center[1] - stream.radius
+            {
+                for j in 0..16 {
+                    if stream.has([x + j % 4, z + j / 4]) {
+                        mask |= 1 << j;
+                    }
+                }
+            }
+            self.changes += (mask ^ p.mask).count_ones();
+            p.mask = mask;
+        }
+    }
+
+    /// The largest near square is 17 by 17 chunks. For every offset of
+    /// its centre it fits exactly inside the middle 5 by 5 far patches.
+    #[cfg(any(test, feature = "footprint"))]
+    fn update_footprint(&mut self, s: &Stream, previous: Key) {
+        debug_assert!((1..=8).contains(&s.radius));
+        let prev = previous.map(|v| v.div_euclid(4));
+        let [a, b] = self.anchor;
+        if prev != self.anchor {
+            // A jump may already have recycled an old slot. Only clear
+            // a mask that still belongs to the departing world patch.
+            for z in prev[1] - 2..=prev[1] + 2 {
+                for x in prev[0] - 2..=prev[0] + 2 {
+                    if x.abs_diff(a) <= 2 && z.abs_diff(b) <= 2 {
+                        continue;
+                    }
+                    let i = self.patch_index([x, z]);
+                    let p = &mut self.patches[i];
+                    if p.key == Some([x, z]) {
+                        self.changes += p.mask.count_ones();
+                        p.mask = 0;
+                    }
+                }
+            }
+        }
+        let mut masks = [0u16; 25];
+        let mut missing = 0;
+        for slot in &s.slots {
+            if let Some([x, z]) = slot.key {
+                let u = (x - (a - 2) * 4) as usize;
+                let v = (z - (b - 2) * 4) as usize;
+                masks[5 * (v / 4) + u / 4] |= 1 << (4 * (v % 4) + u % 4);
+            } else {
+                missing += 1;
+            }
+        }
+        self.fallback = missing;
+        for (j, mask) in masks.into_iter().enumerate() {
+            let key = [a - 2 + (j % 5) as i32, b - 2 + (j / 5) as i32];
+            let i = self.patch_index(key);
+            let p = &mut self.patches[i];
+            debug_assert_eq!(p.key, Some(key));
+            self.changes += (p.mask ^ mask).count_ones();
+            p.mask = mask;
+        }
+    }
+
     pub fn sync(&mut self, stream: &Stream, mut upload: impl FnMut(&[FarVertex])) {
         if self.terrain.is_some_and(|t| t != stream.terrain) {
             self.patches.fill(Patch::default());
@@ -1127,25 +1212,7 @@ impl Horizon {
             self.publish_tile(stream, &mut upload);
             return;
         }
-        self.fallback = stream.slots.iter().filter(|s| s.key.is_none()).count();
-        // Only patches touched by the near square need a mask.
-        for p in &mut self.patches {
-            let [x, z] = p.key.unwrap().map(|c| c * 4);
-            let mut mask = 0;
-            if x <= center[0] + stream.radius
-                && x + 3 >= center[0] - stream.radius
-                && z <= center[1] + stream.radius
-                && z + 3 >= center[1] - stream.radius
-            {
-                for j in 0..16 {
-                    if stream.has([x + j % 4, z + j / 4]) {
-                        mask |= 1 << j;
-                    }
-                }
-            }
-            self.changes += (mask ^ p.mask).count_ones();
-            p.mask = mask;
-        }
+        self.update_masks(stream, old);
         if self.incremental {
             let rebase = self.segments.len() != stream.slots.len()
                 || (0..2).any(|i| center[i].abs_diff(self.origin[i]) > 96);
@@ -1543,6 +1610,67 @@ fn conservative_culling() {
 
 #[test]
 fn ordered_guard_matches_each_scan_when_turning_or_changing_islands() {
+    verify_ordered_updates(true);
+}
+#[test]
+fn local_footprint_counts_sparse_and_full_masks_at_every_alignment() {
+    // Isolate coverage from mesh construction. Slots follow the real ring
+    // indexing, but exercise every offset, radius and interior hole pattern.
+    let mut full = Horizon::new(512);
+    let mut fast = Horizon::new(512);
+    fast.enable_footprint();
+    let mut prev = None;
+    for radius in 1..=8 {
+        let mut s = Stream::new(Terrain::classic(7), radius, 8 << 20);
+        for x in -4..0 {
+            for z in -4..0 {
+                let center = [x, z];
+                s.focus(center, [0., -1.], [0.; 2]);
+                for slot in &mut s.slots {
+                    slot.key = None;
+                }
+                for h in [&mut full, &mut fast] {
+                    h.anchor = [-1, -1];
+                    for j in -10..=8 {
+                        for i in -10..=8 {
+                            let k = [i, j];
+                            let pos = h.patch_index(k);
+                            h.patches[pos].key = Some(k);
+                        }
+                    }
+                }
+                for stage in 0..=2 {
+                    for j in z - radius..=z + radius {
+                        for i in x - radius..=x + radius {
+                            if stage == 1 && (i + 3 * j).rem_euclid(5) == 0 || stage == 2 {
+                                let pos = s.index([i, j]);
+                                s.slots[pos].key = Some([i, j]);
+                            }
+                        }
+                    }
+                    full.update_masks(&s, prev);
+                    fast.update_masks(&s, prev);
+                    assert_eq!((fast.fallback, fast.changes), (full.fallback, full.changes));
+                    assert!(fast
+                        .patches
+                        .iter()
+                        .zip(&full.patches)
+                        .all(|(a, b)| a.mask == b.mask));
+                    if stage == 2 {
+                        assert_eq!(fast.fallback, 0);
+                    }
+                    prev = Some((center, 0));
+                }
+            }
+        }
+    }
+}
+#[test]
+fn local_footprint_matches_each_scan_when_turning_or_changing_islands() {
+    verify_ordered_updates(false);
+}
+#[cfg(test)]
+fn verify_ordered_updates(fringe: bool) {
     // Include cache writeback destinations: two patches can have equal vertices.
     fn step(h: &mut Horizon, s: &Stream) -> Vec<(Option<usize>, Vec<FarVertex>)> {
         let mut uploads = Vec::new();
@@ -1560,11 +1688,19 @@ fn ordered_guard_matches_each_scan_when_turning_or_changing_islands() {
         let mut s = Stream::new(Terrain::classic(7), near, 8 << 20);
         let mut scan = Horizon::new(distance);
         let mut queue = Horizon::new(distance);
-        queue.enable_fringe();
+        if fringe {
+            queue.enable_fringe();
+        } else {
+            queue.enable_footprint();
+        }
         let bytes = queue.bytes();
         assert_eq!(
             bytes - scan.bytes(),
-            8 * queue.radius as usize * size_of::<Key>()
+            if fringe {
+                8 * queue.radius as usize * size_of::<Key>()
+            } else {
+                0
+            }
         );
         let mut pending = 0;
         for (i, center) in [
@@ -1605,7 +1741,9 @@ fn ordered_guard_matches_each_scan_when_turning_or_changing_islands() {
                     (queue.deferred, queue.updates, queue.changes, queue.fallback),
                     (scan.deferred, scan.updates, scan.changes, scan.fallback)
                 );
-                assert_eq!(queue.deferred, queue.guard.len());
+                if fringe {
+                    assert_eq!(queue.deferred, queue.guard.len());
+                }
                 pending += queue.deferred;
                 assert!(queue.patches.iter().zip(&scan.patches).all(|(a, b)| (
                     a.key, a.heights, a.mask

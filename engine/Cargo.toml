@@ -8,6 +8,7 @@ license = "MIT"
 [features]
 splice = []
 fringe = []
+footprint = []
 spans = []
 poll-depots = []
 edit-words = []

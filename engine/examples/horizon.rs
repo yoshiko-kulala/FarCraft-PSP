@@ -170,7 +170,61 @@ fn fringe_benchmark() {
     }
 }
 
+// Re-publish a filled 13x13 square in ring order. Include the normal
+// stitching and buffer upload callback in both measurements.
+#[cfg(feature = "footprint")]
+fn footprint_benchmark() {
+    let mut s = Stream::new(Terrain::classic(7), 6, 8 << 20);
+    s.focus([-3, 5], [0., -1.], [0., -1.]);
+    while s.pending() != 0 {
+        s.step();
+    }
+    for d in [512, 1024] {
+        let mut variants = [Horizon::new(d), Horizon::new(d)];
+        variants[1].enable_footprint();
+        for h in &mut variants {
+            h.sync(&s, |_| {});
+        }
+        let mut cost = [[0; 7]; 2];
+        for pass in 0..8 {
+            let mut totals = [0usize; 2];
+            for turn in 0..2 {
+                let k = turn ^ (pass & 1);
+                let h = &mut variants[k];
+                let start = Instant::now();
+                for _ in 0..8 {
+                    for i in 0..s.slots.len() {
+                        s.last_slot = i;
+                        s.stats.generated += 1;
+                        h.sync(&s, |v| totals[k] += core::mem::size_of_val(black_box(v)));
+                    }
+                }
+                if pass != 0 {
+                    cost[k][pass - 1] = start.elapsed().as_nanos() / (8 * s.slots.len()) as u128;
+                }
+            }
+            assert_eq!(totals[0], totals[1]);
+            assert!(totals[0] > 0);
+            if pass == 7 {
+                for (k, ns) in cost.iter_mut().enumerate() {
+                    ns.sort_unstable();
+                    println!(
+                        "{d}m footprint={k} updates={} bytes={} median_ns={} runs_ns={ns:?}",
+                        8 * s.slots.len(),
+                        totals[k],
+                        ns[3]
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    #[cfg(feature = "footprint")]
+    if std::env::args().nth(1).as_deref() == Some("--footprint") {
+        return footprint_benchmark();
+    }
     #[cfg(feature = "fringe")]
     if std::env::args().nth(1).as_deref() == Some("--fringe") {
         return fringe_benchmark();
