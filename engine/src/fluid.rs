@@ -4,6 +4,7 @@ pub const WATER: u8 = 5;
 pub const LAVA: u8 = 17;
 pub const STREAM: u8 = 62;
 pub const MOLTEN: u8 = 63;
+const LAVA_STRENGTH: u8 = 4;
 pub fn liquid(m: u8) -> bool {
     matches!(m, WATER | LAVA | STREAM | MOLTEN)
 }
@@ -13,7 +14,7 @@ pub fn hot(m: u8) -> bool {
 pub fn strength(n: Node) -> u8 {
     match n.kind {
         WATER => 7,
-        LAVA => 4,
+        LAVA => LAVA_STRENGTH,
         STREAM | MOLTEN => n.level,
         _ => 0,
     }
@@ -39,10 +40,60 @@ impl Game {
         }
         best
     }
-    // A dormant source can spread on the first update after respawn.
-    // Use the same support and remaining strength checks as flow_to.
+    // Check only at respawn. A sleeping source may still be two or three
+    // liquid updates away. Look for live pressure before querying the floor.
     pub(crate) fn incoming_lava(&self, p: Cell) -> bool {
-        valid(p) && self.block(p) == 0 && self.pressure(p, true).0 != 0
+        if !valid(p) || self.block(p) != 0 {
+            return false;
+        }
+        if self.pressure(p, true).0 != 0 {
+            return true;
+        }
+        let reach = i32::from(LAVA_STRENGTH) - 1;
+        for dz in -reach..=reach {
+            let width = reach - dz.abs();
+            for dx in -width..=width {
+                let distance = dx.abs() + dz.abs();
+                if distance < 2 {
+                    continue;
+                }
+                let q = plus(p, [dx, 0, dz]);
+                if self
+                    .sim
+                    .node(q)
+                    .is_some_and(|n| hot(n.kind) && strength(n) > distance as u8)
+                    && self.level_path(q, p)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    // Any detour adds at least two steps. At distances 2 and 3 only
+    // shortest paths fit the source's three horizontal moves. Check all
+    // orders of the X and Z moves, with the same support rule as pressure.
+    fn level_path(&self, source: Cell, target: Cell) -> bool {
+        let floor = self.block(below(source));
+        if floor == 0 || liquid(floor) {
+            return false;
+        }
+        for axis in [0, 2] {
+            if source[axis] == target[axis] {
+                continue;
+            }
+            let mut q = source;
+            q[axis] += (target[axis] - q[axis]).signum();
+            if q == target {
+                return true;
+            }
+            // Already flowing cells can gain pressure when the source wakes.
+            if matches!(self.block(q), 0 | MOLTEN) && self.level_path(q, target) {
+                return true;
+            }
+        }
+        false
     }
     fn flow_to(&mut self, p: Cell, q: Cell, lava: bool) {
         if !valid(q) || self.block(q) != 0 {
@@ -118,6 +169,25 @@ impl Game {
 mod tests {
     use super::*;
     use crate::{save, terrain::Terrain};
+    #[test]
+    fn sleeping_flow_needs_enough_pressure_to_reach_the_camp() {
+        let mut g = Game::new(Terrain::islands(7));
+        for x in -1..=1 {
+            assert!(g.modify([x, 80, -1], 3));
+        }
+        let source = [1, 81, -1];
+        let feet = [-1, 81, -1];
+        assert!(g.replace(source, MOLTEN, 0));
+        g.sim.change(source, |n| n.level = 2);
+        assert!(!g.incoming_lava(feet));
+        g.sim.change(source, |n| n.level = 3);
+        assert!(g.incoming_lava(feet));
+        assert!(g.modify([0, 80, -1], WATER));
+        assert!(!g.incoming_lava(feet));
+        assert!(g.modify([0, 80, -1], 3));
+        assert!(g.modify([0, 81, -1], WATER));
+        assert!(!g.incoming_lava(feet));
+    }
     #[test]
     fn spread_fall_seam_and_source_removal() {
         let mut g = Game::new(Terrain::islands(7));
