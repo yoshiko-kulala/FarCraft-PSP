@@ -259,7 +259,15 @@ fn shore_leg(before: &[u8], elapsed: u32, returning: bool) -> Vec<u8> {
         assert_eq!(g.sim.node(cell).unwrap().kind, WATER);
         assert_eq!(g.block(sand), STREAM);
     } else {
-        assert_eq!(g.block(sea), 0);
+        assert_eq!(
+            g.block(sea),
+            if cfg!(feature = "sea-refill") {
+                WATER
+            } else {
+                0
+            }
+        );
+        assert!(g.sim.node(sea).is_none());
     }
     let result = save::encode(&g, seq);
     save::decode(&result).unwrap().restore(&mut g);
@@ -380,7 +388,14 @@ fn fresh_island_to_sea_and_back_to_the_sand() {
     assert!(r.game.sim.node(sea).is_none());
     assert_eq!(r.game.block(sea), WATER);
     r.press(&[R]);
-    assert_eq!(r.game.block(sea), 0);
+    assert_eq!(
+        r.game.block(sea),
+        if cfg!(feature = "sea-refill") {
+            WATER
+        } else {
+            0
+        }
+    );
     assert_eq!(r.game.bag.count(WATER_BUCKET), 1);
     let full = save::encode(&r.game, 2);
     save::decode(&full).unwrap().restore(&mut r.game);

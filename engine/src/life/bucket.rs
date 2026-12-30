@@ -9,6 +9,36 @@ use crate::{
 };
 
 impl Game {
+    // A bucket may draw from an open sea surface without creating a hole.
+    // Never treat placed water (even at the original sea height) as an
+    // infinite reservoir or schedule a flood across the unloaded ocean.
+    #[cfg(feature = "sea-refill")]
+    pub(super) fn replenished_sea(&self, p: crate::edit::Cell) -> bool {
+        use crate::{
+            dynamics::{above, below, plus},
+            inventory::DIRECTIONS,
+        };
+        let natural =
+            |q| self.sim.node(q).is_none() && self.edits.get(q).is_none() && self.block(q) == WATER;
+        if !natural(p) || self.block(above(p)) != 0 {
+            return false;
+        }
+        let floor = self.block(below(p));
+        if matches!(floor, 0 | crate::motion::OPEN) || (liquid(floor) && !natural(below(p))) {
+            return false;
+        }
+        let mut feeds = 0;
+        for direction in DIRECTIONS {
+            let q = plus(p, direction);
+            if crate::fluid::hot(self.block(q)) {
+                return false;
+            }
+            if natural(q) {
+                feeds += 1;
+            }
+        }
+        feeds >= 2
+    }
     pub(super) fn bucket_action(&self, hit: Hit, id: u8) -> Placement {
         let target = self.block(hit.cell);
         let (cell, material, output) = if id == BUCKET {
@@ -205,6 +235,68 @@ mod tests {
         assert_eq!(g.bag.count(LAVA_BUCKET), 1);
     }
     #[test]
+    fn drawing_from_open_sea_only_refills_the_bucket_in_the_trial() {
+        let p = [24, 22, 8];
+        let mut g = Game::new(Terrain::islands(8111));
+        g.bag.creative = false;
+        assert!(g.bag.add(BUCKET, 1));
+        let edits = g.edits.clone();
+        let nodes = g.sim.nodes;
+        assert_eq!(g.block(p), WATER);
+        assert!(g.build_action(hit(p), BUCKET));
+        assert!(!g.build_action(hit(p), BUCKET));
+        assert_eq!((g.bag.count(BUCKET), g.bag.count(WATER_BUCKET)), (0, 1));
+        if cfg!(feature = "sea-refill") {
+            assert_eq!(g.block(p), WATER);
+            assert_eq!(g.edits, edits);
+            assert_eq!(g.sim.nodes, nodes);
+        } else {
+            assert_eq!(g.block(p), 0);
+        }
+        let bytes = save::encode(&g, 1);
+        save::decode(&bytes).unwrap().restore(&mut g);
+        assert_eq!(g.bag.count(WATER_BUCKET), 1);
+        assert_eq!(save::encode(&g, 1), bytes);
+    }
+
+    #[cfg(feature = "sea-refill")]
+    #[test]
+    fn open_sea_checks_support_cover_and_only_natural_feeds() {
+        use crate::{dynamics::plus, inventory::DIRECTIONS};
+        let p = [24, 22, 8];
+        let mut g = Game::new(Terrain::islands(8111));
+        let mut adjacent = DIRECTIONS.map(|d| plus(p, d));
+        adjacent.sort_by_key(|&q| g.block(q) != WATER);
+        assert!(g.replenished_sea(p));
+        assert!(g.modify(above(p), 3));
+        assert!(!g.replenished_sea(p));
+        assert!(g.modify(above(p), 0));
+        assert!(g.modify(below(p), 0));
+        assert!(!g.replenished_sea(p));
+        assert!(g.modify(below(p), 3));
+        for &q in &adjacent[2..] {
+            if g.block(q) != 3 {
+                assert!(g.modify(q, 3));
+            }
+        }
+        assert!(g.replenished_sea(p));
+        assert!(g.modify(adjacent[2], LAVA));
+        assert!(!g.replenished_sea(p));
+        assert!(g.modify(adjacent[2], 3));
+        assert!(g.modify(adjacent[0], 0));
+        assert!(!g.replenished_sea(p));
+        assert!(g.modify(adjacent[0], WATER));
+        // Restoring the original terrain material clears the edit but
+        // installs a dynamic source. It must not count as unmodified sea.
+        assert_eq!(g.edits.get(adjacent[0]), None);
+        assert!(!g.replenished_sea(p));
+        g.bag.creative = false;
+        assert!(g.bag.add(BUCKET, 1));
+        assert!(g.build_action(hit(p), BUCKET));
+        assert_eq!(g.block(p), 0);
+    }
+
+    #[test]
     fn returning_seawater_creates_an_active_source_without_a_redundant_edit() {
         let p = [35, 22, -18];
         let mut g = Game::new(Terrain::islands(7));
@@ -212,6 +304,13 @@ mod tests {
         assert_eq!(g.block(p), WATER);
         assert!(g.sim.node(p).is_none());
         assert!(g.modify(below(p), 3) || g.block(below(p)) == 3);
+        // Isolate this cell so both modes exercise a real removal.
+        for d in &crate::inventory::DIRECTIONS[..3] {
+            let q = crate::dynamics::plus(p, *d);
+            if g.block(q) == WATER {
+                assert!(g.modify(q, 3));
+            }
+        }
         assert!(g.bag.add(BUCKET, 1));
         assert!(g.build_action(hit(p), BUCKET));
         assert_eq!(g.block(p), 0);

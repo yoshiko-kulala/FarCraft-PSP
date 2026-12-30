@@ -208,6 +208,11 @@ if [[ $FC_SHORE == 1 ]]; then
        $FC_TIMELINE == 1 && $FC_RENDER == stable && $FC_LIGHTING == local &&
        $FC_WADE == 0 && $FC_WATER_RENEW == 0 && $FC_LOCAL_TILES == 0 ]] || exit 2
 fi
+export FC_SEA_REFILL=${FC_SEA_REFILL:-0}
+[[ $FC_SEA_REFILL =~ ^[01]$ ]] || exit 2
+if [[ $FC_SEA_REFILL == 1 ]]; then
+    [[ $FC_SHORE == 1 && $FC_SHALLOWS == 4 && $FC_RIPPLES == 0 ]] || exit 2
+fi
 export FC_POOL=${FC_POOL:-auto}
 [[ $FC_POOL == auto || ( $FC_POOL =~ ^(off|walls)$ && $target == ppsspp && $FC_SCENE == play && $language == rust ) ]] || exit 2
 export FC_ITEMS=${FC_ITEMS:-parcels}
@@ -391,6 +396,10 @@ else
             if [[ $FC_SHORE == 1 ]]; then
                 features+=(--features shore-route)
                 out=$out-shore
+                if [[ $FC_SEA_REFILL == 1 ]]; then
+                    features+=(--features sea-refill)
+                    out=$out-refill
+                fi
                 mkdir -p "$out"
             fi
             if [[ $FC_WADE == 1 ]]; then

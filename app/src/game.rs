@@ -1739,6 +1739,8 @@ pub unsafe fn run() {
     crate::emit("FC WADE\n");
     #[cfg(feature = "shore-route")]
     crate::emit("FC SHORE\n");
+    #[cfg(feature = "sea-refill")]
+    crate::emit("FC SEA REFILL\n");
     #[cfg(feature = "shallows")]
     {
         line.clear();

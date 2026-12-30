@@ -45,12 +45,29 @@ class AutomationTest(unittest.TestCase):
         base = "FC SHORE\nFC EXIT\n"
         surf = "FC SHALLOWS 4 49368 0\n"
         self.assertEqual(check_stage(base, 0), 0)
+        trial = base + surf + "FC SEA REFILL\n"
+        self.assertEqual(check_stage(trial, 4, True), 49368)
+        with self.assertRaises(ValueError):
+            check_stage(trial, 4)
+        with self.assertRaises(ValueError):
+            check_stage(base + surf, 4, True)
         self.assertEqual(check_stage(base + surf, 4), 49368)
         for bad, radius in ((base, 4), (base + surf, 8), (base + surf, 0),
                             (base + surf + surf, 4), (base + surf.replace(" 0", " 1"), 4),
                             (base + "FC WADE\n", 0), (base + "FC RENEW\n", 0), (surf, 4)):
             with self.assertRaises(ValueError):
                 check_stage(bad, radius)
+
+    def test_sea_surface_after_using_the_bucket_and_reopening(self):
+        from check_shore import check_water_patch
+        water = bytes([70, 155, 200]) * (36*12)
+        gap = bytes([44, 101, 125]) * (36*12)
+        check_water_patch(water, gap, gap, False)
+        check_water_patch(water, water, water, True)
+        for bad in [(gap, gap, True), (water, water, False), (gap, water, False),
+                    (water, gap, True), (water[1:], water, True)]:
+            with self.assertRaises(ValueError):
+                check_water_patch(water, *bad)
 
     def test_open_lane_requires_the_nighttime_crossing(self):
         from check_demo import check_deck_pixels

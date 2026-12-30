@@ -295,7 +295,11 @@ impl Game {
             } => {
                 // The input and output were both checked by bucket_action.
                 // Only commit inventory and hotbar after the world accepts it.
-                if !self.modify(cell, material) {
+                #[cfg(feature = "sea-refill")]
+                let refill = output == crate::inventory::WATER_BUCKET && self.replenished_sea(cell);
+                #[cfg(not(feature = "sea-refill"))]
+                let refill = false;
+                if !refill && !self.modify(cell, material) {
                     return false;
                 }
                 if !self.bag.creative {
