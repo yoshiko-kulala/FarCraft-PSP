@@ -747,7 +747,18 @@ impl Scene {
         let budget = credit;
         let sliced = s.path == farcraft::stream::Path::Sliced;
         let budget = if self.edit_started.is_some() && crate::SCENE == "play" {
-            budget.min(8000)
+            // PPSSPP comparisons only. A completed stage is the yield point,
+            // so one expensive lighting pass can exceed the soft limit.
+            #[cfg(feature = "play-timing")]
+            let edit_limit = match option_env!("FC_EDIT_MS") {
+                Some("2") => 2_000,
+                Some("4") => 4_000,
+                Some("6") => 6_000,
+                _ => 8_000,
+            };
+            #[cfg(not(feature = "play-timing"))]
+            let edit_limit = 8_000;
+            budget.min(edit_limit)
         } else if matches!(crate::RENDER, "adaptive" | "carry") {
             let slack = 15_500u32.saturating_sub(start.wrapping_sub(self.frame_start));
             // Never starve an old frontier under sustained pressure.

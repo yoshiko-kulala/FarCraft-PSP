@@ -87,7 +87,12 @@ fi
 if [[ $FC_RENDER == carts ]]; then
     [[ $target == ppsspp && $FC_SCENE == movie && $language == rust && $FC_MODE =~ ^(depot|shuttle)$ ]] || exit 2
 fi
+export FC_EDIT_MS=${FC_EDIT_MS:-8}
 export FC_LIGHTING=${FC_LIGHTING:-local}
+if [[ $FC_EDIT_MS != 8 ]]; then
+    [[ $FC_EDIT_MS =~ ^(2|4|6)$ && $FC_SCENE == play && $FC_TIMELINE == 1 &&
+       $FC_RENDER == splice-quads && $FC_LIGHTING == deferred ]] || exit 2
+fi
 [[ $FC_LIGHTING =~ ^(classic|local|deferred)$ ]] || exit 2
 export FC_MESH_ALLOC=${FC_MESH_ALLOC:-spans}
 [[ $FC_MESH_ALLOC =~ ^(grow|packed|planned|reserve|shared|windowed|spans)$ ]] || exit 2
@@ -185,7 +190,10 @@ else
         if [[ $FC_SCENE == play ]]; then
             out=$ROOT/build/demo-$target
             if [[ $FC_RENDER == splice-quads ]]; then out=$ROOT/build/preview-ppsspp; fi
-            if [[ $FC_TIMELINE == 1 ]]; then out=$ROOT/build/timing-ppsspp-$FC_RENDER; fi
+            if [[ $FC_TIMELINE == 1 ]]; then
+                out=$ROOT/build/timing-ppsspp-$FC_RENDER
+                if [[ $FC_LIGHTING == deferred ]]; then out=$out-edit-$FC_EDIT_MS; fi
+            fi
         fi
         if [[ $FC_ROOM_TRACE == 1 ]]; then
             out=$ROOT/build/trace-ppsspp

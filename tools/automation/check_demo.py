@@ -192,6 +192,8 @@ def main():
     islands = ("7", "73", "971", "3419", "8111", "54321")
     parser.add_argument("--shaft-seed", choices=islands, action="append",
                         help="limit --group shafts to specific islands")
+    parser.add_argument("--edit-frames", action="store_true",
+                        help="capture steps around edits in the archive or workshop")
     parser.add_argument("--time-play", action="store_true",
                         help="record PPSSPP swap intervals in active play for race, archive or workshop")
     parser.add_argument("--preview-quads", action="store_true",
@@ -202,6 +204,8 @@ def main():
     groups = set(args.group or ["all"])
     if "all" in groups:
         groups = set(choices)
+    if args.edit_frames and (not args.time_play or groups - {"archive", "workshop"}):
+        parser.error("--edit-frames requires --time-play with archive or workshop")
     if args.time_play and groups - {"race", "archive", "workshop"}:
         parser.error("--time-play requires --group race, archive or workshop")
     if args.shaft_seed and "shafts" not in groups:
@@ -216,6 +220,13 @@ def main():
     renderer = "splice-quads" if args.preview_quads else "stable"
     if args.time_play:
         folder = ROOT / f"build/timing-ppsspp-{renderer}"
+        edit_ms = os.environ.get("FC_EDIT_MS") or "8"
+        if edit_ms not in {"2", "4", "6", "8"}:
+            parser.error("invalid edit budget")
+        if os.environ.get("FC_LIGHTING") == "deferred":
+            folder = folder.with_name(folder.name + "-edit-" + edit_ms)
+        elif edit_ms != "8":
+            parser.error("an edit budget change requires FC_LIGHTING=deferred")
     isolated = args.preview_quads or args.time_play
     save_folder = "FARCRAFT_PREVIEW" if isolated else "FARCRAFT_DEV"
     if args.reuse_pbp is None:
@@ -281,12 +292,17 @@ def main():
                      "landmarks" if location == "archive" else "lamp_room", "--", str(a)]
             subprocess.run(probe, cwd=ROOT, check=True)
             build = [(9.9, R)] if location == "archive" else [(9.9, L), (10.4, L)]
+            snapshots = [(9, f"{location}-load"), (9.7, f"{location}-before"),
+                         (10.75, f"{location}-after"), (13.6, f"{location}-saved")]
+            if args.edit_frames:
+                for i, (when, _) in enumerate(build):
+                    for ms in (-24, 0, 17, 34, 51, 68, 85, 102, 119):
+                        snapshots.append((round(when + ms / 1000, 4), f"{location}-edit-{i}-{ms:+04d}"))
             run(location, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                             (4.3, CROSS), (4.6, CROSS), (9.2, START), *build, (10.9, START),
                             (11.2, DOWN), (11.5, DOWN), (11.8, DOWN), (12.1, CROSS),
                             (13.9, START), (14.2, START), (14.5, UP), (14.8, CROSS)],
-                [(9, f"{location}-load"), (9.7, f"{location}-before"), (10.75, f"{location}-after"),
-                 (13.6, f"{location}-saved")], 17)
+                sorted(snapshots), 17)
             if (dest / f"{location}-before.png").read_bytes() == (dest / f"{location}-after.png").read_bytes():
                 raise ValueError(f"no visual response to building at {location}")
             subprocess.run(probe + [str(b)], cwd=ROOT, check=True)
