@@ -75,6 +75,14 @@ if [[ $FC_RESTORE_TRIAL != off ]]; then
     [[ $FC_RESTORE_TRIAL =~ ^(full|reuse)$ && $FC_SCENE == play && $target == ppsspp &&
        $language == rust && $FC_ROOM_TRACE == 0 && $FC_RENDER == stable ]] || exit 2
 fi
+export FC_ROOM_REUSE=${FC_ROOM_REUSE:-0}
+if [[ $FC_ROOM_REUSE != 0 ]]; then
+    [[ $FC_ROOM_TRACE == 1 && $FC_ROOM_REUSE == 1 ]] || exit 2
+fi
+export FC_ROOM_ROWS=${FC_ROOM_ROWS:-0}
+if [[ $FC_ROOM_ROWS != 0 ]]; then
+    [[ $FC_ROOM_REUSE == 1 && $FC_ROOM_ROWS == 1 && $FC_RENDER == stable ]] || exit 2
+fi
 export FC_ROOM_TRANSFER=${FC_ROOM_TRANSFER:-classic}
 if [[ $FC_ROOM_TRANSFER != classic ]]; then
     [[ $FC_ROOM_TRACE == 1 && $FC_ROOM_TRANSFER =~ ^(packed|paced)$ ]] || exit 2
@@ -127,6 +135,8 @@ else
         if [[ $FC_ROOM_TRACE == 1 ]]; then
             out=$ROOT/build/trace-ppsspp
             if [[ $FC_ROOM_TRANSFER != classic ]]; then out=$out-$FC_ROOM_TRANSFER; fi
+            if [[ $FC_ROOM_REUSE == 1 ]]; then out=$out-reuse; fi
+            if [[ $FC_ROOM_ROWS == 1 ]]; then out=$out-rows; fi
         fi
         if [[ $FC_RESTORE_TRIAL != off ]]; then out=$ROOT/build/restore-$FC_RESTORE_TRIAL; fi
         if [[ $FC_SCENE == movie ]]; then out=$ROOT/build/movie; fi

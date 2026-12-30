@@ -148,6 +148,11 @@ class AutomationTest(unittest.TestCase):
         from check_adhoc import check_cancellation
         good = "FC ROOM JOINED\nFC FINAL 124 0\nFC ROOM END 7 EDITS 0\n"
         check_cancellation(good)
+        check_cancellation(good + "FC RETAIN 169\n", reused=True)
+        with self.assertRaises(RuntimeError):
+            check_cancellation(good + "FC RETAIN 168\n", reused=True)
+        with self.assertRaises(RuntimeError):
+            check_cancellation(good + "FC ROWS READY\n")
         for bad in ["", good + good, good + "FC READY 20 124 6\n", good + "FC PRESENT 10 20 30\n",
                     good.replace("END 7", "END 0"),
                     good.replace("EDITS 0", "EDITS 1"), good.replace("FC FINAL", "NO TRACE")]:
@@ -168,6 +173,14 @@ class AutomationTest(unittest.TestCase):
                 metrics(bad, "reuse", "kit")
         with self.assertRaises(ValueError):
             metrics(kept, "reuse", "joint")
+
+    def test_island_reuse_must_exercise_both_paths(self):
+        from check_adhoc import retained_chunks
+        good = "FC RETAIN 140\n"
+        self.assertEqual(retained_chunks(good), 140)
+        for bad in ["", good * 2, "FC RETAIN 0", "FC RETAIN 169", "FC RETAIN 72 8"]:
+            with self.assertRaises(RuntimeError):
+                retained_chunks(bad)
 
     def test_guest_presentation_timings_use_a_single_clock(self):
         from check_adhoc import initial_presentation

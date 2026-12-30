@@ -178,6 +178,86 @@ fn strip_indices(n: usize) -> Vec<u16> {
     }
     indices
 }
+/// Prepare a fresh standard horizon one row at a time. An incomplete
+/// horizon is never visible to the renderer, even if joining is cancelled.
+#[derive(Default)]
+pub struct HorizonLoad {
+    pending: Option<(Terrain, Key, i32, Horizon)>,
+}
+impl HorizonLoad {
+    pub fn next_row(
+        &mut self,
+        stream: &Stream,
+        mut upload: impl FnMut(&[FarVertex]),
+    ) -> Option<Horizon> {
+        let t = stream.terrain;
+        let anchor = stream.center.map(|c| c.div_euclid(4));
+        if self
+            .pending
+            .as_ref()
+            .is_none_or(|(terrain, base, _, _)| (*terrain, *base) != (t, anchor))
+        {
+            self.pending = None;
+            self.pending = Some((t, anchor, 0, Horizon::new(512)));
+        }
+        let (_, _, row, h) = self.pending.as_mut()?;
+        let z = anchor[1] - h.radius + *row;
+        for x in anchor[0] - h.radius..=anchor[0] + h.radius {
+            let k = [x, z];
+            let i = h.patch_index(k);
+            h.rebuild(t, k, i);
+            upload(h.patch(i));
+        }
+        *row += 1;
+        if *row <= 2 * h.radius {
+            return None;
+        }
+        let (_, _, _, mut h) = self.pending.take()?;
+        // The freshly built keys already match. Only masks and seams
+        // depend on the final set of resident detail meshes.
+        h.sync(stream, upload);
+        Some(h)
+    }
+}
+
+#[test]
+fn initial_horizon_can_pause_without_exposing_partial_geometry() {
+    let mut load = HorizonLoad::default();
+    let mut stream = Stream::new(Terrain::classic(7), 6, 8 << 20);
+    stream.focus([1, 1], [0., -1.], [0.; 2]);
+    for _ in 0..6 {
+        assert!(load.next_row(&stream, |_| {}).is_none());
+    }
+    for center in [[1, 1], [-4, -9], [4_999_999, -4_999_999]] {
+        stream = Stream::new(Terrain::islands(7), 6, 8 << 20);
+        stream.focus(center, [0., -1.], [0.; 2]);
+        let mut actual = Vec::new();
+        for _ in 0..18 {
+            stream.preload_batch(&Default::default(), 3, |_, _| {});
+            let row = load.next_row(&stream, |v| actual.extend_from_slice(v));
+            assert!(row.is_none());
+        }
+        let built = load
+            .next_row(&stream, |v| actual.extend_from_slice(v))
+            .unwrap();
+        let mut full = Horizon::new(512);
+        let mut expected = Vec::new();
+        full.sync(&stream, |v| expected.extend_from_slice(v));
+        assert_eq!(actual.len(), expected.len());
+        assert!(
+            actual == expected && built.geometry == full.geometry && built.skirts == full.skirts
+        );
+        assert_eq!(built.fallback, full.fallback);
+        for (a, b) in built.patches.iter().zip(&full.patches) {
+            assert_eq!((a.key, a.mask, a.heights), (b.key, b.mask, b.heights));
+        }
+        // Change anchors halfway through the next preload.
+        for _ in 0..7 {
+            assert!(load.next_row(&stream, |_| {}).is_none());
+        }
+    }
+}
+
 impl Horizon {
     pub fn new(distance: i32) -> Self {
         assert!(matches!(distance, 256 | 512 | 1024));

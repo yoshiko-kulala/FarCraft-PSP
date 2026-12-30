@@ -163,6 +163,9 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         "FC ROOM SEARCH\n"
     });
     let tracing = option_env!("FC_ROOM_TRACE") == Some("1") && env!("PV_LINK") == "0";
+    let reuse = tracing && option_env!("FC_ROOM_REUSE") == Some("1");
+    let rows = reuse && option_env!("FC_ROOM_ROWS") == Some("1");
+    let mut far_load = farcraft::lod::HorizonLoad::default();
     let transfer = option_env!("FC_ROOM_TRANSFER").unwrap_or("classic");
     let packed = tracing && matches!(transfer, "packed" | "paced");
     let (mut host, mut client) = if packed {
@@ -289,7 +292,30 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                                 // This snapshot is the baseline for all 169
                                 // chunks. Retain only edits received after it.
                                 view.pending.clear();
-                                scene.begin_preload(view.terrain, view.player.base, ROOM_RADIUS);
+                                far_load = Default::default();
+                                let kept = if reuse && !refreshed && g.pending.is_empty() {
+                                    scene.retain_island(
+                                        view.terrain,
+                                        view.player.base,
+                                        ROOM_RADIUS,
+                                        &g.edits,
+                                        &view.edits,
+                                    )
+                                } else {
+                                    None
+                                };
+                                if kept.is_none() {
+                                    scene.begin_preload(
+                                        view.terrain,
+                                        view.player.base,
+                                        ROOM_RADIUS,
+                                    );
+                                }
+                                if reuse {
+                                    line.clear();
+                                    writeln!(line, "FC RETAIN {}", kept.unwrap_or(0)).unwrap();
+                                    emit(line);
+                                }
                                 refreshed = true;
                                 loading = true;
                                 initial_tick = view.ticks;
@@ -434,7 +460,19 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                 }
                 continue;
             }
-            scene.extend(512, true);
+            if rows {
+                let Some(h) =
+                    far_load.next_row(scene.stream.as_ref().unwrap(), |v| ge::writeback(v))
+                else {
+                    continue;
+                };
+                ge::writeback(&h.strip);
+                scene.cull = true;
+                scene.horizon = Some(h);
+                emit("FC ROWS READY\n");
+            } else {
+                scene.extend(512, true);
+            }
             loading = false;
             if tracing {
                 line.clear();
@@ -532,6 +570,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
             emit(line);
         }
     }
+    drop(far_load);
     drop(link);
     if tracing {
         if hosting {
