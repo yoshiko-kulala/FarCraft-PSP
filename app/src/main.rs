@@ -133,6 +133,7 @@ unsafe fn benchmark() {
             | "tower-lines"
             | "tower-unload"
             | "tower-water"
+            | "tower-deck"
     ) {
         farcraft::terrain::Terrain::islands(seed)
     } else {
@@ -187,6 +188,7 @@ unsafe fn benchmark() {
                 | "tower-lines"
                 | "tower-unload"
                 | "tower-water"
+                | "tower-deck"
         ) {
             let g = session.as_ref().unwrap();
             scene.preload_with(
@@ -363,7 +365,12 @@ unsafe fn benchmark() {
                 #[cfg(feature = "tower")]
                 if matches!(
                     VIEW,
-                    "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water"
+                    "tower"
+                        | "tower-pass"
+                        | "tower-lines"
+                        | "tower-unload"
+                        | "tower-water"
+                        | "tower-deck"
                 ) {
                     return tower.input(tick);
                 }

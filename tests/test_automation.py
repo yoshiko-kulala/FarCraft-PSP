@@ -944,8 +944,21 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 unload_metrics(counts, n)
 
+    def test_deck_view_requires_both_stages_and_one_natural_drop(self):
+        from metrics import tower_metrics
+        data = [239, 779, 1, 0, 1, 0, 0, 80, 0, 0, 0, 8312, 1234, 0, 0, 3, 1, 1, 10101]
+        self.assertEqual(tower_metrics(data, view="tower-deck")["plume"], 1)
+        with self.assertRaises(ValueError):
+            tower_metrics(data)
+        for index, wrong in [(1, 780), (2, 0), (3, 1), (4, 2), (8, 1), (9, 1), (10, 1),
+                             (13, 1), (14, 1), (15, 1), (15, 2), (16, 0), (17, 0), (18, 0)]:
+            bad = data.copy()
+            bad[index] = wrong
+            with self.assertRaises(ValueError):
+                tower_metrics(bad, view="tower-deck")
+
     def test_tower_cannot_repeat_or_change_load_on_psp(self):
-        for view in ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water"):
+        for view in ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck"):
             self.check_tower_args(view)
 
     def check_tower_args(self, view):

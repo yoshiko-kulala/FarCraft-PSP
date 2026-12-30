@@ -112,20 +112,28 @@ def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
     return trace
 
 
-TOWER_VIEWS = ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water")
+TOWER_VIEWS = ("tower", "tower-pass", "tower-lines", "tower-unload", "tower-water", "tower-deck")
 TOWER_FIELDS = ("tower_ticks", "tower_end", "upper", "lower", "plume", "grain", "basalt",
                 "nodes", "bodies", "blocked", "deferred", "ram_save_bytes", "tower_crc32")
 
 
-def tower_metrics(values):
+def tower_metrics(values, *, view="tower"):
     fields = TOWER_FIELDS + ("upper_start", "lower_start", "fall_mask", "observed_bodies",
                              "ram_restored", "ram_check_us")
     t = dict(zip(fields, map(int, values), strict=True))
     if (min(t.values()) < 0 or not 192 <= t["tower_ticks"] <= 240
-            or t["upper"] <= t["upper_start"] or t["lower"] <= t["lower_start"]
             or t["upper"] + t["lower"] > t["plume"] or t["fall_mask"] != 3
             or t["blocked"] or t["deferred"] or t["observed_bodies"] < t["bodies"]
             or t["ram_restored"] != 1 or not t["ram_check_us"]):
+        raise ValueError("incomplete tower run")
+    if view == "tower-deck":
+        # Reuse the pair of stock counters for the first lane and the
+        # other three. The two event bits are transport and descent.
+        if (t["tower_end"] != t["tower_ticks"] + 540 or t["upper_start"] or t["lower_start"]
+                or t["upper"] != 1 or t["lower"] or t["plume"] != 1 or t["grain"] or t["basalt"]
+                or t["bodies"] or t["observed_bodies"] != 1):
+            raise ValueError("missing night crossing or unexpected deck stock")
+    elif t["upper"] <= t["upper_start"] or t["lower"] <= t["lower_start"]:
         raise ValueError("incomplete two-floor tower run")
     return t
 
@@ -230,7 +238,10 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
     if view in TOWER_VIEWS:
         if rows[1][:1] != ["TOWER"] or scenario != "walk" or seconds != 4:
             raise ValueError("missing tower measurements")
-        t = tower_metrics(rows.pop(1)[1:])
+        t = tower_metrics(rows.pop(1)[1:], view=view)
+        if view == "tower-deck" and (
+                renderer != "stable" or (state["player_x"], state["player_y"], state["player_z"]) != (8, 90, 8)):
+            raise ValueError("different night trap observation platform")
         if t["tower_end"] != state["ticks"] or result["rejected"] or result["center_misses"]:
             raise ValueError("invalid tower terrain or tick")
         if view == "tower-pass" and (

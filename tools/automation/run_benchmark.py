@@ -380,6 +380,8 @@ def main():
         parser.error("command list diagnostics require PPSSPP and --view fixed")
     if args.renderer in TOWER_TRIALS and args.view not in TOWER_VIEWS:
         parser.error("tower experiments require a tower view")
+    if args.view == "tower-deck" and args.renderer != "stable":
+        parser.error("tower-deck uses the stable renderer")
     if (args.view == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
             or args.renderer == "sky-shallows" and args.view != "tower-water"):
         parser.error("select the water channel with sky-cycle or sky-shallows")

@@ -16,11 +16,11 @@ DEPOTS = ("depot", "shuttle")
 YARDS = {"items96": 96, "items192": 192, "mixed192": 192}
 
 
-def tower_movie(log, run, reference):
+def tower_movie(log, run, reference, view="tower"):
     records = [line.split()[3:] for line in log.splitlines() if line.startswith(f"PV {run} TOWER ")]
     if len(records) != 1:
         raise ValueError("missing or duplicate tower record")
-    row = tower_metrics(records[0])
+    row = tower_metrics(records[0], view=view)
     if row["tower_ticks"] != 240:
         raise ValueError("incomplete tower movie")
     row["ticks"] = row["tower_end"]
@@ -223,6 +223,8 @@ def main():
         parser.error("only flight recordings can exceed 15 seconds")
     if args.per_tick and not args.coverage:
         parser.error("per-tick recording requires coverage")
+    if args.route == "tower-deck" and args.renderer != "stable":
+        parser.error("tower-deck uses the stable renderer")
     if (args.route == "tower-water" and args.renderer not in ("sky-cycle", "sky-shallows")
             or args.renderer == "sky-shallows" and args.route != "tower-water"):
         parser.error("select the water channel with sky-cycle or sky-shallows")
@@ -303,7 +305,7 @@ def main():
                        capture_hz=rate, clip=args.clip, budget_ms=args.budget_ms)
         if args.route in TOWER_VIEWS:
             reference = ROOT / "build/tower" / (run + ".fcs.txt")
-            metrics["tower"] = tower_movie(raw_log, run, reference.read_text())
+            metrics["tower"] = tower_movie(raw_log, run, reference.read_text(), args.route)
             if args.route == "tower-unload":
                 counts, = [s.split()[3:] for s in raw_log.splitlines() if s.startswith(f"PV {run} UNLOAD ")]
                 metrics["tower"].update(unload_metrics(counts, metrics["tower"]["basalt"]))

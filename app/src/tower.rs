@@ -1,4 +1,4 @@
-//! A short, read-only benchmark of a running two-floor trap.
+//! A short, read-only benchmark of a running trap.
 //! Gameplay owns the equipment, creatures, drops and inventory.
 use crate::{clock, emit, game, RUN};
 use alloc::string::String;
@@ -30,6 +30,16 @@ pub(super) struct Trial {
 }
 
 fn chests(g: &Game) -> [u32; 2] {
+    if crate::VIEW == "tower-deck" {
+        // First lane and the other three combined, all on the same level.
+        let [first, a, b, c] = [13, 15, 17, 19].map(|z| {
+            g.sim
+                .node([2, 74, z])
+                .filter(|n| n.item == PLUME)
+                .map_or(0, |n| u32::from(n.count))
+        });
+        return [first, a + b + c];
+    }
     [(55, 0), (53, 5)].map(|(y, z)| {
         [9, 11]
             .into_iter()
@@ -84,7 +94,20 @@ impl Trial {
         self.stock = chests(g);
         self.peak = self.peak.max(g.sim.bodies);
         for b in g.sim.active(g.player.base) {
-            if b.kind == KEEL && b.fall > 0 && b.cell[0] == 7 {
+            if crate::VIEW == "tower-deck" {
+                let [x, y, z] = b.cell;
+                if b.kind == KEEL && z == 13 {
+                    if y == 90
+                        && (-4..=1).contains(&x)
+                        && g.block(b.cell) == farcraft::fluid::STREAM
+                    {
+                        self.falling |= 1;
+                    }
+                    if x == 1 && b.fall > 0 && (75..=89).contains(&y) {
+                        self.falling |= 2;
+                    }
+                }
+            } else if b.kind == KEEL && b.fall > 0 && b.cell[0] == 7 {
                 self.falling |= match b.cell[2] {
                     0 => 1,
                     5 => 2,
@@ -117,12 +140,16 @@ impl Trial {
 
     pub(super) unsafe fn hud(&self, line: &mut String) {
         line.clear();
-        write!(
-            line,
-            "TRAP TOWER  TOP {}  LOW {}\0",
-            self.stock[0], self.stock[1]
-        )
-        .unwrap();
+        if crate::VIEW == "tower-deck" {
+            write!(line, "NIGHT TRAP  PLUME {}\0", self.stock[0]).unwrap();
+        } else {
+            write!(
+                line,
+                "TRAP TOWER  TOP {}  LOW {}\0",
+                self.stock[0], self.stock[1]
+            )
+            .unwrap();
+        }
         game::label(250, HUD_TOP + 5, line);
     }
 

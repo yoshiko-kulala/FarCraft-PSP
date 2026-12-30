@@ -420,8 +420,21 @@ fn raised_room_keeps_one_spawn_across_disconnect_and_reload() {
     assert!(save::encode(&g, 1) == save::encode(&solo, 1));
 }
 
+#[path = "trace/tower.rs"]
+mod tower;
+
 fn main() {
     if let Some(path) = std::env::args_os().nth(1) {
+        if path == "--tower-deck" {
+            let dest = std::env::args().nth(2).unwrap();
+            let g = platform(true);
+            watch(platform(true), 240, true);
+            tower::reference(&dest, g, "--tower-deck", |g| {
+                let [first, a, b, c] = RAISED.collected(g).map(usize::from);
+                [first, a + b + c]
+            });
+            return;
+        }
         if path == "--raised-hour" {
             let solo = RAISED.run(&[16667, 16667, 16666], false);
             let saved = RAISED.run(&[33334, 33333, 33333], true);

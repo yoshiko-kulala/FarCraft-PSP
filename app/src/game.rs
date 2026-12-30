@@ -400,7 +400,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
         );
     }
     if crate::SCENE == "play"
-        || matches!(crate::VIEW, "workshop" | "relamp")
+        || matches!(crate::VIEW, "workshop" | "relamp" | "tower-deck")
         || matches!(crate::MODE, "workshop" | "relamp")
     {
         scene.daylight = game.sun();
@@ -1786,6 +1786,7 @@ pub unsafe fn movie() {
             | "tower-lines"
             | "tower-unload"
             | "tower-water"
+            | "tower-deck"
             | "underground"
             | "rail"
             | "railstep"
@@ -1812,7 +1813,7 @@ pub unsafe fn movie() {
     };
     match crate::MODE {
         #[cfg(feature = "tower")]
-        "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water" => {}
+        "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water" | "tower-deck" => {}
         "underground" => underground(&mut g),
         "rail" | "railstep" => rail_course(&mut g),
         "depot" => depot_course(&mut g),
@@ -1868,9 +1869,8 @@ pub unsafe fn movie() {
         } else {
             g.advance(dt, |tick| match crate::MODE {
                 #[cfg(feature = "tower")]
-                "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water" => {
-                    trial.input(tick)
-                }
+                "tower" | "tower-pass" | "tower-lines" | "tower-unload" | "tower-water"
+                | "tower-deck" => trial.input(tick),
                 "walk" | "geology" => Input::demo(tick),
                 "build" | "archive" | "workshop" => Input::build(tick),
                 "relamp" => farcraft::benchmark::lamp_input(tick),
