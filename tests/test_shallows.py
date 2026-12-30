@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/automation"))
 from check_shallows import (
-    bank_shift, check_drift_wall, check_hint_changes, check_refill, turn_inputs, water_row,
+    bank_shift, check_drift_wall, check_hint_changes, check_refill, check_spring_hud, turn_inputs, water_row,
 )
 
 
@@ -48,6 +48,28 @@ class ShallowsTest(unittest.TestCase):
         for broken in ([wet]*80, frames[:-1], frames[:20]+[solid]+frames[21:], frames[:52]+[dry]*28):
             with self.assertRaises(ValueError):
                 check_refill(broken)
+
+    def test_two_collections_need_both_source_and_inventory_changes(self):
+        def stage(source, count):
+            f = bytearray(480*272*3)
+            f[(18*480+230)*3] = int(source)
+            f[(212*480+136)*3] = count
+            return bytes(f)
+
+        off = [stage(True, 0)]*25 + [stage(False, 1)]*55
+        on = [stage(True, 0)]*25 + [stage(True, 1)]*35 + [stage(True, 2)]*20
+        check_spring_hud(off, on)
+        for broken in (off, on[:-1], on[:70]+[stage(True, 1)]*10, on[:70]+[stage(False, 2)]*10):
+            with self.assertRaises(ValueError):
+                check_spring_hud(off, broken)
+
+    def test_spring_rejects_a_missing_or_interrupted_second_hold(self):
+        rows = [dict(tick=90+t, buttons=256 if 51 <= t < 81 or 165 <= t < 195 else 0)
+                for t in range(1, 277)]
+        self.assertEqual(turn_inputs(rows, spring=True).count(3), 60)
+        rows[175]["buttons"] = 0
+        with self.assertRaises(ValueError):
+            turn_inputs(rows, spring=True)
 
     def test_drift_wall_detects_fine_background_detail_and_missing_images(self):
         def frame(step):

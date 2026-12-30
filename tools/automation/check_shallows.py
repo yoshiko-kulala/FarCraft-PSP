@@ -19,12 +19,14 @@ KEYS = ("2.8:8:0.1,3.1:64:0.1,3.4:64:0.1,3.7:64:0.1,4:64:0.1,"
         "14.2:16384:0.1,14.8:8:0.1,15.1:8:0.1,15.4:16:0.1,15.7:16384:0.1")
 
 
-def turn_inputs(rows, *, refill=False):
+def turn_inputs(rows, *, refill=False, spring=False):
     # Each advance samples one pad for all fixed ticks since the last frame.
     # The first interval is omitted by the clock trace while the camera rests.
     keys = bytearray()
-    initial_tick = 90 if refill else 0
+    initial_tick = 90 if refill or spring else 0
     mapping = {256: 3, 512: 4} if refill else {8192: 1, 32768: 2}
+    if spring:
+        mapping = {256: 3}
     mapping.update({0: 0, 8: 0})
     for row in rows:
         n = row["tick"] - initial_tick - len(keys)
@@ -34,6 +36,12 @@ def turn_inputs(rows, *, refill=False):
         keys.extend([key] * n)
     if not 260 <= len(keys) <= 290:
         raise ValueError("unexpected simulation duration")
+    if spring:
+        for half, expected in ((keys[:110], 51), (keys[110:], 55)):
+            n = half.count(3)
+            if not 27 <= n <= 33 or abs(half.index(3)-expected) > 4 or bytes([3])*n not in half:
+                raise ValueError("expected two separate mining holds")
+        return keys
     actions = ((3, 51, 30), (4, 165, 6)) if refill else ((1, 60, 24), (2, 132, 24))
     for button, start, duration in actions:
         n = keys.count(button)
@@ -46,7 +54,7 @@ def turn_inputs(rows, *, refill=False):
 CHANNELS = ("east", "west", "drift")
 
 
-def capture(root, place, radius, *, ripples=False, grade=False, pack=None, tiles=None):
+def capture(root, place, radius, *, ripples=False, grade=False, renew=False, pack=None, tiles=None):
     name = f"shallows-{radius}" if radius else "stable"
     folder = ROOT / f"build/timing-ppsspp-{name}"
     wade = place == "wade"
@@ -55,15 +63,21 @@ def capture(root, place, radius, *, ripples=False, grade=False, pack=None, tiles
     bank = place in ("east", "west")
     drift = place == "drift"
     refill = place == "refill"
+    spring = place == "spring"
+    probe = LOCAL / "renew-check/release/examples/shallows" if renew else PROBE
     if ripples:
         folder = folder.with_name(folder.name + "-ripples")
     if grade:
         folder = folder.with_name(folder.name + "-grade")
+    if renew:
+        folder = folder.with_name(folder.name + "-renew")
     if tiles is not None:
         folder = folder.with_name(folder.name + "-tiles")
     out = root / (f"{place}-{radius}" + ("-ripples" if ripples else ""))
     if grade:
         out = out.with_name(out.name + "-grade")
+    if renew:
+        out = out.with_name(out.name + "-renew")
     out.mkdir()
     verify(folder, "farcraft-psp.prx")
     with TemporaryDirectory(dir=LOCAL) as tmp:
@@ -73,7 +87,7 @@ def capture(root, place, radius, *, ripples=False, grade=False, pack=None, tiles
         slot = 1 if pack is None or refill else CHANNELS.index(place)
         initial, result = (saves / (slots[slot] + ".FCS") for slots in ("ACE", "BDF"))
         if pack is None:
-            subprocess.run([PROBE, place, initial], check=True)
+            subprocess.run([probe, place, initial], check=True)
         else:
             for filename, data in pack.items():
                 (saves / filename).write_bytes(data)
@@ -87,6 +101,8 @@ def capture(root, place, radius, *, ripples=False, grade=False, pack=None, tiles
         controls = KEYS.replace("9.4:8192:0.4,10.6:32768:0.4,", "") if wade or bank or drift else KEYS
         if refill:
             controls = KEYS.replace("9.4:8192:0.4,10.6:32768:0.4,", "9.25:256:0.5,11.15:512:0.1,")
+        if spring:
+            controls = KEYS.replace("9.4:8192:0.4,10.6:32768:0.4,", "9.25:256:0.5,11.15:256:0.5,")
         if slot != 1:
             controls = controls.replace("4.3:32:0.1,", "4.3:128:0.1," if slot else "")
         captures = [(8.7+i/20, f"{i:03d}") for i in range(80)]
@@ -111,6 +127,8 @@ def capture(root, place, radius, *, ripples=False, grade=False, pack=None, tiles
             raise ValueError("unexpected water animation build")
         if log.splitlines().count("FC GRADE") != int(grade):
             raise ValueError("unexpected waterline build")
+        if log.splitlines().count("FC RENEW") != int(renew):
+            raise ValueError("wrong source renewal mode")
         if log.splitlines().count("FC WADE") != int(wade):
             raise ValueError("wrong analog playback build")
         if "FC EXIT" not in log or initial.read_bytes() != source:
@@ -132,11 +150,11 @@ def capture(root, place, radius, *, ripples=False, grade=False, pack=None, tiles
         rows = parse_play(log, "stable")
         rows = [row for row in rows if row["segment"] == 2]
         stats = summary(rows)
-        keys = bytearray() if wade or bank or drift else turn_inputs(rows, refill=refill)
+        keys = bytearray() if wade or bank or drift else turn_inputs(rows, refill=refill, spring=spring)
         inputs = mem / "turns.bin"
         inputs.write_bytes(keys)
         print(stats, keys.count(1), keys.count(2), flush=True)
-        subprocess.run([PROBE, place, initial, result, inputs], check=True)
+        subprocess.run([probe, place, initial, result, inputs], check=True)
         stats.update(water_bytes=allocated, radius=radius, place=place,
                      sha256=hashlib.sha256(pbp.read_bytes()).hexdigest())
         (out / "metrics.json").write_text(json.dumps(stats, indent=2) + "\n")
@@ -146,7 +164,7 @@ def capture(root, place, radius, *, ripples=False, grade=False, pack=None, tiles
         if bank and (not poses or len({p[1:] for p in poses}) != 1
                      or any(r["buttons"] not in (0, 8) for r in rows)):
             raise ValueError("the camera moved on the observation platform")
-        if refill and len({p[1:] for p in poses}) != 1:
+        if (refill or spring) and len({p[1:] for p in poses}) != 1:
             raise ValueError("the camera moved while collecting or replacing the source")
         if wade or drift:
             expected = [tuple(map(int, line.split())) for line in inputs.read_text().splitlines()]
@@ -426,6 +444,57 @@ def check_grade_images(root):
         run_pair(left, right, root / (place + ".mp4"))
 
 
+def check_spring_hud(off, on):
+    # The water is shallow in both runs. Verify the SOURCE indicator
+    # independently of the survival inventory total after each press.
+    if len(off) != 80 or len(on) != 80 or any(len(f) != 480*272*3 for f in (*off, *on)):
+        raise ValueError("incomplete renewal capture")
+
+    def panels(frame):
+        def crop(x, right, y, bottom):
+            return b"".join(frame[(row*480+x)*3:(row*480+right)*3] for row in range(y, bottom))
+
+        return crop(176, 318, 12, 30), crop(122, 148, 208, 223)
+
+    def stages(frames):
+        states = []
+        for start in (0, 35, 70):
+            values = {panels(frame) for frame in frames[start:start+10]}
+            if len(values) != 1:
+                raise ValueError("unsettled channel status")
+            states.append(values.pop())
+        return states
+
+    start, first, second = stages(off)
+    other, again, final = stages(on)
+    if (start != other or start[0] == first[0] or first != second
+            or start[0] != again[0] or start[0] != final[0]
+            or first[1] != again[1] or len({start[1], again[1], final[1]}) != 3):
+        raise ValueError("unexpected source or inventory after repeated collection")
+
+
+def check_renewal(root):
+    for place in ("spring", "refill"):
+        off = capture(root, place, 4, ripples=True, grade=True)
+        on = capture(root, place, 4, ripples=True, grade=True, renew=True)
+        if (off[0] != on[0] or off[2] != on[2] or off[3][0][1:] != on[3][0][1:]
+                or len(set(off[3]) & set(on[3])) < 180):
+            raise ValueError("different starting channel, input ticks or view")
+        if place == "spring" and off[1] == on[1]:
+            raise ValueError("two collections must change the inventory")
+        if place == "refill" and off != on:
+            raise ValueError("a single source changed after enabling renewal")
+        left = root / (place + "-4-ripples-grade")
+        right = root / (left.name + "-renew")
+        if place == "spring":
+            check_spring_hud(bank_frames(left), bank_frames(right))
+        elif bank_frames(left) != bank_frames(right):
+            raise ValueError("the single source control changed on screen")
+        run_pair(left, right, root / (place + ".mp4"))
+        print(place, len(set(off[3]) & set(on[3])), "common poses",
+              "same pad", off[2] == on[2], "same save", off[1] == on[1], flush=True)
+
+
 def check_grade(root):
     pack = grade_trials(root)
     check_grade_images(root)
@@ -603,6 +672,7 @@ def check_tiles(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     trials = parser.add_mutually_exclusive_group()
+    trials.add_argument("--renew", action="store_true", help="Compare one and two sources with repeated mining")
     trials.add_argument("--grade", action="store_true", help="Check channel grades, source edits and still water")
     trials.add_argument("--tiles", action="store_true", help="Check a local test tile and fallback paths")
     trials.add_argument("--still", action="store_true", help="Check the coast and tank for false flow")
@@ -615,6 +685,8 @@ def main():
     root = ROOT / "results/videos" / f"shallows-{secrets.token_hex(4)}"
     root.mkdir(parents=True)
     print(root, flush=True)
+    if args.renew:
+        return check_renewal(root)
     if args.grade:
         return check_grade(root)
     if args.tiles:

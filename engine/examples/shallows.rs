@@ -19,6 +19,19 @@ fn island(place: &str) -> Game {
             g.player.pos = [3.5, 23., 0.5];
             assert_eq!(g.block([35, 22, -17]), WATER);
         }
+        "spring" => {
+            g = island("refill");
+            g.player.pos[0] = 15.5;
+            for x in 13..=19 {
+                let id = match x {
+                    13 | 17 => 3,
+                    14..=16 => WATER,
+                    _ => 0,
+                };
+                assert!(g.modify([x, 81, 8], id));
+            }
+            return g;
+        }
         "refill" => {
             g = trace::channel(false);
             g.player.pos = [13.5, 82., 9.5];
@@ -71,7 +84,7 @@ fn island(place: &str) -> Game {
             }
             g.player.pos = [8.5, 83., 12.5];
         }
-        _ => panic!("expected coast, wade, tank, refill, drift, east or west"),
+        _ => panic!("expected coast, wade, tank, spring, refill, drift, east or west"),
     }
     g.player.yaw = -0.45;
     g.player.pitch = -0.55;
@@ -111,6 +124,10 @@ fn main() {
     if args[1] == "wade" {
         let trace = walk(&mut sim, dt);
         std::fs::write(&args[4], trace).unwrap();
+    } else if args[1] == "spring" {
+        let inputs = std::fs::read(&args[4]).unwrap();
+        assert_eq!(inputs.len(), dt as usize);
+        collect_twice(&mut sim, &inputs);
     } else if args[1] == "refill" {
         let inputs = std::fs::read(&args[4]).unwrap();
         assert_eq!(inputs.len(), dt as usize);
@@ -213,6 +230,56 @@ fn check_generation(input: &[u8], output: &[u8], place: bool) {
         "refill seq={seq} dt={dt} bytes={} matching starts={matches}",
         output.len()
     );
+}
+
+fn collect_twice(sim: &mut Game, inputs: &[u8]) {
+    let p = [15, 81, 8];
+    let renewable = cfg!(feature = "renew-sources");
+    let expected = if renewable { WATER } else { STREAM };
+    let before = sim.edit_count;
+    let mut removed = 0;
+    for (dt, &key) in inputs.iter().enumerate() {
+        assert!(matches!(key, 0 | 3));
+        let previous = sim.edit_count;
+        sim.tick(Input {
+            keys: if key == 3 { L } else { 0 },
+            ..Input::default()
+        });
+        if previous != sim.edit_count {
+            removed += 1;
+        }
+        if dt == 129 || dt == 249 {
+            assert_eq!(sim.block(p), expected);
+            assert_eq!(
+                sim.bag.count(WATER),
+                if dt == 129 || !renewable { 1 } else { 2 }
+            );
+        }
+    }
+    assert_eq!(removed, 2);
+    assert_eq!(sim.edit_count - before, 2);
+    assert_eq!(sim.bag.count(WATER), if renewable { 2 } else { 1 });
+    assert_eq!(sim.block(p), expected);
+    assert_eq!(sim.sim.nodes, 3);
+    for x in 14..=16 {
+        let n = sim.sim.node([x, 81, 8]).unwrap();
+        assert_eq!(n.kind, if x == 15 { expected } else { WATER });
+        assert_eq!(n.order, 0);
+    }
+    assert!(!sim.sim.blocked && sim.sim.deferred == 0);
+    println!(
+        "renew={renewable} collected={} center={expected}",
+        sim.bag.count(WATER)
+    );
+}
+
+#[test]
+fn repeated_collection_from_a_supported_channel() {
+    let mut sim = island("spring");
+    let mut inputs = [0; 275];
+    inputs[51..81].fill(3);
+    inputs[165..195].fill(3);
+    collect_twice(&mut sim, &inputs);
 }
 
 fn refill(sim: &mut Game, inputs: &[u8]) {
