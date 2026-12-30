@@ -8,6 +8,7 @@ license = "MIT"
 [features]
 ripples = []
 water-grade = ["ripples"]
+renew-sources = []
 aged = []
 fair-edits = []
 aged-ring = ["aged"]

@@ -236,8 +236,27 @@ impl Game {
             let q = plus(p, d);
             self.sim.schedule(q, 1);
         }
-        // Natural sand becomes active when its support is removed.
         let q = above(p);
+        // A new floor under a source is diagonal to the supported
+        // stream beside it. Wake those cells without polling still water.
+        #[cfg(feature = "renew-sources")]
+        if self
+            .sim
+            .node(q)
+            .is_some_and(|n| n.kind == crate::fluid::WATER)
+        {
+            for d in crate::inventory::DIRECTIONS {
+                let next = plus(q, d);
+                if self
+                    .sim
+                    .node(next)
+                    .is_some_and(|n| n.kind == crate::fluid::STREAM)
+                {
+                    self.sim.schedule(next, 1);
+                }
+            }
+        }
+        // Natural sand becomes active when its support is removed.
         if id == 0 && self.block(q) == 4 && self.sim.node(q).is_none() {
             if self.sim.nodes < MAX_NODES {
                 self.sim.install(q, 4, 0);

@@ -1,4 +1,4 @@
-//! Pressure is recomputed from live neighbors. Only placed sources drive a flood.
+//! Pressure is recomputed from live neighbors. Natural seas do not drive a flood.
 use crate::{dynamics::*, edit::Cell, inventory::DIRECTIONS, play::Game};
 pub const WATER: u8 = 5;
 pub const LAVA: u8 = 17;
@@ -20,25 +20,35 @@ pub fn strength(n: Node) -> u8 {
     }
 }
 impl Game {
-    fn pressure(&self, p: Cell, lava: bool) -> (u8, u8) {
+    // Count only dynamic water sources along the four horizontal axes.
+    // A vertical supply takes precedence. Untouched sea has no node.
+    fn pressure(&self, p: Cell, lava: bool) -> (u8, u8, u8) {
+        let mut sources = 0;
         let mut best = (0, 0);
         if let Some(n) = self.sim.node(above(p)) {
             if hot(n.kind) == lava && strength(n) > 0 {
-                return (strength(n), n.face);
+                return (strength(n), n.face, 0);
             }
         }
         for (face, d) in DIRECTIONS.iter().enumerate() {
             let q = plus(p, *d);
             if let Some(n) = self.sim.node(q) {
-                if hot(n.kind) == lava && strength(n) > best.0 + 1 {
+                let feeds = hot(n.kind) == lava && strength(n) > best.0 + 1;
+                let source = cfg!(feature = "renew-sources") && !lava && n.kind == WATER;
+                if feeds || source {
                     let floor = self.block(below(q));
                     if floor != 0 && !liquid(floor) {
-                        best = (strength(n) - 1, (face as u8 + 2) % 4);
+                        if source && floor != crate::motion::OPEN {
+                            sources += 1;
+                        }
+                        if feeds {
+                            best = (strength(n) - 1, (face as u8 + 2) % 4);
+                        }
                     }
                 }
             }
         }
-        best
+        (best.0, best.1, sources)
     }
     // A sleeping source can fall down several ledges, spending one unit of
     // pressure for each horizontal step and none for a fall. Inspect at most
@@ -119,7 +129,7 @@ impl Game {
         if !valid(q) || self.block(q) != 0 {
             return;
         }
-        let (level, face) = self.pressure(q, lava);
+        let (level, face, _) = self.pressure(q, lava);
         if level == 0 {
             return;
         }
@@ -145,7 +155,19 @@ impl Game {
         }
         let mut level = strength(n);
         if matches!(n.kind, STREAM | MOLTEN) {
-            let (new, face) = self.pressure(p, lava);
+            let (new, face, sources) = self.pressure(p, lava);
+            // Promote an existing supported stream on its scheduled
+            // update, never the air cell during a neighbour's flood.
+            // Replacing the node also notifies adjacent resting streams.
+            if cfg!(feature = "renew-sources") && n.kind == STREAM && sources >= 2 && new == 6 {
+                let floor = self.block(below(p));
+                if !matches!(floor, 0 | crate::motion::OPEN) && !liquid(floor) {
+                    if !self.replace(p, WATER, 0) {
+                        self.sim.blocked = true;
+                    }
+                    return;
+                }
+            }
             if new == 0 {
                 self.replace(p, 0, 0);
                 return;
@@ -248,6 +270,203 @@ mod tests {
         }
         assert_eq!(g.sim.nodes, 0);
     }
+    fn trough(id: u8) -> Game {
+        let mut g = Game::new(Terrain::islands(7));
+        for x in -3..=1 {
+            for z in -2..=0 {
+                assert!(g.replace([x, 80, z], 3, 0));
+                if z != -1 || x == -3 || x == 1 {
+                    assert!(g.replace([x, 81, z], 3, 0));
+                }
+            }
+        }
+        for x in [-2, 0] {
+            assert!(g.replace([x, 81, -1], id, 0));
+        }
+        g
+    }
+
+    #[test]
+    fn two_sources_settle_after_the_next_tick_even_across_save_and_chunk_edges() {
+        let mut g = trough(WATER);
+        let p = [-1, 81, -1];
+        g.dynamics();
+        assert_eq!(g.block(p), STREAM);
+        let bytes = save::encode(&g, 1);
+        let mut restored = Game::new(g.terrain);
+        save::decode(&bytes).unwrap().restore(&mut restored);
+        for _ in 0..8 {
+            g.dynamics();
+            restored.dynamics();
+            assert_eq!(save::encode(&g, 2), save::encode(&restored, 2));
+        }
+        let target = if cfg!(feature = "renew-sources") {
+            WATER
+        } else {
+            STREAM
+        };
+        assert_eq!(g.block(p), target);
+        assert_eq!(g.sim.nodes, 3);
+        assert!(g
+            .sim
+            .regions
+            .values()
+            .flat_map(|r| r.nodes.values())
+            .all(|n| n.order == 0));
+        for _ in 0..32 {
+            assert!(g.replace(p, 0, 0));
+            for _ in 0..6 {
+                g.dynamics();
+            }
+            assert_eq!(g.block(p), target);
+            assert_eq!(g.sim.nodes, 3);
+            assert!(!g.sim.blocked && g.sim.deferred == 0);
+        }
+    }
+
+    #[test]
+    fn diagonal_feeders_do_not_turn_a_floodplain_into_a_source_field() {
+        let mut g = Game::new(Terrain::islands(7));
+        for x in -8..=7 {
+            for z in -8..=7 {
+                assert!(g.replace([x, 80, z], 3, 0));
+            }
+        }
+        for p in [[-1, 81, -1], [0, 81, 0]] {
+            assert!(g.replace(p, WATER, 0));
+        }
+        for _ in 0..96 {
+            g.dynamics();
+        }
+        let mut sources = 0;
+        for region in g.sim.regions.values() {
+            for (&[x, _, z], n) in &region.nodes {
+                assert_eq!(n.order, 0);
+                if n.kind == WATER {
+                    assert!((-1..=0).contains(&x) && (-1..=0).contains(&z));
+                    sources += 1;
+                }
+            }
+        }
+        assert_eq!(
+            sources,
+            if cfg!(feature = "renew-sources") {
+                4
+            } else {
+                2
+            }
+        );
+        let seq = g.sim.sequence;
+        for _ in 0..96 {
+            g.dynamics();
+        }
+        assert_eq!(seq, g.sim.sequence);
+        assert!(!g.sim.blocked && g.sim.nodes <= 112);
+    }
+
+    #[test]
+    fn missing_feeder_before_the_next_update_cancels_renewal() {
+        let mut g = trough(WATER);
+        g.dynamics();
+        let p = [-1, 81, -1];
+        assert_eq!(g.block(p), STREAM);
+        assert!(g.replace([0, 81, -1], 3, 0));
+        for _ in 0..6 {
+            g.dynamics();
+        }
+        assert_eq!(g.block(p), STREAM);
+        assert_eq!(g.sim.node(p).unwrap().level, 6);
+        assert!(g.replace([-2, 81, -1], 3, 0));
+        for _ in 0..6 {
+            g.dynamics();
+        }
+        assert_eq!(g.block(p), 0);
+        assert_eq!(g.sim.nodes, 0);
+    }
+
+    #[test]
+    fn a_fall_or_lava_cannot_become_a_source() {
+        let p = [-1, 81, -1];
+        for mode in ["lava", "drop", "above", "edge", "one"] {
+            let mut g = trough(if mode == "lava" { LAVA } else { WATER });
+            match mode {
+                "drop" => {
+                    assert!(g.replace(below(p), 0, 0));
+                    assert!(g.replace([-1, 79, -1], 3, 0));
+                }
+                "above" => {
+                    for d in DIRECTIONS {
+                        assert!(g.replace(plus(above(p), d), 3, 0));
+                    }
+                    assert!(g.replace(above(p), WATER, 0));
+                }
+                "edge" => {
+                    assert!(g.replace([0, 80, -1], 0, 0));
+                    assert!(g.replace([0, 79, -1], 3, 0));
+                }
+                "one" => assert!(g.replace([0, 81, -1], 3, 0)),
+                _ => {}
+            }
+            for _ in 0..12 {
+                g.dynamics();
+            }
+            assert_eq!(
+                g.block(p),
+                if mode == "lava" { MOLTEN } else { STREAM },
+                "{mode}"
+            );
+            if mode == "edge" {
+                assert!(g.replace([0, 80, -1], 3, 0));
+                for _ in 0..4 {
+                    g.dynamics();
+                }
+                assert_eq!(
+                    g.block(p),
+                    if cfg!(feature = "renew-sources") {
+                        WATER
+                    } else {
+                        STREAM
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_hole_in_the_sea_needs_two_registered_feeders() {
+        let mut g = Game::new(Terrain::islands(7));
+        let p = [35, 22, -18];
+        let left = [34, 22, -18];
+        let right = [36, 22, -18];
+        g.player.base = [2, -2];
+        for q in [left, p, right] {
+            assert_eq!(g.block(q), WATER);
+            assert!(g.sim.node(q).is_none());
+            if g.block(below(q)) != 3 {
+                assert!(g.replace(below(q), 3, 0));
+            }
+        }
+        assert!(g.replace(p, 0, 0));
+        for _ in 0..8 {
+            g.dynamics();
+        }
+        assert_eq!(g.block(p), 0);
+        for (i, q) in [left, right].into_iter().enumerate() {
+            assert!(g.replace(q, 0, 0));
+            assert!(g.replace(q, WATER, 0));
+            assert_eq!(g.edits.get(q), None);
+            for _ in 0..8 {
+                g.dynamics();
+            }
+            let active = i == 1 && cfg!(feature = "renew-sources");
+            assert_eq!(g.block(p), if active { WATER } else { STREAM });
+            assert_eq!(g.sim.node(p).unwrap().kind, g.block(p));
+            let bytes = save::encode(&g, 2);
+            save::decode(&bytes).unwrap().restore(&mut g);
+            assert_eq!(save::encode(&g, 2), bytes);
+        }
+    }
+
     #[test]
     fn renew_basalt() {
         let mut g = Game::new(Terrain::islands(7));

@@ -166,6 +166,10 @@ export FC_WATER_GRADE=${FC_WATER_GRADE:-0}
 if [[ $FC_WATER_GRADE != 0 ]]; then
     [[ $FC_WATER_GRADE == 1 && $FC_RIPPLES == 1 && ${FC_LOCAL_TILES:-0} == 0 ]] || exit 2
 fi
+export FC_WATER_RENEW=${FC_WATER_RENEW:-0}
+if [[ $FC_WATER_RENEW != 0 ]]; then
+    [[ $FC_WATER_RENEW == 1 && $FC_WATER_GRADE == 1 ]] || exit 2
+fi
 export FC_LOCAL_TILES=${FC_LOCAL_TILES:-0}
 if [[ $FC_LOCAL_TILES != 0 ]]; then
     [[ $FC_LOCAL_TILES == 1 && $FC_SHALLOWS == 4 && $target == ppsspp &&
@@ -342,6 +346,10 @@ else
                 if [[ $FC_WATER_GRADE == 1 ]]; then
                     features+=(--features water-grade)
                     out=$out-grade
+                fi
+                if [[ $FC_WATER_RENEW == 1 ]]; then
+                    features+=(--features renew-sources)
+                    out=$out-renew
                 fi
                 if [[ $FC_LOCAL_TILES == 1 ]]; then
                     features+=(--features local-tiles)
