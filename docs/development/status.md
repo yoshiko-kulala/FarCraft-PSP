@@ -174,3 +174,5 @@ PPSSPP の[遠景の補間](../benchmarks/optimization-history.md#地形の補�
 [実機での造石機の再描画](../benchmarks/60fps.md#視野外の面と造石機の交互更新)を 71b3b47 まで検査した。PC の全機能 258 件、Python 122 件、PPSSPP の同一時刻の映像 5 方式と各終点の RAM 保存、PSP go の 4 方式で給電と自己解放を確認。交互更新の実験は実機 19.82 fps、PPSSPP 59.45 fps。通常プレイ時の性能とは分けて扱う。
 
 ab250bd の [7 設備の操作試験](../benchmarks/60fps.md#操作版で-7-設備の島を開く)は PPSSPP 58.63 fps。試験版で 32 灯、乗車と分岐、密集建築を再検査。PC では Rust 通常 251 件、全機能 258 件、Python 123 件と [1 時間相当の 7 設備](../benchmarks/foundry.md#周期的な編集の試験版)を確認。27efcef の[実機での降下](../hardware/psp-go.md#2-階から回収箱への飛行)は 4 秒、平均 19.82 fps、自己解放と全空き容量の回復を確認。次に 2 地点以上の同時更新で地形の再生成が滞らないかを調べる。
+
+b2a752a で [複数の造石機の表示が止まる問題](../benchmarks/optimization-history.md#造石機が同時に動くときの優先順位)を比較。PC で通常 251 件、全機能 259 件、Python 124 件、PPSSPP は動画の 3 領域を検査。[実機の 3 台同時運転](../hardware/psp-go.md#造石機が-3-台の島)は 15.49 fps、全台で交互の状態を観測。5089bee は PC の [満杯と再開](../benchmarks/foundry.md#3-台が満杯の状態から中央だけを再開)を、2 方式で各 5 件の試験で確認。残る課題は複数地点での表示待ちと GE 完了待ち。
