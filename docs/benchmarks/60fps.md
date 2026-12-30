@@ -704,3 +704,22 @@ f40eb8d、未コミット変更なし。[一括計測](#11-場面をまとめて
 [複数回の移動](experiments.md#同期の間に境界を往復する)を検出する ba19191 で、[安定版 11 場面](#復帰処理の変更後の安定版)を同じ条件で再測定した。PPSSPP で 1,320 枚。全場面とも平均 59.951 fps、1% Low 59.938 fps、p50 は 16.683 ms、p95 と p99 は 16.684 ms。VBlank 逸失と帰線を通らない交換、中心の欠落、生成拒否は 0。高空と沿岸の遠景処理はそれぞれ 549.23、512.81 µs。f40eb8d と比べて各場面の平均 CPU 時間の差は最大 0.05 µs。各場面の終点 PNG、面・頂点・描画回数、行列とテクスチャの設定回数、書き戻し量、生成件数、補完・生成待ちの最大値が一致した。
 
 別の比較用動画は `splice-shade` の旋回 6 秒。cda62ab と ba19191 で圧縮前 180 枚と補完箇所は一致した。補完の解消は 151 件、圏外は 3 件、終了時に残ったのは 2 件。中央 5×5 の補完は 0。通常の滑空の回帰試験であり、PC で作った 2 回の中心移動を含む呼び出し順の確認は別に行った。
+
+### 外周の計算を後ろに移す試験
+
+[外周の予約と先読みの費用](optimization-history.md#外周の予約と先読みの費用)を PPSSPP で確認した。3e4ebe7、追加計時あり。高空、沿岸、旋回で各方式 360 枚。各経路で `compare.py --check-flight-events` と `--check-same-draws` を別々に実行。更新の順番、補完、描画総数、終点画像、総書き戻し量が一致し、VBlank 逸失と帰線なしの交換はなかった。
+
+```bash
+for path in high coast turn
+do
+    for renderer in splice-shade splice-queue splice-prepare
+    do
+        python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide \
+            --mode "$path" --renderer "$renderer" --budget-ms 14 --duration 6 --capture --timeline
+    done
+done
+```
+
+`splice-prepare` の時系列には当該フレームの先読み時間 `guard_us` を追加。建築物を除いた `horizon_us` との和は `total_horizon_us`。比較表の `total_over_500us_frames` はこの和が 500 µs を超えた枚数。フレーム単位の先読みの合計が終了時の独立した記録と違う場合、外周の残りがない場合の先読み、処理時間の重複は検査で弾く。
+
+追加計時を外した旋回で、建築物と先読みを含む遠景処理の平均は 184.36 → 166.95 → 168.71 µs。CPU 平均は 5092.21 → 5074.82 → 5077.79 µs、GE 完了待ちの平均は 3019.25 → 3019.24 → 3000.19 µs。別途 `record.py turn --duration 6 --renderer` で各方式を指定し `--keep-source --coverage` を使用した。圧縮前の 180 枚すべてで画素と補完位置が一致。30 枚毎秒で撮影した動画はフレーム時間の測定に使わない。実機は中断中。
