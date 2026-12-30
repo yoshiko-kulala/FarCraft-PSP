@@ -432,6 +432,37 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_rack_frame(frame, 961, 980, stale=True)
 
+    def test_one_shared_source_can_yield_one_of_two_items(self):
+        from check_adhoc import check_team_shore
+        fill = "FC TEAM 24 1 1 0 12 0\nFC TEAM 101 2 1 0 12 0\n"
+        mine = fill + "FC TEAM 363 2 2 0 12 0\n"
+        check_team_shore(fill, "fill")
+        check_team_shore(mine, "mine")
+        for bad, mode in [(fill, "mine"), (mine, "fill"), (mine + "FC ROOM LOST\n", "mine"),
+                          (mine.replace("363 2", "363 1"), "mine"),
+                          (mine + "FC TEAM 381 2 3 0 12 0\n", "mine"), ("", "fill")]:
+            with self.assertRaises(RuntimeError):
+                check_team_shore(bad, mode)
+
+    def test_team_shore_icons_and_guest_progress_must_agree_on_who_won(self):
+        from check_adhoc import check_shore_frames
+        base = bytearray(480*272*3)
+        def sample(pixel, color, n=1):
+            frame = base.copy()
+            frame[3*pixel:3*(pixel+n)] = bytes.fromhex(color)*n
+            return frame
+        empty = sample(247*480+32, "223245")
+        full = sample(247*480+32, "46b6f5")
+        mine = sample(17*480+126, "ffffff")
+        for mode, peak, icon, number in [("fill", 25, full, base), ("mine", 45, empty, mine)]:
+            bar = sample(153*480+215, "ffdc80", peak)
+            for host, raw in [(True, empty*16 + icon*24), (False, base*10 + bar*5 + number*25)]:
+                check_shore_frames(raw, host, mode)
+                with self.assertRaises(ValueError):
+                    check_shore_frames(raw, host, "fill" if mode == "mine" else "mine")
+        with self.assertRaises(ValueError):
+            check_shore_frames(base, False, "fill")
+
     def test_guest_mines_while_the_host_confirms_a_fresh_stack(self):
         from check_adhoc import check_team_rack
         log = ("FC TEAM 17542 2 949 0 12 0\nFC TEAM 17826 2 950 0 12 0\n"

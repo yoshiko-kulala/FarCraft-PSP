@@ -1,6 +1,14 @@
 //! Temporary host save for the shared-pack controller check. Never overwrites
 //! a fixture. A second path compares the manual save after all seats have left.
-use farcraft::{life::GRAIN, play::Game, save, simulation::Mode, terrain::Terrain};
+use farcraft::{
+    fluid::WATER,
+    inventory::{BUCKET, WATER_BUCKET},
+    life::GRAIN,
+    play::Game,
+    save,
+    simulation::Mode,
+    terrain::Terrain,
+};
 use std::{env, fs, io::Write};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -8,9 +16,117 @@ enum Trial {
     Meal,
     Rescue,
     Mining,
+    Shore(bool),
+}
+
+const SEA: [i32; 3] = [24, 22, 8];
+
+fn beach() -> Game {
+    let mut g = Game::new(Terrain::islands(8111));
+    g.bag.creative = false;
+    g.player.switch(Mode::Walk);
+    g.player.base = [1, 0];
+    g.player.pos = [6.5, 24., 10.5];
+    g.player.velocity = [0.; 3];
+    g.player.grounded = true;
+    g.player.pitch = -0.75;
+    g.player.yaw = core::f32::consts::FRAC_PI_4;
+    g.building = true;
+    for x in [22, 24] {
+        assert!(g.modify([x, 23, 10], 3) || g.block([x, 23, 10]) == 3);
+    }
+    // Keep the ray from picking another source through the withdrawn cell.
+    assert!(g.modify([25, 22, 8], 3) || g.block([25, 22, 8]) == 3);
+    assert_eq!(g.block(SEA), WATER);
+    assert!(g.sim.node(SEA).is_none());
+    assert!(g.bag.add(BUCKET, 1));
+    g.bag.bar[g.material] = BUCKET;
+    g.tick(Default::default());
+    assert_eq!(g.hit.unwrap().cell, SEA);
+    g
+}
+
+fn replay_beach(g: &mut Game, bucket_first: bool, end: u32) {
+    use farcraft::{
+        crew::{Client, Host},
+        input::{Input, CROSS, DOWN, L, R},
+    };
+    let mut h = Host::team();
+    let mut c = Client::team().with_mining();
+    let mut v = Game::new(g.terrain);
+    for t in 1..=end {
+        if (100..550).contains(&t) {
+            let key = match t {
+                150 => DOWN,
+                200..227 => CROSS,
+                340..367 => L,
+                _ => 0,
+            };
+            let mut received = false;
+            for _ in 0..8 {
+                let page = h
+                    .reply(
+                        g,
+                        0,
+                        &c.request(Input {
+                            keys: key,
+                            ..Default::default()
+                        }),
+                    )
+                    .unwrap();
+                if c.accept(&mut v, &page).unwrap() {
+                    received = true;
+                    break;
+                }
+            }
+            assert!(received);
+            if t == 340 {
+                assert_eq!(v.player.xyz(), [24, 24, 10]);
+                assert_eq!(v.hit.unwrap().cell, SEA);
+                assert_eq!(g.hit.unwrap().cell, SEA);
+            }
+        } else if t == 550 {
+            h.leave(0);
+        }
+        let fill = if bucket_first { 354 } else { 375 };
+        h.tick(
+            g,
+            Input {
+                keys: if (fill..fill + 7).contains(&t) { R } else { 0 },
+                ..Default::default()
+            },
+        );
+        if t == 374 {
+            assert_eq!(g.hit.unwrap().cell, [25, 22, 8]);
+        }
+        if t == 353 {
+            assert_eq!(g.block(SEA), WATER);
+            assert!(v.mining_percent() > 0);
+        }
+    }
+    assert_eq!(g.block(SEA), 0);
+    assert_eq!(g.bag.count(BUCKET), u16::from(!bucket_first));
+    assert_eq!(g.bag.count(WATER_BUCKET), u16::from(bucket_first));
+    assert_eq!(g.bag.count(WATER), u16::from(!bucket_first));
+    assert_eq!(g.life.deaths, 0);
+}
+
+#[cfg(not(feature = "sea-refill"))]
+#[test]
+fn two_seats_contest_one_sea_cell() {
+    for first in [true, false] {
+        let mut g = beach();
+        replay_beach(&mut g, first, 697);
+        let bytes = save::encode(&g, 2);
+        save::decode(&bytes).unwrap().restore(&mut g);
+        assert!(bytes == save::encode(&g, 2));
+    }
 }
 
 fn start(trial: Trial) -> Game {
+    if matches!(trial, Trial::Shore(_)) {
+        return beach();
+    }
     let mut g = Game::new(Terrain::islands(7));
     g.bag.creative = false;
     g.player.switch(Mode::Walk);
@@ -64,6 +180,12 @@ fn main() {
         Trial::Rescue
     } else if args.next_if(|arg| arg == "--mining").is_some() {
         Trial::Mining
+    } else if args.next_if(|arg| arg == "--shore").is_some() {
+        Trial::Shore(match args.next().unwrap().to_str().unwrap() {
+            "fill" => true,
+            "mine" => false,
+            _ => panic!("expected fill or mine"),
+        })
     } else {
         Trial::Meal
     };
@@ -80,6 +202,17 @@ fn main() {
         assert_eq!(snap.sequence, 2);
         assert!(snap.ticks > 600 && snap.ticks < 1800);
         let action = match trial {
+            Trial::Shore(first) => {
+                replay_beach(&mut g, first, snap.ticks - 1);
+                println!(
+                    "coast {} ticks, WATER {} BUCKET {} WATER PAIL {}",
+                    g.ticks,
+                    g.bag.count(WATER),
+                    g.bag.count(BUCKET),
+                    g.bag.count(WATER_BUCKET)
+                );
+                "shared sea cell"
+            }
             Trial::Meal => {
                 assert!(g.bag.take(GRAIN, 2));
                 "one ration"
@@ -107,7 +240,7 @@ fn main() {
         snap.restore(&mut restored);
         assert_eq!(save::encode(&g, 2), save::encode(&restored, 2));
         println!(
-            "Team host save tick {} matches solo replay after {}",
+            "Team host save tick {} matches PC replay after {}",
             g.ticks, action
         );
     } else {

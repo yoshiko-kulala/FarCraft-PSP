@@ -541,6 +541,57 @@ def verify_team_rack(dest):
         raise ValueError("the refilling chest count stayed frozen")
 
 
+def check_shore_frames(raw, host, first):
+    """At 20 Hz the guest should lose the old bar and the host may fill exactly once."""
+    size = 480*272*3
+    if len(raw) != 40*size:
+        raise ValueError("expected forty team shore samples")
+    samples = [memoryview(raw)[i:i+size] for i in range(0, len(raw), size)]
+    if host:
+        icon = (480*247+32)*3
+        colors = []
+        for frame in samples:
+            rgb = frame[icon:icon+3].hex()
+            if not colors or rgb != colors[-1]:
+                colors.append(rgb)
+        if colors != (["223245", "46b6f5"] if first == "fill" else ["223245"]):
+            raise ValueError(f"wrong bucket history {colors}")
+        return
+    x = (480*153+215)*3
+    bars = [bytes(f[x:x+150]).count(bytes.fromhex("ffdc80")) for f in samples]
+    peak = max(bars)
+    if bars[0] or bars[-1] or not (0 < peak < 35 if first == "fill" else 35 <= peak < 50):
+        raise ValueError(f"unexpected mining bar {bars}")
+    # The guest continues to aim at water behind the withdrawn cell.
+    # Only a successful dig changes the WATER count from 0 to 1.
+    def quantity(frame):
+        return b"".join(frame[(y*480+126)*3:(y*480+136)*3] for y in range(17, 24))
+    if (quantity(samples[0]) == quantity(samples[-1])) != (first == "fill"):
+        raise ValueError("unexpected guest WATER count")
+
+
+def verify_team_shore(dest, first):
+    for role in ("host", "guest"):
+        raw = subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
+                                       "-i", dest / f"{role}-sea-%02d.png",
+                                       "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                       "-f", "rawvideo", "-"], timeout=45)
+        check_shore_frames(raw, role == "host", first)
+
+
+def check_team_shore(log, first):
+    rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
+            if line.startswith("FC TEAM ")]
+    if not rows or "FC ROOM LOST" in log or any(
+            len(row) != 6 or row[1] not in (1, 2) or row[3:] != (0, 12, 0) for row in rows):
+        raise RuntimeError(f"unexpected team at the beach: {rows}")
+    # Filling exchanges one container. Direct mining keeps the empty
+    # bucket and adds one loose water item to the shared inventory.
+    expected = [1] if first == "fill" else [1, 2]
+    if [r[2] for r in rows if r[1] == 2] != expected or rows[-1][2] != expected[-1]:
+        raise RuntimeError(f"unexpected shore inventory: {rows}")
+
+
 def check_team_rack(log, *, leave=False, host=True):
     rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
             if line.startswith("FC TEAM ")]
@@ -654,6 +705,8 @@ def main():
                         help="run the adaptive PPSSPP preview on one ordinary seat")
     parser.add_argument("--classic-room", choices=("host","guest"),
                         help="use a previous ordinary PBP for one seat and check fallback")
+    layouts.add_argument("--team-shore", choices=("fill", "mine"),
+                         help="two players try to collect one sea cell, named action first")
     layouts.add_argument("--team-rack", action="store_true", help="mine while the host uses a live chest")
     layouts.add_argument("--team-mining", action="store_true", help="two miners share one empty slot")
     layouts.add_argument("--team-rescue", action="store_true", help="drown and respawn the host by camp")
@@ -697,9 +750,9 @@ def main():
     options.stock |= options.stock_drain
     if options.rack_leave and not options.team_rack:
         parser.error("--rack-leave requires --team-rack")
-    if (options.team_mining or options.team_rack) and options.players != 2:
-        parser.error("--team-mining and --team-rack require two players")
-    options.team |= options.team_rescue or options.team_mining or options.team_rack
+    if (options.team_mining or options.team_rack or options.team_shore) and options.players != 2:
+        parser.error("--team-mining, --team-rack and --team-shore require two players")
+    options.team |= options.team_rescue or options.team_mining or options.team_rack or bool(options.team_shore)
     if options.team and options.exact:
         parser.error("--team uses the ordinary PBP and a manual save")
     if options.rows and not options.reuse:
@@ -833,6 +886,8 @@ def main():
                                 else ["--same"] if options.same else ["--turn"] if options.turn else [])
                         if options.shoulder == "clear":
                             args.append("--clear")
+                        if options.team_shore:
+                            args.extend(["--shore", options.team_shore])
                         if options.team_rack:
                             args.append("--team-rack")
                         if options.team_rescue:
@@ -886,7 +941,9 @@ def main():
                 if options.team:
                     # Enter shared survival through the ordinary menu.
                     if role == "host":
-                        if options.team_rack:
+                        if options.team_shore:
+                            keys += ",18.25:512:0.12" if options.team_shore == "fill" else ",18.65:512:0.12"
+                        elif options.team_rack:
                             keys += (",17:1:0.12,17.45:512:0.12,19.32:16384:0.12,19.8:64:0.12,"
                                      "20.2:512:0.12,20.6:16384:0.31,21.95:64:0.12,23:8192:0.12")
                         elif options.team_mining:
@@ -896,7 +953,9 @@ def main():
                     else:
                         keys = ("7.5:8:0.1,7.8:64:0.1,8.1:4096:0.1,8.4:16:0.1,9.2:4096:0.1,"
                                 "14:16384:0.15")
-                        if options.team_rack:
+                        if options.team_shore:
+                            keys += ",16.55:64:0.12,16.95:16384:0.45,18:256:0.46"
+                        elif options.team_rack:
                             keys += ",17:64:0.12,17.45:128:0.12,18:256:1.2"
                         elif options.team_mining:
                             keys += ",17:64:0.12,17.45:128:0.12,18:256:1.65,20.15:512:0.12"
@@ -907,11 +966,15 @@ def main():
                         keys += ",19.8:8:0.1" if options.rack_leave else ",24:8:0.1"
                     keys += ",28:16:0.1,28.4:16384:0.1"
                     moments = [9, 13, 16, 19.9, 20.5, 23, 26]
-                    if options.team_rack:
+                    if options.team_shore:
+                        moments = [17.75, 18.2, 18.52, 18.95, 20.2, 23, 26]
+                    elif options.team_rack:
                         moments = [16.85, 17.8, 19.18, 19.6, 20.46, 20.85, 21.7, 22.08, 22.6, 23.5, 26]
                     elif options.team_mining:
                         moments = [17.85, 18.67, 19.5, 20.55, 21.5, 23, 26]
                     screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
+                if options.team_shore:
+                    screens += "".join(f",{17.61+n/20:.2f}:{dest}/{role}-sea-{n:02}.png" for n in range(40))
                 if options.team_rack and role == "host":
                     screens += "".join(f",{16.81+n/15:.3f}:{dest}/bin-{n:03}.png" for n in range(105))
                 if options.team_mining:
@@ -1042,7 +1105,9 @@ def main():
                 check_shoulder(log, options.shoulder == "clear")
                 continue
             if options.team:
-                if options.team_rack:
+                if options.team_shore:
+                    check_team_shore(log, options.team_shore)
+                elif options.team_rack:
                     events = check_team_rack(log, leave=options.rack_leave, host=role == "host")
                     print(role, "shared rack ticks", events)
                 elif options.team_mining:
@@ -1054,6 +1119,8 @@ def main():
                 directory = Path(tmp) / role / "PSP" / save_folder(role == options.auto_peer)
                 if role == "host":
                     args = ["--rescue"] if options.team_rescue else ["--mining"] if options.team_mining else []
+                    if options.team_shore:
+                        args = ["--shore", options.team_shore]
                     if options.team_rack:
                         args = ["--team-rack"]
                     extra = list(map(str, events)) if options.team_rack else []
@@ -1111,6 +1178,9 @@ def main():
         if options.team_mining:
             verify_miners(dest, options.classic_room is not None)
             print("Guest replaced basalt, host took the final slot, no guest saves")
+        elif options.team_shore:
+            verify_team_shore(dest, options.team_shore)
+            print("One sea cell collected by", options.team_shore, "no guest saves")
         elif options.team_rack:
             verify_team_rack(dest)
             print("Guest mined once, host withdrew eleven once, no guest saves")
