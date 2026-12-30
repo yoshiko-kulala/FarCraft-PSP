@@ -1138,3 +1138,7 @@ python3 tools/automation/play_timing.py cutters "$BEFORE" "$AFTER"
 | 3 区画 | 45 | 7.385 | 8.487 | 16.213 | 0 |
 
 `by_count` のキーは更新なしの `idle`、未完のまま反映 0 件の `partial`、反映した区画数の 1、2、3。観測した分類だけ出す。各時間は µs で、CPU、GE 完了待ち、VBlank 待ち、遠景同期の平均を記録。最大値 `peak_cpu_ge_us` はフレームごとに CPU と GE 完了待ちを足した値で、VBlank 待ちとバッファ交換を除く。初回の 3 枚で遅れた。再利用できた 45 枚でも最大値は 1 周期の約 0.47 ms 手前。GE の実処理時間は不明。PSP go の専用試験にこの区間別のログはなく、分類結果は PPSSPP に限る。
+
+## 満杯から中央の造石機を再開
+
+2533aeb の tower-unload、sky-cycle。PSP go で 4 秒 80 フレーム、平均 19.98 fps、1% Low 19.95 fps、p95 50.06 ms、p99 50.12 ms。1 フレームあたり CPU 13.672 ms、GE 同期待ち 23.965 ms、VBlank 待ち 12.390 ms。同期に要した CPU 側の時間から GE の総実行時間は求めない。メッシュ再利用は 23 / 25、拒否、持ち越し、中心欠落、補完は 0。PPSSPP は 59.95 fps。[再稼働は中央だけ](foundry.md#実機で満杯の中央の箱を空ける)のため 3 台同時の比較や Balanced 達成の判定には使わない。
