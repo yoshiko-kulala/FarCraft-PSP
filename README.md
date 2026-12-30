@@ -85,7 +85,7 @@ In survival, use a CAMP to set your return point. The game looks for another lan
 | Equip PICK or GUARD, eat a RATION | Select the slot in build mode and tap R. No target needed |
 | Operate a machine or board a cart | Face the machine or rail in build mode and press up |
 | Check a rail route | Aim at a rail in build mode. The map points north. NEXT shows the exit and slope, WAIT marks a blocked path, and POWER shows input strength. On an empty rail the preview uses your placement direction |
-| Ride a cart | Look around with the face buttons. Press up or select LEAVE CART in the pause menu to get off |
+| Ride a cart | The north-up map follows your seat and shows the next track, slope and signal. Look around with the face buttons. Press up or select LEAVE CART in the pause menu to get off |
 | Unload or collect a cart | In build mode, aim at the rail. Press up to unload the entire stack, L to collect an empty cart, or R to place the selected cart. Only the host can unload or collect |
 | Use a storage container | In build mode, press up to put one selected item into an empty container or take an entire stack. Only the host can withdraw items in a room. On a filter, up sets the item to sort |
 | Route items | Aim at a FILTER in build mode and press Up to select the current hotbar item. Matching items go straight ahead. Others turn right. The panel reports the active direction and destination stock |
