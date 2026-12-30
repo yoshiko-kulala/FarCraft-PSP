@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from metrics import TOWER_VIEWS, check_tower_reference, cutter_metrics, postwait_metrics, tower_metrics
+from metrics import TOWER_VIEWS, check_tower_reference, cutter_metrics, postwait_metrics, tower_metrics, unload_metrics
 from run_benchmark import BANK_TRIALS, CUTTER_TRIALS, FLIGHTS, LIGHTING, LOCAL, ROOT, SEAM_MODES, TERRAIN_PROFILES, TOWER_TRIALS, verify
 
 
@@ -301,6 +301,9 @@ def main():
         if args.route in TOWER_VIEWS:
             reference = ROOT / "build/tower" / (run + ".fcs.txt")
             metrics["tower"] = tower_movie(raw_log, run, reference.read_text())
+            if args.route == "tower-unload":
+                counts, = [s.split()[3:] for s in raw_log.splitlines() if s.startswith(f"PV {run} UNLOAD ")]
+                metrics["tower"].update(unload_metrics(counts, metrics["tower"]["basalt"]))
             if args.route == "tower-lines":
                 (counts,) = [line.split()[3:] for line in raw_log.splitlines()
                              if line.startswith(f"PV {run} CUTTERS ")]

@@ -13,7 +13,7 @@ fn stock(g: &Game) -> [u16; 3] {
     })
 }
 
-fn full(i: usize) -> Game {
+pub(super) fn full(i: usize) -> Game {
     let mut g = start_lines(&[0, 16, 32]);
     // No stock injection. All three producers have to stop on their own.
     advance(&mut g, 4 * 3600);
@@ -238,5 +238,55 @@ fn inspect_equipment_at_a_working_tower() {
         save::decode(&bytes).unwrap().restore(&mut g);
         g.paused = false;
         observe(&mut g, cell, want, 300);
+    }
+}
+
+// A timed trial can end between physics steps. Check every allowed
+// ending tick and sample both falling paths at several display rates.
+#[test]
+fn short_recovery_keeps_both_floors_running_at_slow_swap_rates() {
+    let save = save::encode(&full(1), 1);
+    for stride in 1..=5 {
+        let mut g = Game::new(Terrain::islands(7));
+        save::decode(&save).unwrap().restore(&mut g);
+        g.paused = false;
+        let first = chests(&g);
+        let mut falls = 0;
+        for t in 0..240 {
+            g.tick(farcraft::benchmark::tower_unload(t));
+            if (t + 1) % stride == 0 {
+                for b in g.sim.active(g.player.base) {
+                    if b.kind == KEEL && b.fall > 0 && b.cell[0] == 7 {
+                        falls |= match b.cell[2] {
+                            0 => 1,
+                            5 => 2,
+                            _ => 0,
+                        };
+                    }
+                }
+            }
+            if t == 63 {
+                assert_eq!(stock(&g), [999, 0, 999]);
+                assert_eq!(g.total(12), 3000);
+            }
+            if t + 1 >= 192 {
+                assert_eq!(falls, 3);
+                assert!(chests(&g).iter().zip(first).all(|(&a, b)| a > b));
+                assert_eq!(g.bag.count(12), MAX_STACK);
+                let [left, middle, right] = stock(&g);
+                assert_eq!((left, right), (999, 999));
+                assert!((1..999).contains(&middle));
+                assert!((3001..=3020).contains(&g.total(12)));
+                if t == 191 || t == 239 {
+                    println!(
+                        "stride={stride} dt={} bins={:?} total={} plume={first:?}->{:?}",
+                        t + 1,
+                        stock(&g),
+                        g.total(12),
+                        chests(&g)
+                    );
+                }
+            }
+        }
     }
 }

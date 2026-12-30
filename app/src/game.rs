@@ -456,8 +456,9 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
         sky::rect(12, 12, 4, 18, 0xffa2eb65);
         #[cfg(feature = "tower")]
         {
-            sky::rect(238, 12, 230, 18, 0xff322318);
-            sky::rect(238, 12, 4, 18, 0xff80dcff);
+            let top = crate::tower::HUD_TOP;
+            sky::rect(238, top, 230, 18, 0xff322318);
+            sky::rect(238, top, 4, 18, 0xff80dcff);
         }
         sky::rect(235, 135, 11, 3, 0xff382819);
         sky::rect(239, 131, 3, 11, 0xff382819);
@@ -1668,6 +1669,7 @@ pub unsafe fn movie() {
             | "tower"
             | "tower-pass"
             | "tower-lines"
+            | "tower-unload"
             | "underground"
             | "rail"
             | "railstep"
@@ -1694,7 +1696,7 @@ pub unsafe fn movie() {
     };
     match crate::MODE {
         #[cfg(feature = "tower")]
-        "tower" | "tower-pass" | "tower-lines" => {}
+        "tower" | "tower-pass" | "tower-lines" | "tower-unload" => {}
         "underground" => underground(&mut g),
         "rail" | "railstep" => rail_course(&mut g),
         "depot" => depot_course(&mut g),
@@ -1750,7 +1752,7 @@ pub unsafe fn movie() {
         } else {
             g.advance(dt, |tick| match crate::MODE {
                 #[cfg(feature = "tower")]
-                "tower" | "tower-pass" | "tower-lines" => trial.input(tick),
+                "tower" | "tower-pass" | "tower-lines" | "tower-unload" => trial.input(tick),
                 "walk" | "geology" => Input::demo(tick),
                 "build" | "archive" | "workshop" => Input::build(tick),
                 "relamp" => farcraft::benchmark::lamp_input(tick),

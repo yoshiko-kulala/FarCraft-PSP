@@ -124,7 +124,14 @@ unsafe fn benchmark() {
     let seed = env!("FC_SEED").parse::<u32>().unwrap();
     let world = if matches!(
         VIEW,
-        "geology" | "underground" | "workshop" | "relamp" | "tower" | "tower-pass" | "tower-lines"
+        "geology"
+            | "underground"
+            | "workshop"
+            | "relamp"
+            | "tower"
+            | "tower-pass"
+            | "tower-lines"
+            | "tower-unload"
     ) {
         farcraft::terrain::Terrain::islands(seed)
     } else {
@@ -172,7 +179,7 @@ unsafe fn benchmark() {
         let scene = landscape.as_mut().unwrap();
         if matches!(
             VIEW,
-            "workshop" | "relamp" | "tower" | "tower-pass" | "tower-lines"
+            "workshop" | "relamp" | "tower" | "tower-pass" | "tower-lines" | "tower-unload"
         ) {
             let g = session.as_ref().unwrap();
             scene.preload_with(
@@ -347,7 +354,10 @@ unsafe fn benchmark() {
             }
             g.advance(elapsed - last_us, |tick| {
                 #[cfg(feature = "tower")]
-                if matches!(VIEW, "tower" | "tower-pass" | "tower-lines") {
+                if matches!(
+                    VIEW,
+                    "tower" | "tower-pass" | "tower-lines" | "tower-unload"
+                ) {
                     return tower.input(tick);
                 }
                 if VIEW == "relamp" {

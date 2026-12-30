@@ -22,6 +22,20 @@ pub fn tower_pass(elapsed: u32) -> crate::input::Input {
     }
 }
 
+/// Aim at a full basalt chest. Hold UP for three physics steps, then
+/// try to collect again after the line has restarted with a full bag.
+pub fn tower_unload(elapsed: u32) -> crate::input::Input {
+    use crate::input::{Input, UP};
+    Input {
+        keys: if matches!(elapsed, 63..81 | 153..159) {
+            UP
+        } else {
+            0
+        },
+        ..Input::default()
+    }
+}
+
 pub const N: i16 = 12;
 pub fn voxel(scene: &str, [x, y, z]: [i16; 3]) -> bool {
     if [x, y, z].iter().any(|v| !(0..N).contains(v)) {

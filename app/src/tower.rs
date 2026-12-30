@@ -10,6 +10,13 @@ use farcraft::{
     wild::KEEL,
 };
 
+// The full chest already has a two-line stock display at the top.
+pub(super) const HUD_TOP: i32 = if matches!(crate::VIEW.as_bytes(), b"tower-unload") {
+    48
+} else {
+    12
+};
+
 pub(super) struct Trial {
     start: u32,
     observed: u32,
@@ -60,6 +67,8 @@ impl Trial {
     pub(super) fn input(&self, tick: u32) -> farcraft::input::Input {
         if crate::VIEW == "tower-pass" {
             farcraft::benchmark::tower_pass(tick - self.start)
+        } else if crate::VIEW == "tower-unload" {
+            farcraft::benchmark::tower_unload(tick - self.start)
         } else {
             farcraft::input::Input::default()
         }
@@ -110,11 +119,11 @@ impl Trial {
         line.clear();
         write!(
             line,
-            "TRAP TOWER   TOP {}   LOW {}\0",
+            "TRAP TOWER  TOP {}  LOW {}\0",
             self.stock[0], self.stock[1]
         )
         .unwrap();
-        game::label(250, 17, line);
+        game::label(250, HUD_TOP + 5, line);
     }
 
     pub(super) fn report(&self, g: &mut Game, line: &mut String) {
@@ -152,6 +161,23 @@ impl Trial {
         )
         .unwrap();
         emit(line);
+        if crate::VIEW == "tower-unload" {
+            use farcraft::depot::{CHEST, INTAKE};
+            line.clear();
+            write!(line, "PV {RUN} UNLOAD {}", g.bag.count(12)).unwrap();
+            for x in [5, 21, 37] {
+                for (slot, kind) in [(x, CHEST), (x - 1, INTAKE)] {
+                    let count = g
+                        .sim
+                        .node([slot, 82, 12])
+                        .filter(|n| n.kind == kind && (n.item == 12 || n.count == 0))
+                        .map_or(-1, |n| i32::from(n.count));
+                    write!(line, " {count}").unwrap();
+                }
+            }
+            line.push('\n');
+            emit(line);
+        }
         if crate::VIEW == "tower-lines" {
             line.clear();
             write!(line, "PV {RUN} CUTTERS").unwrap();

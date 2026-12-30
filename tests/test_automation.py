@@ -902,8 +902,22 @@ class AutomationTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     cutter_images(path, counts, 3)
 
+    def test_full_bin_requires_a_conserved_stack_and_two_jammed_lines(self):
+        from metrics import unload_metrics
+        counts = [999, 999, 1, 14, 0, 999, 1]
+        self.assertEqual(unload_metrics(counts, 3013)["middle_bin"], 14)
+        self.assertEqual(unload_metrics(counts, 3014)["bag_basalt"], 999)
+        for i in range(len(counts)):
+            changed = counts.copy()
+            changed[i] = -1
+            with self.assertRaises(ValueError):
+                unload_metrics(changed, 3013)
+        for n in (3000, 3012, 3015):
+            with self.assertRaises(ValueError):
+                unload_metrics(counts, n)
+
     def test_tower_cannot_repeat_or_change_load_on_psp(self):
-        for view in ("tower", "tower-pass", "tower-lines"):
+        for view in ("tower", "tower-pass", "tower-lines", "tower-unload"):
             self.check_tower_args(view)
 
     def check_tower_args(self, view):

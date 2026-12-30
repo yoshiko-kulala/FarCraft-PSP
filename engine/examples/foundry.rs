@@ -276,7 +276,7 @@ fn tower_view(g: &mut Game) {
     g.player.pitch = -0.37;
 }
 
-fn tower_reference(path: &str, mut continuous: Game, moving: bool) {
+fn tower_reference(path: &str, mut continuous: Game, view: &str) {
     let input = save::encode(&continuous, 1);
     std::fs::write(path, &input).unwrap();
     let mut loaded = Game::new(continuous.terrain);
@@ -299,14 +299,14 @@ fn tower_reference(path: &str, mut continuous: Game, moving: bool) {
             loaded.sim.deferred,
             bytes.len()
         );
-        let pad = if moving {
-            farcraft::benchmark::tower_pass(dt)
-        } else {
-            Input::default()
+        let pad = match view {
+            "--tower-pass" => farcraft::benchmark::tower_pass(dt),
+            "--tower-unload" => farcraft::benchmark::tower_unload(dt),
+            _ => Input::default(),
         };
         loaded.tick(pad);
         continuous.tick(pad);
-        if moving {
+        if view == "--tower-pass" {
             assert_eq!(continuous.player.base, [1, 1]);
             if dt == 240 {
                 assert_eq!(continuous.player.xyz(), [17, 60, 17]);
@@ -428,8 +428,13 @@ fn main() {
             }
             return;
         }
-        if path == "--tower-lines" {
-            tower_reference(&args[2], cutters(), false);
+        if matches!(path.as_str(), "--tower-lines" | "--tower-unload") {
+            let game = if path == "--tower-lines" {
+                cutters()
+            } else {
+                unload::full(1)
+            };
+            tower_reference(&args[2], game, path);
             return;
         }
         if path == "--cutters" {
@@ -471,7 +476,7 @@ fn main() {
         g.player.pitch = -0.24;
         if matches!(path.as_str(), "--tower" | "--tower-pass") {
             tower_view(&mut g);
-            tower_reference(&args[2], g, path == "--tower-pass");
+            tower_reference(&args[2], g, path);
             return;
         }
         if matches!(path.as_str(), "--trace" | "--world-trace") {

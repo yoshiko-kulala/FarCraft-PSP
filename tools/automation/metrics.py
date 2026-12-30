@@ -112,7 +112,7 @@ def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
     return trace
 
 
-TOWER_VIEWS = ("tower", "tower-pass", "tower-lines")
+TOWER_VIEWS = ("tower", "tower-pass", "tower-lines", "tower-unload")
 TOWER_FIELDS = ("tower_ticks", "tower_end", "upper", "lower", "plume", "grain", "basalt",
                 "nodes", "bodies", "blocked", "deferred", "ram_save_bytes", "tower_crc32")
 
@@ -128,6 +128,18 @@ def tower_metrics(values):
             or t["ram_restored"] != 1 or not t["ram_check_us"]):
         raise ValueError("incomplete two-floor tower run")
     return t
+
+
+def unload_metrics(values, basalt):
+    names = ("bag_basalt", "left_bin", "left_intake", "middle_bin", "middle_intake",
+             "right_bin", "right_intake")
+    counts = dict(zip(names, map(int, values), strict=True))
+    if (any(counts[k] != 999 for k in ("bag_basalt", "left_bin", "right_bin"))
+            or counts["left_intake"] != 1 or counts["right_intake"] != 1
+            or not 1 <= counts["middle_bin"] < 999 or counts["middle_intake"] not in (0, 1)
+            or not 3001 <= basalt <= 3020 or basalt - sum(counts.values()) not in (0, 1)):
+        raise ValueError("unexpected inventory after taking a full stack")
+    return counts
 
 
 def cutter_metrics(values, frames, total=None, *, batch=False):
@@ -225,6 +237,10 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
                 t["tower_ticks"] < 202 or (state["player_x"], state["player_y"], state["player_z"]) != (17, 60, 17)):
             raise ValueError("tower descent did not reach the boxes")
         result.update(t)
+        if view == "tower-unload":
+            if rows[1][:1] != ["UNLOAD"]:
+                raise ValueError("missing full-bin counts")
+            result.update(unload_metrics(rows.pop(1)[1:], t["basalt"]))
         if view == "tower-lines":
             if rows[1][:1] != ["CUTTERS"]:
                 raise ValueError("missing cutter updates")
