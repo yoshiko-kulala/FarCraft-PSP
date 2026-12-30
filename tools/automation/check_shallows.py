@@ -19,29 +19,34 @@ KEYS = ("2.8:8:0.1,3.1:64:0.1,3.4:64:0.1,3.7:64:0.1,4:64:0.1,"
         "14.2:16384:0.1,14.8:8:0.1,15.1:8:0.1,15.4:16:0.1,15.7:16384:0.1")
 
 
-def turn_inputs(rows):
+def turn_inputs(rows, *, refill=False):
     # Each advance samples one pad for all fixed ticks since the last frame.
     # The first interval is omitted by the clock trace while the camera rests.
     keys = bytearray()
+    initial_tick = 90 if refill else 0
+    mapping = {256: 3, 512: 4} if refill else {8192: 1, 32768: 2}
+    mapping.update({0: 0, 8: 0})
     for row in rows:
-        n = row["tick"] - len(keys)
-        key = {0: 0, 8: 0, 8192: 1, 32768: 2}.get(row["buttons"])
+        n = row["tick"] - initial_tick - len(keys)
+        key = mapping.get(row["buttons"])
         if not 0 <= n <= 6 or key is None:
             raise ValueError("unexpected pad or missed tick")
         keys.extend([key] * n)
     if not 260 <= len(keys) <= 290:
         raise ValueError("unexpected simulation duration")
-    for button, start in ((1, 60), (2, 132)):
+    actions = ((3, 51, 30), (4, 165, 6)) if refill else ((1, 60, 24), (2, 132, 24))
+    for button, start, duration in actions:
         n = keys.count(button)
-        if not 21 <= n <= 27 or abs(keys.index(button) - start) > 4 or bytes([button])*n not in keys:
-            raise ValueError("unexpected turn timing")
+        if (abs(n - duration) > 3 or abs(keys.index(button) - start) > 4
+                or bytes([button])*n not in keys):
+            raise ValueError("unexpected pad timing")
     return keys
 
 
 CHANNELS = ("east", "west", "drift")
 
 
-def capture(root, place, radius, *, ripples=False, pack=None, tiles=None):
+def capture(root, place, radius, *, ripples=False, grade=False, pack=None, tiles=None):
     name = f"shallows-{radius}" if radius else "stable"
     folder = ROOT / f"build/timing-ppsspp-{name}"
     wade = place == "wade"
@@ -49,18 +54,23 @@ def capture(root, place, radius, *, ripples=False, pack=None, tiles=None):
         folder = folder.with_name(folder.name + "-wade")
     bank = place in ("east", "west")
     drift = place == "drift"
+    refill = place == "refill"
     if ripples:
         folder = folder.with_name(folder.name + "-ripples")
+    if grade:
+        folder = folder.with_name(folder.name + "-grade")
     if tiles is not None:
         folder = folder.with_name(folder.name + "-tiles")
     out = root / (f"{place}-{radius}" + ("-ripples" if ripples else ""))
+    if grade:
+        out = out.with_name(out.name + "-grade")
     out.mkdir()
     verify(folder, "farcraft-psp.prx")
     with TemporaryDirectory(dir=LOCAL) as tmp:
         mem = Path(tmp)
         saves = mem / "PSP/FARCRAFT_PREVIEW"
         saves.mkdir(parents=True)
-        slot = 1 if pack is None else CHANNELS.index(place)
+        slot = 1 if pack is None or refill else CHANNELS.index(place)
         initial, result = (saves / (slots[slot] + ".FCS") for slots in ("ACE", "BDF"))
         if pack is None:
             subprocess.run([PROBE, place, initial], check=True)
@@ -75,6 +85,8 @@ def capture(root, place, radius, *, ripples=False, pack=None, tiles=None):
         pbp.write_bytes((folder / "EBOOT.PBP").read_bytes())
         print(place, name, hashlib.sha256(pbp.read_bytes()).hexdigest(), flush=True)
         controls = KEYS.replace("9.4:8192:0.4,10.6:32768:0.4,", "") if wade or bank or drift else KEYS
+        if refill:
+            controls = KEYS.replace("9.4:8192:0.4,10.6:32768:0.4,", "9.25:256:0.5,11.15:512:0.1,")
         if slot != 1:
             controls = controls.replace("4.3:32:0.1,", "4.3:128:0.1," if slot else "")
         captures = [(8.7+i/20, f"{i:03d}") for i in range(80)]
@@ -97,6 +109,8 @@ def capture(root, place, radius, *, ripples=False, pack=None, tiles=None):
             raise ValueError("the game wrote to the terrain pack")
         if log.splitlines().count("FC RIPPLES") != int(ripples):
             raise ValueError("unexpected water animation build")
+        if log.splitlines().count("FC GRADE") != int(grade):
+            raise ValueError("unexpected waterline build")
         if log.splitlines().count("FC WADE") != int(wade):
             raise ValueError("wrong analog playback build")
         if "FC EXIT" not in log or initial.read_bytes() != source:
@@ -118,7 +132,7 @@ def capture(root, place, radius, *, ripples=False, pack=None, tiles=None):
         rows = parse_play(log, "stable")
         rows = [row for row in rows if row["segment"] == 2]
         stats = summary(rows)
-        keys = bytearray() if wade or bank or drift else turn_inputs(rows)
+        keys = bytearray() if wade or bank or drift else turn_inputs(rows, refill=refill)
         inputs = mem / "turns.bin"
         inputs.write_bytes(keys)
         print(stats, keys.count(1), keys.count(2), flush=True)
@@ -132,6 +146,8 @@ def capture(root, place, radius, *, ripples=False, pack=None, tiles=None):
         if bank and (not poses or len({p[1:] for p in poses}) != 1
                      or any(r["buttons"] not in (0, 8) for r in rows)):
             raise ValueError("the camera moved on the observation platform")
+        if refill and len({p[1:] for p in poses}) != 1:
+            raise ValueError("the camera moved while collecting or replacing the source")
         if wade or drift:
             expected = [tuple(map(int, line.split())) for line in inputs.read_text().splitlines()]
             first = 91 if drift else 1
@@ -291,14 +307,18 @@ def bank_movie(root):
                     "-movflags", "+faststart", root / "ripples.mp4"], check=True, timeout=60)
 
 
-def check_drift_wall(frames):
+def check_drift_wall(frames, *, sloped=False):
     # Through a missing bank the forest below the channel creates fine
     # contrast. The wall itself and the water have only broad edges.
     if len(frames) != 80 or any(len(f) != 480 * 272 * 3 for f in frames):
         raise ValueError("incomplete drift capture")
-    strip = [(480*y+x)*3+1 for y in range(176, 226) for x in range(364, 386)]
+    # The exposed timber fills the narrow strip late in the sloped
+    # run. Widen it to include the moving water/wood boundary.
+    start = 302 if sloped else 364
+    strip = [(480*y+x)*3+1 for y in range(176, 226) for x in range(start, 386)]
     counts = [sum(abs(f[i]-f[i+3]) >= 8 for i in strip) for f in frames]
-    if min(counts) < 10 or max(counts) > 180:
+    low, high = (80, 350) if sloped else (10, 180)
+    if min(counts) < low or max(counts) > high:
         raise ValueError(f"missing or blank right bank: {min(counts)}..{max(counts)}")
     return min(counts), max(counts)
 
@@ -337,6 +357,134 @@ def check_banks(root, pack=None):
             raise ValueError("different channel, timing or camera")
         compare_bank(root / f"{direction}-4", root / f"{direction}-4-ripples", direction)
     bank_movie(root)
+
+
+def water_row(frame, x, start, stop):
+    for y in range(start, stop):
+        i = (480*y+x)*3
+        r, g, b = frame[i:i+3]
+        if b-g > 16 and g-r > 17:
+            return y
+    raise ValueError("missing waterline")
+
+
+def check_slope(reference, frames, direction):
+    # Look just below the opposite bank, well away from the crosshair.
+    columns = (82, 162, 198, 365, 400)
+    flat = (116,)*len(columns)
+    def line(frame):
+        return tuple(water_row(frame, x, 110, 161) for x in columns)
+
+    if any(line(f) != flat for f in reference):
+        raise ValueError("the reference waterline is not level")
+    rows = line(frames[0])
+    downhill = rows if direction == "east" else rows[::-1]
+    if (downhill[-1]-downhill[0] < 16 or any(a >= b for a, b in zip(downhill, downhill[1:]))
+            or any(line(f) != rows for f in frames)):
+        raise ValueError("the stream does not descend steadily")
+    for f in frames:
+        if f[:116*1440] != reference[0][:116*1440] or f[188*1440:] != reference[0][188*1440:]:
+            raise ValueError("unexpected change off the water")
+    shift = bank_shift(frames)
+    if not 7 <= (shift if direction == "east" else -shift) <= 11:
+        raise ValueError("the texture flows uphill or at the wrong speed")
+    print(direction, "bank rows", rows, "shift", shift, flush=True)
+
+
+def check_refill(frames):
+    # At the old source a stale opaque cube is more saturated than
+    # either the transparent surface or the exposed bed.
+    pixels = [(480*y+x)*3 for x, y in ((218, 80), (230, 110), (226, 137))]
+    if len(frames) != 80 or any(f[i] < 85 and f[i+2]-f[i+1] > 20 for f in frames for i in pixels):
+        raise ValueError("incomplete capture or opaque flash at the source")
+    i = pixels[1]
+    wet = [f[i+2]-f[i+1] > 16 and f[i+1]-f[i] > 17 for f in frames]
+    if not all(wet[:18]) or any(wet[33:48]) or not all(wet[56:]):
+        raise ValueError("the source did not drain and fill again")
+
+
+def check_grade_images(root):
+    for place in ("refill", "drift", "east", "west", "coast", "tank"):
+        left = root / (place + "-4-ripples")
+        right = root / (left.name + "-grade")
+        a, b = bank_frames(left), bank_frames(right)
+        if place in ("east", "west"):
+            check_slope(a, b, place)
+        elif place == "drift":
+            check_drift_wall(a)
+            # A lip at the four-metre cutoff hides the far wall at entry.
+            lip = [water_row(f, 328, 20, 110) for f in b[:10]]
+            if min(lip) < 55 or any(abs(x-y) > 4 for x, y in zip(lip, lip[1:])):
+                raise ValueError("raised or jumping end of channel")
+            print("drift", lip, check_drift_wall(b, sloped=True), flush=True)
+        elif place == "refill":
+            check_refill(b)
+        else:
+            if a != b:
+                raise ValueError(f"changed still water at {place}")
+            continue
+        run_pair(left, right, root / (place + ".mp4"))
+
+
+def check_grade(root):
+    pack = grade_trials(root)
+    check_grade_images(root)
+    export_grade(root, pack)
+
+
+def export_grade(root, pack):
+    hashes = {json.loads(path.read_text())["sha256"]
+              for path in root.glob("*-4-ripples-grade/metrics.json")}
+    pbp = (ROOT / "build/timing-ppsspp-shallows-4-ripples-grade/EBOOT.PBP").read_bytes()
+    if hashes != {hashlib.sha256(pbp).hexdigest()}:
+        raise ValueError("waterline build changed during playback")
+    archive = ROOT / "build" / f"water-grade-{root.name}.zip"
+    with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED) as z:
+        for name, data in pack.items():
+            z.writestr("memstick/PSP/FARCRAFT_PREVIEW/" + name, data)
+        z.writestr("EBOOT.PBP", pbp)
+        z.write(ROOT / "LICENSE", "LICENSE")
+        z.write(ROOT / "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md")
+        z.writestr("README.txt", f"""FarCraft PSP   PPSSPP only
+SHA-256 {hashes.pop()}
+
+Extract to a fresh directory. Use memstick as a separate virtual Memory Stick.
+Open EBOOT.PBP. START, WORLD, choose a slot with Left or Right. Press × twice, then START.
+1   View a channel from the bank.
+2   Keep the stick still. Hold L for half a second to collect the source, wait for the
+    water to clear, then tap R to put it back. The water slot is already selected.
+3   Release the stick and let the current carry you across the chunk boundary.
+
+PPSSPP 専用。新しい場所に展開し、memstick を専用のメモリースティックに指定します。
+EBOOT.PBP を開き、START、WORLD、左右で枠を選び、× を 2 回、START で再開します。
+1 は岸から水面を観察します。2 は視点を動かさずに L を約半秒押し、水源を回収します。
+水が引いたら R を一度押して戻します。3 はスティックから手を離すと水流で移動します。
+""")
+    print(archive, flush=True)
+
+
+def grade_trials(root):
+    # Keep the observation platform, a survival edit and the drifting
+    # player in separate slots. Use a separate stick for the reverse flow.
+    with TemporaryDirectory(dir=LOCAL) as tmp:
+        pack = {}
+        for place, slot in zip(("east", "refill", "drift"), "ACE", strict=True):
+            path = Path(tmp) / (slot + ".FCS")
+            subprocess.run([PROBE, place, path], check=True)
+            pack[path.name] = path.read_bytes()
+    for place in ("refill", "drift", "east", "west", "coast", "tank"):
+        slots = pack if place in ("east", "refill", "drift") else None
+        ref = capture(root, place, 4, ripples=True, pack=slots)
+        new = capture(root, place, 4, ripples=True, grade=True, pack=slots)
+        matched = len(set(ref[3]) & set(new[3]))
+        if (ref[0] != new[0] or matched < 180 or abs(ref[3][-1][0] - new[3][-1][0]) > 1
+                or ref[3][-1][0] == new[3][-1][0] and ref[2] == new[2] and ref[1] != new[1]):
+            raise ValueError("channel, camera, input replay or final save differs")
+        print(place, "common poses", matched, "same keys", ref[2] == new[2],
+              "same final save", ref[1] == new[1], flush=True)
+        if place in ("coast", "tank") and ref != new:
+            raise ValueError("still water requires the same inputs, poses and saves")
+    return pack
 
 
 def check_pack(root):
@@ -455,6 +603,7 @@ def check_tiles(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     trials = parser.add_mutually_exclusive_group()
+    trials.add_argument("--grade", action="store_true", help="Check channel grades, source edits and still water")
     trials.add_argument("--tiles", action="store_true", help="Check a local test tile and fallback paths")
     trials.add_argument("--still", action="store_true", help="Check the coast and tank for false flow")
     trials.add_argument("--pack", action="store_true", help="Test and export all three channel slots")
@@ -466,6 +615,8 @@ def main():
     root = ROOT / "results/videos" / f"shallows-{secrets.token_hex(4)}"
     root.mkdir(parents=True)
     print(root, flush=True)
+    if args.grade:
+        return check_grade(root)
     if args.tiles:
         return check_tiles(root)
     if args.still:

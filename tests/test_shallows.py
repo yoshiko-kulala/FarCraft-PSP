@@ -4,7 +4,9 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/automation"))
-from check_shallows import bank_shift, check_drift_wall, check_hint_changes, turn_inputs
+from check_shallows import (
+    bank_shift, check_drift_wall, check_hint_changes, check_refill, turn_inputs, water_row,
+)
 
 
 def sample(step):
@@ -13,6 +15,40 @@ def sample(step):
 
 
 class ShallowsTest(unittest.TestCase):
+    def test_source_actions_are_relative_to_the_settled_channel(self):
+        for step in (1, 2, 3):
+            rows = [dict(tick=90+t, buttons=256 if 51 <= t < 81 else 512 if 165 <= t < 171 else 0)
+                    for t in range(step, 277, step)]
+            keys = turn_inputs(rows, refill=True)
+            self.assertEqual(len(keys), 276)
+            self.assertEqual((keys.count(3), keys.count(4)), (30, 6))
+            with self.assertRaises(ValueError):
+                turn_inputs(rows)
+            for row in rows:
+                if row["buttons"] == 512:
+                    row["buttons"] = 0
+            with self.assertRaises(ValueError):
+                turn_inputs(rows, refill=True)
+
+    def test_drain_and_refill_rejects_a_single_flash_or_a_stuck_source(self):
+        def source(rgb):
+            f = bytearray(480*272*3)
+            i = (110*480+230)*3
+            f[i:i+3] = bytes(rgb)
+            return f
+
+        wet = source((110, 166, 192))
+        dry = source((190, 187, 190))
+        solid = source((66, 155, 197))
+        frames = [wet]*30 + [dry]*22 + [wet]*28
+        check_refill(frames)
+        self.assertEqual(water_row(wet, 230, 100, 140), 110)
+        with self.assertRaises(ValueError):
+            water_row(dry, 230, 100, 140)
+        for broken in ([wet]*80, frames[:-1], frames[:20]+[solid]+frames[21:], frames[:52]+[dry]*28):
+            with self.assertRaises(ValueError):
+                check_refill(broken)
+
     def test_drift_wall_detects_fine_background_detail_and_missing_images(self):
         def frame(step):
             pixels = bytearray(480*272*3)

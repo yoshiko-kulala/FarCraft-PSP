@@ -1,7 +1,7 @@
 //! Reproducible shoreline and stepped basin for the PPSSPP surface experiment.
 use farcraft::{
-    fluid::WATER,
-    input::{Input, CIRCLE, SQUARE},
+    fluid::{STREAM, WATER},
+    input::{Input, CIRCLE, L, R, SQUARE},
     play::Game,
     save,
     terrain::Terrain,
@@ -18,6 +18,16 @@ fn island(place: &str) -> Game {
             g.player.base = [2, -1];
             g.player.pos = [3.5, 23., 0.5];
             assert_eq!(g.block([35, 22, -17]), WATER);
+        }
+        "refill" => {
+            g = trace::channel(false);
+            g.player.pos = [13.5, 82., 9.5];
+            g.player.yaw = 0.;
+            g.player.pitch = -1.14;
+            g.building = true;
+            g.bag.bar[g.material] = WATER;
+            assert!(!g.bag.creative && g.bag.count(WATER) == 0);
+            return g;
         }
         "drift" => return trace::channel(false),
         "east" | "west" => {
@@ -61,7 +71,7 @@ fn island(place: &str) -> Game {
             }
             g.player.pos = [8.5, 83., 12.5];
         }
-        _ => panic!("expected coast, wade, tank, drift, east or west"),
+        _ => panic!("expected coast, wade, tank, refill, drift, east or west"),
     }
     g.player.yaw = -0.45;
     g.player.pitch = -0.55;
@@ -93,6 +103,10 @@ fn main() {
     if args[1] == "wade" {
         let trace = walk(&mut sim, dt);
         std::fs::write(&args[4], trace).unwrap();
+    } else if args[1] == "refill" {
+        let inputs = std::fs::read(&args[4]).unwrap();
+        assert_eq!(inputs.len(), dt as usize);
+        refill(&mut sim, &inputs);
     } else if args[1] == "drift" {
         let mut trace = String::new();
         for _ in 0..dt {
@@ -139,6 +153,120 @@ fn main() {
         assert_eq!(actual.player.xyz(), g.player.xyz());
     }
     assert!(save::encode(&sim, 2) == bytes, "complete save differs");
+}
+
+fn refill(sim: &mut Game, inputs: &[u8]) {
+    let mut dry = None;
+    let mut full = None;
+    let before = sim.edit_count;
+    let start = sim.ticks;
+    for &key in inputs {
+        let keys = match key {
+            0 => 0,
+            3 => L,
+            4 => R,
+            _ => panic!("unexpected channel key"),
+        };
+        sim.tick(Input {
+            keys,
+            ..Input::default()
+        });
+        if sim.bag.count(WATER) == 1 && (13..=19).all(|x| sim.block([x, 81, 8]) == 0) {
+            dry.get_or_insert(sim.ticks - start);
+        }
+        if dry.is_some()
+            && sim.block([13, 81, 8]) == WATER
+            && (14..=19).all(|x| {
+                sim.sim
+                    .node([x, 81, 8])
+                    .is_some_and(|n| n.kind == STREAM && n.level == (20 - x) as u8)
+            })
+        {
+            full.get_or_insert(sim.ticks - start);
+        }
+    }
+    println!("dry={dry:?} refilled={full:?}");
+    assert_eq!(sim.edit_count - before, 2);
+    assert_eq!(sim.bag.count(WATER), 0);
+    assert!(dry.unwrap() < full.unwrap());
+    assert_eq!(sim.block([13, 81, 8]), WATER);
+    for x in 14..=19 {
+        let n = sim.sim.node([x, 81, 8]).unwrap();
+        assert_eq!((n.kind, n.level), (STREAM, (20 - x) as u8));
+    }
+}
+
+#[test]
+fn mine_source_and_refill_from_the_bank() {
+    for (left, right) in [(48, 160), (54, 170)] {
+        let mut sim = Game::new(Terrain::islands(7));
+        save::decode(&save::encode(&island("refill"), 1))
+            .unwrap()
+            .restore(&mut sim);
+        sim.paused = false;
+        let mut inputs = [0; 274];
+        inputs[left..left + 30].fill(3);
+        inputs[right..right + 6].fill(4);
+        refill(&mut sim, &inputs);
+    }
+}
+
+#[test]
+fn restore_flow_at_the_same_tick_across_frame_intervals() {
+    fn pad(t: u32) -> Input {
+        let keys = match t - 90 {
+            51..81 => L,
+            165..171 => R,
+            _ => 0,
+        };
+        Input {
+            keys,
+            ..Input::default()
+        }
+    }
+
+    let mut control = island("refill");
+    let mut checkpoints = Vec::new();
+    for elapsed in 0..276 {
+        control.tick(pad(control.ticks));
+        if matches!(elapsed + 1, 84 | 120 | 180) {
+            let water = (13..=19)
+                .filter(|&x| matches!(control.block([x, 81, 8]), WATER | STREAM))
+                .count();
+            match elapsed + 1 {
+                84 => assert!(water > 0 && control.bag.count(WATER) == 1),
+                120 => assert!(water == 0 && control.bag.count(WATER) == 1),
+                180 => assert!((1..7).contains(&water) && control.bag.count(WATER) == 0),
+                _ => unreachable!(),
+            }
+            checkpoints.push(save::encode(&control, 2));
+        }
+    }
+    let expected = save::encode(&control, 3);
+    for snapshot in checkpoints {
+        for intervals in [
+            &[16_683][..],
+            &[33_367],
+            &[50_000],
+            &[9_000, 71_000, 110_000],
+        ] {
+            let mut replay = Game::new(control.terrain);
+            save::decode(&snapshot).unwrap().restore(&mut replay);
+            assert_eq!(save::encode(&replay, 2), snapshot);
+            replay.paused = false;
+            let mut remaining = (control.ticks - replay.ticks) * 1_000_000 / 60;
+            for dt in intervals.iter().cycle() {
+                let step = remaining.min(*dt);
+                replay.advance(step, pad);
+                remaining -= step;
+                if remaining == 0 {
+                    break;
+                }
+            }
+            assert_eq!(replay.ticks, control.ticks);
+            assert_eq!(save::encode(&replay, 3), expected);
+        }
+    }
 }
 
 fn record(g: &Game, trace: &mut String) {
