@@ -145,7 +145,7 @@ fn simulate(
     paced: bool,
     boundary: bool,
 ) -> Vec<u8> {
-    let baseline = LIVE.load(Relaxed);
+    let heap = heap::Sample::begin();
     let mut g = hour_world(boundary);
     let initial = chests(&g);
     let first = g.ticks;
@@ -162,7 +162,7 @@ fn simulate(
     let resume_at = pause_at + TIMEOUT + 60;
     assert!(pause_at > 100 && resume_at + 100 < restore_at && restore_at < ticks);
     let start = Instant::now();
-    PEAK.store(LIVE.load(Relaxed), Relaxed);
+    heap.reset_peak();
     for tick in 0..ticks {
         if tick % 2 == 0 {
             for (id, peer) in peers.iter_mut().enumerate() {
@@ -240,7 +240,7 @@ fn simulate(
     let end = chests(&g);
     let delta = [end[0] - initial[0], end[1] - initial[1]];
     let bytes = save::encode(&g, 11);
-    println!("room_ticks={ticks} wall_ms={} peak_B={} save_B={} plume={delta:?} total_plume={} all_items={} peak_entities={peak_bodies} deferred={} skipped_B={}",start.elapsed().as_millis(),PEAK.load(Relaxed)-baseline,bytes.len(),g.total(PLUME),(1..64).map(|i|g.total(i)).sum::<usize>(),g.sim.deferred,host.skipped);
+    println!("room_ticks={ticks} wall_ms={} peak_B={} save_B={} plume={delta:?} total_plume={} all_items={} peak_entities={peak_bodies} deferred={} skipped_B={}",start.elapsed().as_millis(),heap.peak(),bytes.len(),g.total(PLUME),(1..64).map(|i|g.total(i)).sum::<usize>(),g.sim.deferred,host.skipped);
     bytes
 }
 

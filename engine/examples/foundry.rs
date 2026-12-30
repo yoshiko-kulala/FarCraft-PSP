@@ -3,30 +3,70 @@ use farcraft::{
     depot::*, dynamics::*, input::Input, life::*, motion::*, play::Game, pulse::*, rail::*, save,
     simulation::Mode, terrain::Terrain, wild::KEEL,
 };
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    sync::atomic::{AtomicUsize, Ordering::Relaxed},
-    time::Instant,
-};
+use std::time::Instant;
 
-struct Meter;
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
-#[global_allocator]
-static METER: Meter = Meter;
-unsafe impl GlobalAlloc for Meter {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        let p = System.alloc(l);
-        if !p.is_null() {
-            PEAK.fetch_max(LIVE.fetch_add(l.size(), Relaxed) + l.size(), Relaxed);
+// A process-wide counter can only measure an isolated run. The test
+// harness also allocates and frees memory on unrelated threads.
+#[cfg(not(test))]
+mod heap {
+    use std::{
+        alloc::{GlobalAlloc, Layout, System},
+        sync::atomic::{AtomicUsize, Ordering::Relaxed},
+    };
+
+    struct Meter;
+    static LIVE: AtomicUsize = AtomicUsize::new(0);
+    static PEAK: AtomicUsize = AtomicUsize::new(0);
+    #[global_allocator]
+    static METER: Meter = Meter;
+    unsafe impl GlobalAlloc for Meter {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            let p = System.alloc(l);
+            if !p.is_null() {
+                PEAK.fetch_max(LIVE.fetch_add(l.size(), Relaxed) + l.size(), Relaxed);
+            }
+            p
         }
-        p
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            LIVE.fetch_sub(l.size(), Relaxed);
+            System.dealloc(p, l);
+        }
     }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        LIVE.fetch_sub(l.size(), Relaxed);
-        System.dealloc(p, l);
+
+    pub struct Sample(usize);
+    impl Sample {
+        pub fn begin() -> Self {
+            Self(LIVE.load(Relaxed))
+        }
+        pub fn reset_peak(&self) {
+            PEAK.store(LIVE.load(Relaxed), Relaxed);
+        }
+        pub fn live(&self) -> usize {
+            LIVE.load(Relaxed) - self.0
+        }
+        pub fn peak(&self) -> usize {
+            PEAK.load(Relaxed) - self.0
+        }
     }
 }
+
+#[cfg(test)]
+mod heap {
+    pub struct Sample;
+    impl Sample {
+        pub fn begin() -> Self {
+            Self
+        }
+        pub fn reset_peak(&self) {}
+        pub fn live(&self) -> &'static str {
+            "unmeasured"
+        }
+        pub fn peak(&self) -> &'static str {
+            "unmeasured"
+        }
+    }
+}
+
 const FLOORS: [(i32, i32, i32); 2] = [(89, 0, 55), (75, 5, 53)];
 const PLATE_POS: [i32; 3] = [8, 82, 14];
 const DOOR: [i32; 3] = [9, 82, 14];
@@ -206,7 +246,7 @@ fn hour_world(boundary: bool) -> Game {
     g
 }
 fn run(restore: bool, boundary: bool) -> Vec<u8> {
-    let baseline = LIVE.load(Relaxed);
+    let heap = heap::Sample::begin();
     let mut g = hour_world(boundary);
     let initial = chests(&g);
     let before = [g.total(GRAIN), g.total(12)];
@@ -215,7 +255,7 @@ fn run(restore: bool, boundary: bool) -> Vec<u8> {
     let mut edges = 0;
     let mut signal = 0;
     let start = Instant::now();
-    PEAK.store(LIVE.load(Relaxed), Relaxed);
+    heap.reset_peak();
     for i in 0..36000 {
         let now = Instant::now();
         advance(&mut g, 6);
@@ -237,14 +277,14 @@ fn run(restore: bool, boundary: bool) -> Vec<u8> {
             println!(
                 "min={} live_B={} total={:?} bodies={}",
                 (i + 1) / 600,
-                LIVE.load(Relaxed) - baseline,
+                heap.live(),
                 chests(&g),
                 g.sim.bodies
             );
         }
     }
     let elapsed = start.elapsed();
-    let peak = PEAK.load(Relaxed) - baseline;
+    let peak = heap.peak();
     times.sort_unstable();
     let out = save::encode(&g, 11);
     let end = chests(&g);
