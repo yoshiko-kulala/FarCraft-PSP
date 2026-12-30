@@ -50,6 +50,33 @@ def check_coverage(a, b):
     return [x == y for x, y in zip(*grids, strict=True)]
 
 
+def wait_summary(coverage):
+    """Durations are in recorded frames. Only resolved requests enter percentiles."""
+    spans = coverage["intervals"]
+    durations = sorted(s["frames"] for s in spans if s["reason"] == "resident")
+
+    def percentile(p):
+        return durations[(len(durations) * p - 1) // 100] if durations else None
+
+    # Inspect the center at every frame. A distant request may become
+    # urgent during flight without its world key ever changing.
+    near = 0
+    nearest = None
+    for span in spans:
+        x, z = span["chunk"]
+        for frame in range(span["start"], span["end"]):
+            cx, cz = coverage["samples"][frame]["center"]
+            distance = max(abs(x - cx), abs(z - cz))
+            near += distance <= 2
+            if nearest is None or distance < nearest:
+                nearest = distance
+    return dict(resolved=len(durations), p50=percentile(50), p95=percentile(95),
+                evicted=sum(s["reason"] == "evicted" for s in spans),
+                unfinished=sum(s["reason"] == "end" for s in spans),
+                longest_observed=coverage["longest_chunk_run"], nearest_ring=nearest,
+                central_5x5_chunk_frames=near)
+
+
 def compare(a, b):
     left, right = a / "frames.rgba", b / "frames.rgba"
     size = left.stat().st_size
@@ -139,6 +166,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.check_coverage:
         same_grid = check_coverage(args.before, args.after)
+        for name, path in (("before", args.before), ("after", args.after)):
+            summary = wait_summary(json.loads((path / "coverage.json").read_text()))
+            print(name, " ".join(f"{key}={value}" for key, value in summary.items()))
     elif args.check_terrain:
         check_terrain(args.before, args.after)
     values = compare(args.before, args.after)

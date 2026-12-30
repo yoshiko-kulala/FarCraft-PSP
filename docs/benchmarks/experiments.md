@@ -966,3 +966,9 @@ REFERENCE と TRIAL は順に上の実行が出力する録画ディレクトリ
 - PPSSPP では CEDAR 5、PINE 4、SLATE 9、BASALT 2、EARTH 2、MEADOW 1 を採取。箱 2 個、窯、パイプを設置。最初の合金でパイプを作り、次の合金が自動でパイプに入った。残りの石や木と土で 10 段登って開始地点の高さに戻り、所持品は MEADOW 1 個。PC と同じ 37 回の操作による最終地形を照合した。元と同じ材料を戻したセルもあり、保存される差分は 19 セル。
 - PC で PPSSPP の保存を読み、全編集、持ち物、座標、着地、設備 4 台の位置、方角、在庫を比較。再符号化は元ファイルと一致。PC と PPSSPP のメニュー操作にかかった時間や時刻を一致条件には含めない。PPSSPP を再起動して WORLD から読み直し、元ファイルの不変と地上での画像一致を確認した。
 - 同じ通常版で `placement`、`kit`、`controls`、`first_tools`、`survival` の 5 組、計 10 起動と 51 枚の画面を確認した。別の再生で 48 秒、毎秒 6 枚の動画と保存を照合した。実機は通信異常後の中断を継続。開始地点ごとの資源の分布や実際に遊ぶ人の操作しやすさは未検証。
+
+## 生成待ちの順序と補完の位置
+
+- PC の `cargo test --locked --manifest-path engine/Cargo.toml --features aged --lib waiting_` と `--features aged-ring` で負座標、循環スロットの再利用、旋回、編集優先、長距離移動、待ち回数の飽和、公開後の頂点と境界の一致を確認した。
+- PPSSPP の `python3 tools/automation/record.py high --duration 6 --budget-ms 6 --coverage --keep-source --renderer aged-ring` と `stable` を `tools/automation/frame_diff.py` の `--check-coverage --motion` で比較。終了時に補完中の区画と、完成前に範囲外に出た区画を分離。毎フレームの中心からの最短距離と、中央 5×5 の延べ補完数も表示する。[5 予算と旋回の比較](optimization-history.md#生成待ちが長い区画の優先順位)を参照。
+- [VSync 計測](60fps.md#生成順と画面交換)の例は `python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode high --renderer aged --budget-ms 6 --duration 6 --capture`。PPSSPP の滑空だけを許可。実機試験は引き続き中断。

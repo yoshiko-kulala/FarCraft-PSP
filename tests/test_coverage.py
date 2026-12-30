@@ -32,6 +32,22 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual((result["longest_run"], result["longest_chunk_run"]), (4, 1))
         self.assertEqual(len(result["intervals"]), 4)
 
+    def test_wait_percentiles_exclude_evictions_and_unfinished_requests(self):
+        from frame_diff import wait_summary
+        stats = wait_summary(record.coverage_metrics(self.log, self.terrain, 14))
+        self.assertEqual(stats, dict(resolved=1, p50=2, p95=2, evicted=1, unfinished=1,
+                                     longest_observed=2, nearest_ring=0, central_5x5_chunk_frames=4))
+
+    def test_a_missing_edge_moves_into_the_central_square(self):
+        from frame_diff import wait_summary
+        # Same world key (3,0), now two cells away, never resolved.
+        log = ("FC COVER 0 2 0 0 1 1 6 0 0 0 40 0 0 0\n"
+               "FC COVER 1 4 1 0 1 1 6 0 0 0 20 0 0 0\n")
+        info = self.terrain | dict(frames=2, detail_radius=3, peak_fallback=1)
+        stats = wait_summary(record.coverage_metrics(log, info, 6))
+        self.assertEqual(stats, dict(resolved=0, p50=None, p95=None, evicted=0, unfinished=1,
+                                     longest_observed=2, nearest_ring=2, central_5x5_chunk_frames=1))
+
     def test_no_missing_detail(self):
         row = "FC COVER 0 2 1 3 0 0 8 0 0 0"
         metrics = record.coverage_metrics(row, self.terrain | dict(frames=1, peak_fallback=0, final_fallback=0), 8)
@@ -94,6 +110,7 @@ class CoverageTest(unittest.TestCase):
         from contextlib import redirect_stderr
         from io import StringIO
         for args in [["walk", "--coverage"], ["high", "--renderer", "ahead", "--coverage"],
+                     ["walk", "--renderer", "aged"], ["build", "--renderer", "aged-ring"],
                      ["walk", "--renderer", "postwait"], ["high", "--renderer", "postwait30"],
                       ["high", "--renderer", "postwait", "--budget-ms", "6"],
                      ["turn", "--renderer", "staged", "--budget-ms", "4"]]:

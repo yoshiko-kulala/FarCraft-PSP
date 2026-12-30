@@ -21,6 +21,9 @@ pub struct Slot {
     upper: Option<Layer>,
     pub dirty_sections: u8,
     blocked: Blocked,
+    // One-based number of successive centers still requesting this key.
+    #[cfg(feature = "aged")]
+    waiting: u8,
     pub rim: [[(u8, u8); 16]; 4],
 }
 impl Slot {
@@ -325,6 +328,10 @@ impl Stream {
             return;
         }
         self.preview = false;
+        #[cfg(feature = "aged")]
+        let previous = self.center;
+        #[cfg(feature = "aged")]
+        let mut overdue = false;
         let moved = self.center != center;
         self.center = center;
         self.direction = direction;
@@ -357,6 +364,21 @@ impl Stream {
                     slot.upper = None;
                     slot.mesh.clear();
                     slot.dirty_sections = 0;
+                    #[cfg(feature = "aged")]
+                    {
+                        // An overlapping world coordinate keeps its slot. A
+                        // toroidal alias on the entering edge starts fresh.
+                        let retained = k[0].abs_diff(previous[0]) <= r as u32
+                            && k[1].abs_diff(previous[1]) <= r as u32;
+                        slot.waiting = if moved && retained {
+                            slot.waiting.saturating_add(1)
+                        } else if moved {
+                            1
+                        } else {
+                            slot.waiting.max(1)
+                        };
+                        overdue |= slot.waiting > 1;
+                    }
                 }
                 if (slot.key.is_none() || slot.dirty_sections != 0)
                     && slot.blocked == Blocked::No
@@ -373,14 +395,32 @@ impl Stream {
             let n = r * 2 + 1;
             (x.rem_euclid(n) + z.rem_euclid(n) * n) as usize
         };
+        // The wider guard keeps two leading rings for aging. In Balanced
+        // this gives two more chunk crossings to prepare the central 5x5.
+        #[cfg(feature = "aged")]
+        let guard = if cfg!(feature = "aged-ring") {
+            (r - 2).max(2)
+        } else {
+            2
+        };
         self.queue.sort_unstable_by_key(|&k| {
             let (x, z) = (k[0] - center[0], k[1] - center[1]);
-            let penalty = if self.slots[index(k)].dirty_sections != 0 {
-                20000
-            } else {
-                0
-            };
-            penalty + direction[0] * x + direction[1] * z - 16 * (x * x + z * z)
+            let slot = &self.slots[index(k)];
+            let score = direction[0] * x + direction[1] * z - 16 * (x * x + z * z);
+            #[cfg(feature = "aged")]
+            if overdue {
+                // The directional score spans <4096 even at radius 8.
+                // Prioritize edits, then nearby cells, then older requests.
+                let tier = if slot.dirty_sections != 0 {
+                    257
+                } else if x.abs().max(z.abs()) <= guard {
+                    256
+                } else {
+                    i32::from(slot.waiting)
+                };
+                return tier * 4096 + score;
+            }
+            score + if slot.dirty_sections != 0 { 20000 } else { 0 }
         });
     }
     /// One column survey or one 16³ section. The caller owns the per-frame time limit.
@@ -752,6 +792,10 @@ impl Stream {
         }
         slot.key = Some(job.key);
         slot.dirty_sections = 0;
+        #[cfg(feature = "aged")]
+        {
+            slot.waiting = 0;
+        }
         if replaced_upper {
             self.collect_templates();
         }
@@ -791,6 +835,74 @@ mod tests {
             s.step();
         }
         panic!("queue did not drain")
+    }
+    #[cfg(feature = "aged")]
+    #[test]
+    fn waiting_follows_world_keys_across_turns_and_aliases() {
+        let mut s = Stream::new(Terrain::classic(7), 4, DETAIL_LIMIT);
+        let look = [0., -1.];
+        s.focus([-4, -4], look, [0.; 2]);
+        assert!(s.slots.iter().all(|slot| slot.waiting == 1));
+        s.focus([-4, -5], look, [0.; 2]);
+        let old = [-8, -8];
+        let new = [-4, -9];
+        let retained = s.index(old);
+        let alias = s.index(new);
+        assert_eq!(alias, s.index([-4, 0]));
+        assert_eq!((s.slots[retained].waiting, s.slots[alias].waiting), (2, 1));
+        s.focus([-4, -5], [1., 0.], [0.; 2]);
+        assert_eq!(s.slots[retained].waiting, 2);
+        let position = |key| s.queue.iter().rev().position(|&k| k == key).unwrap();
+        assert!(position([-4, -4]) < position(old));
+        assert!(position(old) < position(new));
+        // An edit of the newest edge still goes before the center.
+        s.slots[alias].key = Some(new);
+        s.slots[alias].waiting = 0;
+        s.dirty(new);
+        s.focus([-4, -5], look, [0.; 2]);
+        assert_eq!(s.queue.last(), Some(&new));
+        // A jump by a whole ring cannot pass age to unrelated keys.
+        s.focus([5, -5], look, [0.; 2]);
+        assert!(s.slots.iter().all(|slot| slot.waiting == 1));
+    }
+    #[cfg(feature = "aged")]
+    #[test]
+    fn waiting_priority_respects_the_guard_on_a_long_move() {
+        let mut s = Stream::new(Terrain::classic(7), 6, DETAIL_LIMIT);
+        let look = [0., -1.];
+        s.focus([0, 0], look, [0.; 2]);
+        s.focus([0, -4], look, [0.; 2]);
+        let position = |key| s.queue.iter().rev().position(|&k| k == key).unwrap();
+        let old_edge = [-6, -6];
+        let new_inner = [0, -7];
+        let new_edge = [0, -9];
+        assert!(position(old_edge) < position(new_edge));
+        assert_eq!(
+            position(new_inner) < position(old_edge),
+            cfg!(feature = "aged-ring")
+        );
+    }
+
+    #[cfg(feature = "aged")]
+    #[test]
+    fn waiting_saturates_then_clears_on_publication() {
+        let mut s = Stream::new(Terrain::classic(73), 3, DETAIL_LIMIT);
+        let look = [0., -1.];
+        for x in (0..270).map(|i| -(i % 2)) {
+            s.focus([x, 0], look, [0.; 2]);
+        }
+        let i = s.index([-3, 3]);
+        assert_eq!(s.slots[i].waiting, u8::MAX);
+        assert_eq!(s.queue.last(), Some(&[-1, 0]));
+        settle(&mut s);
+        assert!(s.slots.iter().all(|slot| slot.waiting == 0));
+        let mut reference = Stream::new(s.terrain, 3, DETAIL_LIMIT);
+        reference.focus(s.center, look, [0.; 2]);
+        settle(&mut reference);
+        for (a, b) in s.slots.iter().zip(&reference.slots) {
+            assert_eq!((a.key, a.rim), (b.key, b.rim));
+            assert_eq!(a.mesh.vertices, b.mesh.vertices);
+        }
     }
     #[test]
     fn eviction_and_revisit() {
