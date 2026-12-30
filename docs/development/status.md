@@ -138,3 +138,7 @@ PPSSPP の[遠景の補間](../benchmarks/optimization-history.md#地形の補�
 [水中の壁と足元](../benchmarks/experiments.md#水中で消えた岩壁)を通常版に統合した。PPSSPP の水槽中央と壁際で旋回・復帰・保存を照合。海の広い場所と、流れ続ける水での処理時間は未検証。
 
 水中修正後の[通常版](../benchmarks/experiments.md#水中の壁を追加した後の通常版)と[11 条件](../benchmarks/60fps.md#水槽の内壁を変更した後の基準)を照合。PPSSPP の比較版で[詳細の上限と境界の同時更新](../benchmarks/optimization-history.md#樹冠より上のマスク生成を省く)をそれぞれ試した。次は予測の時間幅を変更して残る 6 枚を調べる。PSPLink の中断条件は継続。
+
+[先読みの時間幅](../benchmarks/optimization-history.md#外周の予測を-1-tick-にする)と[境界の共有](../benchmarks/optimization-history.md#遠景の境界共有と行ごとの接続判定)を PPSSPP で比較。各 6 秒で最長 472 µs。斜めの 30 秒では最長 695 µs、VBlank 逸失 2 回。次は接続面の補間を検査する。安定版への採用は保留。
+
+[ゲストの設置予告](multiplayer.md#参加者の肩に重なる設置枠)を通常版で修正した。PC で範囲と不正なデータを検査、PPSSPP で新旧 2 人の表示を比較した。PSPLink は通信異常後の中断を継続。
