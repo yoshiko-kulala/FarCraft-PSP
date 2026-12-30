@@ -41,9 +41,9 @@ def pressure_metrics(log, mode, reference, require_exit=True):
         raise ValueError("incomplete pressure measurement")
     kept, built, rejected, loading, total = map(int, rows[0][1:])
     peak, packed, planned, quads, fallback = map(int, detail[0])
-    limit = 8 << 20
+    limit = (32 if mode in ("reference", "frustum") else 8) << 20
     reserve = [line for line in log.splitlines() if line.startswith("FC RESERVE ")]
-    if mode in ("repeat", "reserve", "shared", "windowed"):
+    if mode in ("repeat", "reserve", "shared", "windowed", "spans", "reference", "frustum"):
         active = peak > limit
         vertices = 81 if active else 256
         if reserve != [f"FC RESERVE {int(active)} {361*vertices*8}"]:
@@ -52,7 +52,14 @@ def pressure_metrics(log, mode, reference, require_exit=True):
             limit += 448 << 10
     elif reserve:
         raise ValueError("unexpected reserve on baseline")
-    if mode in ("shared", "windowed"):
+    if mode == "spans":
+        parts = [line for line in log.splitlines() if line.startswith("FC PARTS ")]
+        if (len(reference) != 10 or parts != [f"FC PARTS {reference[8]} {reference[9]}"]
+                or not 0 <= reference[8] <= reference[6] or not 0 <= reference[9] < peak
+                or bool(reference[8]) != bool(reference[9])):
+            raise ValueError("private span count or vertex bytes differ from PC")
+        reference = reference[:8]
+    if mode in ("shared", "windowed", "spans", "reference", "frustum"):
         layers = [line for line in log.splitlines() if line.startswith("FC LAYERS ")]
         if len(reference) != 8 or layers != [f"FC LAYERS {reference[6]} {reference[7]}"]:
             raise ValueError("shared layer count or capacity differs from PC")
@@ -102,10 +109,10 @@ def camera_bits(log):
     return bits
 
 
-def compare_endpoints(case, dest, source, reference):
+def compare_endpoints(case, dest, source, references):
     # Variable swap rates can change how many input ticks see a held button.
     # Replay both actual endpoints in fixed views of this disposable FCS.
-    modes = ("shared", "windowed")
+    modes = tuple(references)
     angles = [camera_bits((dest / f"{case}-{mode}.log").read_text()) for mode in modes]
     print(case, "yaw and pitch", [struct.unpack("<ff", a) for a in angles], flush=True)
     for index, bits in enumerate(dict.fromkeys(angles)):
@@ -113,7 +120,7 @@ def compare_endpoints(case, dest, source, reference):
         fixture[48:56] = bits
         struct.pack_into("<I", fixture, len(fixture)-4, zlib.crc32(fixture[:-4]))
         name = f"{case}-angle{index}"
-        images = [run(name, mode, dest, fixture, reference) for mode in modes]
+        images = [run(name, mode, dest, fixture, references[mode]) for mode in modes]
         for mode in modes:
             if camera_bits((dest / f"{name}-{mode}.log").read_text()) != bits:
                 raise ValueError("camera moved during fixed view")
@@ -143,6 +150,11 @@ def run(case, mode, dest, source, reference=None, play=None):
         screens = [(8.5+extra, "loaded"), (10.1+extra, "saved"), (10.8+extra, "world")]
         if still:
             screens = screens[:2] + [((166+i)/10, f"fixed-{i:02}") for i in range(40)]
+        elif play == "align":
+            # A screenshot request samples the front buffer. Also take its
+            # neighbors so a one-swap offset is visible in the comparison.
+            screens.extend([(round(12.5+extra+i/50, 2), f"mid-{i+5:02}") for i in range(-5, 6)])
+            screens.append((14.5+extra, "turned"))
         elif play:
             screens.extend([(12.5+extra, "moving"), (14.5+extra, "turned")])
         files = [dest / f"{case}-{mode}-{key}.png" for _, key in screens]
@@ -172,9 +184,113 @@ def run(case, mode, dest, source, reference=None, play=None):
             values = turn_metrics(log.read_text(), reference, mode == "reserve")
             print(mode, "extra rejects, pending, survey us, mesh us, late", *values, flush=True)
         distinct = frames[:3] if still else frames
+        if play == "align":
+            if len(set(frames[3:-1])) < 3:
+                raise ValueError("too few distinct views during rotation")
+            distinct = frames[:3]+[frames[8], frames[-1]]
         if len(set(distinct)) != len(distinct) or any(not v.startswith(b"\x89PNG") for v in frames):
             raise ValueError(f"{case} {mode}: missing or stale screen")
         return frames
+
+
+def heading(source, ticks):
+    # Reproduce Player::look for this fixture (sensitivity 3, CIRCLE).
+    # Round each operation to binary32, including wraparound at pi.
+    def single(x):
+        return struct.unpack("<f", struct.pack("<f", x))[0]
+    pi = single(3.141592653589793)
+    step = single(3 * single(0.013))
+    yaw, = struct.unpack_from("<f", source, 48)
+    for _ in range(ticks):
+        yaw = single(yaw + step)
+        if yaw > pi:
+            yaw = single(yaw - 2*pi)
+    return struct.pack("<f", yaw) + source[52:56]
+
+
+def replay_midpoints(dest, previous, source, full, parts):
+    # The two center samples have the sun centered at x=239 and x=231.
+    # These are candidate input counts, accepted only on a full PNG match.
+    for mode, ticks in (("frustum", 86), ("spans", 87)):
+        original = (previous / f"varied224-{mode}-mid-05.png").read_bytes()
+        name = f"heading{ticks}"
+        fixture = bytearray(source)
+        fixture[48:56] = heading(source, ticks)
+        struct.pack_into("<I", fixture, len(fixture)-4, zlib.crc32(fixture[:-4]))
+        for renderer, stats in (("frustum", full), ("spans", parts)):
+            frames = run(name, renderer, dest, fixture, stats)
+            if camera_bits((dest / f"{name}-{renderer}.log").read_text()) != fixture[48:56]:
+                raise ValueError("camera changed during fixed heading replay")
+            if frames[2] != original:
+                raise ValueError(f"{renderer}: heading {ticks} did not reproduce {mode} midpoint")
+        print(mode, "midpoint reproduced on both renderers at tick", ticks, flush=True)
+
+
+def run_spans(dest, still, turn, scatter, equal_cull, midpoint):
+    with TemporaryDirectory(dir=LOCAL) as tmp:
+        path = Path(tmp) / "varied.fcs"
+        rows = subprocess.check_output([ROOT / "engine/target/release/examples/mesh_pressure",
+                                        path, "224", "--spans",
+                                        "--scatter" if scatter else "--vary"], text=True, cwd=ROOT)
+        original, parts, full = [list(map(int, row.split())) for row in rows.splitlines()]
+        source = path.read_bytes()
+    if (original[1] <= 0 or original[6:] != [0, 0] or parts[0] <= original[0]
+            or parts[2] >= original[2] or min(parts[6:]) <= 0
+            or full[:2] != [169, 0] or full[6:] != [0, 0]):
+        raise ValueError("missing relief or wrong source mesh for distinct materials")
+    if scatter:
+        if not (0 < parts[1] < original[1] and original[5] < parts[5] < full[5]):
+            raise ValueError("scattered materials must exercise the fallback")
+        images = [run("scatter224", mode, dest, source, stats)
+                  for mode, stats in (("windowed", original), ("spans", parts), ("reference", full))]
+        # Missing chunks can all sit outside the frustum. The HUD warning
+        # still has to distinguish either limited view from the reference.
+        if any(frames[2] == images[2][2] for frames in images[:2]):
+            raise ValueError("missing visible warning for scattered materials")
+        return
+    if parts[:2] != [169, 0] or parts[5] != full[5]:
+        raise ValueError("partial sharing lost geometry")
+    if midpoint:
+        replay_midpoints(dest, midpoint, source, full, parts)
+        return
+    play = "layers" if turn else "still" if still else None
+    case = "varied224"
+    if equal_cull:
+        # Compare complete terrain in both cases, varying only its storage
+        # and the commands needed to submit the same selected faces.
+        if turn:
+            play = "align"
+        a = run(case, "frustum", dest, source, full, play)
+        b = run(case, "spans", dest, source, parts, play)
+        logs = [(dest / f"{case}-{mode}.log").read_text() for mode in ("frustum", "spans")]
+        if turn:
+            if a[:3] != b[:3]:
+                raise ValueError("different held views with equal frustum cuts")
+            compare_endpoints(case, dest, source, {"frustum": full, "spans": parts})
+            print("paired mid-turn samples", sum(x == y for x, y in zip(a[3:-1], b[3:-1])), "of 11")
+            for key, left, right in (("frustum", a, b), ("spans", b, a)):
+                offsets = [20*(i-5) for i, v in enumerate(right[3:-1]) if v == left[8]]
+                print(key, "midpoint present on other build at offsets (ms)", offsets)
+            if camera_bits(logs[0]) == camera_bits(logs[1]) and a[-1] != b[-1]:
+                raise ValueError("different final images at the same yaw")
+        else:
+            if a != b:
+                raise ValueError("image mismatch with equal frustum cuts")
+            if still and display_metrics(logs[0])[-1] != display_metrics(logs[1])[-1]:
+                raise ValueError("different peak face counts with equal frustum cuts")
+            print("equal frustum, identical frames", len(a), flush=True)
+        return
+    old = run(case, "windowed", dest, source, original, play)
+    expected = run(case, "reference", dest, source, full, play)
+    actual = run(case, "spans", dest, source, parts, play)
+    if actual[:3] != expected[:3] or (still and actual != expected):
+        raise ValueError("partial sharing changed held camera images")
+    if old[2] == expected[2]:
+        raise ValueError("no visible change from missing geometry")
+    print("material regions", parts[8], "local vertex bytes", parts[9],
+          "reference image matches", sum(a == b for a, b in zip(actual, expected)), flush=True)
+    if turn:
+        compare_endpoints(case, dest, source, {"reference": full, "spans": parts})
 
 
 def cycle_metrics(log, references, cycles, mode="reserve"):
@@ -219,7 +335,8 @@ def check_cycle_memory(samples, cycles):
 def run_cycle(mode, dest):
     # A, C and E use separate slots. Alternate between a dense repeated
     # build, the ordinary grid and the borrowed grid in one process.
-    demo = mode == "demo"
+    demo = mode in ("demo", "demo-spans")
+    spans = mode in ("spans", "demo-spans")
     pbp = ROOT / "build" / ("demo-ppsspp" if demo else f"restore-{mode}") / "EBOOT.PBP"
     verify(pbp.parent, "farcraft-psp.prx")
     if demo and pbp.read_bytes() != (ROOT / "build/demo/EBOOT.PBP").read_bytes():
@@ -228,16 +345,17 @@ def run_cycle(mode, dest):
         base = Path(tmp) / "PSP/FARCRAFT_DEV"
         base.mkdir(parents=True)
         references = []
-        policy = "--shared" if mode in ("shared", "windowed") else "--reserve"
+        policy = "--spans" if spans else "--shared" if mode in ("shared", "windowed") else "--reserve"
         for slot, count in zip("ACE", (224, 175, 192)):
             rows = subprocess.check_output([ROOT / "engine/target/release/examples/mesh_pressure",
-                                            base / f"{slot}.FCS", str(count), policy], text=True)
+                                            base / f"{slot}.FCS", str(count), policy,
+                                            *(["--vary"] if spans and slot == "A" else [])], text=True)
             references.append([int(v) for v in rows.splitlines()[1].split()])
         originals = {p.name: p.read_bytes() for p in base.iterdir()}
         keys = []
         shots = []
         names = []
-        cycles = 2 if demo else 6 if mode in ("shared", "windowed") else 4
+        cycles = 2 if demo else 6 if mode in ("shared", "windowed", "spans") else 4
         for step in range(cycles*3):
             start = 2.8 + step * 9.5
             buttons = [8, 64, 64, 64, 64] + ([32] if step else []) + [16384, 16384]
@@ -277,8 +395,16 @@ def main():
                         help="also compare reuse of the 512 m natural horizon")
     parser.add_argument("--reserve", action="store_true",
                         help="compare planned meshes against borrowing space from a smaller far grid")
-    parser.add_argument("--cycle", choices=("demo", "reserve", "shared", "windowed"),
+    parser.add_argument("--cycle", choices=("demo", "demo-spans", "reserve", "shared", "windowed", "spans"),
                         help="repeat loads of three isolated dense islands in one process, without saving")
+    parser.add_argument("--spans", action="store_true",
+                        help="compare partially matching layers with whole layers and a 32 MiB reference")
+    parser.add_argument("--midpoint", type=Path, metavar="DIR",
+                        help="with --spans, reproduce the mid-turn captures of an --equal-cull --turn run")
+    parser.add_argument("--equal-cull", action="store_true",
+                        help="compare --spans to a full 32 MiB reference with the same frustum cuts")
+    parser.add_argument("--scatter", action="store_true",
+                        help="with --spans, spread material differences throughout the upper section")
     parser.add_argument("--windowed", action="store_true",
                         help="compare the same shared meshes with tighter frustum limits")
     parser.add_argument("--vary", action="store_true",
@@ -293,8 +419,17 @@ def main():
     parser.add_argument("--pressure", action="append", type=int, choices=(96, 128, 175, 192, 224, 256, 350),
                         help="isolated blocks per chunk under an 8 MiB detail limit")
     args = parser.parse_args()
-    if args.still and not args.windowed:
-        parser.error("use --still with --shared --windowed")
+    if args.midpoint and (not args.spans or args.scatter or args.equal_cull or args.turn or args.still):
+        parser.error("--midpoint requires --spans alone and a previous equal-cull rotation directory")
+    if args.equal_cull and (not args.spans or args.scatter):
+        parser.error("--equal-cull requires --spans without --scatter")
+    if args.scatter and (not args.spans or args.turn or args.still):
+        parser.error("--scatter requires --spans alone")
+    if args.spans and any((args.pressure, args.windowed, args.shared, args.far, args.cycle,
+                           args.case, args.reserve, args.vary)):
+        parser.error("--spans has its own material pattern, use alone or with --turn or --still")
+    if args.still and not (args.windowed or args.spans):
+        parser.error("use --still with --shared --windowed or --spans")
     if args.windowed and not args.shared:
         parser.error("use --windowed with --shared")
     if args.vary and (not args.shared or args.pressure != [224]):
@@ -305,7 +440,7 @@ def main():
         parser.error("use --shared for more than 224 blocks")
     if args.cycle and (args.pressure or args.far or args.case or args.reserve or args.turn):
         parser.error("--cycle uses its own three slots")
-    if args.turn and not args.shared:
+    if args.turn and not (args.shared or args.spans):
         if args.pressure or args.far or args.case or args.reserve:
             parser.error("--turn uses its own dense island and retry policies")
         args.reserve = True
@@ -322,9 +457,13 @@ def main():
     dest = ROOT / "results/screenshots" / f"restore-{secrets.token_hex(4)}"
     dest.mkdir(parents=True)
     print(dest, flush=True)
-    if args.pressure or args.cycle:
+    if args.pressure or args.cycle or args.spans:
+        features = ["--features", "spans"] if args.spans or args.cycle in ("spans", "demo-spans") else []
         subprocess.run(["cargo", "build", "--locked", "--quiet", "--release", "--manifest-path",
-                        "engine/Cargo.toml", "--example", "mesh_pressure"], check=True, cwd=ROOT)
+                        "engine/Cargo.toml", "--example", "mesh_pressure", *features], check=True, cwd=ROOT)
+        if args.spans:
+            run_spans(dest, args.still, args.turn, args.scatter, args.equal_cull, args.midpoint)
+            return
         if args.cycle:
             run_cycle(args.cycle, dest)
             return
@@ -352,7 +491,7 @@ def main():
                     if before[:3] != after[:3] or (args.still and before != after):
                         raise ValueError("different fixed view from the same shared meshes")
                     if args.turn:
-                        compare_endpoints(f"dense{n}", dest, source, shared)
+                        compare_endpoints(f"dense{n}", dest, source, {"shared": shared, "windowed": shared})
                 else:
                     before = run(f"dense{n}", "reserve", dest, source, plain[:6], trial)
                     after = run(f"dense{n}", "shared", dest, source, shared, trial)

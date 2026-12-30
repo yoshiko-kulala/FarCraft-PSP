@@ -322,3 +322,7 @@ python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
 ```
 
 建築は同じ 2 試行に対して `--check-building` でも検査する。メモリ上の保存と復元、編集回数を調べる。
+
+## 素材の違いと容量不足
+
+[素材を変えた 224 個の建築](optimization-history.md#素材が異なる密集建築)を 13×13 区画に置いた。通常版と同じ 30 fps 目標の PPSSPP で、部分共有により詳細が 158 から 169 区画に増えた。画面交換回数は静止と旋回のどちらも約 4.3 秒に 129 回。実機の Balanced 59.94 fps は未確認。

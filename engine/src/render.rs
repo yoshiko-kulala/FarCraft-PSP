@@ -5,7 +5,9 @@ use crate::{
     terrain::{Terrain, Tile},
     voxel::shade,
 };
+mod layer;
 use alloc::vec::Vec;
+pub use layer::Layer;
 pub const BATCH: usize = 4096;
 pub const LIMIT_QUADS: usize = 24576;
 #[repr(C)]
@@ -66,25 +68,30 @@ impl Mesh {
         &'a self,
         eye: [f32; 3],
         visible: impl FnMut(usize) -> bool,
-        draw: impl FnMut(&'a [Vertex]),
+        mut draw: impl FnMut(&'a [Vertex]),
     ) {
-        self.ranges::<false>(eye, visible, |_| [[0.; 2]; 3], draw)
+        self.ranges::<false>(eye, visible, |_| [[0.; 2]; 3], |r| draw(&self.vertices[r]))
     }
     pub fn cropped<'a>(
         &'a self,
         eye: [f32; 3],
         mask: u8,
         limits: impl FnMut(usize) -> [[f32; 2]; 3],
-        draw: impl FnMut(&'a [Vertex]),
+        mut draw: impl FnMut(&'a [Vertex]),
     ) {
-        self.ranges::<true>(eye, |i| mask & (1 << i) != 0, limits, draw)
+        self.ranges::<true>(
+            eye,
+            |i| mask & (1 << i) != 0,
+            limits,
+            |r| draw(&self.vertices[r]),
+        )
     }
-    fn ranges<'a, const CROP: bool>(
-        &'a self,
+    fn ranges<const CROP: bool>(
+        &self,
         eye: [f32; 3],
         mut visible: impl FnMut(usize) -> bool,
         mut limits: impl FnMut(usize) -> [[f32; 2]; 3],
-        mut draw: impl FnMut(&'a [Vertex]),
+        mut draw: impl FnMut(core::ops::Range<usize>),
     ) {
         let mut base = 0usize;
         let mut range = 0..0;
@@ -152,7 +159,7 @@ impl Mesh {
                 if lo < hi {
                     if range.end != lo {
                         if !range.is_empty() {
-                            draw(&self.vertices[range]);
+                            draw(range);
                         }
                         range = lo..hi;
                     } else {
@@ -163,7 +170,7 @@ impl Mesh {
             }
         }
         if !range.is_empty() {
-            draw(&self.vertices[range]);
+            draw(range);
         }
         debug_assert_eq!(base, self.vertices.len());
     }

@@ -7,6 +7,7 @@ license = "MIT"
 
 [features]
 splice = []
+spans = []
 edit-words = []
 lamp-columns = []
 lamp-roofs = []

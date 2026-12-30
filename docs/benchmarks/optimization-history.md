@@ -796,3 +796,58 @@ python3 tools/automation/check_restore.py --cycle demo
 PC では遠景 256 / 512 / 1024 m で負座標、斜め移動と反転、大きな位置変更、複数件の確定、外周と内側の編集、バッファ再確保を検査した。パッチとマスク、接続面の順番、頂点、書き戻しで復元した内容が全域更新と一致。PPSSPP では別に 512 m の高空、沿岸、建築を 30 枚毎秒で各 3 秒録画。圧縮前の RGB は計 270 組とも全画素一致。1024 m は終点のみ照合。
 
 PPSSPP の測定で遠景同期の平均が 0.5 ms 未満になった。通常版の同期方法を維持し、比較版を実機に入れない。実機での 0.5 ms、毎回の VBlank での新規表示、ちらつきは未検証。
+
+## 素材が異なる密集建築
+
+PPSSPP、seed 7、詳細 13×13、遠景 512 m、VSync あり。各チャンクに 224 ブロック、合計 37,856 個を標高 80 m と 82 m に配置した。各チャンクの異なる位置の 1 個だけ素材を 10 から 11 に変えた。形が完全に同じでも色や UV の異なる頂点を流用できない。[連続する面を選んで共有](../research/psp-rendering.md#素材だけが異なる最上段)する方式と、従来の全体一致だけを許す方式を比較した。
+
+| 方式 | 詳細 | 遠景補完 | 詳細の頂点確保最大 B | 区画ごとに数えた面 | 読み込み要求から初回交換まで |
+|---|---:|---:|---:|---:|---:|
+| windowed | 158 | 11 | 8,845,504 | 276,422 | 4.421 秒 |
+| reference | 169 | 0 | 9,448,032 | 295,251 | 4.438 秒 |
+| spans | 169 | 0 | 8,287,936 | 295,251 | 4.588 秒 |
+
+`reference` は画像照合のために計測用 PBP のみで 32 MiB を許可した。通常の上限は 8 MiB と、512 m 遠景の予備最大 448 KiB。`spans` はこの島で予備を使わず 8 MiB に 100,672 B の余裕がある。94 区画で 43,008 B の配列を参照し、そのうち 93 区画が個別の配列も持ち、合計 2,839,648 B を使う。参照版との差は 1,160,096 B。前の通常設定より 11 区画多く描けるが、初回表示は約 167 ms 遅くなった。保存先以外の元データを保ち、再保存した 378,638 B は世代と検査値を更新した PC の期待値と一致した。
+
+| 3 秒間旋回 | 交換回数 / 観測時間 | 最大リスト B | 最大 Draw | 最大送信面 |
+|---|---:|---:|---:|---:|
+| windowed | 129 / 4.304 秒 | 26,216 | 702 | 63,644 |
+| reference | 108 / 4.288 秒 | 27,520 | 740 | 67,731 |
+| spans | 129 / 4.304 秒 | 23,620 | 568 | 52,064 |
+
+最大値の列はそれぞれ独立。従来の視錐台による面の選別は共有が起きたときだけ動くため、この試験では `spans` でのみ動作した。表示範囲や予算の違いもあり、交換回数の差を頂点共有単独の速度向上として扱えない。静止時はどの方式でも 4.304 秒で 129 回。参照版と部分共有の静止 40 枚、読込・保存 2 枚が一致。静止 1 枚目で従来版との差は警告の範囲外に 171 画素。別に 4 秒間ずつ毎秒 10 枚で録画した旋回では参照版と部分共有の元 PNG が 40 組中 19 組異なった。旋回の終点は 3.0540 と 3.1320 rad にずれた。各終点の角度をビット単位で再現して 2 視点 × 3 枚が一致した。実機の 59.94 fps 判定や GE の単独処理時間には使わない。
+
+差を広く分散させた別の試験 `--scatter` では各区画の番号を 8 桁の 2 進数に見立て、8 セルごとにそのビットに対応した素材を置いた。詳細は 158 → 167 区画、頂点確保量 8,845,504 → 8,836,224 B、面数 276,422 → 291,692。PPSSPP で初回表示は 4.421 → 4.738 秒。8 本の共有配列を使い切り、残り 2 区画には補完が必要で警告を残す。この負荷条件でも表示できた区画の全頂点を PC で参照版と照合した。
+
+```bash
+source tools/setup/env.sh
+cargo test --release --locked --features spans --manifest-path engine/Cargo.toml --example mesh_pressure
+for trial in windowed reference frustum spans; do
+    FC_SCENE=play FC_SEED=7 FC_MODE=baseline FC_RESTORE_TRIAL=$trial tools/setup/build.sh rust ppsspp 1
+done
+python3 tools/automation/check_restore.py --spans --still
+python3 tools/automation/check_restore.py --spans --turn
+python3 tools/automation/check_restore.py --spans --equal-cull --still
+python3 tools/automation/check_restore.py --spans --equal-cull --turn
+python3 tools/automation/check_restore.py --spans --scatter
+python3 tools/automation/check_restore.py --cycle spans
+python3 tools/automation/check_demo.py --group density
+python3 tools/automation/check_restore.py --cycle demo-spans
+```
+
+### 視錐台の条件を揃えた比較
+
+別の画像参照用 PBP `frustum` では `reference` と同じ 32 MiB の予算で頂点を分割せず、`spans` と同じ面の選別を行った。PPSSPP で同じ 295,251 面を対象に描画した結果を示す。どちらも最初の交換後の操作中に 4.304 秒で 129 回交換した。
+
+| 場面 | 方式 | 最大送信面 | 最大 Draw | 最大リスト B |
+|---|---|---:|---:|---:|
+| 静止 | frustum | 44,114 | 369 | 17,524 |
+| 静止 | spans | 44,114 | 422 | 18,796 |
+| 旋回 | frustum | 52,064 | 515 | 22,228 |
+| 旋回 | spans | 52,064 | 568 | 23,620 |
+
+両場面とも最大 Draw が 53 回増えた。分割の利点は頂点用メモリの節約で、面の選別による負荷低減とは分けて評価する。静止 42 枚と、3.1320 rad で停止した後の 3 枚が一致。最初の旋回試験の 5 枚のうち中央だけに 58,773 画素の差があった。
+
+中央の前後 100 ms も 20 ms 刻みで撮影した。各 11 枚に異なる画像が 7 枚ずつあり、両版で同じ画像はなかった。中央の 2 枚に描かれた太陽の中心が x = 239 と 231 なので、`app/src/sky.rs` の座標式と `Player::look` の向きの更新から、旋回入力 86 tick と 87 tick を候補にした。初期角度に感度 3 の 0.039 rad を単精度で足し、π を越えたときに 2π を引く。得られた −0.572989 と −0.533989 rad を一時保存に適用し、どちらの角度でも両版で元の各 PNG と全バイト一致した。中央の差は 1 tick 分の視線の違いで説明できた。他の 10 組は個別の角度まで検証していない。
+
+再現するには `--spans --equal-cull --turn` が出力したディレクトリを `DIR` として `python3 tools/automation/check_restore.py --spans --midpoint "$DIR"` を実行する。この画像と同じ入力回数が候補なので、別の速度や視線では失敗し得る。

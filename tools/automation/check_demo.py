@@ -170,13 +170,13 @@ def main():
             subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
                             str(ROOT / "engine/Cargo.toml"), "--example", "mesh_pressure"], cwd=ROOT, check=True)
             probe = ROOT / "engine/target/release/examples/mesh_pressure"
-            for n, vary in ((175, False), (192, False), (224, False), (224, True)):
-                name = f"dense{n}" + ("-unique" if vary else "")
+            for n, variant in ((175, ""), (192, ""), (224, ""), (224, "vary"), (224, "scatter")):
+                name = f"dense{n}" + {"": "", "vary": "-unique", "scatter": "-scatter"}[variant]
                 root = Path(tmp) / name / "PSP"
                 base = root / "FARCRAFT_DEV"
                 base.mkdir(parents=True)
                 initial = base / "A.FCS"
-                subprocess.check_output([probe, initial, str(n), "--shared", *(["--vary"] if vary else [])])
+                subprocess.check_output([probe, initial, str(n), "--shared", *(["--"+variant] if variant else [])])
                 source = initial.read_bytes()
                 run(name, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                            (4.3, CROSS), (4.6, CROSS), (14.7, UP), (15, CROSS), (16.4, START),
@@ -191,32 +191,36 @@ def main():
                     raw = subprocess.check_output([ffmpeg, "-v", "error", "-i", dest / f"{name}-world.png",
                                                    "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
                                                    "-f", "rawvideo", "-"])
-                    allocation = os.environ.get("FC_MESH_ALLOC") or "windowed"
-                    limited = (allocation == "grow" or (n == 192 and allocation not in ("reserve", "shared", "windowed"))
-                               or (n == 224 and (vary or allocation not in ("shared", "windowed"))))
+                    allocation = os.environ.get("FC_MESH_ALLOC") or "spans"
+                    sharing = allocation in ("shared", "windowed", "spans")
+                    limited = (allocation == "grow" or (n == 192 and not sharing and allocation != "reserve")
+                               or (n == 224 and not sharing) or variant == "scatter"
+                               or (variant == "vary" and allocation != "spans"))
                     check_detail_warning(raw, limited)
                     print(name, "detail warning", limited, flush=True)
                 else:
                     print("FFmpeg missing, skipping detail warning pixel checks", flush=True)
 
-            root = Path(tmp) / "dense-build/PSP"
-            base = root / "FARCRAFT_DEV"
-            base.mkdir(parents=True)
-            initial = base / "A.FCS"
-            subprocess.run([probe, "--build", initial], check=True)
-            run("dense-build", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN),
-                                (4, DOWN), (4.3, CROSS), (4.6, CROSS), (12, START),
-                                (12.6, R), (13.3, L), (14, R), (14.9, START),
-                                (15.2, DOWN), (15.5, DOWN), (15.8, DOWN), (16.1, CROSS),
-                                (17.6, DOWN), (17.9, CROSS), (18.2, CROSS),
-                                (26, START), (26.8, START), (27.1, UP), (27.4, CROSS)],
-                [(12.4, "dense-aim"), (13, "dense-placed"), (13.8, "dense-cleared"),
-                 (14.6, "dense-again"), (26.5, "dense-reloaded")], 30)
-            subprocess.run([probe, "--build", initial, base / "B.FCS"], check=True)
-            aim, placed, cleared, again, restored = [(dest / f"dense-{name}.png").read_bytes()
-                                                    for name in ("aim", "placed", "cleared", "again", "reloaded")]
-            if aim == placed or aim != cleared or not placed == again == restored:
-                raise ValueError("dense construction changed after undo or reload")
+            for suffix in ("", "-varied"):
+                name = "dense-build"+suffix
+                root = Path(tmp) / name / "PSP"
+                base = root / "FARCRAFT_DEV"
+                base.mkdir(parents=True)
+                initial = base / "A.FCS"
+                subprocess.run([probe, "--build"+suffix, initial], check=True)
+                run(name, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN),
+                                    (4, DOWN), (4.3, CROSS), (4.6, CROSS), (12, START),
+                                    (12.6, R), (13.3, L), (14, R), (14.9, START),
+                                    (15.2, DOWN), (15.5, DOWN), (15.8, DOWN), (16.1, CROSS),
+                                    (17.6, DOWN), (17.9, CROSS), (18.2, CROSS),
+                                    (26, START), (26.8, START), (27.1, UP), (27.4, CROSS)],
+                    [(12.4, f"dense{suffix}-aim"), (13, f"dense{suffix}-placed"), (13.8, f"dense{suffix}-cleared"),
+                     (14.6, f"dense{suffix}-again"), (26.5, f"dense{suffix}-reloaded")], 30)
+                subprocess.run([probe, "--build"+suffix, initial, base / "B.FCS"], check=True)
+                aim, placed, cleared, again, restored = [(dest / f"dense{suffix}-{stage}.png").read_bytes()
+                                                        for stage in ("aim", "placed", "cleared", "again", "reloaded")]
+                if aim == placed or aim != cleared or not placed == again == restored:
+                    raise ValueError("dense construction changed after undo or reload")
             root = Path(tmp) / "PSP"
         if "recovery" in groups:
             # Copy out a valid v2 island without resuming its clock. A bad

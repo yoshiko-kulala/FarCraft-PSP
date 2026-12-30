@@ -855,8 +855,11 @@ pub unsafe fn run() {
     let restore_trial = option_env!("FC_RESTORE_TRIAL").unwrap_or("off");
     // Only the PPSSPP restore trials measure active play after a load.
     // Do not include the pause menu, disk I/O or the initial island.
-    let profile_restore =
-        !linked && matches!(restore_trial, "repeat" | "reserve" | "shared" | "windowed");
+    let profile_restore = !linked
+        && matches!(
+            restore_trial,
+            "repeat" | "reserve" | "shared" | "windowed" | "spans" | "reference" | "frustum"
+        );
     let cold_load = profile_restore || matches!(restore_trial, "full" | "packed" | "planned");
     let mut restored = false;
     let mut frames = 0u32;
@@ -1004,7 +1007,12 @@ pub unsafe fn run() {
                             }
                         }
                         if kept.is_none() {
-                            scene.preload_with(game.terrain, game.player.base, 6, &game.edits);
+                            scene.preload_restored(
+                                game.terrain,
+                                game.player.base,
+                                6,
+                                &mut game.edits,
+                            );
                         }
                         let far = scene.restore_view();
                         if measuring {
@@ -1085,7 +1093,10 @@ pub unsafe fn run() {
                 .unwrap();
             }
             crate::emit(&line);
-            if matches!(restore_trial, "reserve" | "shared" | "windowed") {
+            if matches!(
+                restore_trial,
+                "reserve" | "shared" | "windowed" | "spans" | "reference" | "frustum"
+            ) {
                 line.clear();
                 writeln!(
                     line,
@@ -1095,7 +1106,10 @@ pub unsafe fn run() {
                     sceKernelMaxFreeMemSize()
                 )
                 .unwrap();
-                if matches!(restore_trial, "shared" | "windowed") {
+                if matches!(
+                    restore_trial,
+                    "shared" | "windowed" | "spans" | "reference" | "frustum"
+                ) {
                     let s = scene.stream.as_ref().unwrap();
                     writeln!(
                         line,
@@ -1104,6 +1118,19 @@ pub unsafe fn run() {
                         s.shared_bytes()
                     )
                     .unwrap();
+                    if restore_trial == "spans" {
+                        writeln!(
+                            line,
+                            "FC PARTS {} {}",
+                            s.slots
+                                .iter()
+                                .filter_map(|k| k.upper())
+                                .filter(|u| u.private_bytes() != 0)
+                                .count(),
+                            s.local_upper_bytes()
+                        )
+                        .unwrap();
+                    }
                 }
                 crate::emit(&line);
             }

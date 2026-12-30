@@ -341,6 +341,34 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             pressure_metrics(saved.replace("94 43008", "170 43008"), "shared", reference[:6]+[170, 43008])
 
+    def test_turn_heading_uses_binary32_wraparound(self):
+        from check_restore import heading
+        import struct
+        start = bytes(48)+struct.pack("<II", 1075235812, 3188677673)
+        self.assertEqual(heading(start, 0), start[48:])
+        self.assertEqual(heading(start, 181), struct.pack("<II", 1078489830, 3188677673))
+
+    def test_material_runs_charge_private_vertices_and_isolate_reference_budget(self):
+        from check_restore import pressure_metrics
+        log = ("FC RESTORE spans 0 169 0 4453597 4571231\n"
+               "FC RESERVE 0 739328\nFC DETAIL 8287936 0 169 295251 0\n"
+               "FC LAYERS 94 43008\nFC PARTS 93 2839648\nFC EXIT\n")
+        data = [169, 0, 8287936, 0, 169, 295251, 94, 43008, 93, 2839648]
+        self.assertEqual(pressure_metrics(log, "spans", data)[2], data[2])
+        for wrong in ("", "FC PARTS 94 2839648", "FC PARTS 93 0", "FC PARTS 93 2839648\nFC PARTS 93 2839648"):
+            with self.assertRaises(ValueError):
+                pressure_metrics(log.replace("FC PARTS 93 2839648", wrong), "spans", data)
+        for count, size in [(95, 2839648), (0, 2839648), (1, 8287936)]:
+            with self.assertRaises(ValueError):
+                pressure_metrics(log.replace("93 2839648", f"{count} {size}"), "spans", data[:8]+[count, size])
+        large = log.replace("8287936", "9448032")
+        data[2] = 9448032
+        with self.assertRaises(ValueError):
+            pressure_metrics(large, "spans", data)
+        large = large.replace("spans", "reference").replace("94 43008", "0 0").replace("FC PARTS 93 2839648\n", "")
+        for mode in ("reference", "frustum"):
+            self.assertEqual(pressure_metrics(large.replace("reference", mode), mode, data[:6]+[0, 0])[2], 9448032)
+
     def test_repeated_islands_detect_total_and_contiguous_memory_loss(self):
         from check_restore import check_cycle_memory
         start = [(200, 190), (160, 153), (155, 150)]

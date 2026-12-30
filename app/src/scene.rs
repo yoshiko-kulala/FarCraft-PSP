@@ -36,6 +36,9 @@ unsafe fn detail_upload(copies: &mut Option<Copies>, s: &Stream, i: usize) {
             if let Some(m) = s.slots[i].upload_upper() {
                 ge::writeback(&m.vertices);
             }
+            if let Some(layer) = s.slots[i].upper() {
+                ge::writeback(layer.private_vertices());
+            }
         }
         return;
     }
@@ -180,6 +183,27 @@ impl Scene {
     }
     pub unsafe fn preload_with(&mut self, t: Terrain, center: Key, r: i32, edits: &Edits) {
         self.begin_preload(t, center, r);
+        self.finish_preload(r, edits);
+    }
+    pub unsafe fn preload_restored(&mut self, t: Terrain, center: Key, r: i32, edits: &mut Edits) {
+        self.begin_preload(t, center, r);
+        // Decode must keep the previous island intact until validation.
+        // Now that its large buffers have retired, place the edit records
+        // before the new mesh allocations. Preserve the first-edit reserve.
+        #[cfg(feature = "spans")]
+        if sharing_enabled()
+            && effective_allocation() == Some("spans")
+            && edits.0.len() >= farcraft::edit::MAX_EDITS / 4
+        {
+            let mut records = Vec::new();
+            if records.try_reserve_exact(edits.0.capacity()).is_ok() {
+                records.extend_from_slice(&edits.0);
+                edits.0 = records;
+            }
+        }
+        self.finish_preload(r, edits);
+    }
+    unsafe fn finish_preload(&mut self, r: i32, edits: &Edits) {
         // begin_preload retired the old horizon. Keep the ordinary terrain
         // layout unless the detailed meshes actually need the reserve.
         if r == 6 && grid_reserve_enabled() {
@@ -234,13 +258,25 @@ impl Scene {
     pub unsafe fn begin_preload(&mut self, t: Terrain, center: Key, r: i32) {
         self.stream = None;
         self.reset_overlays();
-        let mut stream = Stream::new(t, r, farcraft::stream::DETAIL_LIMIT);
+        // Only PPSSPP image comparisons use the larger reference budget.
+        let budget = if env!("PV_LINK") == "0"
+            && matches!(
+                option_env!("FC_RESTORE_TRIAL"),
+                Some("reference" | "frustum")
+            ) {
+            32 << 20
+        } else {
+            farcraft::stream::DETAIL_LIMIT
+        };
+        let mut stream = Stream::new(t, r, budget);
         use farcraft::stream::Allocation;
         stream.allocation = match effective_allocation() {
             Some("packed") => Allocation::Pack,
-            Some("planned" | "repeat") => Allocation::Plan,
+            Some("planned" | "repeat" | "reference" | "frustum") => Allocation::Plan,
+            #[cfg(feature = "spans")]
+            Some("spans") if sharing_enabled() => Allocation::Spans,
             Some("shared" | "windowed") if sharing_enabled() => Allocation::Shared,
-            Some("reserve" | "shared" | "windowed") => Allocation::Defer,
+            Some("reserve" | "shared" | "windowed" | "spans") => Allocation::Defer,
             _ => Allocation::Grow,
         };
         if crate::RENDER == "occlusion" {
@@ -601,9 +637,12 @@ impl Scene {
                 | VertexType::INDEX_16BIT,
         );
         let mut detail_models = ge::TerrainModels::new(128.);
-        let clip_dense = sharing_enabled()
-            && effective_allocation() == Some("windowed")
-            && self.stream.as_ref().is_some_and(|s| s.shared_bytes() != 0);
+        // The second PPSSPP reference isolates the draw cost of splitting
+        // ranges by applying exactly the same plane cuts without sharing.
+        let clip_dense = option_env!("FC_RESTORE_TRIAL") == Some("frustum")
+            || (sharing_enabled()
+                && matches!(effective_allocation(), Some("windowed" | "spans"))
+                && self.stream.as_ref().is_some_and(|s| s.shared_bytes() != 0));
         for (index, (x, z, mesh, slot_id)) in self.meshes().enumerate() {
             if crate::VIEW == "faronly" {
                 break;
@@ -704,7 +743,13 @@ impl Scene {
                     };
                     visible(mesh);
                     if let Some(m) = self.stream.as_ref().and_then(|s| s.slots[slot_id].upper()) {
-                        visible(m);
+                        m.visible(
+                            local,
+                            slabs,
+                            cuts != 0,
+                            |i| frustum.window_limits(x, z, i, cuts),
+                            submit,
+                        );
                     }
                 } else if crate::RENDER == "crop" {
                     mesh.cropped(local, slabs, |i| frustum.plane_limits(x, z, i), submit);
@@ -736,7 +781,7 @@ impl Scene {
                     if sharing_enabled() {
                         if let Some(m) = self.stream.as_ref().and_then(|s| s.slots[slot_id].upper())
                         {
-                            m.facing(local, submit);
+                            m.visible(local, 63, false, |_| [[0.; 2]; 3], submit);
                         }
                     }
                 }
@@ -744,7 +789,7 @@ impl Scene {
                 submit(&mesh.vertices);
                 if sharing_enabled() {
                     if let Some(m) = self.stream.as_ref().and_then(|s| s.slots[slot_id].upper()) {
-                        submit(&m.vertices);
+                        m.all(submit);
                     }
                 }
             }
@@ -941,7 +986,10 @@ impl Scene {
                 .meshes()
                 .map(|(_, _, m, _)| m.vertices.len() * size_of::<Vertex>())
                 .sum::<usize>()
-            + self.stream.as_ref().map_or(0, Stream::shared_bytes)
+            + self
+                .stream
+                .as_ref()
+                .map_or(0, |s| s.shared_bytes() + s.local_upper_bytes())
             + self.horizon.as_ref().map_or(0, |h| {
                 (h.geometry.len() + h.skirts.len() + self.marks.vertices.len())
                     * size_of::<FarVertex>()
@@ -959,7 +1007,11 @@ fn effective_allocation() -> Option<&'static str> {
 }
 
 fn sharing_enabled() -> bool {
-    grid_reserve_enabled() && matches!(effective_allocation(), Some("shared" | "windowed"))
+    grid_reserve_enabled()
+        && matches!(
+            effective_allocation(),
+            Some("shared" | "windowed" | "spans")
+        )
 }
 
 fn grid_reserve_enabled() -> bool {
@@ -969,7 +1021,7 @@ fn grid_reserve_enabled() -> bool {
         && option_env!("FC_ROOM_TRACE") != Some("1")
         && matches!(
             effective_allocation(),
-            Some("repeat" | "reserve" | "shared" | "windowed")
+            Some("repeat" | "reserve" | "shared" | "windowed" | "spans")
         )
 }
 

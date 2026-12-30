@@ -7,6 +7,7 @@ license = "MIT"
 
 [features]
 splice = ["farcraft/splice"]
+spans = ["farcraft/spans"]
 
 [dependencies]
 psp = { path = "../.local/src/overdrivenpotato-rust-psp/psp" }

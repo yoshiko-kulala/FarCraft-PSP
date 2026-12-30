@@ -1,7 +1,7 @@
 //! A bounded toroidal cache. Work is resumable at vertical section boundaries.
 use crate::{
     edit::Edits,
-    render::{Mesh, Work, LIMIT_QUADS},
+    render::{Layer, Mesh, Work, LIMIT_QUADS},
     terrain::{Terrain, Tile},
 };
 use alloc::{rc::Rc, vec::Vec};
@@ -18,28 +18,28 @@ pub fn key(x: i32, z: i32) -> Key {
 pub struct Slot {
     pub key: Option<Key>,
     pub mesh: Mesh,
-    upper: Option<Rc<Mesh>>,
+    upper: Option<Layer>,
     pub dirty_sections: u8,
     blocked: Blocked,
     pub rim: [[(u8, u8); 16]; 4],
 }
 impl Slot {
-    pub fn upper(&self) -> Option<&Mesh> {
-        self.upper.as_deref()
+    pub fn upper(&self) -> Option<&Layer> {
+        self.upper.as_ref()
     }
     // One reference in the table, one in the new slot. Additional users
     // see exactly the same immutable GE input, already written back.
     pub fn upload_upper(&self) -> Option<&Mesh> {
         self.upper
             .as_ref()
-            .filter(|m| Rc::strong_count(m) == 2)
-            .map(Rc::as_ref)
+            .filter(|m| m.first_user())
+            .map(Layer::template)
     }
     pub fn quads(&self) -> usize {
-        self.mesh.quads() + self.upper().map_or(0, Mesh::quads)
+        self.mesh.quads() + self.upper().map_or(0, |u| u.template().quads())
     }
     fn private_bytes(&self) -> usize {
-        self.mesh.bytes() + self.upload_upper().map_or(0, Mesh::bytes)
+        self.mesh.bytes() + self.upper().map_or(0, Layer::exclusive_bytes)
     }
 }
 #[derive(Default, PartialEq, Eq)]
@@ -80,10 +80,20 @@ pub enum Allocation {
     Defer,
     /// Additionally intern repeated dense sections on a stable, single-list stream.
     Shared,
+    /// Keep up to two shared face runs in sections with distinct materials.
+    #[cfg(feature = "spans")]
+    Spans,
 }
 impl Allocation {
     fn defers(self) -> bool {
-        matches!(self, Self::Defer | Self::Shared)
+        self == Self::Defer || self.shares()
+    }
+    fn shares(self) -> bool {
+        #[cfg(feature = "spans")]
+        if self == Self::Spans {
+            return true;
+        }
+        self == Self::Shared
     }
 }
 struct Job {
@@ -197,18 +207,33 @@ impl Stream {
     pub fn shared_bytes(&self) -> usize {
         self.templates.iter().map(|m| m.bytes()).sum()
     }
+    pub fn local_upper_bytes(&self) -> usize {
+        #[cfg(feature = "spans")]
+        if !self.templates.is_empty() {
+            return self
+                .slots
+                .iter()
+                .filter_map(Slot::upper)
+                .map(Layer::private_bytes)
+                .sum();
+        }
+        0
+    }
     pub fn bytes(&self) -> usize {
-        self.slots.iter().map(|s| s.mesh.bytes()).sum::<usize>()
+        self.slots
+            .iter()
+            .map(|s| s.mesh.bytes() + s.upper().map_or(0, Layer::private_bytes))
+            .sum::<usize>()
             + self.work.mesh.bytes()
             + self.shared_bytes()
     }
     fn collect_templates(&mut self) {
         self.templates.retain(|m| Rc::strong_count(m) > 1);
     }
-    fn share_tail(&mut self, i: usize) -> Option<Rc<Mesh>> {
-        // Avoid bookkeeping for ordinary scenes. Only split a candidate
-        // after an exact match in a different slot or a live template.
-        if self.allocation != Allocation::Shared
+    fn share_tail(&mut self, i: usize) -> Option<Layer> {
+        // Split only under pressure, when a matching section or sufficient
+        // identical runs exist in another slot or a live template.
+        if !self.allocation.shares()
             || self.stats.peak < self.limit / 2
             || self.path != Path::Standard
         {
@@ -229,7 +254,15 @@ impl Stream {
         }
         let m = &mut self.work.mesh;
         if let Some(hit) = self.templates.iter().find(|other| m.same_tail(other)) {
-            return m.split_tail(Some(hit));
+            return m.split_tail(Some(hit)).map(Layer::exact);
+        }
+        #[cfg(feature = "spans")]
+        if self.allocation == Allocation::Spans {
+            for base in &self.templates {
+                if let Some(layer) = Layer::split(m, base) {
+                    return Some(layer);
+                }
+            }
         }
         if self.templates.len() == 8
             || !self
@@ -238,14 +271,20 @@ impl Stream {
                 .enumerate()
                 .filter(|(j, s)| *j != i && s.key.is_some() && s.upper.is_none())
                 .take(4)
-                .any(|(_, s)| m.same_tail(&s.mesh))
+                .any(|(_, s)| {
+                    #[cfg(feature = "spans")]
+                    if self.allocation == Allocation::Spans {
+                        return Layer::compatible(m, &s.mesh);
+                    }
+                    m.same_tail(&s.mesh)
+                })
         {
             return None;
         }
         self.templates.try_reserve(1).ok()?;
         let part = m.split_tail(None)?;
         self.templates.push(part.clone());
-        Some(part)
+        Some(Layer::exact(part))
     }
     /// A failed edit stays marked dirty for a later rebuild, but must
     /// not keep the synchronous editing path active every frame.
@@ -496,11 +535,14 @@ impl Stream {
         let slot = &self.slots[self.index(job.key)];
         let reuse = slot.key == Some(job.key) && slot.dirty_sections & (1 << (job.y / 16)) == 0;
         let ok = if reuse {
-            let from = slot
+            if let Some(upper) = slot
                 .upper()
-                .filter(|m| m.height as i32 == job.y + 16)
-                .unwrap_or(&slot.mesh);
-            self.work.mesh.copy_section(from, job.y, LIMIT_QUADS)
+                .filter(|u| u.template().height as i32 == job.y + 16)
+            {
+                upper.append_to(&mut self.work.mesh, LIMIT_QUADS)
+            } else {
+                self.work.mesh.copy_section(&slot.mesh, job.y, LIMIT_QUADS)
+            }
         } else if matches!(
             self.path,
             Path::Masked | Path::Buried | Path::Materials | Path::PatchBits | Path::Sliced
@@ -635,12 +677,9 @@ impl Stream {
         }
         let released = recovering
             && self.slots[i].private_bytes()
-                > self.work.mesh.bytes()
-                    + upper
-                        .as_ref()
-                        .filter(|m| Rc::strong_count(m) == 2)
-                        .map_or(0, |m| m.bytes());
-        if self.bytes() > self.limit {
+                > self.work.mesh.bytes() + upper.as_ref().map_or(0, Layer::exclusive_bytes);
+        let extra = upper.as_ref().map_or(0, Layer::private_bytes);
+        if self.bytes() + extra > self.limit {
             // Reclaim oversized capacities before rejecting the candidate.
             for s in &mut self.slots {
                 if s.key.is_none() {
@@ -650,7 +689,7 @@ impl Stream {
             // Preserve the original packing threshold and reclaim spare
             // capacities before borrowing from the far vertex allocation.
             let limit = self.limit + if self.grid_reserve { GRID_RESERVE } else { 0 };
-            if self.bytes() - self.slots[i].private_bytes() > limit {
+            if self.bytes() + extra - self.slots[i].private_bytes() > limit {
                 self.work.mesh = Mesh::default();
                 drop(upper);
                 self.collect_templates();
