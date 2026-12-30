@@ -1129,3 +1129,7 @@ FC_SCENE=play FC_SEED=7 FC_POOL=off ./tools/setup/build.sh rust ppsspp 1
 python3 tools/automation/check_pool.py
 python3 tools/automation/check_pool.py --wall
 ```
+
+### 水中の壁を追加した後の通常版
+
+PPSSPP の PBP 1504dfdd で浸水拠点、溶岩の水路、溶岩の池、死亡後の回収と設備運転を再検査。b0b0c53e の記録と PNG 22 枚が一致した。設備の 274 tick で PC と同じ状態を確認。別に[共有バッグと水中復帰](../development/multiplayer.md#水槽の内壁を表示した後の再検査)も 2 台と 4 台で照合した。
