@@ -48,6 +48,18 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(stats, dict(resolved=0, p50=None, p95=None, evicted=0, unfinished=1,
                                      longest_observed=2, nearest_ring=2, central_5x5_chunk_frames=1))
 
+    def test_one_sample_per_simulation_tick(self):
+        info = self.terrain | dict(capture_hz=60)
+        log = "".join(f"FC COVER {i} {i+1} {row.split(' ', 4)[4]}\n"
+                      for i, row in enumerate(self.log.splitlines()))
+        stats = record.coverage_metrics(log, info, 14)
+        self.assertEqual(stats["capture_hz"], 60)
+        self.assertEqual([s["tick"] for s in stats["samples"]], [1, 2, 3, 4])
+        with self.assertRaises(ValueError):
+            record.coverage_metrics(log, self.terrain, 14)
+        with self.assertRaises(ValueError):
+            record.coverage_metrics(log, info | dict(capture_hz=90), 14)
+
     def test_no_missing_detail(self):
         row = "FC COVER 0 2 1 3 0 0 8 0 0 0"
         metrics = record.coverage_metrics(row, self.terrain | dict(frames=1, peak_fallback=0, final_fallback=0), 8)
@@ -72,11 +84,11 @@ class CoverageTest(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from frame_diff import check_coverage, SIZE
 
-        def recording(folder, budget, x=-6, mask="1000"):
+        def recording(folder, budget, x=-6, mask="1000", rate=30):
             info = dict(terrain="balanced", detail_radius=6, slots=169, far_m=512, patches=361,
                         peak_fallback=1, final_fallback=1, frames=1, route="high", seed=7,
-                        clip="standard", capture_hz=30, budget_ms=budget)
-            log = (f"FC COVER 0 2 {x} -4 1 1 {budget} {mask}" + " 0"*12 + "\n"
+                        clip="standard", capture_hz=rate, budget_ms=budget)
+            log = (f"FC COVER 0 {60//rate} {x} -4 1 1 {budget} {mask}" + " 0"*12 + "\n"
                    "FC MOVIE 6 169 512 361 1 1\n")
             (folder / "terrain.json").write_text(json.dumps(info))
             (folder / "frames.rgba").write_bytes(bytes(SIZE))
@@ -88,6 +100,9 @@ class CoverageTest(unittest.TestCase):
             recording(a, 14)
             recording(b, 4)
             self.assertEqual(check_coverage(a, b), [True])
+            recording(b, 4, rate=60)
+            with self.assertRaisesRegex(ValueError, "capture rate"):
+                check_coverage(a, b)
             recording(b, 4, mask="800")
             self.assertEqual(check_coverage(a, b), [False])
             (b / "coverage.json").write_text("{}")

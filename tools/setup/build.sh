@@ -58,6 +58,8 @@ if [[ $FC_COVERAGE != 0 ]]; then
     [[ $FC_COVERAGE == 1 && $target == ppsspp && $language == rust && ${FC_SCENE:-} == movie &&
        ${FC_MODE:-} =~ ^(summit|high|forest|dive|turn|coast|frontier)$ && ! $FC_RENDER =~ ^(paced|staged|ahead)$ ]] || exit 2
 fi
+export FC_PER_TICK=${FC_PER_TICK:-0}
+[[ $FC_PER_TICK == 0 || ( $FC_PER_TICK == 1 && $FC_COVERAGE == 1 ) ]] || exit 2
 export FC_SEED=${FC_SEED:-7}
 export FC_SCENE=${FC_SCENE:-hello} FC_MODE=${FC_MODE:-baseline}
 if [[ $FC_VIEW =~ ^(workshop|relamp)$ || $FC_RENDER =~ ^(lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight)$ || ( $FC_SCENE == movie && $FC_MODE =~ ^(workshop|relamp)$ ) ]]; then

@@ -17,12 +17,12 @@ def check_terrain(a, b):
         actual = terrain_metrics((folder / "run.log").read_text(errors="replace"), info["terrain"])
         if any(info.get(k) != v for k, v in actual.items()):
             raise ValueError("terrain summary differs from the recorded game")
-        if (info["capture_hz"] != 30 or info["frames"] <= 0
+        if (info["capture_hz"] not in (30, 60) or info["frames"] <= 0
                 or (folder / "frames.rgba").stat().st_size != info["frames"] * SIZE):
             raise ValueError("incorrect recording length or rate")
-        conditions = (info["route"], info["seed"], info["terrain"], info["clip"], info["frames"])
+        conditions = (info["route"], info["seed"], info["terrain"], info["clip"], info["frames"], info["capture_hz"])
         if reference is not None and reference != conditions:
-            raise ValueError("different route, seed, terrain, clipping or duration")
+            raise ValueError("different route, seed, terrain, clipping, duration or capture rate")
         reference = conditions
 
 
@@ -87,6 +87,9 @@ def compare(a, b):
         for _ in range(size // SIZE):
             p = memoryview(ref.read(SIZE)).cast("I")
             q = memoryview(trial.read(SIZE)).cast("I")
+            if p == q:
+                samples.append((0, 0., 0))
+                continue
             changed = error = peak = 0
             for i in range(0, len(p), 512):
                 for j in range(i, i + 480):

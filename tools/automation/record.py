@@ -36,7 +36,8 @@ def coverage_metrics(log, terrain, budget_ms):
     rows = [line.split()[2:] for line in log.splitlines() if line.startswith("FC COVER ")]
     frames, radius = terrain["frames"], terrain["detail_radius"]
     side = radius * 2 + 1
-    if not frames or len(rows) != frames or terrain["capture_hz"] != 30:
+    rate = terrain["capture_hz"]
+    if not frames or len(rows) != frames or rate not in (30, 60):
         raise ValueError("missing coverage samples")
     intervals, samples, active = [], [], {}
     streak = longest = 0
@@ -51,7 +52,7 @@ def coverage_metrics(log, terrain, budget_ms):
             raise ValueError("wrong coverage row length")
         index, tick, x, z, pending, fallback, budget = map(int, row[:7])
         masks = [int(value, 16) for value in row[7:]]
-        if (index != frame or tick != 2 * (frame + 1) or budget != budget_ms
+        if (index != frame or tick != (60 // rate) * (frame + 1) or budget != budget_ms
                 or not 0 <= pending <= side * side or any(not 0 <= m < 1 << side for m in masks)):
             raise ValueError(f"invalid coverage sample at frame {frame}")
         missing = {(x - radius + dx, z - radius + dz)
@@ -74,7 +75,7 @@ def coverage_metrics(log, terrain, budget_ms):
         raise ValueError("coverage intervals do not match per-frame totals")
     if (max(counts), counts[-1]) != (terrain["peak_fallback"], terrain["final_fallback"]):
         raise ValueError("coverage differs from movie summary")
-    return dict(frames=frames, capture_hz=30, budget_ms=budget_ms, detail_radius=radius,
+    return dict(frames=frames, capture_hz=rate, budget_ms=budget_ms, detail_radius=radius,
                 frames_with_fallback=sum(bool(n) for n in counts), longest_run=longest,
                 peak_pending=max(s["pending"] for s in samples), center_missing=center_missing,
                 chunk_frames=sum(counts), longest_chunk_run=max((r["frames"] for r in intervals), default=0),
@@ -158,7 +159,7 @@ def cart_metrics(log, frames, renderer):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("route", choices=(*FLIGHTS, "archive", "workshop", "relamp", "walk", "build", "geology", "underground", "rail", "railstep", *DEPOTS, "herd12", "herd24", "herd48", *YARDS))
-    parser.add_argument("--duration", type=int, choices=range(1, 16), default=6)
+    parser.add_argument("--duration", type=int, choices=range(1, 31), default=6)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
@@ -166,9 +167,15 @@ def main():
     parser.add_argument("--renderer", choices=("stable", *LIGHTING, "carts", "ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "animals", "herd", "singles", "parcels", "paced", "staged", "ahead", "projected", "sphere", "lattice", "rim", "border", "tileedges", "gridfar", *SEAM_MODES, "aged", "aged-ring", "carry", "postwait", "postwait30", "guard", "water", "predict", "origin", "batch", "masks", "buried", "slices", "adaptive", "seams", "occlusion", "crop", "window", "slabs", "sections", "balanced"), default="stable")
     parser.add_argument("--keep-source", action="store_true", help="retain uncompressed frames for comparison")
     parser.add_argument("--coverage", action="store_true", help="track missing detail chunks for each flight frame")
+    parser.add_argument("--per-tick", action="store_true", help="record every simulation tick with --coverage")
     parser.add_argument("--budget-ms", type=int, choices=(2, 4, 6, 8, 14),
                         default=os.environ.get("FC_BUDGET", "14"), help="terrain preparation target per frame")
     args = parser.parse_args()
+    if args.duration > 15 and args.route not in FLIGHTS:
+        parser.error("only flight recordings can exceed 15 seconds")
+    if args.per_tick and not args.coverage:
+        parser.error("per-tick recording requires coverage")
+    rate = 60 if args.per_tick else 30
     if args.renderer in ("aged", "aged-ring", "carry") and args.route not in FLIGHTS:
         parser.error("queue experiments require a flight")
     if args.renderer == "postwait30" and args.terrain != "quality":
@@ -222,7 +229,8 @@ def main():
     with (dest / "build.log").open("wb") as log:
         subprocess.run([ROOT / "tools/setup/build.sh", "rust", "ppsspp", str(args.duration)],
                        env=dict(os.environ, FC_MODE=args.route, FC_CLIP=args.clip, FC_RENDER=args.renderer,
-                                FC_COVERAGE=str(int(args.coverage)), FC_BUDGET=str(args.budget_ms),
+                                FC_COVERAGE=str(int(args.coverage)), FC_PER_TICK=str(int(args.per_tick)),
+                                FC_BUDGET=str(args.budget_ms),
                                 FC_RADIUS=str(radius), FC_FAR=str(far), FC_SCENE="movie", FC_SEED=str(args.seed)),
                        stdout=log, stderr=subprocess.STDOUT, check=True)
     verify(folder, "farcraft-psp.prx")
@@ -231,12 +239,12 @@ def main():
                         f"--memstick={tmp}", folder / "EBOOT.PBP"], env=dict(os.environ, HOME=tmp),
                        cwd=tmp, stdout=log, stderr=subprocess.STDOUT, timeout=60+30*args.duration, check=True)
         raw = Path(tmp) / "FCFRAMES.RAW"
-        if raw.stat().st_size != 512*272*4*30*args.duration:
+        if raw.stat().st_size != 512*272*4*rate*args.duration:
             raise ValueError("incomplete recording")
         raw_log = (dest / "run.log").read_text(errors="replace")
         metrics = terrain_metrics(raw_log, args.terrain)
-        metrics.update(route=args.route, renderer=args.renderer, seed=args.seed, frames=args.duration * 30,
-                       capture_hz=30, clip=args.clip, budget_ms=args.budget_ms)
+        metrics.update(route=args.route, renderer=args.renderer, seed=args.seed, frames=args.duration * rate,
+                       capture_hz=rate, clip=args.clip, budget_ms=args.budget_ms)
         if args.renderer in ("postwait", "postwait30"):
             metrics.update(postwait_metrics(raw_log, metrics["frames"]))
         if args.coverage:
@@ -246,7 +254,7 @@ def main():
         if args.keep_source:
             shutil.copyfile(raw, dest / "frames.rgba")
         subprocess.run([ffmpeg, "-v", "error", "-n", "-f", "rawvideo", "-pixel_format", "rgba",
-                        "-video_size", "512x272", "-framerate", "30", "-i", raw, "-vf", "crop=480:272:0:0",
+                        "-video_size", "512x272", "-framerate", str(rate), "-i", raw, "-vf", "crop=480:272:0:0",
                         "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", "-movflags",
                         "+faststart", dest / movie], check=True)
 

@@ -1518,7 +1518,9 @@ pub unsafe fn movie() {
     );
     scene.extend(env!("FC_FAR").parse().unwrap(), true);
     let mut line = String::with_capacity(128);
-    let count = env!("PV_SECONDS").parse::<usize>().unwrap() * 30;
+    let per_tick = option_env!("FC_PER_TICK") == Some("1");
+    let (dt, rate) = if per_tick { (16_667, 60) } else { (33_334, 30) };
+    let count = env!("PV_SECONDS").parse::<usize>().unwrap() * rate;
     let mut replay = crate::replay::Replay::default();
     for i in 0..count {
         if crate::replay::ENABLED {
@@ -1528,7 +1530,7 @@ pub unsafe fn movie() {
             ge::wait();
             replay.complete(&mut scene);
         } else {
-            g.advance(33334, |tick| match crate::MODE {
+            g.advance(dt, |tick| match crate::MODE {
                 "walk" | "geology" => Input::demo(tick),
                 "build" | "archive" | "workshop" => Input::build(tick),
                 "relamp" => farcraft::benchmark::lamp_input(tick),
@@ -1573,7 +1575,7 @@ pub unsafe fn movie() {
             trace_coverage(&scene, i, g.ticks, &mut line);
             #[cfg(feature = "postwait")]
             scene.post_wait(&g, fence);
-            hud(&g, 33334, faces, &mut line);
+            hud(&g, dt, faces, &mut line);
         }
         sceDisplayWaitVblankStart();
         sceGuSwapBuffers();
