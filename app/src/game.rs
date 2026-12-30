@@ -975,6 +975,7 @@ pub unsafe fn run() {
                         }
                         match choice {
                             Some(choice) => Notice::Conflict(choice.branch),
+                            None if stamp.copy_only() => Notice::ProtectedBackup,
                             None if matches!(state, LoadState::Recovered(_)) => Notice::Recovered,
                             None => Notice::Loaded,
                         }

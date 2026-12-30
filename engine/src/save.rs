@@ -408,13 +408,113 @@ pub fn select(
     Ok((i, s, state))
 }
 
+/// Select a generation after reading the two files independently.
+pub fn resume(
+    records: [Result<Option<&[u8]>, Error>; 2],
+    choice: Option<Choice>,
+) -> Result<(Snapshot, LoadState, Revision), Error> {
+    let io_failure = records.contains(&Err(Error::Io));
+    // An explicit fork choice requires both original records. Never open
+    // another branch automatically if either file becomes unavailable.
+    if io_failure && choice.is_some() {
+        return Err(Error::Io);
+    }
+    let slots = records.map(|read| match read {
+        Err(Error::Io) => Ok(None),
+        result => result,
+    });
+    let [a, b] = slots;
+    let slots = [a?, b?];
+    let (i, snapshot, mut state) =
+        select(slots, choice).map_err(|e| if io_failure { Error::Io } else { e })?;
+    if io_failure {
+        state = LoadState::Recovered(Error::Io);
+    }
+    let mut revision = match state {
+        LoadState::Conflict(records) => records[i],
+        _ => Revision::from_verified(slots[i].ok_or(Error::Invalid)?)?,
+    };
+    revision.copy_only = protected_sibling(state, slots[1 - i]);
+    Ok((snapshot, state, revision))
+}
+
+// Carry this restriction through the whole session. A sibling disappearing
+// later does not give the recovered branch permission to replace it.
+fn protected_sibling(state: LoadState, other: Option<&[u8]>) -> bool {
+    matches!(
+        state,
+        LoadState::Conflict(_) | LoadState::Recovered(Error::Io | Error::Version)
+    ) || other.is_some_and(|v| !v.starts_with(TAG) && !v.starts_with(EXT))
+}
+
+#[test]
+fn recover_readable_generation_even_when_the_other_read_fails() {
+    let g = Game::new(Terrain::islands(7));
+    let data = encode(&g, 19);
+    let ok = Ok(Some(data.as_slice()));
+    for records in [[ok, Err(Error::Io)], [Err(Error::Io), ok]] {
+        let (snapshot, status, stamp) = resume(records, None).unwrap();
+        assert_eq!(status, LoadState::Recovered(Error::Io));
+        assert_eq!(snapshot.sequence, 19);
+        assert!(stamp.copy_only);
+        let changed = [Some(data.as_slice()), None];
+        assert_eq!(plan(changed, true, Some(stamp)), Err(Error::Protected));
+        assert_eq!(
+            plan([None, None], false, Some(stamp)),
+            Ok(Plan::Write(0, 1))
+        );
+        let records_before_failure = [stamp; 2];
+        let pick = Choice {
+            records: records_before_failure,
+            branch: Branch::First,
+        };
+        assert!(resume(records, Some(pick)).is_err());
+    }
+    for other in [Err(Error::Io), Ok(None), Ok(Some(b"broken".as_slice()))] {
+        assert_eq!(
+            resume([other, Err(Error::Io)], None).unwrap_err(),
+            Error::Io
+        );
+    }
+}
+
+#[test]
+fn an_unrecognized_sibling_keeps_the_source_read_only_even_if_removed() {
+    for t in [Terrain::islands(7), Terrain::classic(7)] {
+        let data = encode(&Game::new(t), 19);
+        let ok = Ok(Some(data.as_slice()));
+        for unknown in [b"foreign".as_slice(), b"FCPS\x03\0\0\0", b""] {
+            let bad = Ok(Some(unknown));
+            for records in [[bad, ok], [ok, bad]] {
+                let (_, status, stamp) = resume(records, None).unwrap();
+                assert!(matches!(status, LoadState::Recovered(_)));
+                assert!(stamp.copy_only);
+                assert_eq!(
+                    plan([Some(&data), None], true, Some(stamp)),
+                    Err(Error::Protected)
+                );
+                assert_eq!(
+                    plan([None, None], false, Some(stamp)),
+                    Ok(Plan::Write(0, 1))
+                );
+            }
+        }
+        // A truncated record of our own format is repairable.
+        let damaged = &data[..data.len() - 5];
+        let (_, status, stamp) = resume([ok, Ok(Some(damaged))], None).unwrap();
+        assert_eq!(status, LoadState::Recovered(Error::Invalid));
+        assert!(!stamp.copy_only);
+        assert_eq!(
+            plan([Some(&data), Some(damaged)], true, Some(stamp)),
+            Ok(Plan::Write(1, 20))
+        );
+    }
+}
+
 pub fn destination(slots: [Option<&[u8]>; 2]) -> Result<(usize, u32), Error> {
     match newest(slots) {
         Ok((i, s, state)) => {
-            if matches!(state, LoadState::Conflict(_))
-                || state == LoadState::Recovered(Error::Version)
-                || slots[1 - i].is_some_and(|v| !v.starts_with(TAG) && !v.starts_with(EXT))
-            {
+            if protected_sibling(state, slots[1 - i]) {
                 return Err(Error::Protected);
             }
             Ok((1 - i, s.sequence.checked_add(1).ok_or(Error::Protected)?))
@@ -435,6 +535,9 @@ pub struct Revision {
     copy_only: bool,
 }
 impl Revision {
+    pub fn copy_only(self) -> bool {
+        self.copy_only
+    }
     pub fn from_verified(record: &[u8]) -> Result<Self, Error> {
         if record.len() < BASE {
             return Err(Error::Invalid);

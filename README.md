@@ -53,6 +53,8 @@ In build mode, the yellow frame marks your target. The green frame shows where R
 
 If SAVE CONFLICT appears, two valid files with the same generation number differ. Check the file names, seeds and simulation ticks. Press X to load the first file or R to load the second. The D-pad cancels the choice. Both originals stay protected. Use SAVE COPY to continue in an empty slot.
 
+If you see BACKUP LOADED   COPY ONLY, one generation could not be read safely. Save the recovered island to an empty slot with SAVE COPY. The original slot stays protected even if the other file disappears.
+
 On the next launch select WORLD, choose a slot with ← / → and press × twice. Loading discards unsaved changes. The demo keeps two generations in `PSP/FARCRAFT_DEV/` on internal storage when available, otherwise on the memory stick. Each of the three slots has its own two generations. In WORLD, press △ to cycle through six seeds and □ twice to start in an empty slot. Save to keep the new island. The current limit is 65,536 changed cells.
 
 When you reload a nearby save in solo play, FarCraft can reuse natural terrain from the same seed and generator. It rebuilds the borders, edited areas and distant structures. [PPSSPP comparisons](docs/benchmarks/optimization-history.md#同じ島の遠景を保持する) cover five saves.

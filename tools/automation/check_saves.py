@@ -43,6 +43,10 @@ def main():
             print(i, re.findall(r'FC (?:LOAD|WRITE) [^\r\n]+', out), flush=True)
             if proc.returncode or f"FC LOAD {load}" not in out or f"FC WRITE {write} " not in out:
                 raise ValueError(f"failed save round {i}")
+            match = re.findall(r"^FC LIMIT (\d+)", out, flags=re.MULTILINE)
+            if len(match) != 1 or not 655432 < int(match[0]) <= 2**21:
+                raise ValueError("invalid save limit")
+            return int(match[0])
 
         def check(path, seq):
             v = path.read_bytes()
@@ -53,7 +57,7 @@ def main():
                 raise ValueError("invalid record")
             return v
 
-        run(1, "Empty", "Ok(1)")
+        limit = run(1, "Empty", "Ok(1)")
         first = check(a, 1)
         run(2, f"1 0 {args.changes} ", "Ok(2)")
         second = check(b, 2)
@@ -68,10 +72,14 @@ def main():
         if b.read_bytes() != b"foreign":
             raise ValueError("foreign data changed")
         check(a, 3)
-        b.write_bytes(bytes(655433))
+        # A valid prefix catches an accidental read of a truncated file
+        # as well as an implementation that treats all-zero files as foreign.
+        large = third + bytes(limit + 1 - len(third))
+        b.write_bytes(large)
         run(6, f"3 1 {args.changes} ", "Err(Protected)")
-        if b.stat().st_size != 655433:
-            raise ValueError("oversized file was modified")
+        if b.read_bytes() != large or a.read_bytes() != third:
+            raise ValueError("oversized generation or valid backup was modified")
+        print("protected oversized generation", len(large), "bytes", flush=True)
         branch = bytearray(third)
         struct.pack_into("<I", branch, 60, 188)
         struct.pack_into("<I", branch, len(branch) - 4, zlib.crc32(branch[:-4]))
@@ -83,7 +91,38 @@ def main():
         run(8, f"3 0 {args.changes} ", "Ok(4)")
         if check(a, 3) != third:
             raise ValueError("original record lost when updating an exact duplicate")
-        check(b, 4)
+        fourth = check(b, 4)
+        # An unsupported generation and a recognized but incomplete file
+        # have different ownership rules. Try both file positions.
+        future = bytearray(third)
+        struct.pack_into("<I", future, 4, 3)
+        struct.pack_into("<I", future, len(future)-4, zlib.crc32(future[:-4]))
+        a.write_bytes(future)
+        run(9, f"4 1 {args.changes} ", "Err(Protected)")
+        if b.read_bytes() != fourth or a.read_bytes() != future:
+            raise ValueError("forward version was replaced")
+        a.write_bytes(third[:7])
+        run(10, f"4 1 {args.changes} ", "Err(Protected)")
+        if b.read_bytes() != fourth or a.read_bytes() != third[:7]:
+            raise ValueError("incomplete version tag was replaced")
+        a.write_bytes(third[:8])
+        run(11, f"4 1 {args.changes} ", "Ok(5)")
+        check(a, 5)
+        if b.read_bytes() != fourth:
+            raise ValueError("repair damaged the valid generation")
+        # PPSSPP can report a directory masquerading as a missing file.
+        # Keep both originals and test each position in the temporary stick.
+        for n, path, other, seq in [(12, b, a, 5), (13, a, b, 4)]:
+            before = other.read_bytes()
+            saved = path.with_suffix(".original")
+            path.rename(saved)
+            path.mkdir()
+            run(n, f"{seq} 1 {args.changes} ", "Err(Protected)")
+            if ("FC RECOVERY Io" not in (dest / f"{n}.log").read_text(errors="replace")
+                    or other.read_bytes() != before or list(path.iterdir())):
+                raise ValueError("failed to preserve unreadable path or its backup")
+            path.rmdir()
+            saved.rename(path)
 
 
 if __name__ == "__main__":

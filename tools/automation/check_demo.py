@@ -53,7 +53,7 @@ def verify_placement(folder, stages):
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     groups = set(parser.parse_args().group or ["all"])
@@ -156,6 +156,49 @@ def main():
                 raise ValueError("recovery changed an input generation")
             if (dest / "ride-recovered.png").read_bytes() != (dest / "ride-resumed.png").read_bytes():
                 raise ValueError("recovered seat differs from clean reload")
+            root = Path(tmp) / "PSP"
+        if "recovery" in groups:
+            # Copy out a valid v2 island without resuming its clock. A bad
+            # generation may be repaired only when its version is known.
+            fixture = Path(tmp) / "source.fcs"
+            subprocess.run(["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                            str(ROOT / "engine/Cargo.toml"), "--example", "kit", "--", fixture],
+                           cwd=ROOT, check=True)
+            source = fixture.read_bytes()
+            future = bytearray(source)
+            struct.pack_into("<I", future, 4, 3)
+            struct.pack_into("<I", future, len(future)-4, zlib.crc32(future[:-4]))
+            repaired = bytearray(source)
+            struct.pack_into("<I", repaired, 8, 2)
+            struct.pack_into("<I", repaired, len(repaired)-4, zlib.crc32(repaired[:-4]))
+            captures = {}
+            for name, first, second in (("future", future, source),
+                                        ("partial", source, source[:7]),
+                                        ("unreadable", source, None),
+                                        ("repair", source, source[:-13])):
+                root = Path(tmp) / name / "PSP"
+                base = root / "FARCRAFT_DEV"
+                base.mkdir(parents=True)
+                (base / "A.FCS").write_bytes(first)
+                if second is None:
+                    (base / "B.FCS").mkdir()
+                else:
+                    (base / "B.FCS").write_bytes(second)
+                shots = [(8.2, name + "-backup"), (9.1, name + "-origin"), (10.2, name + "-copy")]
+                run("recover-" + name,
+                    [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4.0, DOWN),
+                     (4.3, CROSS), (4.6, CROSS), (8.4, UP), (8.7, CROSS), (9.4, 32), (9.8, CROSS),
+                     (10.5, START), (10.8, START), (11.1, UP), (11.4, CROSS)], shots, 13)
+                expected = {"A.FCS": first, "B.FCS": repaired if name == "repair" else second, "C.FCS": source}
+                actual = {file.name: file.read_bytes() if file.is_file() else None for file in base.iterdir()}
+                if actual != expected or second is None and list((base / "B.FCS").iterdir()):
+                    raise ValueError(f"unexpected data after {name} recovery")
+                captures[name] = [(dest / f"{tag}.png").read_bytes() for _, tag in shots]
+            if (not captures["future"] == captures["partial"] == captures["unreadable"]
+                    or any(captures["repair"][j] == captures["future"][j] for j in (0, 1))
+                    or captures["repair"][2] != captures["future"][2]):
+                raise ValueError("protection, repair or copy screens disagree")
+            print("four recovered v2 worlds copied, only the known partial generation repaired", flush=True)
             root = Path(tmp) / "PSP"
         if "copies" in groups:
             root = Path(tmp) / "copies/PSP"

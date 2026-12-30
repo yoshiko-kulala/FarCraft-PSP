@@ -57,7 +57,7 @@ START → SAVE WORLD → × で手動保存する。SAVED AND VERIFIED が出る
 - コピー先にデータがある場合は SLOT PROTECTED が出る。別の空き枠を選ぶ。読み込んだ枠への通常の保存は × 1 回。
 
 終了や HOME では自動保存しない。USED VALID BACKUP は片方のデータに問題があり、
-有効な世代を復元したことを示す。[保存仕様](development/save-format.md)も参照。
+有効な世代を復元したことを示す。BACKUP LOADED   COPY ONLY が出たら、元の枠は保護される。SAVE WORLD の行で左右を押し、空き枠を選んで SAVE COPY する。[保存仕様](development/save-format.md)も参照。
 
 ## 飛行テスト
 

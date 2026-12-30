@@ -49,6 +49,7 @@ pub enum Notice {
     Saved,
     Loaded,
     Recovered,
+    ProtectedBackup,
     Choose([crate::save::Revision; 2]),
     Conflict(crate::save::Branch),
     Failed(crate::save::Error),

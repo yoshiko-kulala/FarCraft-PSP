@@ -75,6 +75,11 @@ unsafe fn open(create: bool, world: usize) -> Result<Store, Error> {
 unsafe fn read(path: &CStr) -> Result<Option<Vec<u8>>, Error> {
     let fd = sceIoOpen(path.as_ptr().cast(), IoOpenFlags::RD_ONLY, 0);
     if fd.0 as u32 == 0x80010002 {
+        // PPSSPP also reports file-not-found for an existing directory.
+        // Never offer such a path as a vacant generation.
+        if directory(path) {
+            return Err(Error::Io);
+        }
         return Ok(None);
     }
     if fd.0 < 0 {
@@ -125,19 +130,22 @@ pub unsafe fn load(
     choice: Option<save::Choice>,
 ) -> Result<(Snapshot, LoadState, Revision), Error> {
     let s = open(false, world)?;
-    let slots = [read(s.files[0])?, read(s.files[1])?];
-    let (i, snapshot, state) = save::select(slots.each_ref().map(|s| s.as_deref()), choice)?;
-    let revision = match state {
-        LoadState::Conflict(records) => records[i],
-        _ => Revision::from_verified(slots[i].as_deref().ok_or(Error::Invalid)?)?,
-    };
-    Ok((snapshot, state, revision))
+    let slots = s.files.map(|file| read(file));
+    save::resume(
+        slots
+            .each_ref()
+            .map(|slot| slot.as_ref().map(|v| v.as_deref()).map_err(|e| *e)),
+        choice,
+    )
 }
 pub enum Outcome {
     Saved(Revision),
     Confirm(Revision),
 }
 pub unsafe fn write(g: &Game, expected: Option<Revision>) -> Result<Outcome, Error> {
+    if g.save_target == g.world && expected.is_some_and(Revision::copy_only) {
+        return Err(Error::Protected);
+    }
     let s = open(true, g.save_target)?;
     let slots = [read(s.files[0])?, read(s.files[1])?];
     let (i, seq) = match save::plan(
@@ -194,12 +202,16 @@ pub unsafe fn probe() {
     if !directory(c"ms0:/FC_TEST_ONLY") || directory(c"ef0:/PSP") {
         return;
     }
+    emit(&format!("FC LIMIT {}\n", save::MAX_BYTES));
     let mut game = Game::new(Terrain::classic(7));
     let now = clock();
     let mut revision = None;
     match load(0, None) {
         Ok((s, state, stamp)) => {
             revision = Some(stamp);
+            if let LoadState::Recovered(error) = state {
+                emit(&format!("FC RECOVERY {error:?}\n"));
+            }
             emit(&format!(
                 "FC LOAD {} {} {} {}\n",
                 s.sequence,

@@ -237,6 +237,7 @@ pub unsafe fn text(g: &Game, line: &mut String) {
             Some(Notice::Choose(_)) => "CHOOSE A FILE   D-PAD CANCEL\0",
             Some(Notice::Conflict(farcraft::save::Branch::First)) => "FIRST LOADED   COPY ONLY\0",
             Some(Notice::Conflict(farcraft::save::Branch::Second)) => "SECOND LOADED   COPY ONLY\0",
+            Some(Notice::ProtectedBackup) => "BACKUP LOADED   COPY ONLY\0",
             Some(Notice::Recovered) => "USED VALID BACKUP\0",
             Some(Notice::ConfirmSave(_)) => "X AGAIN TO REPLACE SAVE\0",
             Some(Notice::ConfirmLoad) => "X AGAIN TO REPLACE WORLD\0",
