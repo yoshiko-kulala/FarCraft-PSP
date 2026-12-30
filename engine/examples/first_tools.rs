@@ -195,7 +195,7 @@ fn check(bytes: &[u8], expected: &Game) {
 
 // Verify both legs against the *actual* previous generation, including the
 // clock and orientation left by the ordinary PBP's workshop playthrough.
-fn shore_leg(before: &[u8], elapsed: u32, returning: bool) -> Vec<u8> {
+fn shore_leg(before: &[u8], elapsed: u32, returning: bool, dig: bool) -> Vec<u8> {
     use farcraft::{
         benchmark::shore,
         fluid::{STREAM, WATER},
@@ -217,6 +217,7 @@ fn shore_leg(before: &[u8], elapsed: u32, returning: bool) -> Vec<u8> {
     });
     let action = if returning { 139 } else { 302 };
     assert!((action + 40..=action + 180).contains(&elapsed));
+    assert!(!dig || cfg!(feature = "sea-refill"));
     let sea = [24, 22, 8];
     let sand = [20, 24, 8];
     let mut source = None;
@@ -246,7 +247,16 @@ fn shore_leg(before: &[u8], elapsed: u32, returning: bool) -> Vec<u8> {
                 assert_eq!(g.block(sea), WATER);
             }
         }
-        g.tick(shore(t, returning));
+        let mut pad = shore(t, returning);
+        if dig && !returning && (341..368).contains(&t) {
+            if t == 341 {
+                assert_eq!(g.block(sea), WATER);
+                assert_eq!(g.hit.unwrap().cell, sea);
+                assert_eq!(g.bag.count(WATER), 0);
+            }
+            pad.keys = L;
+        }
+        g.tick(pad);
         if t >= action {
             assert_eq!(g.bag.count(BUCKET), u16::from(returning));
             assert_eq!(g.bag.count(WATER_BUCKET), u16::from(!returning));
@@ -255,13 +265,14 @@ fn shore_leg(before: &[u8], elapsed: u32, returning: bool) -> Vec<u8> {
         assert!(!g.sim.blocked && g.sim.deferred == 0);
     }
     assert_eq!(g.ticks, start + elapsed);
+    assert_eq!(g.bag.count(WATER), u16::from(dig));
     if let Some(cell) = source {
         assert_eq!(g.sim.node(cell).unwrap().kind, WATER);
         assert_eq!(g.block(sand), STREAM);
     } else {
         assert_eq!(
             g.block(sea),
-            if cfg!(feature = "sea-refill") {
+            if cfg!(feature = "sea-refill") && !dig {
                 WATER
             } else {
                 0
@@ -278,12 +289,18 @@ fn shore_leg(before: &[u8], elapsed: u32, returning: bool) -> Vec<u8> {
 #[test]
 fn replay_the_forged_bucket_after_two_cold_starts() {
     let bytes = save::encode(&play(false, Some("--bucket")), 1);
-    let full = shore_leg(&bytes, 390, false);
-    shore_leg(&full, 235, true);
+    let full = shore_leg(&bytes, 390, false, false);
+    shore_leg(&full, 235, true, false);
+    if cfg!(feature = "sea-refill") {
+        let mined = shore_leg(&bytes, 390, false, true);
+        assert!(mined != full);
+        shore_leg(&mined, 235, true, true);
+    }
 }
 
 fn compare_shore() {
     let mut args = std::env::args().skip(2);
+    let dig = std::env::args().nth(5).as_deref() == Some("--dig");
     let initial = std::fs::read(args.next().unwrap()).unwrap();
     check(&initial, &play(false, Some("--bucket")));
     let mut before = initial;
@@ -291,7 +308,7 @@ fn compare_shore() {
         let actual = std::fs::read(args.next().unwrap()).unwrap();
         let end = save::decode(&actual).unwrap();
         let elapsed = end.ticks - save::decode(&before).unwrap().ticks;
-        let expected = shore_leg(&before, elapsed, returning);
+        let expected = shore_leg(&before, elapsed, returning, dig);
         if expected != actual {
             let first = expected.iter().zip(&actual).position(|(a, b)| a != b);
             panic!(

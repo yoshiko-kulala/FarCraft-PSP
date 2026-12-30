@@ -69,6 +69,15 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_water_patch(water, *bad)
 
+    def test_mining_the_refilled_source_counts_ticks_not_swaps(self):
+        from check_shore import check_dig
+        rows = [dict(tick=t+2803, buttons=512 if t == 303 else 256 if 341 < t <= 368 else 0)
+                for t in range(302, 370) if t != 366]
+        check_dig(rows)
+        for bad in [rows[:1], rows[2:], rows[:-2], [*rows[:-1], dict(rows[-1], buttons=256)]]:
+            with self.assertRaises(ValueError):
+                check_dig(bad)
+
     def test_open_lane_requires_the_nighttime_crossing(self):
         from check_demo import check_deck_pixels
         empty = bytes(148 * 40 * 3)

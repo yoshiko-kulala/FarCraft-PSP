@@ -63,11 +63,26 @@ def check_coverage(rows, returning):
     return sum(row["fallback"] > 0 for row in rows)
 
 
-def leg(mem, dest, returning, radius, digest, refill):
+def check_dig(rows):
+    # Tick counters describe the end of a swap. The same input covers
+    # every step since the previous sample, even when two ticks elapsed.
+    presses = [r for r in rows if r["buttons"] == 512]
+    if not presses:
+        raise ValueError("missing bucket input")
+    start = presses[0]["tick"] - 303
+    held = [tick - start for a, b in zip(rows, rows[1:]) if b["buttons"] == 256
+            for tick in range(a["tick"], b["tick"])]
+    if held != list(range(341, 368)):
+        raise ValueError(f"unexpected mining steps {held}")
+
+
+def leg(mem, dest, returning, radius, digest, refill, dig):
     name = "pour" if returning else "fill"
     # SELECT is never injected. Resume, save and leave through the real menus.
     seconds = 4 if returning else 6.5
     keys = [LOAD]
+    if dig and not returning:
+        keys.append("14.1:256:0.45")
     for i, mask in enumerate((8, 64, 64, 64, 16384, 8, 8, 16, 16384)):
         keys.append(f"{8.4+seconds+i*0.4:.2f}:{mask}:0.1")
     frames = int(seconds*20)
@@ -91,10 +106,12 @@ def leg(mem, dest, returning, radius, digest, refill):
         raise ValueError("unexpected menu transitions")
     motion = [r for r in rows if r["segment"] == 2]
     totals = summary(motion)
+    if dig and not returning:
+        check_dig(motion)
     totals["covered_frames"] = check_coverage(motion, returning)
     if abs(totals["elapsed_us"]/1e6-seconds) > 0.25:
         raise ValueError("interrupted playback")
-    totals.update(surface_bytes=size, radius=radius, sha256=digest, refill=refill)
+    totals.update(surface_bytes=size, radius=radius, sha256=digest, refill=refill, dig=dig)
     (dest / f"{name}-active.json").write_text(json.dumps(totals, indent=2)+"\n")
     print(name, totals["frames"], "exchanges", round(totals["fps"], 2), "fps", size, "B", flush=True)
 
@@ -113,15 +130,21 @@ def check_water_patch(before, after, reload, refill):
         raise ValueError("the withdrawn water did not leave a visible gap")
 
 
-def check_shore_images(dest, refill):
+def check_shore_images(dest, refill, dig=False):
     def sample(label):
         return subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
                                         "-i", dest / f"{label}.png", "-vf", "crop=36:12:228:142",
                                         "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=30)
-    check_water_patch(sample("fill-093"), sample("fill-118"), sample("pour-002"), refill)
+    if dig:
+        before = sample("fill-093")
+        if before != sample("fill-110"):
+            raise ValueError("water lost before direct mining")
+        check_water_patch(before, sample("fill-126"), sample("pour-002"), False)
+    else:
+        check_water_patch(sample("fill-093"), sample("fill-118"), sample("pour-002"), refill)
 
 
-def run(source, radius, dest, refill):
+def run(source, radius, dest, refill, dig):
     variant = f"shallows-{radius}" if radius else "stable"
     folder = ROOT / f"build/timing-ppsspp-{variant}-shore"
     if refill:
@@ -141,15 +164,16 @@ def run(source, radius, dest, refill):
         for returning in [False, True]:
             previous, current = (second, first) if returning else (first, second)
             original = previous.read_bytes()
-            leg(mem, dest, returning, radius, digest, refill)
+            leg(mem, dest, returning, radius, digest, refill, dig)
             if previous.read_bytes() != original or set(saves.glob("*.FCS")) != {first, second}:
                 raise ValueError("overwrote previous generation or another world")
             (dest / ("flow.fcs" if returning else "sea.fcs")).write_bytes(current.read_bytes())
-    check_shore_images(dest, refill)
+    check_shore_images(dest, refill, dig)
+    extra = ["--dig"] if dig else []
     flags = ["--features", "sea-refill"] if refill else []
     subprocess.run(["cargo", "run", *flags, "--quiet", "--locked", "--manifest-path",
                     ROOT / "engine/Cargo.toml", "--example", "first_tools", "--", "--shore",
-                    source, dest / "sea.fcs", dest / "flow.fcs"], check=True)
+                    source, dest / "sea.fcs", dest / "flow.fcs", *extra], check=True)
 
 
 def main():
@@ -157,7 +181,10 @@ def main():
     parser.add_argument("source", type=Path, help="forged.fcs from check_demo.py --group first_bucket")
     parser.add_argument("--radius", type=int, choices=(0, 4, 8), action="append")
     parser.add_argument("--refill", action="store_true", help="isolated reservoir experiment at 4 m")
+    parser.add_argument("--dig", action="store_true", help="mine the replenished source with L")
     args = parser.parse_args()
+    if args.dig and not args.refill:
+        parser.error("--dig requires --refill")
     if args.refill:
         if args.radius:
             parser.error("--refill already selects 4 m")
@@ -170,7 +197,7 @@ def main():
     print(root, flush=True)
     reference = None
     for radius in dict.fromkeys(args.radius or (0, 4, 8)):
-        run(source, radius, root / str(radius), args.refill)
+        run(source, radius, root / str(radius), args.refill, args.dig)
         current = [(root / str(radius) / f).read_bytes() for f in ("sea.fcs", "flow.fcs")]
         if reference is not None and current != reference:
             raise ValueError("renderer changed the saved world or elapsed ticks")
