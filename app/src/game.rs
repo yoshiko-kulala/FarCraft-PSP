@@ -303,6 +303,7 @@ unsafe fn cuboid(center: [f32; 3], scale: [f32; 3], id: u8) {
 pub(crate) enum PlacementHint {
     Message(&'static str),
     EmptyBagItem(u8),
+    FullStack(u8),
 }
 
 unsafe fn outline(game: &Game) -> Option<PlacementHint> {
@@ -312,6 +313,16 @@ unsafe fn outline(game: &Game) -> Option<PlacementHint> {
     if crate::SCENE != "play" || env!("PV_LINK") != "0" {
         if !game.player.overlaps(hit.adjacent) && (1..96).contains(&hit.adjacent[1]) {
             wire(game, hit.adjacent, 0xffabea67);
+        }
+        return None;
+    }
+    if game.digging() {
+        let m = game.block(hit.cell);
+        if let Some(full) = game.full_drop(m) {
+            return Some(PlacementHint::FullStack(full));
+        }
+        if matches!(m, farcraft::fluid::STREAM | farcraft::fluid::MOLTEN) {
+            return Some(PlacementHint::Message("FLOW  NO DROP\0"));
         }
         return None;
     }
@@ -945,6 +956,11 @@ pub unsafe fn building_labels(scene: &Scene, line: &mut String) {
     if let Some(hint) = scene.placement_hint {
         let message = match hint {
             PlacementHint::Message(message) => message,
+            PlacementHint::FullStack(item) => {
+                line.clear();
+                write!(line, "{} FULL\0", name(item)).unwrap();
+                line.as_str()
+            }
             PlacementHint::EmptyBagItem(item) => {
                 line.clear();
                 write!(line, "BAG {} X0\0", name(item)).unwrap();

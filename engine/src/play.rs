@@ -418,6 +418,33 @@ impl Game {
             .contains(&item)
             .then(|| (item, self.bag.count(item)))
     }
+    /// Keep placement hints off during a held dig, including the tick
+    /// when the target changed and there is no progress bar to draw.
+    pub fn digging(&self) -> bool {
+        self.building
+            && !self.bag.creative
+            && !self.panel
+            && !self.paused
+            && self.old & !self.consumed_buttons & (L | R) == L
+    }
+    fn dig(&mut self, cell: edit::Cell) -> bool {
+        let material = self.block(cell);
+        if self.full_drop(material).is_some() {
+            self.mining = None;
+            return false;
+        }
+        let needed = self.mining_time(material);
+        let ticks = self
+            .mining
+            .filter(|m| m.cell == cell && m.material == material)
+            .map_or(1, |m| m.ticks + 1);
+        self.mining = (ticks < needed).then_some(Mining {
+            cell,
+            material,
+            ticks,
+        });
+        ticks >= needed
+    }
     pub fn tick(&mut self, pad: Input) {
         self.tick_with_view(pad, BuildView::Local);
     }
@@ -758,18 +785,7 @@ impl Game {
                     false
                 } else if keys == L && !self.bag.creative {
                     if let Some(hit) = self.hit {
-                        let material = self.block(hit.cell);
-                        let needed = self.mining_time(material);
-                        let n = self
-                            .mining
-                            .filter(|m| m.cell == hit.cell && m.material == material)
-                            .map_or(1, |m| m.ticks + 1);
-                        self.mining = (n < needed).then_some(Mining {
-                            cell: hit.cell,
-                            material,
-                            ticks: n,
-                        });
-                        n >= needed
+                        self.dig(hit.cell)
                     } else {
                         self.mining = None;
                         false
@@ -1106,6 +1122,7 @@ fn build_jump_cancels_mining_and_does_not_equip_or_repeat() {
     for _ in 0..65 {
         g.tick(input(L | R));
         assert!(g.mining.is_none());
+        assert!(!g.digging());
     }
     assert!(g.player.grounded);
     assert_eq!(g.edit_count, 0);
@@ -1113,6 +1130,54 @@ fn build_jump_cancels_mining_and_does_not_equip_or_repeat() {
     g.tick(input(0));
     g.tick(input(R));
     assert_eq!(g.life.wear, 64);
+}
+
+#[test]
+fn a_full_stack_does_not_bank_mining_progress_or_spend_a_tool() {
+    use crate::{
+        inventory::MAX_STACK,
+        life::{GRAIN, SEED},
+    };
+    let mut g = Game::new(Terrain::classic(7));
+    g.bag.creative = false;
+    g.player.switch(Mode::Fly);
+    g.player.pos = [6.5, 80., 9.5];
+    g.player.yaw = 0.;
+    g.player.pitch = 0.;
+    let wall = [6, 81, 5];
+    assert!(g.modify(wall, 12));
+    assert!(g.bag.add(12, MAX_STACK));
+    g.building = true;
+    g.life.wear = 2;
+    let mine = Input {
+        keys: L,
+        ..Default::default()
+    };
+    for _ in 0..44 {
+        g.tick(mine);
+        assert!(g.digging() && g.mining.is_none());
+        assert_eq!(g.full_drop(12), Some(12));
+    }
+    assert_eq!(g.life.wear, 2);
+    assert_eq!(g.block(wall), 12);
+    // A shared bag can free space while the shoulder button is down.
+    assert!(g.bag.take(12, 1));
+    for i in 1..15 {
+        g.tick(mine);
+        assert_eq!(g.mining.unwrap().ticks, i);
+    }
+    g.tick(mine);
+    assert_eq!(g.block(wall), 0);
+    assert_eq!(g.bag.count(12), MAX_STACK);
+    assert_eq!(g.life.wear, 1);
+    g.tick(Input::default());
+    assert!(!g.digging());
+    assert!(g.bag.add(SEED, MAX_STACK));
+    assert_eq!(g.full_drop(GRAIN), Some(SEED));
+    assert_eq!(g.full_drop(crate::fluid::STREAM), None);
+    assert_eq!(g.full_drop(crate::fluid::MOLTEN), None);
+    g.bag.creative = true;
+    assert_eq!(g.full_drop(12), None);
 }
 
 #[test]

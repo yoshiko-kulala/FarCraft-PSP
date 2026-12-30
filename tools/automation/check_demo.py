@@ -200,27 +200,55 @@ def quarry_frame(frame):
     outline = strip(190, 72, 100).count(bytes.fromhex("ffff87")) >= 95
     water = strip(177, 13, 1) == bytes.fromhex("60b3e3")
     progress = strip(215, 153, 50).count(bytes.fromhex("ffdc80"))
-    if water == outline or progress > (10 if water else 5):
+    if water == outline or progress > (10 if water else 0):
         raise ValueError("stale water label or progress after replacement")
     return purple > grey, outline, progress
 
 
-def verify_quarry(folder, require_sync):
+def check_quarry_placement(frames, on_top):
+    """A place costs one stone. Only the hand-mined cap returns to the bag."""
+    def count_digits(frame):
+        # The N field in the 480x272 HUD starts at x=134 for TOOL 0 DEF 0.
+        def glyph(x):
+            return b"".join(frame[i:i+24] for i in (
+                (480*y+x)*3 for y in range(213, 221)))
+        return [glyph(x) for x in (134, 142, 150)]
+
+    nines = count_digits(frames[14])
+    placed = count_digits(frames[44])
+    if (len(set(nines)) != 1 or bytes.fromhex("ffffff") not in nines[0]
+            or nines[:2] != placed[:2] or nines[2] == placed[2]):
+        raise ValueError("expected the count to change from 999 to 998")
+    if count_digits(frames[113]) != (nines if on_top else placed):
+        raise ValueError("wrong count after quarry recovery")
+    if on_top:
+        yellow = bytes.fromhex("ffdc80")
+        for frame in frames[84:94]:
+            start = (153*480+215)*3
+            if (yellow not in frame[start:start+150]
+                    or frame.startswith(yellow, (210*480+326)*3)):
+                raise ValueError("mining must show progress without a placement warning")
+
+
+def verify_quarry(folder, label, require_sync):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         print("FFmpeg missing, skipping quarry pixel checks", flush=True)
         return
-    raw = subprocess.check_output([ffmpeg, "-v", "error", "-i", folder / "quarry-%03d.png",
+    raw = subprocess.check_output([ffmpeg, "-v", "error", "-i", folder / f"{label}-%03d.png",
                                    "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
                                    "-f", "rawvideo", "-"])
     size = 480 * 272 * 3
     if len(raw) != 120 * size:
         raise ValueError("incomplete quarry sequence")
+    if label != "quarry":
+        check_quarry_placement([raw[i:i+size] for i in range(0, len(raw), size)], label == "quarry-top")
+        return
     rows = [quarry_frame(raw[i:i+size]) for i in range(0, len(raw), size)]
     switches = sum(a[1] != b[1] for a, b in zip(rows, rows[1:]))
     stale = sum(rock != aim for rock, aim, _ in rows)
     print("quarry switches", switches, "mesh mismatches", stale, "of", len(rows), flush=True)
-    if switches < 38 or {aim for _, aim, bar in rows if bar} != {True, False}:
+    if switches < 38 or not any(bar for _, _, bar in rows):
         raise ValueError("missing quarry changes or mining input")
     if require_sync and stale:
         raise ValueError("quarry outline and mesh disagree")
@@ -747,11 +775,11 @@ def main():
                 (14, START), (14.3, DOWN), (14.6, DOWN), (14.9, DOWN), (15.2, CROSS),
                 (16, START), (16.3, START), (16.6, UP), (16.9, CROSS)],
                 shots + [(15.7, f"{label}-save")], 20)
+            check = [*command, b]
             if case != "quarry":
-                subprocess.run([*command, b, case], check=True)
-                continue
-            subprocess.run([*command, b], check=True)
-            verify_quarry(dest, expect_prefix)
+                check.append(case)
+            subprocess.run(check, check=True)
+            verify_quarry(dest, label, expect_prefix)
             if args.time_play:
                 from play_timing import read_play, quarry_delays
                 rows, _ = read_play(dest, "quarry")

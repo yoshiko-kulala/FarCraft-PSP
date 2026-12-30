@@ -338,8 +338,9 @@ fn mine(g: &mut Game, ticks: u32) {
             transitions += 1;
             assert!(g.mining.is_none());
         } else if (42..240).contains(&t) {
-            assert!(g.mining.is_some());
+            assert_eq!(g.mining.is_some(), target != rock);
         }
+        assert_eq!(g.digging(), (42..240).contains(&t));
     }
     assert!(transitions >= 40);
     assert_eq!((g.edit_count, g.life.wear), (before.0, before.1));

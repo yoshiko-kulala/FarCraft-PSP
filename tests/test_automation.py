@@ -79,6 +79,31 @@ class AutomationTest(unittest.TestCase):
                 for key, data in inputs.items():
                     self.assertEqual(z.read(f"memstick/PSP/FARCRAFT_DEV/{key}.FCS"), data)
 
+    def test_held_mining_hides_the_placement_warning_and_returns_the_block(self):
+        from check_demo import check_quarry_placement
+        full = bytearray(480*272*3)
+        for x in (134, 142, 150):
+            pos = (213*480+x)*3
+            full[pos:pos+3] = bytes.fromhex("ffffff")
+        placed = full.copy()
+        placed[pos+3:pos+6] = bytes.fromhex("ffffff")
+        frames = [full] * 24 + [placed] * 96
+        check_quarry_placement(frames, False)
+        with self.assertRaises(ValueError):
+            check_quarry_placement(frames, True)
+        frames[100:] = [full] * 20
+        mining = placed.copy()
+        bar = (153*480+215)*3
+        mining[bar:bar+3] = bytes.fromhex("ffdc80")
+        frames[84:94] = [mining] * 10
+        check_quarry_placement(frames, True)
+        for pos in ((210*480+326)*3, bar):
+            bad = mining.copy()
+            bad[pos:pos+3] = bytes.fromhex("ffdc80") if pos != bar else bytes(3)
+            frames[85] = bad
+            with self.assertRaises(ValueError):
+                check_quarry_placement(frames, True)
+
     def test_quarry_distinguishes_the_rendered_rock_from_the_target(self):
         from check_demo import quarry_frame
         frame = bytearray(480*272*3)
@@ -90,9 +115,9 @@ class AutomationTest(unittest.TestCase):
         for y in range(90, 110):
             fill(210, y, 60, "2a2a49")
         fill(190, 72, 100, "ffff87")
-        fill(215, 153, 5, "ffdc80")
-        self.assertEqual(quarry_frame(frame), (True, True, 5))
-        fill(215, 153, 12, "ffdc80")
+        self.assertEqual(quarry_frame(frame), (True, True, 0))
+        # The 999-count block must not display even one tick of progress.
+        fill(215, 153, 1, "ffdc80")
         with self.assertRaises(ValueError):
             quarry_frame(frame)
         fill(215, 153, 12, "1e2735")

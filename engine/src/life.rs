@@ -150,6 +150,20 @@ impl Game {
         }
         self.bag.add(id, 1)
     }
+    /// Check both stacks before the first swing and again at collection.
+    /// Flowing liquids are transient world states and yield no item.
+    pub fn full_drop(&self, m: u8) -> Option<u8> {
+        if self.bag.creative || matches!(m, 0 | crate::fluid::STREAM | crate::fluid::MOLTEN) {
+            return None;
+        }
+        if self.bag.count(m) >= MAX_STACK {
+            Some(m)
+        } else if m == GRAIN && self.bag.count(SEED) >= MAX_STACK {
+            Some(SEED)
+        } else {
+            None
+        }
+    }
     pub fn mining_time(&self, m: u8) -> u8 {
         if self.bag.creative {
             return 1;
@@ -251,13 +265,10 @@ impl Game {
                 return false;
             }
             let recovered = match m {
-                62 | 63 => 0,
+                crate::fluid::STREAM | crate::fluid::MOLTEN => 0,
                 _ => m,
             };
-            if !self.bag.creative && recovered != 0 && self.bag.count(recovered) >= MAX_STACK {
-                return false;
-            }
-            if !self.bag.creative && m == GRAIN && self.bag.count(SEED) >= MAX_STACK {
+            if self.full_drop(m).is_some() {
                 return false;
             }
             if !self.modify(cell, 0) {

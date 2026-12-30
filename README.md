@@ -72,6 +72,8 @@ On a PSP go in USB storage mode, identify the internal **SS** volume with `lsblk
 
 In build mode, the yellow frame marks your target. In survival, the top left shows the material you are aiming at and how many you carry. The hotbar shows EQUIPPED when the selected pick or guard is in use. N counts spares, and TOOL and DEF show the remaining durability. The hit that breaks a guard still deals half damage, rounded up. When DEF reaches zero, select GUARD and press R to equip a spare. The green frame shows where R will place the selected block or cart. Carts go above the rail even when you aim from the side. If the spot is blocked, your stack is empty or you need a different surface, look for a hint above the hotbar.
 
+While you hold L to mine in survival, the green placement preview disappears. BASALT FULL means you already carry 999 basalt. Make room for the named item to start mining. FLOW NO DROP means clearing a flowing cell gives you no item. Use an empty bucket on a source to collect liquid.
+
 In survival, refine basalt or shale in a kiln. Open the backpack, select BUCKET on page 4, press START to spend 3 ALLOY, then × to assign it. Aim at a water or lava source and tap R. The selected slot changes to WATER PAIL or LAVA PAIL. Release R, aim at a solid surface with space next to it and tap R to pour. Flowing liquid cannot fill a bucket. The filled pails are on page 5.
 
 **Save compatibility** — [v3 saves](docs/development/save-format.md#バケツを含む-v3) require a bucket-aware build, even if the bucket is stored in a chest. This build reads v1 and v2. Use matching builds for multiplayer.
