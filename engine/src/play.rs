@@ -555,6 +555,9 @@ impl Game {
         let falling_speed = -self.player.velocity[1];
         let key = self.player.base.map(|v| v * 16);
         if key != self.origin && self.player.pos[1] < (crate::terrain::HEIGHT + 10) as f32 {
+            #[cfg(feature = "slide-tile")]
+            self.tile.slide(self.terrain, self.origin, key);
+            #[cfg(not(feature = "slide-tile"))]
             self.tile.generate(self.terrain, key[0], key[1]);
             self.origin = key;
         }

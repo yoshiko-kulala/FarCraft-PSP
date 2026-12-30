@@ -467,7 +467,7 @@ impl Scene {
                 h.enable_columns();
                 #[cfg(feature = "splice-perimeter")]
                 if matches!(
-                    crate::RENDER,
+                    crate::seam_renderer(),
                     "splice-perimeter" | "splice-neighbors" | "splice-corners" | "splice-slopes"
                 ) {
                     h.enable_perimeter();
@@ -482,15 +482,15 @@ impl Scene {
             }
             #[cfg(feature = "splice-rows")]
             if matches!(
-                crate::RENDER,
+                crate::seam_renderer(),
                 "splice-rows" | "splice-neighbors" | "splice-corners" | "splice-slopes"
             ) {
                 h.enable_seam_rows();
                 #[cfg(feature = "splice-corners")]
-                if matches!(crate::RENDER, "splice-corners" | "splice-slopes") {
+                if matches!(crate::seam_renderer(), "splice-corners" | "splice-slopes") {
                     h.enable_tile_edges();
                     #[cfg(feature = "splice-slopes")]
-                    if crate::RENDER == "splice-slopes" {
+                    if crate::seam_renderer() == "splice-slopes" {
                         h.enable_linear_edges();
                     }
                 }

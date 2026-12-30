@@ -475,6 +475,39 @@ impl Tile {
             *c = t.column(x + (i % 18) as i32 - 1, z + (i / 18) as i32 - 1);
         }
     }
+    // The player collision tile owns a one-cell apron. An axial shift
+    // by one chunk reuses two columns or rows, including all cave and
+    // tree metadata. Move the overlap before overwriting the old tile.
+    #[cfg(any(test, feature = "slide-tile"))]
+    pub(crate) fn slide(&mut self, t: Terrain, old: [i32; 2], [x, z]: [i32; 2]) {
+        let dx = x - old[0];
+        let dz = z - old[1];
+        match (dx, dz) {
+            (16 | -16, 0) => {
+                let (from, to, first) = if dx > 0 { (16, 0, 2) } else { (0, 16, 0) };
+                for (i, row) in self.columns.chunks_exact_mut(18).enumerate() {
+                    row.copy_within(from..from + 2, to);
+                    for j in first..first + 16 {
+                        row[j] = t.column(x + j as i32 - 1, z + i as i32 - 1);
+                    }
+                }
+            }
+            (0, 16 | -16) => {
+                let (from, to, first) = if dz > 0 {
+                    (16 * 18, 0, 2)
+                } else {
+                    (0, 16 * 18, 0)
+                };
+                self.columns.copy_within(from..from + 2 * 18, to);
+                for i in first..first + 16 {
+                    for j in 0..18 {
+                        self.columns[i * 18 + j] = t.column(x + j as i32 - 1, z + i as i32 - 1);
+                    }
+                }
+            }
+            _ => self.generate(t, x, z),
+        }
+    }
     pub fn col(&self, x: i32, z: i32) -> Column {
         self.columns[((z + 1) * 18 + x + 1) as usize]
     }
@@ -511,6 +544,43 @@ impl Tile {
     }
 }
 
+#[test]
+fn shifted_collision_tile_matches_all_columns_on_turns_jumps_and_returns() {
+    for terrain in [
+        Terrain::classic(7),
+        Terrain::islands(7),
+        Terrain::islands(54321),
+    ] {
+        let mut actual = Tile::default();
+        let mut expected = Tile::default();
+        let mut origin = [0, 0];
+        actual.generate(terrain, 0, 0);
+        for next in [
+            [16, 0],
+            [0, 0],
+            [-16, 0],
+            [-16, -16],
+            [-16, 0],
+            [-32, 16],
+            [LIMIT - 16, -LIMIT],
+            [LIMIT - 32, -LIMIT],
+            [LIMIT - 32, -LIMIT + 16],
+            [-LIMIT, LIMIT - 16],
+            [-LIMIT + 16, LIMIT - 16],
+            [-LIMIT + 16, LIMIT - 32],
+            [0, 0],
+            [0, 0],
+        ] {
+            actual.slide(terrain, origin, next);
+            expected.generate(terrain, next[0], next[1]);
+            assert_eq!(
+                actual.columns, expected.columns,
+                "{terrain:?} {origin:?} -> {next:?}"
+            );
+            origin = next;
+        }
+    }
+}
 #[test]
 fn boundaries_reproducible() {
     for seed in [1, 17, u32::MAX] {
