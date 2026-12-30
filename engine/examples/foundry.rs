@@ -834,3 +834,75 @@ fn grouped_edits(yield_after_build: bool) {
     }
     assert_eq!(s.stats.rejected, 0);
 }
+
+// Restored slots begin with the first state of each machine already visible.
+#[cfg(all(test, feature = "mesh-start", feature = "spans"))]
+#[test]
+fn use_the_original_cutter_meshes_on_the_first_return() {
+    for retain in [false, true] {
+        first_return(retain);
+    }
+}
+
+#[cfg(all(test, feature = "mesh-start", feature = "spans"))]
+fn first_return(retain: bool) {
+    use farcraft::stream::{Allocation, Stream, DETAIL_LIMIT};
+    let mut g = cutters();
+    let data = save::encode(&g, 1);
+    save::decode(&data).unwrap().restore(&mut g);
+    g.paused = false;
+    let center = g.player.base;
+    let mut s = Stream::new(g.terrain, 6, DETAIL_LIMIT);
+    s.allocation = Allocation::Spans;
+    let focus = |s: &mut Stream| s.focus(center, [0., -1.], [0.; 2]);
+    focus(&mut s);
+    if retain {
+        let empty = farcraft::edit::Edits::default();
+        s.preload_balanced(&empty, |_, _| {});
+        let kept = s
+            .retain_natural(g.terrain, center, &empty, &g.edits)
+            .unwrap();
+        assert!(kept > 0 && kept < 169);
+        s.preload_batch(&g.edits, usize::MAX, |_, _| {});
+    } else {
+        s.preload_balanced(&g.edits, |_, _| {});
+    }
+    let original = g.edits.clone();
+    for step in 1..=6 {
+        advance(&mut g, 6);
+        assert_eq!(g.edits == original, step % 2 == 0);
+        for (k, mask) in g.pending.drain(..) {
+            s.dirty_sections(k, mask);
+        }
+        focus(&mut s);
+        assert_eq!(s.pending(), 3);
+        let mut reference = Stream::new(g.terrain, 1, DETAIL_LIMIT);
+        focus(&mut reference);
+        reference.preload_batch(&g.edits, usize::MAX, |_, _| {});
+        let before = s.stats.recalled;
+        for _ in 0..3 {
+            assert_eq!(s.next_is_retired(&g.edits), step > 1);
+            let mut published = None;
+            for _ in 0..8 {
+                published = s.step_with(&g.edits);
+                if published.is_some() {
+                    break;
+                }
+            }
+            let slot = &s.slots[published.unwrap()];
+            let expected = reference
+                .slots
+                .iter()
+                .find(|other| other.key == slot.key)
+                .unwrap();
+            assert!(slot.mesh.vertices == expected.mesh.vertices);
+            assert_eq!(slot.rim, expected.rim);
+        }
+        assert_eq!(s.stats.recalled - before, if step == 1 { 0 } else { 3 });
+    }
+    assert_eq!(s.stats.rejected, 0);
+    println!(
+        "first return {} of 18, peak {}",
+        s.stats.recalled, s.stats.peak
+    );
+}

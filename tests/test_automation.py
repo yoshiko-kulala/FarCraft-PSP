@@ -803,16 +803,23 @@ class AutomationTest(unittest.TestCase):
             log = raw.replace("169 0 0", "208 0 0").replace("PV abc US", f"PV abc RECALL {n}\nPV abc US")
             return parse(log, "abc", "build", "head", 4, "walk", view="tower", renderer="sky-cycle")
 
-        def cutters(values, published=59, reuse=None):
+        def cutters(values, published=59, reuse=None, renderer=None):
             log = raw.replace("169 0 0", f"{169+published} 0 0").replace("PV abc US", f"PV abc CUTTERS {values}\nPV abc US")
             if reuse is not None:
                 log = log.replace("PV abc US", f"PV abc RECALL {reuse}\nPV abc US")
-            renderer = "sky-fair" if reuse is None else "sky-bank"
+            renderer = renderer or ("sky-fair" if reuse is None else "sky-bank")
             return parse(log, "abc", "build", "head", 4, "walk", view="tower-lines", renderer=renderer)
 
         counts = "13 6 12 14 6 12 13 7 13"
         self.assertEqual(cutters(counts)["cutter_2_switches"], 13)
         self.assertEqual(cutters(counts, reuse=18)["mesh_recalled"], 18)
+        multiple = "27 27 53 28 28 55 29 29 57"
+        for mode in ("sky-batch", "sky-initial"):
+            self.assertEqual(cutters(multiple, 168, 165, mode)["mesh_recalled"], 165)
+            with self.assertRaises(ValueError):
+                cutters(multiple, 168, 169, mode)
+        with self.assertRaises(ValueError):
+            cutters(multiple, 168, 165, "sky-bank")
         for invalid in (0, -1, 60):
             with self.assertRaises(ValueError):
                 cutters(counts, reuse=invalid)

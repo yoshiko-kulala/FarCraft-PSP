@@ -378,7 +378,7 @@ def main():
             check_preview(trace.decode(errors="replace"), preview or renderer)
             if preview:
                 recalled, generated = recall_counts(trace.decode())
-                if not recalled and (name == "foundry" or name == "cutters" and preview in ("bank", "batch")):
+                if not recalled and (name == "foundry" or name == "cutters" and preview in ("bank", "batch", "initial")):
                     raise ValueError("no mesh reuse during equipment operation")
                 print(name, "recalled", recalled, "of", generated, flush=True)
             if (b"FC EDIT AUTO" in trace) != (edit_ms == "auto"):

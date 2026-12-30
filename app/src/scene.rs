@@ -617,8 +617,9 @@ impl Scene {
                 }
                 if editing {
                     #[cfg(any(feature = "tower-bank", feature = "play-bank"))]
-                    let again = (crate::RENDER == "sky-batch"
-                        || (cfg!(feature = "play-bank") && env!("FC_LIGHTING") == "batch"))
+                    let again = (matches!(crate::RENDER, "sky-batch" | "sky-initial")
+                        || (cfg!(feature = "play-bank")
+                            && matches!(env!("FC_LIGHTING"), "batch" | "initial")))
                         && stream.next_is_retired(edits);
                     #[cfg(not(any(feature = "tower-bank", feature = "play-bank")))]
                     let again = false;
@@ -1006,7 +1007,13 @@ impl Scene {
                 && self.stream.as_ref().is_some_and(|s| s.shared_bytes() != 0));
         let window = matches!(
             crate::RENDER,
-            "window" | "sky-window" | "sky-cycle" | "sky-fair" | "sky-bank" | "sky-batch"
+            "window"
+                | "sky-window"
+                | "sky-cycle"
+                | "sky-fair"
+                | "sky-bank"
+                | "sky-batch"
+                | "sky-initial"
         );
         let by_section = window || matches!(crate::RENDER, "slabs" | "sky-slabs" | "occlusion");
         for (index, (x, z, mesh, slot_id)) in self.meshes().enumerate() {

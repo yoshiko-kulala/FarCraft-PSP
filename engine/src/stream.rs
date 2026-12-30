@@ -256,6 +256,16 @@ struct Retired {
     tile: Tile,
 }
 
+// Keep one copy of the inputs for a complete load or reload. No mesh
+// pointer is retained. Nonzero entries identify untouched original slots
+// and encode their original upper bound, plus one.
+#[cfg(feature = "mesh-start")]
+struct Opening {
+    terrain: Terrain,
+    edits: Edits,
+    tops: [u8; 13 * 13],
+}
+
 struct Job {
     part: usize,
     start: usize,
@@ -288,6 +298,8 @@ pub struct Stream {
     history: History,
     #[cfg(feature = "mesh-bank")]
     retired: Vec<Retired>,
+    #[cfg(feature = "mesh-start")]
+    opening: Option<Opening>,
     preview: bool,
     job: Option<Job>,
     limit: usize,
@@ -321,6 +333,8 @@ impl Stream {
             history: History::default(),
             #[cfg(feature = "mesh-bank")]
             retired: Vec::new(),
+            #[cfg(feature = "mesh-start")]
+            opening: None,
             preview: false,
             job: None,
             limit,
@@ -522,6 +536,10 @@ impl Stream {
             self.history.clear();
             #[cfg(feature = "mesh-bank")]
             self.retired.clear();
+            #[cfg(feature = "mesh-start")]
+            {
+                self.opening = None;
+            }
             self.focus_epoch = self.focus_epoch.wrapping_add(1);
         }
         self.center = center;
@@ -709,6 +727,10 @@ impl Stream {
         self.history.clear();
         #[cfg(feature = "mesh-bank")]
         self.retired.clear();
+        #[cfg(feature = "mesh-start")]
+        {
+            self.opening = None;
+        }
         self.stats = Stats::default();
         self.share_dense = false;
         self.direction = [99, 99];
@@ -743,11 +765,36 @@ impl Stream {
         count: usize,
         mut upload: impl FnMut(&Self, usize),
     ) -> usize {
+        #[cfg(feature = "mesh-start")]
+        if count == usize::MAX
+            && self.stats.generated == 0
+            && self.job.is_none()
+            && self.pending() > 0
+            && !self.preview
+            && self.path == Path::Standard
+            && self.occlusion.is_none()
+            && self.slots.len() == 13 * 13
+            && edits.0.len() <= 1024
+        {
+            let mut initial = Edits::default();
+            if initial.0.try_reserve_exact(edits.0.len()).is_ok() {
+                initial.0.extend_from_slice(&edits.0);
+                self.opening = Some(Opening {
+                    terrain: self.terrain,
+                    edits: initial,
+                    tops: [0; 13 * 13],
+                });
+            }
+        }
         let until = self.pending().saturating_sub(count);
         while !self.preview && self.pending() > until {
             if let Some(i) = self.step_with(edits) {
                 upload(self, i);
             }
+        }
+        #[cfg(feature = "mesh-start")]
+        if self.share_dense || self.detail_limited || self.stats.rejected != 0 {
+            self.opening = None;
         }
         self.pending()
     }
@@ -1101,11 +1148,34 @@ impl Stream {
                 return None;
             }
             self.slots[i].mesh = Mesh::default();
+            #[cfg(feature = "mesh-start")]
+            {
+                self.opening = None;
+            }
             #[cfg(feature = "mesh-recall")]
             self.history.clear();
         }
+        #[cfg(feature = "mesh-start")]
+        let original = self.opening.as_mut().and_then(|initial| {
+            let v = &mut initial.tops[i];
+            if self.slots[i].key.is_none() {
+                *v = (job.top + 1) as u8;
+                None
+            } else {
+                // Consume even on a miss. Future edits must never associate
+                // a replacement mesh with the original load.
+                core::mem::take(v).checked_sub(1)
+            }
+        });
         #[cfg(feature = "mesh-recall")]
         if self.can_recall(job.key) {
+            #[cfg(feature = "mesh-start")]
+            if let (Some(top), Some(initial)) = (original, &self.opening) {
+                if initial.terrain == self.terrain && self.history.resident.source.is_none() {
+                    self.history
+                        .replace(self.terrain, job.key, i32::from(top), &initial.edits);
+                }
+            }
             self.stats.recalled += u32::from(self.history.hit);
             self.history.replace(self.terrain, job.key, job.top, edits);
         } else {
@@ -1609,6 +1679,62 @@ fn check_retired_meshes(allocation: Allocation) {
     }
     s.focus([-2, -1], [1., 0.], [0.; 2]);
     assert!(s.retired.is_empty());
+}
+
+#[cfg(feature = "mesh-start")]
+#[test]
+fn only_untouched_loaded_meshes_can_seed_the_first_return() {
+    let terrain = Terrain::islands(7);
+    let k = [-1, -1];
+    let load = |edits: &Edits| {
+        let mut s = Stream::new(terrain, 6, DETAIL_LIMIT);
+        s.focus(k, [0., -1.], [0.; 2]);
+        s.preload_balanced(edits, |_, _| {});
+        s
+    };
+    let mut island = Edits::default();
+    let p = [-1, crate::terrain::HEIGHT - 1, -1];
+    assert!(island.set(terrain, p, 12));
+    let empty = Edits::default();
+    let mut s = load(&island);
+    let i = s.index(k);
+    assert_eq!(
+        s.opening.as_ref().unwrap().tops[i],
+        crate::terrain::HEIGHT as u8
+    );
+    let expected = s.slots[i].mesh.vertices.clone();
+    let rim = s.slots[i].rim;
+    let schedule = |s: &mut Stream| {
+        s.dirty(k);
+        s.focus(k, [0., -1.], [0.; 2]);
+    };
+    schedule(&mut s);
+    s.preload_batch(&empty, usize::MAX, |_, _| {});
+    assert_eq!(s.opening.as_ref().unwrap().tops[i], 0);
+    assert!(s.slots[i].mesh.vertices != expected);
+    schedule(&mut s);
+    let mut lit = island.clone();
+    assert!(lit.set(terrain, [0, p[1], -1], crate::light::PEARL));
+    assert!(!s.next_is_retired(&lit));
+    assert!(s.next_is_retired(&island));
+    assert_eq!(s.step_with(&island), Some(i));
+    assert!(s.slots[i].mesh.vertices == expected);
+    assert_eq!(s.slots[i].rim, rim);
+    assert_eq!(s.stats.recalled, 1);
+
+    // Losing both snapshots cannot make the opening input valid again.
+    s.history.clear();
+    schedule(&mut s);
+    s.preload_batch(&lit, usize::MAX, |_, _| {});
+    schedule(&mut s);
+    assert!(!s.next_is_retired(&island));
+    s.focus([0, -1], [0., -1.], [0.; 2]);
+    assert!(s.opening.is_none());
+
+    for x in 0..1025 {
+        assert!(island.set(terrain, [x + 128, 87, 0], 12));
+    }
+    assert!(load(&island).opening.is_none());
 }
 
 #[cfg(feature = "mesh-recall")]

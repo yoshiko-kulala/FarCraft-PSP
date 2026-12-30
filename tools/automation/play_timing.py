@@ -6,7 +6,7 @@ from statistics import median
 
 from metrics import cadence
 
-EDIT_PREVIEWS = ("cycle", "fair", "bank", "batch")
+EDIT_PREVIEWS = ("cycle", "fair", "bank", "batch", "initial")
 
 FIELDS = (
     "index", "segment", "tick", "vblanks", "elapsed_us", "cpu_us", "ge_wait_us",

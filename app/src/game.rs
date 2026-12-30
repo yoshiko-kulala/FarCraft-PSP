@@ -1093,6 +1093,7 @@ mod pace;
 pub unsafe fn run() {
     #[cfg(feature = "play-cycle")]
     crate::emit(match env!("FC_LIGHTING") {
+        "initial" => "FC PREVIEW INITIAL\n",
         "batch" => "FC PREVIEW BATCH\n",
         "bank" => "FC PREVIEW BANK\n",
         "fair" => "FC PREVIEW FAIR\n",

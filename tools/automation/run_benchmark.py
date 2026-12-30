@@ -318,7 +318,7 @@ SEAM_TRACES = ("splice", "fringe", "splice-fringe", "splice-pack", "splice-align
                "splice-queue", "splice-prepare", "splice-columns", "splice-lead", "splice-strips", "splice-lead-strips",
                *CROSSING_MODES)
 SEAM_MODES = (*SEAM_TRACES, "footprint", "splice-mask", "splice-rows")
-BANK_TRIALS = ("sky-bank", "sky-batch")
+BANK_TRIALS = ("sky-bank", "sky-batch", "sky-initial")
 CUTTER_TRIALS = ("sky-window", "sky-fair", *BANK_TRIALS)
 TOWER_TRIALS = ("sky-limit", "sky-copy", "sky-merge", "sky-slabs", "sky-cycle", *CUTTER_TRIALS)
 LIGHTING = ("lamps", "roofs", "lit", "reach", "lightwork", "litmask", "retain", "stride", "strata", "late", "relight")
