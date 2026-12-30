@@ -639,3 +639,7 @@ PPSSPP 専用の `--scenario glide --mode high --duration 6 --capture --timeline
 `run_benchmark.py --target ppsspp --scenario glide --mode turn --duration 6 --capture` で `--renderer splice-wide` と `--renderer splice-scroll` を比較。PPSSPP、13×13、512 m、シード 7、14 ms。通常の VSync あり、時系列の追加計時なし。両方とも 360 枚、359 tick、平均と 1% Low は 59.94 fps。建築物を含む更新は 272.18 → 258.35 µs、CPU 全体は 5180.01 → 5166.17 µs。GE 完了待ちは両方 3019.23 µs。GPU の実処理時間は未計測。
 
 [時系列別の結果](optimization-history.md#中心移動だけの接続面再利用)は `--timeline` を追加し、high、coast、turn を個別に実行。別途 `record.py turn --duration 6 --keep-source --coverage` に両方の renderer を指定して、`frame_diff.py` の `--motion --check-coverage --require-identical` で比較した。180 枚すべてで圧縮前の画素と補完のチャンク座標が一致。いずれも中央 5×5 の補完 0、解消 151 件、圏外 3 件、未解消 2 件。30 枚毎秒の録画は性能判定から除いた。実機は未検証。
+
+### 空いた詳細区画の解除
+
+[前節](#移動時の接続面)と同じ手順で `splice-scroll` と `splice-retire` を比較。[時系列の内訳](optimization-history.md#移動時に空いた詳細区画だけを更新)とは別に旋回を計時。カウンターを最小限にした場合の画面交換はともに 360 回、平均と 1% Low は 59.94 fps、更新は 258.36 → 254.36 µs、CPU 全体は 5166.17 → 5162.17 µs、GE 完了待ちはともに 3019.24 µs。6 秒間に 12 枚の変化なので 1 枚あたり平均 4 µs に相当する。実機では未検証。 別撮りの全 180 枚について圧縮前の画素と補完対象のチャンク座標が一致した。
