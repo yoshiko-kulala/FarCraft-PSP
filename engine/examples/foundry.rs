@@ -552,3 +552,70 @@ fn several_cutters_make_progress_while_both_shafts_collect() {
         }
     }
 }
+
+// Keep the two outside lines full. Only the middle line is unloaded, using
+// the player's ordinary chest interaction. A save may occur with uncollected
+// output in all three intakes or while only the middle cutter is turning.
+#[test]
+fn full_stone_bins_resume_independently_while_the_tower_keeps_collecting() {
+    use farcraft::inventory::MAX_STACK;
+    let capacity = usize::from(MAX_STACK);
+    let boxes = [5, 21, 37].map(|x| [x, 82, 12]);
+    let check = |g: &Game, i: usize| {
+        let [x, y, z] = boxes[i];
+        for (p, k, q) in [(boxes[i], CHEST, MAX_STACK), ([x - 1, y, z], INTAKE, 1)] {
+            let slot = g.sim.node(p).unwrap();
+            assert_eq!((slot.kind, slot.item, slot.count), (k, 12, q));
+        }
+    };
+    let run = |restore: bool| {
+        let mut g = start_lines(&[0, 16, 32]);
+        let first = chests(&g);
+        let mut before = 0;
+        for interval in 1..=60 {
+            advance(&mut g, 3600);
+            if restore && matches!(interval, 4 | 7 | 30) {
+                let snapshot = save::encode(&g, interval);
+                save::decode(&snapshot).unwrap().restore(&mut g);
+                assert_eq!(snapshot, save::encode(&g, interval));
+                g.paused = false;
+            }
+            if interval >= 4 {
+                check(&g, 0);
+                check(&g, 2);
+            }
+            if interval == 4 {
+                check(&g, 1);
+                before = g.total(12);
+                assert_eq!(before, 3 * (capacity + 1));
+                assert!(g.interact(boxes[1]));
+                assert_eq!(g.bag.count(12), MAX_STACK);
+                assert_eq!(g.total(12), before);
+                assert!(!g.interact(boxes[0]));
+            } else if (5..=7).contains(&interval) {
+                let count = g.sim.node(boxes[1]).unwrap().count;
+                assert!((1..MAX_STACK).contains(&count));
+                assert!(g.total(12) > before);
+                before = g.total(12);
+            } else if interval >= 8 {
+                check(&g, 1);
+                assert_eq!(g.total(12), 3 * (capacity + 1) + capacity);
+            }
+            assert!(!g.sim.blocked);
+        }
+        assert_eq!(g.sim.deferred, 0);
+        assert_eq!(g.total(7), 240);
+        let last = chests(&g);
+        assert!(last.iter().zip(first).all(|(&a, b)| a - b > 1100));
+        let data = save::encode(&g, 11);
+        println!(
+            "loaded={restore} boxes={last:?} basalt={} plume={} grain={} bytes={}",
+            g.total(12),
+            g.total(PLUME),
+            g.total(GRAIN),
+            data.len()
+        );
+        data
+    };
+    assert!(run(false) == run(true));
+}
