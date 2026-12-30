@@ -131,6 +131,12 @@ fn walk(g: &mut Game, dt: u32) -> String {
         )
         .unwrap();
         air = air.min(g.life.breath);
+        // After resurfacing there is a full second of open water before
+        // the shore step. No repeated launches, even during the return.
+        if (150..210).contains(&tick) {
+            assert_eq!(p.pos[1], 22., "unsteady surface at tick {tick}");
+            assert_eq!(p.velocity[1], 0.);
+        }
         let state = (p.base, p.xyz()[1], p.eye()[1] < 23.);
         if change != Some(state) {
             println!(
@@ -157,6 +163,20 @@ fn walk(g: &mut Game, dt: u32) -> String {
 fn leave_and_reach_the_beach() {
     let mut g = island("wade");
     walk(&mut g, 275);
+}
+
+#[test]
+fn let_go_before_the_last_step() {
+    let mut g = island("wade");
+    for tick in 0..275 {
+        let mut pad = farcraft::benchmark::wade(tick);
+        if tick >= 204 {
+            pad.keys = 0;
+        }
+        g.tick(pad);
+    }
+    assert_eq!(g.player.xyz(), [35, 23, -16]);
+    assert!(g.player.grounded);
 }
 
 #[test]

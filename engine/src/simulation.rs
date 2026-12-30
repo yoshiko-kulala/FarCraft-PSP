@@ -194,27 +194,36 @@ impl Player {
         };
         self.velocity[0] = (c * x - s * z) * speed;
         self.velocity[2] = (s * x + c * z) * speed;
+        let mut at_surface = false;
         if self.mode == Mode::Fly {
             self.velocity[1] = pad.axis(R, L) * speed;
         } else {
-            if self.grounded && pressed & R != 0 {
-                self.velocity[1] = 8.2;
-                self.grounded = false;
-            }
+            use crate::fluid::{STREAM, WATER};
             let [x, y, z] = self.xyz();
-            if matches!(w.block(x, y, z), 5 | 62) {
+            if matches!(w.block(x, y, z), WATER | STREAM) {
                 self.velocity[1] = if pad.keys & R != 0 {
-                    4.
+                    // In the top layer keep the feet one metre below the
+                    // surface. Do not carry a launch impulse into the air.
+                    let above = w.block(x, y + 1, z);
+                    let target = y + i32::from(matches!(above, WATER | STREAM));
+                    let rise = target as f32 - self.pos[1];
+                    at_surface = rise == 0. && matches!(above, 0 | crate::motion::OPEN);
+                    self.grounded = false;
+                    (rise / DT).clamp(-2., 4.)
                 } else {
                     (self.velocity[1] - 6. * DT).max(-2.)
                 };
             } else {
+                if self.grounded && pressed & R != 0 {
+                    self.velocity[1] = 8.2;
+                    self.grounded = false;
+                }
                 self.velocity[1] = (self.velocity[1] - 22. * DT).max(-38.);
             }
         }
-        self.integrate(w);
+        self.integrate(w, at_surface);
     }
-    pub(crate) fn integrate(&mut self, w: &impl Blocks) {
+    pub(crate) fn integrate(&mut self, w: &impl Blocks, mut shore_step: bool) {
         // Steps no longer than 0.25 m prevent high-speed tunnelling.
         let n = libm::ceilf(self.velocity.iter().map(|v| v.abs()).fold(0., f32::max) * DT * 4.)
             .max(1.) as usize;
@@ -232,12 +241,13 @@ impl Player {
                         self.grounded = false;
                     }
                 } else {
-                    if axis != 1 && self.mode == Mode::Walk && self.grounded {
+                    if axis != 1 && self.mode == Mode::Walk && (self.grounded || shore_step) {
                         let mut up = self.pos;
                         up[1] += 1.;
                         next[1] += 1.;
                         if !self.blocked(w, up) && !self.blocked(w, next) {
                             self.pos = next;
+                            shore_step = false;
                             continue;
                         }
                     }
@@ -339,6 +349,62 @@ mod tests {
         }
         assert_eq!(p.pos[1], 2.);
         assert!(p.grounded);
+    }
+    #[test]
+    fn swim_across_chunk_edges_without_climbing_walls_or_low_overhangs() {
+        use crate::fluid::{STREAM, WATER};
+        struct Bank {
+            water: u8,
+            level: i32,
+            overhang: bool,
+        }
+        impl Blocks for Bank {
+            fn block(&self, _: i32, y: i32, z: i32) -> u8 {
+                if y <= 10 || z < 0 && y <= self.level || self.overhang && y == 15 {
+                    3
+                } else if y < 14 {
+                    self.water
+                } else {
+                    0
+                }
+            }
+        }
+        for water in [WATER, STREAM] {
+            for (level, overhang) in [(13, false), (14, false), (13, true)] {
+                let w = Bank {
+                    water,
+                    level,
+                    overhang,
+                };
+                let mut p = Player::on_ground([0, 0], [2.5, 11., 3.5]);
+                for t in 0..100 {
+                    p.tick(
+                        &w,
+                        Input {
+                            keys: R,
+                            y: -127,
+                            x: 0,
+                        },
+                        if t == 0 { R } else { 0 },
+                    );
+                    assert!(!p.blocked(&w, p.pos));
+                    assert!(p.pos[1] <= 14.);
+                    if (32..38).contains(&t) {
+                        assert_eq!(p.pos[1], 13.);
+                        assert!(!p.grounded);
+                    }
+                }
+                if level == 13 && !overhang {
+                    assert_eq!(p.base[1], -1);
+                    assert_eq!(p.pos[1], 14.);
+                    assert!(p.grounded);
+                } else {
+                    assert_eq!(p.base[1], 0);
+                    assert_eq!(p.pos[1], 13.);
+                    assert!(!p.grounded);
+                }
+            }
+        }
     }
     #[test]
     fn large_coordinates_and_replay() {

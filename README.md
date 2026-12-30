@@ -48,7 +48,7 @@ On a PSP go in USB storage mode, identify the internal **SS** volume with `lsblk
 |---|---|
 | Move, look around | Analog stick, □ / ○ left and right, △ / × up and down |
 | Run, jump while exploring | L, R |
-| Swim up while walking | Hold R, or hold L and R together in build mode |
+| Swim up and stay afloat | Hold R, or hold L and R together in build mode. Move toward a level bank to climb out. Release to sink in deep water |
 | Jump while building on foot | Press L and R together. Release both, then tap R to place a block under your feet during the jump |
 | Glide, fold wings | D-pad up. Steer with the stick, boost with R, brake with L |
 | Build, return to exploration | D-pad down. Left / right select a material. Hold L to remove or R to place |

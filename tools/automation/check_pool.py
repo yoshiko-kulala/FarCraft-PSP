@@ -43,8 +43,10 @@ def capture(folder, output, source, flags, *, swim=False):
         if b"FC EXIT" not in (output / "run.log").read_bytes():
             raise RuntimeError("unclean game exit")
         result = (saves / "D.FCS").read_bytes()
-        probe = "swim" if swim else "team"
-        subprocess.run([ROOT / "engine/target/release/examples" / probe, *flags,
+        if (saves / "C.FCS").read_bytes() != source:
+            raise RuntimeError("the original pool changed")
+        probe = ROOT / "engine/target/release/examples" / ("swim" if swim else "team")
+        subprocess.run([probe, *flags,
                         saves / "C.FCS", saves / "D.FCS"], check=True)
     return result
 
@@ -81,6 +83,20 @@ def surface_pixels(path):
         raise RuntimeError("missing waterline sample")
     return sum(1 for r, g, b in zip(raw[::3], raw[1::3], raw[2::3])
                if 50 < r < 120 and 50 < g - r < 105 and 20 < b - g < 48)
+
+
+def horizon_views(folder):
+    # No input except both shoulders. Test the horizon after reaching
+    # the top. Neither the edited blocks nor the camera should change.
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-start_number", "46", "-i", folder / "%03d.png",
+        "-frames:v", "34", "-vf", "crop=400:70:40:100",
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "-"
+    ], timeout=30)
+    size = 400 * 70 * 3
+    if len(raw) != size * 34:
+        raise RuntimeError("missing frames after surfacing")
+    return len(set(raw[i:i+size] for i in range(0, len(raw), size)))
 
 
 def main():
@@ -135,6 +151,8 @@ def main():
         print("First dry frame", sample.name, "water pixels", pixels)
         if pixels != 90 * 24:
             raise RuntimeError("hole in the top face while surfacing")
+        if horizon_views(after) != 1:
+            raise RuntimeError("the camera still bobs after surfacing")
     rate = "20" if args.swim else "10"
     subprocess.run(["ffmpeg", "-v", "error", "-n", "-framerate", rate, "-i", before / "%03d.png",
                     "-framerate", rate, "-i", after / "%03d.png", "-filter_complex",

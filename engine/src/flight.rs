@@ -44,7 +44,7 @@ impl Player {
     }
     fn fly_step(&mut self, w: &impl Blocks) {
         let old = self.impacts;
-        self.integrate(w);
+        self.integrate(w, false);
         if self.grounded || old != self.impacts {
             self.switch(Mode::Walk);
         }

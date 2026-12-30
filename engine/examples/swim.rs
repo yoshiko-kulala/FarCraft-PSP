@@ -72,7 +72,7 @@ fn main() {
         actual.life.deaths,
         actual.building
     );
-    assert!(actual.player.eye()[1] >= 86.);
+    assert!((86.0..87.0).contains(&actual.player.eye()[1]));
     assert_eq!(
         (actual.life.breath, actual.life.hp, actual.life.deaths),
         (100, 20, 0)
@@ -110,7 +110,17 @@ fn surface_then_resume_from_a_submerged_save() {
     play(&mut g, 190, 0);
     assert_eq!(g.life.breath, 100);
     assert_eq!(g.life.hp, 20);
-    assert!(g.player.eye()[1] >= 86.);
+    let surface = g.player.eye()[1];
+    assert!((86.0..87.0).contains(&surface));
+    for _ in 0..180 {
+        play(&mut g, 1, 0);
+        assert_eq!(g.player.eye()[1], surface);
+        assert_eq!(g.life.breath, 100);
+        assert!(!g.player.grounded);
+    }
+    play(&mut g, 45, 45);
+    assert!(g.player.eye()[1] < 86.);
+    assert!(g.life.breath < 100);
     assert_eq!(g.bag, initial);
     assert_eq!(g.edits, walls);
 }
