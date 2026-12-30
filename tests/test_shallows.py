@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/automation"))
-from check_shallows import check_hint_changes, turn_inputs
+from check_shallows import bank_shift, check_hint_changes, turn_inputs
 
 
 def sample(step):
@@ -13,6 +13,25 @@ def sample(step):
 
 
 class ShallowsTest(unittest.TestCase):
+    def test_current_tracking_ignores_the_floor_and_rejects_static_water(self):
+        # Repeat a four-frame sequence. The last two are shifted by nine
+        # pixels and the stripe beneath them never moves.
+        def frame(dx):
+            pixels = bytearray(480*160*3)
+            for y in range(120, 160, 4):
+                for x in range(80, 400):
+                    i = (480*y+x)*3+1
+                    pixels[i] = (x*17) % 160
+                    if dx is not None and (x-dx) % 31 < 4:
+                        pixels[i] += 25
+            return pixels
+
+        floor = frame(None)
+        for dx in (9, -9):
+            self.assertEqual(bank_shift([floor, frame(0), floor, frame(dx)]*20), dx)
+        with self.assertRaises(ValueError):
+            bank_shift([floor]*80)
+
     def test_shore_hint_must_change_once_in_each_direction(self):
         frames = [b"walk"]*7 + [b"swim"]*62 + [b"walk"]*11
         self.assertEqual(check_hint_changes(frames), [7, 69])

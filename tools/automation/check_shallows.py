@@ -37,13 +37,17 @@ def turn_inputs(rows):
     return keys
 
 
-def capture(root, place, radius):
+def capture(root, place, radius, *, ripples=False):
     name = f"shallows-{radius}" if radius else "stable"
     folder = ROOT / f"build/timing-ppsspp-{name}"
     wade = place == "wade"
     if wade:
         folder = folder.with_name(folder.name + "-wade")
-    out = root / f"{place}-{radius}"
+    bank = place in ("east", "west")
+    drift = place == "drift"
+    if ripples:
+        folder = folder.with_name(folder.name + "-ripples")
+    out = root / (f"{place}-{radius}" + ("-ripples" if ripples else ""))
     out.mkdir()
     verify(folder, "farcraft-psp.prx")
     with TemporaryDirectory(dir=LOCAL) as tmp:
@@ -56,7 +60,7 @@ def capture(root, place, radius):
         pbp = mem / "EBOOT.PBP"
         pbp.write_bytes((folder / "EBOOT.PBP").read_bytes())
         print(place, name, hashlib.sha256(pbp.read_bytes()).hexdigest(), flush=True)
-        controls = KEYS.replace("9.4:8192:0.4,10.6:32768:0.4,", "") if wade else KEYS
+        controls = KEYS.replace("9.4:8192:0.4,10.6:32768:0.4,", "") if wade or bank or drift else KEYS
         captures = [(8.7+i/20, f"{i:03d}") for i in range(80)]
         if wade:
             # Drag delays eye immersion until tick 103. Interleave samples
@@ -70,6 +74,8 @@ def capture(root, place, radius):
                            cwd=mem, env=dict(os.environ, HOME=str(mem)), stdout=log,
                            stderr=subprocess.STDOUT)
         log = (out / "run.log").read_text(errors="replace")
+        if log.splitlines().count("FC RIPPLES") != int(ripples):
+            raise ValueError("unexpected water animation build")
         if log.splitlines().count("FC WADE") != int(wade):
             raise ValueError("wrong analog playback build")
         if "FC EXIT" not in log or initial.read_bytes() != source:
@@ -87,7 +93,7 @@ def capture(root, place, radius):
         rows = parse_play(log, "stable")
         rows = [row for row in rows if row["segment"] == 2]
         stats = summary(rows)
-        keys = bytearray() if wade else turn_inputs(rows)
+        keys = bytearray() if wade or bank or drift else turn_inputs(rows)
         inputs = mem / "turns.bin"
         inputs.write_bytes(keys)
         print(stats, keys.count(1), keys.count(2), flush=True)
@@ -98,10 +104,14 @@ def capture(root, place, radius):
         # Matching input ticks alone would not establish an identical camera.
         poses = [(r["tick"], r["chunk_x"], r["chunk_z"], r["x_bits"], r["y_bits"],
                   r["z_bits"], r["yaw_bits"], r["pitch_bits"]) for r in rows]
-        if wade:
+        if bank and (not poses or len({p[1:] for p in poses}) != 1
+                     or any(r["buttons"] not in (0, 8) for r in rows)):
+            raise ValueError("the camera moved on the observation platform")
+        if wade or drift:
             expected = [tuple(map(int, line.split())) for line in inputs.read_text().splitlines()]
-            if not poses or poses[-1][0] != len(expected) or any(
-                    not 1 <= t[0] <= len(expected) or t != expected[t[0]-1] for t in poses):
+            first = 91 if drift else 1
+            if not poses or poses[-1][0] != first + len(expected)-1 or any(
+                    not first <= t[0] < first+len(expected) or t != expected[t[0]-first] for t in poses):
                 raise ValueError("camera differs from PC at the same tick")
             print("matched", len(poses), "walking camera samples", flush=True)
         return source, result.read_bytes(), keys, poses
@@ -199,14 +209,102 @@ def check_surface(samples, place):
     print(place, "changed red samples", delta, flush=True)
 
 
+def bank_frames(folder):
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", folder / "%03d.png", "-vf", "crop=480:272:0:0",
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "-"
+    ], timeout=30)
+    size = 480 * 272 * 3
+    if len(raw) != size * 80:
+        raise ValueError("missing bank image")
+    return [raw[i:i+size] for i in range(0, len(raw), size)]
+
+
+def bank_shift(frames):
+    # Correlate green-channel changes 100 ms apart. Subtracting adjacent
+    # frames suppresses the stationary bed. Avoid the crosshair and ends.
+    area = [(480*y+x)*3+1 for y in range(120, 160, 4)
+            for x in range(105, 375, 3) if abs(x-240) > 15]
+
+    def correlation(a, b, c, d, offset):
+        return sum((b[i]-a[i]) * (d[i+offset]-c[i+offset]) for i in area)
+
+    scores = {dx: sum(correlation(*frames[t:t+4], dx*3) for t in range(0, 80, 4))
+              for dx in range(-14, 15)}
+    peak = max(scores, key=scores.get)
+    if scores[peak] <= 0 or scores[peak] <= 2 * max(v for dx, v in scores.items() if dx * peak <= 0):
+        raise ValueError("ambiguous current direction")
+    return peak
+
+
+def compare_bank(control, animated, direction):
+    still = bank_frames(control)
+    frames = bank_frames(animated)
+    if len(set(still)) != 1 or len(set(frames)) < 48:
+        raise ValueError("moving control or frozen stream")
+    # The same colour and geometry must survive outside the channel.
+    for frame in frames:
+        for band in (slice(None, 116*1440), slice(188*1440, None)):
+            if frame[band] != still[0][band]:
+                raise ValueError("moving bank or HUD")
+    shift = bank_shift(frames)
+    if not 7 <= (shift if direction == "east" else -shift) <= 11:
+        raise ValueError("texture moved against the current or at the wrong speed")
+    print(direction, "shift over 100 ms", shift, "distinct images", len(set(frames)), flush=True)
+
+
+def bank_movie(root):
+    inputs = []
+    for name in ("west", "east"):
+        inputs += ["-framerate", "20", "-i", root / f"{name}-4-ripples" / "%03d.png"]
+    filters = ("[0:v]crop=480:272:0:0,split=2[a][x];[1:v]crop=480:272:0:0,split=2[b][y];"
+               "[a][b]hstack[top];[x]crop=240:72:120:116,scale=480:144:flags=neighbor[left];"
+               "[y]crop=240:72:120:116,scale=480:144:flags=neighbor[right];"
+               "[left][right]hstack[bottom];[top][bottom]vstack")
+    subprocess.run(["ffmpeg", "-v", "error", "-n", *inputs, "-filter_complex", filters,
+                    "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "13",
+                    "-movflags", "+faststart", root / "ripples.mp4"], check=True, timeout=60)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wade", action="store_true", help="Replay the analog stick at fixed ticks")
+    trials = parser.add_mutually_exclusive_group()
+    trials.add_argument("--drift", action="store_true", help="Compare flowing water while drifting")
+    trials.add_argument("--ripples", action="store_true", help="Observe both flows from the same bank")
+    trials.add_argument("--wade", action="store_true", help="Replay the analog stick at fixed ticks")
     args = parser.parse_args()
     os.umask(0o077)
     root = ROOT / "results/videos" / f"shallows-{secrets.token_hex(4)}"
     root.mkdir(parents=True)
     print(root, flush=True)
+    if args.drift:
+        a = capture(root, "drift", 4)
+        b = capture(root, "drift", 4, ripples=True)
+        if (a[0] != b[0] or len(set(a[3]) & set(b[3])) < 180
+                or abs(a[3][-1][0] - b[3][-1][0]) > 1
+                or a[3][-1][0] == b[3][-1][0] and a[1] != b[1]):
+            raise ValueError("drift timing or camera differs from the reference")
+        print("matched across builds", len(set(a[3]) & set(b[3])), "camera poses")
+        subprocess.run(["ffmpeg", "-v", "error", "-n", "-framerate", "20", "-i",
+                        root/"drift-4"/"%03d.png", "-framerate", "20", "-i",
+                        root/"drift-4-ripples"/"%03d.png", "-filter_complex",
+                        "[0:v]crop=480:272:0:0[a];[1:v]crop=480:272:0:0[b];[a][b]hstack",
+                        "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "13",
+                        "-movflags", "+faststart", root/"drift.mp4"], check=True, timeout=60)
+        return
+    if args.ripples:
+        for direction in ("east", "west"):
+            ref = capture(root, direction, 4)
+            moved = capture(root, direction, 4, ripples=True)
+            # Each save is checked at its actual tick against PC play.
+            # PAUSE can land one tick earlier on a different build.
+            if (ref[0] != moved[0] or ref[3][0][1:] != moved[3][0][1:]
+                    or abs(ref[3][-1][0] - moved[3][-1][0]) > 1
+                    or ref[3][-1][0] == moved[3][-1][0] and ref[1] != moved[1]):
+                raise ValueError("different channel, timing or camera")
+            compare_bank(root / f"{direction}-4", root / f"{direction}-4-ripples", direction)
+        bank_movie(root)
+        return
     for place in (("wade",) if args.wade else ("coast", "tank")):
         ref = capture(root, place, 0)
         for radius in (4, 8):

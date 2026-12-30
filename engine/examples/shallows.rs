@@ -7,6 +7,9 @@ use farcraft::{
     terrain::Terrain,
 };
 
+#[path = "trace/channel.rs"]
+mod trace;
+
 fn island(place: &str) -> Game {
     let mut g = Game::new(Terrain::islands(7));
     match place {
@@ -15,6 +18,17 @@ fn island(place: &str) -> Game {
             g.player.base = [2, -1];
             g.player.pos = [3.5, 23., 0.5];
             assert_eq!(g.block([35, 22, -17]), WATER);
+        }
+        "drift" => return trace::channel(false),
+        "east" | "west" => {
+            g = trace::channel(place == "west");
+            g.player.base = [1, 0];
+            g.player.pos = [0.5, 83., 9.5];
+            g.player.yaw = 0.;
+            g.player.pitch = -1.14;
+            let dx = if place == "west" { -1 } else { 1 };
+            assert_eq!(g.current([16, 81, 8]), Some([16 + dx, 81, 8]));
+            return g;
         }
         "tank" => {
             for x in 3..=13 {
@@ -47,7 +61,7 @@ fn island(place: &str) -> Game {
             }
             g.player.pos = [8.5, 83., 12.5];
         }
-        _ => panic!("expected coast, wade or tank"),
+        _ => panic!("expected coast, wade, tank, drift, east or west"),
     }
     g.player.yaw = -0.45;
     g.player.pitch = -0.55;
@@ -70,7 +84,7 @@ fn main() {
     assert_eq!(std::fs::read(&args[2]).unwrap(), initial);
     let bytes = std::fs::read(path).unwrap();
     let result = save::decode(&bytes).unwrap();
-    let dt = result.ticks;
+    let dt = result.ticks - g.ticks;
     assert!((260..=290).contains(&dt));
     // Reproduce both turns. The camera is at rest for the remaining ticks.
     let mut sim = Game::new(g.terrain);
@@ -79,6 +93,21 @@ fn main() {
     if args[1] == "wade" {
         let trace = walk(&mut sim, dt);
         std::fs::write(&args[4], trace).unwrap();
+    } else if args[1] == "drift" {
+        let mut trace = String::new();
+        for _ in 0..dt {
+            sim.tick(Input::default());
+            record(&sim, &mut trace);
+        }
+        assert_eq!(sim.player.xyz(), [19, 81, 8]);
+        assert_eq!(sim.player.velocity, [0.; 3]);
+        std::fs::write(&args[4], trace).unwrap();
+    } else if matches!(args[1].as_str(), "east" | "west") {
+        let before = sim.player;
+        for _ in 0..dt {
+            sim.tick(Input::default());
+            assert_eq!(sim.player, before);
+        }
     } else {
         let inputs = std::fs::read(&args[4]).unwrap();
         assert_eq!(inputs.len(), dt as usize);
@@ -105,31 +134,39 @@ fn main() {
         actual.player.pos,
         bytes.len()
     );
-    assert_eq!(actual.player.xyz(), g.player.xyz());
+    assert_eq!(actual.player.xyz(), sim.player.xyz());
+    if args[1] != "drift" {
+        assert_eq!(actual.player.xyz(), g.player.xyz());
+    }
     assert!(save::encode(&sim, 2) == bytes, "complete save differs");
 }
 
-fn walk(g: &mut Game, dt: u32) -> String {
+fn record(g: &Game, trace: &mut String) {
     use std::fmt::Write;
+    let p = g.player;
+    writeln!(
+        trace,
+        "{} {} {} {} {} {} {} {}",
+        g.ticks,
+        p.base[0],
+        p.base[1],
+        p.pos[0].to_bits(),
+        p.pos[1].to_bits(),
+        p.pos[2].to_bits(),
+        p.yaw.to_bits(),
+        p.pitch.to_bits()
+    )
+    .unwrap();
+}
+
+fn walk(g: &mut Game, dt: u32) -> String {
     let mut trace = String::new();
     let mut air = 100;
     let mut change = None;
     for tick in 0..dt {
         g.tick(farcraft::benchmark::wade(tick));
         let p = g.player;
-        writeln!(
-            trace,
-            "{} {} {} {} {} {} {} {}",
-            g.ticks,
-            p.base[0],
-            p.base[1],
-            p.pos[0].to_bits(),
-            p.pos[1].to_bits(),
-            p.pos[2].to_bits(),
-            p.yaw.to_bits(),
-            p.pitch.to_bits()
-        )
-        .unwrap();
+        record(g, &mut trace);
         air = air.min(g.life.breath);
         // After resurfacing there is a full second of open water before
         // the shore step. No repeated launches, even during the return.
@@ -181,7 +218,7 @@ fn let_go_before_the_last_step() {
 
 #[test]
 fn islands_are_stationary_and_reversible() {
-    for place in ["coast", "tank"] {
+    for place in ["coast", "tank", "east", "west"] {
         let g = island(place);
         let mut sim = Game::new(g.terrain);
         save::decode(&save::encode(&g, 1))
