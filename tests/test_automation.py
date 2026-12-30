@@ -307,6 +307,19 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 check_cart_path(path, seats, mode)
 
+    def test_detail_reserve_requires_releasing_far_vertices(self):
+        from check_restore import pressure_metrics
+        counts = [169, 0, 8409696, 0, 169, 262803]
+        saved = ("FC RESTORE reserve 0 169 0 4000000 4100000\n"
+                 "FC RESERVE 1 233928\nFC DETAIL 8409696 0 169 262803 0\nFC EXIT\n")
+        self.assertEqual(list(pressure_metrics(saved, "reserve", counts)[:6]), counts)
+        for bad in ["FC RESERVE 1 739328", "FC RESERVE 0 233928", "FC RESERVE 0 739328", ""]:
+            with self.assertRaises(ValueError):
+                pressure_metrics(saved.replace("FC RESERVE 1 233928", bad), "reserve", counts)
+        over = (8 << 20) + (448 << 10) + 1
+        with self.assertRaises(ValueError):
+            pressure_metrics(saved.replace("8409696", str(over)), "reserve", counts[:2]+[over]+counts[3:])
+
     def test_mesh_pressure_checks_pc_counts_footprints_and_capacity(self):
         from check_restore import pressure_metrics
         fixture = ("FC RESTORE planned 0 168 1 4000000 4100000\n"

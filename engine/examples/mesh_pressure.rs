@@ -3,7 +3,7 @@ use farcraft::{
     play::Game,
     save,
     simulation::Mode,
-    stream::{Allocation, Stream},
+    stream::{Allocation, Stream, DETAIL_LIMIT},
     terrain::Terrain,
 };
 
@@ -39,13 +39,27 @@ fn generate(g: &Game, budget: usize, pack: Allocation) -> Stream {
     s
 }
 
+fn reserved(g: &Game) -> Stream {
+    let mut s = Stream::new(g.terrain, 6, DETAIL_LIMIT);
+    s.allocation = Plan;
+    s.focus([0, 0], [0., -1.], [0.; 2]);
+    s.preload_balanced(&g.edits, |_, _| {});
+    s
+}
+
 fn main() {
     if let Some(output) = std::env::args().nth(1) {
         let n = std::env::args().nth(2).unwrap().parse().unwrap();
-        assert!(matches!(n, 96 | 128 | 175 | 192));
+        assert!(matches!(n, 96 | 128 | 175 | 192 | 224));
         let g = world(n);
-        for pack in [Grow, Pack, Plan] {
-            let s = generate(&g, 8 << 20, pack);
+        let compare_reserve = std::env::args().nth(3).as_deref() == Some("--reserve");
+        let cases = if compare_reserve {
+            &[Some(Plan), None][..]
+        } else {
+            &[Some(Grow), Some(Pack), Some(Plan)][..]
+        };
+        for &pack in cases {
+            let s = pack.map_or_else(|| reserved(&g), |a| generate(&g, DETAIL_LIMIT, a));
             let quads: usize = s.slots.iter().map(|slot| slot.mesh.quads()).sum();
             println!(
                 "{} {} {} {} {} {}",
@@ -145,6 +159,53 @@ fn moving_back_into_a_dense_island_reuses_only_valid_chunks() {
             assert_eq!(a.key, b.key);
             assert_eq!(a.rim, b.rim);
             assert!(a.mesh.vertices == b.mesh.vertices);
+        }
+    }
+}
+
+#[test]
+fn dense_grid_reserve_stays_within_the_combined_budget() {
+    use farcraft::{lod::Horizon, stream::GRID_RESERVE};
+    let original = Horizon::new(512).bytes();
+    let shared = Horizon::shared_grid(512).bytes();
+    assert!(shared + GRID_RESERVE < original);
+    for n in [0, 175, 192, 224] {
+        let g = world(n);
+        let mut s = reserved(&g);
+        assert_eq!(s.uses_grid_reserve(), n >= 192);
+        let far = if s.uses_grid_reserve() {
+            shared
+        } else {
+            original
+        };
+        assert!(s.stats.peak + far <= DETAIL_LIMIT + original);
+        assert_eq!(s.stats.rejected != 0, n == 224);
+        assert_eq!(s.detail_limited, n == 224);
+        assert!(s.stats.peak <= DETAIL_LIMIT + GRID_RESERVE);
+        let reference = generate(&g, 32 << 20, Grow);
+        for (a, b) in s.slots.iter().zip(&reference.slots) {
+            if a.key.is_none() {
+                assert_eq!(n, 224);
+                continue;
+            }
+            assert_eq!(a.key, b.key);
+            assert_eq!(a.rim, b.rim);
+            assert!(a.mesh.vertices == b.mesh.vertices);
+        }
+        if n == 192 {
+            assert!(s
+                .retain_natural(g.terrain, [0, 0], &g.edits, &g.edits)
+                .is_none());
+            for center in [[1, 0], [-2, -1], [0, 0]] {
+                s.focus(center, [0., -1.], [0.; 2]);
+                s.preload_batch(&g.edits, usize::MAX, |_, _| {});
+                assert_eq!(s.stats.rejected, 0);
+                assert!(s.bytes() + shared <= DETAIL_LIMIT + original);
+            }
+            for (a, b) in s.slots.iter().zip(&reference.slots) {
+                assert_eq!(a.key, b.key);
+                assert!(a.mesh.vertices == b.mesh.vertices);
+            }
         }
     }
 }

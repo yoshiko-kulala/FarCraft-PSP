@@ -175,7 +175,18 @@ impl Scene {
     }
     pub unsafe fn preload_with(&mut self, t: Terrain, center: Key, r: i32, edits: &Edits) {
         self.begin_preload(t, center, r);
-        self.load_chunks(edits, usize::MAX);
+        // begin_preload retired the old horizon. Keep the ordinary terrain
+        // layout unless the detailed meshes actually need the reserve.
+        if r == 6 && grid_reserve_enabled() {
+            self.stream
+                .as_mut()
+                .unwrap()
+                .preload_balanced(edits, |s, i| {
+                    detail_upload(&mut self.copies, s, i);
+                });
+        } else {
+            self.load_chunks(edits, usize::MAX);
+        }
     }
     fn reset_overlays(&mut self) {
         self.edit_started = None;
@@ -200,6 +211,11 @@ impl Scene {
             return None;
         }
         let kept = stream.retain_natural(t, center, old, new)?;
+        // No useful detail to reuse. A cold load can borrow the grid
+        // reserve without a second pass through a dense island.
+        if kept == 0 && retain_far && grid_reserve_enabled() {
+            return None;
+        }
         let far = if retain_far {
             self.horizon.take()
         } else {
@@ -213,7 +229,7 @@ impl Scene {
     pub unsafe fn begin_preload(&mut self, t: Terrain, center: Key, r: i32) {
         self.stream = None;
         self.reset_overlays();
-        let mut stream = Stream::new(t, r, 8 << 20);
+        let mut stream = Stream::new(t, r, farcraft::stream::DETAIL_LIMIT);
         use farcraft::stream::Allocation;
         let allocation = match option_env!("FC_RESTORE_TRIAL") {
             Some("off") if crate::SCENE == "play" && env!("PV_LINK") == "0" => {
@@ -223,7 +239,7 @@ impl Scene {
         };
         stream.allocation = match allocation {
             Some("packed") => Allocation::Pack,
-            Some("planned") => Allocation::Plan,
+            Some("planned" | "reserve") => Allocation::Plan,
             _ => Allocation::Grow,
         };
         if crate::RENDER == "occlusion" {
@@ -278,7 +294,9 @@ impl Scene {
     }
     pub unsafe fn extend(&mut self, distance: i32, cull: bool) {
         self.cull = cull;
-        let mut h = if crate::RENDER == "gridfar" {
+        let reserved = self.stream.as_ref().unwrap().uses_grid_reserve();
+        debug_assert!(!reserved || distance == 512 && grid_reserve_enabled());
+        let mut h = if crate::RENDER == "gridfar" || reserved {
             Horizon::shared_grid(distance)
         } else if crate::RENDER == "tileedges" && cull {
             Horizon::tile_edges(distance, self.stream.as_ref().unwrap().terrain)
@@ -811,7 +829,7 @@ impl Scene {
                     while bits != 0 {
                         let begin = bits.trailing_zeros() as usize;
                         let len = (bits >> begin).trailing_ones() as usize;
-                        if crate::RENDER == "gridfar" {
+                        if h.grid.is_some() {
                             submit(patch, 0, false, Some((begin, len)));
                         } else {
                             submit(
@@ -886,6 +904,16 @@ impl Scene {
                     * size_of::<FarVertex>()
             })
     }
+}
+
+fn grid_reserve_enabled() -> bool {
+    env!("PV_LINK") == "0"
+        && crate::SCENE == "play"
+        && crate::RENDER == "stable"
+        && option_env!("FC_ROOM_TRACE") != Some("1")
+        && (option_env!("FC_RESTORE_TRIAL") == Some("reserve")
+            || (option_env!("FC_RESTORE_TRIAL") == Some("off")
+                && option_env!("FC_MESH_ALLOC") == Some("reserve")))
 }
 
 // Publish only on the next call to update, after the GE fence. Keep

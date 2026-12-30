@@ -57,7 +57,9 @@ If you see BACKUP LOADED   COPY ONLY, one generation could not be read safely. S
 
 On the next launch select WORLD, choose a slot with ← / → and press × twice. Loading discards unsaved changes. The demo keeps two generations in `PSP/FARCRAFT_DEV/` on internal storage when available, otherwise on the memory stick. Each of the three slots has its own two generations. In WORLD, press △ to cycle through six seeds and □ twice to start in an empty slot. Save to keep the new island. The current limit is 65,536 changed cells.
 
-If `DETAIL LIMIT` appears, some nearby chunks may show older or lower-detail terrain. Your edits are still part of the world and can be saved. The warning clears when all nearby chunks are up to date. [Dense building tests](docs/benchmarks/optimization-history.md#密集した建築と頂点の確保量) show where this happens.
+When a saved island needs more than 8 MiB of nearby meshes, the game can share distant vertices and use up to 448 KiB of the savings for nearby terrain. The view still reaches 512 m. To compare the previous allocation, run `FC_MESH_ALLOC=planned ./tools/setup/demo.sh 7`.
+
+If `DETAIL LIMIT` appears, some nearby chunks may show older or lower-detail terrain. Your edits are still part of the world and can be saved. The warning clears when all nearby chunks are up to date. [Dense building tests](docs/benchmarks/optimization-history.md#密集した島で遠景の容量を詳細地形に回す) show where this happens.
 
 When you reload a nearby save in solo play, FarCraft can reuse natural terrain from the same seed and generator. It rebuilds the borders, edited areas and distant structures. [PPSSPP comparisons](docs/benchmarks/optimization-history.md#同じ島の遠景を保持する) cover five saves.
 

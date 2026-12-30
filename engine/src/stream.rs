@@ -6,6 +6,10 @@ use crate::{
 };
 use alloc::vec::Vec;
 pub type Key = [i32; 2];
+pub const DETAIL_LIMIT: usize = 8 << 20;
+// A 512 m shared horizon frees 505,400 vertex bytes. Keep headroom
+// for the additional index table and metadata, including on 64-bit hosts.
+pub const GRID_RESERVE: usize = 448 << 10;
 pub fn key(x: i32, z: i32) -> Key {
     [x.div_euclid(16), z.div_euclid(16)]
 }
@@ -71,6 +75,7 @@ pub struct Stream {
     preview: bool,
     job: Option<Job>,
     limit: usize,
+    grid_reserve: bool,
     direction: [i32; 2],
 }
 impl Stream {
@@ -96,6 +101,7 @@ impl Stream {
             preview: false,
             job: None,
             limit,
+            grid_reserve: false,
             direction: [99, 99],
         }
     }
@@ -250,6 +256,7 @@ impl Stream {
             || self.occlusion.is_some()
             || self.job.is_some()
             || !self.queue.is_empty()
+            || self.grid_reserve
             || self.stats.rejected != 0
             || self
                 .slots
@@ -297,6 +304,24 @@ impl Stream {
         Some(kept)
     }
 
+    /// Cold 13x13 load only. The old horizon must already have been
+    /// released. If the reserve is used the caller must build a shared
+    /// 512 m horizon for the entire lifetime of this stream.
+    pub fn preload_balanced(&mut self, edits: &Edits, upload: impl FnMut(&Self, usize)) {
+        assert!(
+            self.radius == 6
+                && self.limit == DETAIL_LIMIT
+                && self.stats.generated == 0
+                && !self.preview
+                && self.slots.iter().all(|s| s.key.is_none())
+        );
+        self.grid_reserve = true;
+        self.preload_batch(edits, usize::MAX, upload);
+        self.grid_reserve = self.stats.peak > self.limit;
+    }
+    pub fn uses_grid_reserve(&self) -> bool {
+        self.grid_reserve
+    }
     /// Prepare up to count whole chunks on a newly focused, non-predictive
     /// stream. The caller may process new snapshots between batches and
     /// must mark changes since the first snapshot dirty before drawing.
@@ -483,7 +508,10 @@ impl Stream {
                     s.mesh = Mesh::default();
                 }
             }
-            if self.bytes() - self.slots[i].mesh.bytes() > self.limit {
+            // Preserve the original packing threshold and reclaim spare
+            // capacities before borrowing from the far vertex allocation.
+            let limit = self.limit + if self.grid_reserve { GRID_RESERVE } else { 0 };
+            if self.bytes() - self.slots[i].mesh.bytes() > limit {
                 self.work.mesh = Mesh::default();
                 self.detail_limited = true;
                 self.stats.rejected += 1;

@@ -963,7 +963,7 @@ pub unsafe fn run() {
                         // The old scene is still valid until Snapshot::restore
                         // replaces the world. Compare both edit maps here.
                         let mut kept = if !linked
-                            && !matches!(restore_trial, "full" | "packed" | "planned")
+                            && !matches!(restore_trial, "full" | "packed" | "planned" | "reserve")
                             && crate::RENDER == "stable"
                             && option_env!("FC_ROOM_TRACE") != Some("1")
                             && game.terrain == s.terrain
@@ -1038,7 +1038,17 @@ pub unsafe fn run() {
             if restore_trial == "far" {
                 writeln!(line, "FC HORIZON {far}").unwrap();
             }
-            if matches!(restore_trial, "full" | "packed" | "planned") {
+            if restore_trial == "reserve" {
+                let h = scene.horizon.as_ref().unwrap();
+                writeln!(
+                    line,
+                    "FC RESERVE {} {}",
+                    h.grid.is_some() as u8,
+                    h.geometry.len() * size_of::<farcraft::lod::FarVertex>()
+                )
+                .unwrap();
+            }
+            if matches!(restore_trial, "full" | "packed" | "planned" | "reserve") {
                 let stream = scene.stream.as_ref().unwrap();
                 let quads: usize = stream.slots.iter().map(|s| s.mesh.quads()).sum();
                 writeln!(

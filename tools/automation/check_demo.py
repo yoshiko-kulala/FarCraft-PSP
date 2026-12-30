@@ -169,7 +169,7 @@ def main():
         if "density" in groups:
             subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
                             str(ROOT / "engine/Cargo.toml"), "--example", "mesh_pressure"], cwd=ROOT, check=True)
-            for n in (175, 192):
+            for n in (175, 192, 224):
                 name = f"dense{n}"
                 root = Path(tmp) / name / "PSP"
                 base = root / "FARCRAFT_DEV"
@@ -190,7 +190,8 @@ def main():
                     raw = subprocess.check_output([ffmpeg, "-v", "error", "-i", dest / f"{name}-world.png",
                                                    "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
                                                    "-f", "rawvideo", "-"])
-                    limited = n == 192 or os.environ.get("FC_MESH_ALLOC") == "grow"
+                    allocation = os.environ.get("FC_MESH_ALLOC") or "reserve"
+                    limited = n == 224 or (n == 192 and allocation != "reserve") or allocation == "grow"
                     check_detail_warning(raw, limited)
                     print(name, "detail warning", limited, flush=True)
                 else:

@@ -41,8 +41,19 @@ def pressure_metrics(log, mode, reference):
         raise ValueError("incomplete pressure measurement")
     kept, built, rejected, loading, total = map(int, rows[0][1:])
     peak, packed, planned, quads, fallback = map(int, detail[0])
+    limit = 8 << 20
+    reserve = [line for line in log.splitlines() if line.startswith("FC RESERVE ")]
+    if mode == "reserve":
+        active = peak > limit
+        vertices = 81 if active else 256
+        if reserve != [f"FC RESERVE {int(active)} {361*vertices*8}"]:
+            raise ValueError("far buffer does not cover the detail reserve")
+        if active:
+            limit += 448 << 10
+    elif reserve:
+        raise ValueError("unexpected reserve on baseline")
     if (kept != 0 or min(built, rejected, packed, planned, quads) < 0 or built + rejected != 169 or not 0 < loading < total
-            or fallback != rejected or not 0 < peak <= 8 << 20
+            or fallback != rejected or not 0 < peak <= limit
             or [built, rejected, peak, packed, planned, quads] != reference):
         raise ValueError(f"load {rows}, detail {detail}, PC {reference}")
     return built, rejected, peak, packed, planned, quads, loading, total
@@ -90,9 +101,15 @@ def main():
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--far", action="store_true",
                         help="also compare reuse of the 512 m natural horizon")
-    parser.add_argument("--pressure", action="append", type=int, choices=(96, 128, 175, 192),
+    parser.add_argument("--reserve", action="store_true",
+                        help="compare planned meshes against borrowing space from a smaller far grid")
+    parser.add_argument("--pressure", action="append", type=int, choices=(96, 128, 175, 192, 224),
                         help="isolated blocks per chunk under an 8 MiB detail limit")
     args = parser.parse_args()
+    if args.reserve and not args.pressure:
+        parser.error("--reserve requires --pressure")
+    if not args.reserve and 224 in (args.pressure or []):
+        parser.error("use --reserve with 224")
     if args.pressure and (args.far or args.case):
         parser.error("--pressure has separate full, packed and planned builds")
     cases = args.case or CASES
@@ -108,9 +125,22 @@ def main():
             with TemporaryDirectory(dir=LOCAL) as tmp:
                 path = Path(tmp) / "initial.fcs"
                 rows = subprocess.check_output([ROOT / "engine/target/release/examples/mesh_pressure",
-                                                path, str(n)], text=True, cwd=ROOT)
-                control, packed, planned = [list(map(int, row.split())) for row in rows.splitlines()]
+                                                path, str(n), *(["--reserve"] if args.reserve else [])],
+                                               text=True, cwd=ROOT)
+                reference = [list(map(int, row.split())) for row in rows.splitlines()]
                 source = path.read_bytes()
+            if args.reserve:
+                planned, reserve = reference
+                if ((reserve[1] > 0) != (n == 224) or (planned[1] > 0) != (n >= 192)
+                        or (n >= 192 and reserve[1] >= planned[1])):
+                    raise ValueError("unexpected PC reserve coverage")
+                before = run(f"dense{n}", "planned", dest, source, planned)
+                after = run(f"dense{n}", "reserve", dest, source, reserve)
+                if not planned[1] and before != after:
+                    raise ValueError("reserve changed an island that fits")
+                print(n, sum(a != b for a, b in zip(before, after)), "different PNGs", flush=True)
+                continue
+            control, packed, planned = reference
             if ((packed[1] != 0) != (n == 192) or packed[1] > control[1]
                     or control[3:5] != [0, 0] or packed[3] == 0 or packed[4] != 0
                     or planned[:2] != packed[:2] or planned[4] == 0 or planned[5] != packed[5]):
