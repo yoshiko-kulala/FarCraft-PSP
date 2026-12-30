@@ -88,6 +88,19 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_coverage(row, True)
 
+    def test_channel_requires_two_separate_held_buttons(self):
+        from check_intake import stroke_starts
+        rows = [dict(tick=660+t, buttons=256 if 48 < t <= 84 else 512 if 135 < t <= 171 else 0)
+                for t in range(277)]
+        self.assertEqual(stroke_starts(rows), [48, 135])
+        # A missing swap carries the next input over two ticks.
+        self.assertEqual(stroke_starts(rows[:50] + rows[51:]), [48, 135])
+        for t, key in [(50, 0), (90, 768), (137, 256), (172, 512)]:
+            with self.assertRaises(ValueError):
+                stroke_starts(rows[:t] + [dict(rows[t], buttons=key)] + rows[t+1:])
+        with self.assertRaises(ValueError):
+            stroke_starts(rows[10:])
+
     def test_sea_pail_message_replaces_the_placement_hint_only_while_mining(self):
         from check_shore import check_pail_hint
         row = bytes.fromhex("ffdc80")*4 + bytes.fromhex("182332")*134
@@ -111,13 +124,19 @@ class AutomationTest(unittest.TestCase):
         trial = base + surf + "FC SEA REFILL\n"
         self.assertEqual(check_stage(trial, 4, True), 49368)
         pail = trial + "FC SEA PAIL\n"
-        self.assertEqual(check_stage(pail, 4, True, True), 49368)
+        self.assertEqual(check_stage(pail, 4, True, "sea"), 49368)
+        placed = pail + "FC WATER PAIL\n"
+        self.assertEqual(check_stage(placed, 4, True, "all"), 49368)
+        with self.assertRaises(ValueError):
+            check_stage(placed, 4, True, "sea")
+        with self.assertRaises(ValueError):
+            check_stage(pail, 4, True, "all")
         with self.assertRaises(ValueError):
             check_stage(pail, 4, True)
         with self.assertRaises(ValueError):
-            check_stage(trial, 4, True, True)
+            check_stage(trial, 4, True, "sea")
         with self.assertRaises(ValueError):
-            check_stage(base + surf + "FC SEA PAIL\n", 4, False, True)
+            check_stage(base + surf + "FC SEA PAIL\n", 4, False, "sea")
         with self.assertRaises(ValueError):
             check_stage(trial, 4)
         with self.assertRaises(ValueError):

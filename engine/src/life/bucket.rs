@@ -9,14 +9,14 @@ use crate::{
 };
 
 impl Game {
-    // Keep the reservoir test independent of the legacy mining rules for
-    // placed blocks. Even a source placed back at sea level has a node.
-    #[cfg(feature = "sea-pail")]
-    pub fn needs_sea_pail(&self, cell: crate::edit::Cell) -> bool {
-        !self.bag.creative
-            && self.block(cell) == WATER
-            && self.sim.node(cell).is_none()
-            && self.edits.get(cell).is_none()
+    /// The caller reads the current material once for both mining and HUD.
+    /// A source placed back at sea level has a node even without an edit.
+    pub fn requires_pail(&self, cell: crate::edit::Cell, material: u8) -> bool {
+        cfg!(feature = "sea-pail")
+            && !self.bag.creative
+            && material == WATER
+            && (cfg!(feature = "water-pail")
+                || (self.sim.node(cell).is_none() && self.edits.get(cell).is_none()))
     }
 
     // A bucket may draw from an open sea surface without creating a hole.
@@ -308,14 +308,14 @@ mod tests {
 
     #[cfg(feature = "sea-pail")]
     #[test]
-    fn only_unedited_sea_requires_a_pail_in_survival() {
+    fn existing_water_items_survive_both_survival_pail_trials() {
         let p = [24, 22, 8];
         let mut g = Game::new(Terrain::islands(8111));
         g.bag.creative = false;
         g.life.wear = 7;
         assert!(g.bag.add(WATER, 2));
         assert!(g.bag.add(BUCKET, 1));
-        assert!(g.needs_sea_pail(p));
+        assert!(g.requires_pail(p, g.block(p)));
         // A covered cell cannot refill, but is still part of the natural sea.
         assert!(g.modify(above(p), 3));
         assert!(!g.replenished_sea(p));
@@ -329,15 +329,24 @@ mod tests {
         assert_eq!(g.edits.get(p), None);
         let bytes = save::encode(&g, 2);
         save::decode(&bytes).unwrap().restore(&mut g);
-        assert!(!g.needs_sea_pail(p));
-        assert!(g.build_action(hit(p), 0));
-        assert_eq!(g.bag.count(WATER), 3);
-        assert_eq!(g.bag.count(BUCKET), 1);
-        assert_eq!(g.life.wear, 6);
+        if cfg!(feature = "water-pail") {
+            assert!(g.requires_pail(p, g.block(p)));
+            assert!(!g.build_action(hit(p), 0));
+            assert!(g.build_action(hit(p), BUCKET));
+            assert_eq!(g.bag.count(WATER_BUCKET), 1);
+            assert_eq!(g.bag.count(WATER), 2);
+            assert_eq!(g.life.wear, 7);
+        } else {
+            assert!(!g.requires_pail(p, g.block(p)));
+            assert!(g.build_action(hit(p), 0));
+            assert_eq!(g.bag.count(WATER), 3);
+            assert_eq!(g.bag.count(BUCKET), 1);
+            assert_eq!(g.life.wear, 6);
+        }
         assert_eq!(g.block(p), 0);
         let mut creative = Game::new(Terrain::islands(8111));
         creative.bag.creative = true;
-        assert!(!creative.needs_sea_pail(p));
+        assert!(!creative.requires_pail(p, creative.block(p)));
         assert!(creative.build_action(hit(p), 0));
         assert_eq!(creative.block(p), 0);
     }
@@ -386,6 +395,17 @@ mod tests {
             assert_eq!(g.hit.unwrap().cell, basin);
             for _ in 0..24 {
                 g.tick(pad(crate::input::L));
+            }
+            if cfg!(feature = "water-pail") {
+                assert!(g.mining.is_none());
+                assert_eq!(g.block(basin), WATER);
+                assert_eq!(g.bag.count(WATER), 0);
+                g.tick(pad(0));
+                press(&mut g, R);
+                assert_eq!(g.block(basin), 0);
+                assert_eq!(g.bag.count(WATER_BUCKET), 1);
+                assert_eq!(g.bag.count(BUCKET), 0);
+                return;
             }
             assert_eq!(g.block(basin), 0);
             assert_eq!(g.bag.count(WATER), n as u16);

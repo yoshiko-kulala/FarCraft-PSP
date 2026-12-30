@@ -103,8 +103,85 @@ fn replay(input: &[u8], liquid: u8, pour: bool, dt: u32, start: u32) -> Vec<u8> 
     save::encode(&g, if pour { 3 } else { 2 })
 }
 
+// The third generation contains the working pail and the source that the
+// player has already collected and poured back. Both trials start here.
+fn poured_channel() -> Vec<u8> {
+    let original = save::encode(&channel(WATER), 1);
+    let filled = replay(&original, WATER, false, 204, 75);
+    replay(&filled, WATER, true, 276, 51)
+}
+
+fn recover_poured(before: &[u8], dt: u32, left: u32, right: u32) -> Vec<u8> {
+    use farcraft::input::L;
+    let guarded = cfg!(feature = "water-pail");
+    let mut g = Game::new(Terrain::islands(7));
+    save::decode(before).unwrap().restore(&mut g);
+    g.paused = false;
+    assert_eq!(g.bag.bar[g.material], BUCKET);
+    check_flow(&g, WATER);
+    for t in 0..dt {
+        if t == left {
+            assert_eq!(g.hit.unwrap().cell, SOURCE);
+        }
+        if t == right {
+            assert_eq!(g.block(SOURCE), if guarded { WATER } else { 0 });
+            assert_eq!(g.bag.count(WATER), u16::from(!guarded));
+        }
+        let keys = if (left..left + 36).contains(&t) {
+            L
+        } else if (right..right + 36).contains(&t) {
+            R
+        } else {
+            0
+        };
+        g.tick(Input {
+            keys,
+            ..Input::default()
+        });
+        if guarded && keys == L {
+            assert!(g.mining.is_none());
+        }
+    }
+    check_flow(&g, 0);
+    assert_eq!(g.edit_count, 1);
+    assert_eq!(g.bag.count(WATER_BUCKET), u16::from(guarded));
+    assert_eq!(g.bag.count(BUCKET), u16::from(!guarded));
+    assert_eq!(g.bag.count(WATER), u16::from(!guarded));
+    save::encode(&g, 4)
+}
+
+#[test]
+fn mining_then_scooping_a_returned_source_only_gives_one_drop() {
+    let bytes = recover_poured(&poured_channel(), 276, 45, 135);
+    let mut game = Game::new(Terrain::islands(7));
+    save::decode(&bytes).unwrap().restore(&mut game);
+    assert!(save::encode(&game, 4) == bytes);
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args[0] == "--placed" {
+        let original = poured_channel();
+        if args.len() == 2 {
+            let mut file = std::fs::File::create_new(&args[1]).unwrap();
+            std::io::Write::write_all(&mut file, &original).unwrap();
+        } else {
+            assert_eq!(args.len(), 5);
+            assert_eq!(std::fs::read(&args[1]).unwrap(), original);
+            let stored = std::fs::read(&args[2]).unwrap();
+            let dt = save::decode(&stored).unwrap().ticks - save::decode(&original).unwrap().ticks;
+            assert!(dt.abs_diff(276) <= 6);
+            let expected = recover_poured(
+                &original,
+                dt,
+                args[3].parse().unwrap(),
+                args[4].parse().unwrap(),
+            );
+            assert!(expected == stored);
+            println!("placed source, {dt} ticks, exact {} bytes", stored.len());
+        }
+        return;
+    }
     let liquid = match args[0].as_str() {
         "water" => WATER,
         "lava" => LAVA,

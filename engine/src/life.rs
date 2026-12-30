@@ -264,8 +264,7 @@ impl Game {
             if matches!(m, 0 | crate::motion::HEAD | crate::motion::OPEN) {
                 return false;
             }
-            #[cfg(feature = "sea-pail")]
-            if m == crate::fluid::WATER && self.needs_sea_pail(cell) {
+            if self.requires_pail(cell, m) {
                 return false;
             }
             let recovered = match m {

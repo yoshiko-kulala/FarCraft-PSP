@@ -439,12 +439,7 @@ impl Game {
     }
     fn dig(&mut self, cell: edit::Cell) -> bool {
         let material = self.block(cell);
-        #[cfg(feature = "sea-pail")]
-        if material == crate::fluid::WATER && self.needs_sea_pail(cell) {
-            self.mining = None;
-            return false;
-        }
-        if self.full_drop(material).is_some() {
+        if self.requires_pail(cell, material) || self.full_drop(material).is_some() {
             self.mining = None;
             return false;
         }
