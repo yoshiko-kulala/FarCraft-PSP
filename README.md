@@ -70,7 +70,7 @@ FLIGHT TEST runs a separate five-second route at 200 m altitude and 30 m/s with 
 
 Turn grass and soil into irrigated fields, then link harvesters to collection pipes. Power gates and movable blocks with traces, timers and pressure plates. Cargo carts shuttle items between chests. Tuft and Keel leave plumes for a sail. Choose survival to mine, refine ore, craft gear, eat and set a camp. In creative mode you can fly freely and build without spending resources.
 
-In survival, use a CAMP to set your return point. If it becomes blocked, the game looks for nearby dry ground. After a death, follow RECOVER to collect your items. A second death preserves the first collection point. Make room in your backpack if some items stay behind.
+In survival, use a CAMP to set your return point. If it becomes blocked, the game looks for nearby dry ground. If lava covers the surrounding area, you respawn farther away. After a death, follow RECOVER to collect your items. A second death preserves the first collection point. Make room in your backpack if some items stay behind.
 
 | Action | Controls |
 |---|---|

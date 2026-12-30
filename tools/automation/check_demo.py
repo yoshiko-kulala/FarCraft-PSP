@@ -186,7 +186,7 @@ def ascent_route(script, buttons, screens, prefix):
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln", "sorting")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln", "sorting")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     islands = ("7", "73", "971", "3419", "8111", "54321")
@@ -648,6 +648,7 @@ def main():
             root = Path(tmp) / "PSP"
         for fixture, labels in (
             ("flooded_camp", ("flood-load", "lava-fall", "safe-bank", "flood-save")),
+            ("lava_basin", ("basin-load", "basin-escape", "basin-bank", "basin-save")),
             ("rescue", ("rescue-load", "descent", "respawn", "rescue-save")),
             ("turnout", ("fork-load", "fork-north", "fork-back", "fork-saved")),
             ("wagon", ("wagon-load", "wagon-full", "wagon-replaced", "wagon-saved")),

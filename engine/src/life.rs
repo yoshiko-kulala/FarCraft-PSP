@@ -484,6 +484,77 @@ impl Game {
         self.life.hp = self.life.hp.saturating_sub(amount);
         self.life.cooldown = 5;
     }
+    // Only needed if the entire home tile, including its apron, is hot.
+    // Lava and its flow are dynamic nodes. Even at capacity there are
+    // more columns in this square than there can be lava cells.
+    #[inline(never)]
+    fn escape_lava(&self, [cx, _, cz]: Cell) -> Option<crate::simulation::Player> {
+        use crate::terrain::{HEIGHT, LIMIT};
+        const WIDTH: usize = 65;
+        const WORDS: usize = (WIDTH * WIDTH).div_ceil(32);
+        const { assert!(WIDTH * WIDTH > MAX_NODES) }
+        let low = |v: i32| (v - WIDTH as i32 / 2).clamp(-LIMIT, LIMIT + 1 - WIDTH as i32);
+        let (left, top) = (low(cx), low(cz));
+        let bit = |x: i32, z: i32| {
+            let i = z as usize * WIDTH + x as usize;
+            (i / 32, 1u32 << (i % 32))
+        };
+        let mut hot = [0u32; WORDS];
+        let mut near = [0u32; WORDS];
+        let last = WIDTH as i32 - 1;
+        // Include sources just outside the search square. Prefer a buffer
+        // beyond the three horizontal steps of a strength-four source.
+        for change in &self.edits.0 {
+            if !crate::fluid::hot(change.material) {
+                continue;
+            }
+            let [x, _, z] = change.cell;
+            let (u, v) = (x - left, z - top);
+            if (0..=last).contains(&u) && (0..=last).contains(&v) {
+                let (word, mask) = bit(u, v);
+                hot[word] |= mask;
+            }
+            for row in (v - 3).max(0)..=(v + 3).min(last) {
+                for col in (u - 3).max(0)..=(u + 3).min(last) {
+                    let (word, mask) = bit(col, row);
+                    near[word] |= mask;
+                }
+            }
+        }
+        let mut best = None;
+        for v in 0..=last {
+            for u in 0..=last {
+                let (word, mask) = bit(u, v);
+                if hot[word] & mask != 0 {
+                    continue;
+                }
+                let (x, z) = (left + u, top + v);
+                let rank = (
+                    near[word] & mask != 0,
+                    x.abs_diff(cx) + z.abs_diff(cz),
+                    z,
+                    x,
+                );
+                if best.is_none_or(|previous| rank < previous) {
+                    best = Some(rank);
+                }
+            }
+        }
+        let (_, _, z, x) = best?;
+        let column = self.terrain.column(x, z);
+        let y = (0..HEIGHT).rev().find(|&y| {
+            let m = self.edits.get([x, y, z]).unwrap_or_else(|| column.block(y));
+            m != 0 && m != crate::motion::OPEN
+        })?;
+        Some(crate::simulation::Player::on_ground(
+            chunk([x, y, z]),
+            [
+                x.rem_euclid(16) as f32 + 0.5,
+                y as f32 + 1.,
+                z.rem_euclid(16) as f32 + 0.5,
+            ],
+        ))
+    }
     fn die(&mut self) {
         if let Some(b) = self.rider() {
             self.board(b.cell);
@@ -532,6 +603,11 @@ impl Game {
                 base,
             )
         };
+        if crate::fluid::hot(self.block(below(p.xyz()))) {
+            if let Some(safe) = self.escape_lava(p.xyz()) {
+                p = safe;
+            }
+        }
         p.sensitivity = self.player.sensitivity;
         self.player = p;
         self.sprint.end_flight();
@@ -670,6 +746,45 @@ mod damage {
         g.die();
         assert_eq!(g.life.grave, [0; 3]);
     }
+    #[test]
+    fn lava_escape_finds_a_valid_column_even_at_capacity_and_map_edges() {
+        use crate::{fluid::LAVA, terrain::LIMIT};
+        for sign in [-1, 1] {
+            let edge = sign * LIMIT;
+            let mut g = Game::new(Terrain::islands(7));
+            // Cover 64 x 64 columns in the corner. None of the remaining
+            // columns can have a three-block margin from the pool.
+            for z in 0..64 {
+                for x in 0..64 {
+                    let cell = [edge - sign * x, 80, edge - sign * z];
+                    assert!(g.replace(cell, LAVA, 0));
+                }
+            }
+            assert_eq!(g.sim.nodes, MAX_NODES);
+            let p = g.escape_lava([edge, 81, edge]).unwrap();
+            let [x, _, z] = p.xyz();
+            assert!(x.abs() <= LIMIT && z.abs() <= LIMIT);
+            assert_eq!((x - edge).abs() + (z - edge).abs(), 64);
+            assert_eq!(p.base, chunk(p.xyz()));
+            assert!(!crate::fluid::hot(g.block(below(p.xyz()))));
+            assert_eq!(g.block(p.xyz()), 0);
+            assert_eq!(g.block(above(p.xyz())), 0);
+        }
+    }
+
+    #[test]
+    fn lava_escape_checks_flows_at_negative_coordinates_and_open_gates() {
+        let mut g = Game::new(Terrain::islands(7));
+        // A source on the negative side must exclude candidate columns
+        // even in a different chunk. An open gate cannot support the feet.
+        assert!(g.replace([-1, 80, -2], crate::fluid::MOLTEN, 0));
+        assert!(g.modify([-1, 76, -6], 3));
+        assert!(g.edits.set(g.terrain, [-1, 84, -6], crate::motion::OPEN));
+        let p = g.escape_lava([-1, 81, -2]).unwrap();
+        assert_eq!(p.xyz(), [-1, 77, -6]);
+        assert_eq!(p.base, [-1, -1]);
+    }
+
     #[test]
     fn landing_costs_health() {
         let mut g = Game::new(Terrain::islands(7));
