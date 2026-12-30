@@ -117,7 +117,7 @@ impl Game {
             let m = self.block(q);
             if liquid(m) && hot(m) != lava {
                 let rock = if lava { p } else { q };
-                if self.player.overlaps(rock) || !self.replace(rock, 12, 0) {
+                if self.player.overlaps(rock) || self.other_at(rock) || !self.replace(rock, 12, 0) {
                     self.sim.schedule(p, 1);
                 }
                 return;

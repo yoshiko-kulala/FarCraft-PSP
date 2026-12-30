@@ -723,7 +723,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     line.clear();
     writeln!(line, "FC ROOM END {count} EDITS {seen}").unwrap();
     emit(line);
-    g.visitors.clear();
+    g.clear_peers();
     g.paused = true;
     g.panel = false;
     g.selected = 0;

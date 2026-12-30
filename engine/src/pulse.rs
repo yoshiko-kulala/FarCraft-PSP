@@ -72,6 +72,12 @@ impl Game {
             .unwrap_or(0)
     }
     pub fn other_at(&self, p: Cell) -> bool {
+        if !self.peer_bounds.is_empty() {
+            return self
+                .peer_bounds
+                .iter()
+                .any(|(lo, hi)| (0..3).all(|i| (lo[i]..=hi[i]).contains(&p[i])));
+        }
         self.visitors.iter().any(|&v| p == v || p == above(v))
     }
     pub fn occupied(&self, p: Cell) -> bool {

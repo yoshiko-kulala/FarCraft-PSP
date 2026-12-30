@@ -308,4 +308,34 @@ mod tests {
             assert_eq!(p.mode, Mode::Walk);
         }
     }
+
+    #[test]
+    fn guest_straddling_chunk_edge_blocks_rock_until_leaving() {
+        let mut g = island();
+        let mut h = Host::team();
+        let mut c = Client::team();
+        let mut view = island();
+        sync(&mut h, &mut g, &mut c, &mut view, 0, 0);
+        let v = h.seats[0].visitor.as_mut().unwrap();
+        v.player.pos[0] = 0.05;
+        assert_eq!(v.player.xyz(), [0, 81, -2]);
+        let rock = [-1, 82, -2];
+        assert!(v.player.overlaps(rock));
+        assert!(g.replace(rock, crate::fluid::LAVA, 0));
+        assert!(g.replace(above(rock), crate::fluid::WATER, 0));
+        g.ticks = 5;
+        h.tick(&mut g, Input::default());
+        assert_eq!(g.block(rock), crate::fluid::LAVA);
+        assert!(g.other_at(rock));
+        assert!(!g.modify([-1, 81, -2], 3));
+        sync(&mut h, &mut g, &mut c, &mut view, 0, 0);
+        assert_eq!(view.block(rock), crate::fluid::LAVA);
+        h.leave(0);
+        for _ in 0..6 {
+            h.tick(&mut g, Input::default());
+        }
+        assert_eq!(g.block(rock), 12);
+        assert!(!g.other_at(rock));
+        assert!(save::decode(&save::encode(&g, 1)).is_ok());
+    }
 }

@@ -149,6 +149,20 @@ fn arrival(g: &Game, id: usize) -> Player {
     p
 }
 
+impl Game {
+    pub fn clear_peers(&mut self) {
+        self.visitors.clear();
+        self.peer_bounds.clear();
+    }
+    fn peers(&mut self, players: impl Iterator<Item = Player>) {
+        self.clear_peers();
+        for p in players {
+            self.visitors.push(p.xyz());
+            self.peer_bounds.push(p.bounds(p.pos));
+        }
+    }
+}
+
 impl Host {
     pub fn team() -> Self {
         Self {
@@ -279,8 +293,7 @@ impl Host {
         }
         let previous = g.ticks;
         self.frames = self.frames.wrapping_add(1);
-        g.visitors.clear();
-        g.visitors.extend(self.poses().map(|p| p.xyz()));
+        g.peers(self.poses());
         let local = if g.visitors.is_empty() {
             BuildView::Local
         } else {
@@ -346,23 +359,19 @@ impl Host {
                 }
             }
         }
-        g.visitors.clear();
-        g.visitors.extend(self.poses().map(|p| p.xyz()));
+        g.peers(self.poses());
     }
     fn update_visitors(&mut self, g: &Game, i: usize) {
-        let mut other = core::mem::take(&mut self.seats[i].visitor.as_mut().unwrap().visitors);
-        other.clear();
-        let others = core::iter::once(g.player.xyz()).chain(
-            self.seats.iter().enumerate().filter_map(|(j, s)| {
-                if j != i {
-                    s.visitor.as_ref().map(|v| v.player.xyz())
-                } else {
-                    None
-                }
-            }),
-        );
-        other.extend(others);
-        self.seats[i].visitor.as_mut().unwrap().visitors = other;
+        let (left, rest) = self.seats.split_at_mut(i);
+        let (seat, right) = rest.split_first_mut().unwrap();
+        let others = left
+            .iter()
+            .chain(right.iter())
+            .filter_map(|s| s.visitor.as_ref().map(|v| v.player));
+        seat.visitor
+            .as_mut()
+            .unwrap()
+            .peers(core::iter::once(g.player).chain(others));
     }
     pub fn reply(&mut self, g: &mut Game, id: usize, mut r: &[u8]) -> Option<Vec<u8>> {
         if self.team == g.bag.creative || !self.accepts(r) {
@@ -731,6 +740,7 @@ impl Client {
         g.hit = g.crosshair();
         g.pending = pending;
         g.paused = false;
+        g.peer_bounds.clear();
         g.visitors = visitors;
         g.visitor = true;
         g.panel = panel;

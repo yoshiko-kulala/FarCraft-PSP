@@ -120,7 +120,7 @@ impl Player {
         let [x, y, z] = self.pos.map(|f| libm::floorf(f) as i32);
         [self.base[0] * 16 + x, y, self.base[1] * 16 + z]
     }
-    fn bounds(&self, [x, y, z]: [f32; 3]) -> ([i32; 3], [i32; 3]) {
+    pub(crate) fn bounds(&self, [x, y, z]: [f32; 3]) -> ([i32; 3], [i32; 3]) {
         let to_world = |a: f32, b: f32, c: f32| {
             [
                 self.base[0] * 16 + libm::floorf(a) as i32,

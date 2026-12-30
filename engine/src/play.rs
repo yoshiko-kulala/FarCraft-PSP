@@ -82,6 +82,8 @@ const MENU: usize = 7;
 pub struct Game {
     pub(crate) ride_motion: Option<crate::rail::Motion>,
     pub visitors: Vec<edit::Cell>,
+    // Host-side bounds, refreshed once per seat. Wire positions remain integral.
+    pub(crate) peer_bounds: Vec<(edit::Cell, edit::Cell)>,
     pub visitor: bool,
     pub sprint: crate::flight::Sprint,
     pub life: crate::life::Life,
@@ -135,6 +137,7 @@ impl Game {
         Self {
             terrain: t,
             visitors: Vec::new(),
+            peer_bounds: Vec::new(),
             ride_motion: None,
             visitor: false,
             sim: Default::default(),
