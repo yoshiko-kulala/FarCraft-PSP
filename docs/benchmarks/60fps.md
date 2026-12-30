@@ -298,3 +298,27 @@ python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
 ## 通常版の密集した島
 
 [詳細チャンクの復帰と送信面数](optimization-history.md#同じ構造を繰り返す島の詳細地形)は 30 fps を目標とする通常版の PPSSPP 比較。領域は 13×13 と 512 m で固定。3 秒間の旋回は実際のボタン操作で、処理時間によって角度がずれる。視点を固定する検査を分けている。画面交換回数を VSync ごとの新規表示の証明に使わない。実機の Balanced 59.94 fps は未達。
+
+## 接続面の並びを保った部分更新
+
+[設計](../research/psp-rendering.md#接続面の並びを保った部分更新)と[数値](optimization-history.md#接続面の並びを保った部分更新)。比較版は `--renderer splice`、通常版は `--renderer stable`。同じ条件の実行で作られた result.json を含むディレクトリを before と after に渡す。録画の left と right には各録画のディレクトリを渡す。
+
+```bash
+source tools/setup/env.sh
+cargo test --release --locked --manifest-path engine/Cargo.toml --lib spliced_seams
+for renderer in stable splice
+do
+    for route in high coast
+    do
+        python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode "$route" --renderer "$renderer" --duration 3 --capture
+        python3 tools/automation/record.py "$route" --renderer "$renderer" --duration 3 --keep-source
+    done
+    python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode coast --terrain extreme --renderer "$renderer" --duration 3 --capture
+    python3 tools/automation/run_benchmark.py --target ppsspp --scenario build --renderer "$renderer" --duration 3 --capture
+    python3 tools/automation/record.py build --renderer "$renderer" --duration 3 --keep-source
+done
+python3 tools/automation/compare.py "$before" "$after" --check-splice --out results/reports/splice.html
+python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
+```
+
+建築は同じ 2 試行に対して `--check-building` でも検査する。メモリ上の保存と復元、編集回数を調べる。

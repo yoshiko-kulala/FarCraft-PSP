@@ -71,6 +71,22 @@ def culling_issues(a, b, before, after, *, same_draws=False):
     return issues
 
 
+def splice_issues(a, b, before, after):
+    """Keep the exact reference draw stream while allowing smaller dirty ranges."""
+    issues = culling_issues(a, b, before, after)
+    for key in ("sum_faces", "sum_vertices", "sum_calls", "matrix_sets", "texture_sets",
+                "peak_fallback", "peak_pending", "tiles", "vertex_bytes", "index_bytes"):
+        if a[key] != b[key] and key not in issues:
+            issues.append(key)
+    if not 0 < b["writeback_bytes"] <= a["writeback_bytes"]:
+        issues.append("writeback_bytes")
+    if b["center_misses"] or b["rejected"] or b["sum_calls"] <= 0:
+        issues.append("incomplete terrain")
+    if b["lod_bytes"] > a["lod_bytes"] + 2048:
+        issues.append("seam scratch")
+    return issues
+
+
 def grid_issues(a, b, before, after):
     """Identical triangle submission, with fewer distinct far vertices."""
     issues = culling_issues(a, b, before, after)
@@ -119,6 +135,8 @@ def main():
                         help="require equal PPSSPP draw, state and upload counts as well as final PNG")
     checks.add_argument("--check-culling", action="store_true",
                         help="also compare PPSSPP simulation, mesh counts and final PNG")
+    checks.add_argument("--check-splice", action="store_true",
+                        help="require equal PPSSPP draws and final PNG with no additional cache writes")
     checks.add_argument("--check-grid", action="store_true",
                         help="require unchanged PPSSPP geometry, reduced vertex storage and identical final PNG")
     checks.add_argument("--check-building", action="store_true",
@@ -126,6 +144,9 @@ def main():
     args = parser.parse_args()
     (a, first), (b, last) = map(read, (args.before, args.after))
     issues = regressions(a, b)
+    if args.check_splice:
+        issues += splice_issues(a, b, (args.before / "screen.png").read_bytes(),
+                                (args.after / "screen.png").read_bytes())
     if args.check_grid:
         issues += grid_issues(a, b, (args.before / "screen.png").read_bytes(),
                               (args.after / "screen.png").read_bytes())
@@ -171,6 +192,8 @@ def main():
     report.append("</table>")
     if args.check_same_draws:
         report.append("<p>終点の PNG、地形の補完と生成待ち、描画回数、面、頂点、状態変更、書き戻し量の一致を検査。途中の画像は録画から別に比較する。</p>")
+    elif args.check_splice:
+        report.append("<p>終点の PNG、地形と描画量、状態変更、書き戻し量の増加がないことを検査。接続面の作業領域は 2 KiB まで。</p>")
     elif args.check_culling:
         report.append("<p>最終画像とシミュレーション、送信する地形の量を検査。途中の画像は別途比較する。</p>")
     report.append("<p>" + ("要確認　" + html.escape(", ".join(issues)) if issues else "検査合格") + "</p>")

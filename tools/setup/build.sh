@@ -19,11 +19,14 @@ fi
 export FC_CLIP=${FC_CLIP:-standard}
 [[ $FC_CLIP == standard || ( $FC_CLIP =~ ^(ge|overlap)$ && $target == ppsspp && $language == rust ) ]] || exit 2
 export FC_RENDER=${FC_RENDER:-stable} FC_BUDGET=${FC_BUDGET:-14}
-[[ $FC_RENDER =~ ^(stable|carts|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|crop|window|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|tileedges|gridfar|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
+[[ $FC_RENDER =~ ^(stable|carts|lamps|roofs|lit|reach|lightwork|litmask|retain|stride|strata|late|relight|words|ranges|offsets|formats|equipment|colors|inlays|animals|herd|singles|parcels|buried|guard|occlusion|crop|window|slabs|paced|staged|ahead|projected|sphere|patchbits|materials|lattice|linear|water|predict|portals|rim|border|tileedges|gridfar|splice|direct|buffered|pipeline|origin|batch|masks|slices|adaptive|order|seams|sections|atlas|balanced)$ && $FC_BUDGET =~ ^(2|4|6|8|14)$ ]] || exit 2
 export FC_VIEW=${FC_VIEW:-full} FC_RADIUS=${FC_RADIUS:-6} FC_FAR=${FC_FAR:-512}
 [[ $FC_VIEW =~ ^(full|archive|workshop|relamp|geology|underground|still|spin|fixed|faronly|nearonly|nohud|sky)$ ]] || exit 2
 [[ $FC_RADIUS =~ ^(4|6|8)$ && $FC_FAR =~ ^(512|1024)$ ]] || exit 2
 if [[ $FC_VIEW =~ ^(geology|underground)$ && $target != ppsspp ]]; then exit 2; fi
+if [[ $FC_RENDER == splice ]]; then
+    [[ $target == ppsspp && $language == rust && ${FC_SCENE:-} =~ ^(walk|glide|build|movie)$ ]] || exit 2
+fi
 if [[ $FC_RENDER =~ ^(linear|direct|buffered|pipeline)$ ]]; then
     [[ $target == ppsspp && $FC_VIEW == fixed && ${FC_SCENE:-} == walk ]] || exit 2
 fi
@@ -158,6 +161,9 @@ else
             features=(--features farcraft/equipment)
         elif [[ $FC_RENDER == colors ]]; then
             features=(--features farcraft/shade-table)
+        fi
+        if [[ $FC_RENDER == splice ]]; then
+            features+=(--features splice)
         fi
         if [[ $FC_RENDER == words || ( $FC_SCENE == play && $target == ppsspp && $FC_EDIT_SHIFT == words ) ]]; then
             features+=(--features farcraft/edit-words)

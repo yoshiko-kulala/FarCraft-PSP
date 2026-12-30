@@ -1057,6 +1057,22 @@ class RegressionTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 culling_issues(row, row | change, png, png)
 
+    def test_splice_allows_reduced_writeback_only_with_the_same_geometry(self):
+        from compare import splice_issues
+        row = dict(target="ppsspp", terrain="balanced", capture=True, rust_opt=None, budget_ms=14,
+                   frames=180, ticks=179, player_x=8, player_y=200, player_z=-81, tiles=399,
+                   sum_pending=55, peak_pending=7, sum_fallback=55, peak_fallback=7,
+                   generated=235, switches=313, center_misses=0, rejected=0, sum_faces=200,
+                   sum_vertices=800, sum_calls=13, matrix_sets=11, texture_sets=2,
+                   vertex_bytes=5600, index_bytes=128, lod_bytes=810000, writeback_bytes=4096)
+        png = b"\x89PNG\r\n\x1a\nabc"
+        after = row | dict(lod_bytes=812048, writeback_bytes=128)
+        self.assertEqual(splice_issues(row, after, png, png), [])
+        for bad in (dict(writeback_bytes=0), dict(writeback_bytes=4097), dict(lod_bytes=812049),
+                    dict(sum_faces=195), dict(index_bytes=127), dict(sum_calls=12), dict(tiles=397)):
+            self.assertTrue(splice_issues(row, after | bad, png, png))
+        self.assertIn("final PNG", splice_issues(row, after, png, png+b"d"))
+
     def test_shared_grid_saves_memory_without_omitting_faces(self):
         from compare import grid_issues
         first = dict(target="ppsspp", terrain="balanced", capture=True, rust_opt=None,

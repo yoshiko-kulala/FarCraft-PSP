@@ -312,6 +312,10 @@ impl Scene {
         } else {
             Horizon::new(distance)
         };
+        #[cfg(feature = "splice")]
+        if crate::RENDER == "splice" && cull {
+            h.enable_splice();
+        }
         if matches!(crate::RENDER, "origin" | "batch") {
             h.group(crate::RENDER == "batch");
         }

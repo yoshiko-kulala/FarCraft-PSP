@@ -183,6 +183,8 @@ pub struct Horizon {
     water: Vec<bool>,
     pub skirts: Vec<FarVertex>,
     edges: Vec<Edge>,
+    #[cfg(any(test, feature = "splice"))]
+    replacement: Option<Vec<FarVertex>>,
     pub count: usize,
     pub changes: u32,
     pub fallback: usize,
@@ -316,6 +318,12 @@ impl Horizon {
     pub fn new(distance: i32) -> Self {
         Self::build(distance, false)
     }
+    /// Select the compact update path before the first sync.
+    #[cfg(any(test, feature = "splice"))]
+    pub fn enable_splice(&mut self) {
+        assert!(self.last.is_none() && !self.incremental && self.group == 0);
+        self.replacement = Some(Vec::with_capacity(4 * 16 * 4));
+    }
     pub fn shared_grid(distance: i32) -> Self {
         Self::build(distance, true)
     }
@@ -362,6 +370,8 @@ impl Horizon {
             strip,
             skirts: Vec::with_capacity(8192),
             edges: Vec::with_capacity(80),
+            #[cfg(any(test, feature = "splice"))]
+            replacement: None,
             changes: 0,
             fallback: 0,
             updates: 0,
@@ -396,6 +406,10 @@ impl Horizon {
         self.patches[i].mask == 0 && self.water.get(i) == Some(&true)
     }
     pub fn bytes(&self) -> usize {
+        #[cfg(not(any(test, feature = "splice")))]
+        let scratch = 0;
+        #[cfg(any(test, feature = "splice"))]
+        let scratch = self.replacement.as_ref().map_or(0, Vec::capacity) * size_of::<FarVertex>();
         usize::from(self.prepared.is_some()) * size_of::<Guard>()
             + (self.geometry.capacity() + self.skirts.capacity()) * size_of::<FarVertex>()
             + self.patches.capacity() * size_of::<Patch>()
@@ -406,6 +420,7 @@ impl Horizon {
                 .map_or(0, |g| size_of::<SharedGrid>() + 2 * g.triangles.capacity())
             + self.water.capacity()
             + self.edges.capacity() * size_of::<Edge>()
+            + scratch
             + self.guard.capacity() * size_of::<Key>()
             + self.segments.capacity() * size_of::<Segment>()
             + self
@@ -861,6 +876,88 @@ impl Horizon {
             }
         }
     }
+    // Keep the reference renderer's single ordered buffer and model matrix.
+    // Each edge is contiguous and indexed by the owner's ring slot. Only a new
+    // owner can change neighboring openings. A replacement only changes itself.
+    #[cfg(any(test, feature = "splice"))]
+    fn splice_tile(&mut self, s: &Stream, upload: &mut impl FnMut(&[FarVertex])) {
+        let [x, z] = s.slots[s.last_slot].key.unwrap();
+        let pi = self.patch_index([x.div_euclid(4), z.div_euclid(4)]);
+        let bit = 1 << (x.rem_euclid(4) + 4 * z.rem_euclid(4));
+        let added = self.patches[pi].mask & bit == 0;
+        if added {
+            self.patches[pi].mask |= bit;
+            self.fallback -= 1;
+            self.changes += 1;
+        }
+        let mut work = self.replacement.take().unwrap();
+        let capacity = self.skirts.capacity();
+        let mut first = usize::MAX;
+        let mut last = 0;
+        for key in [[x, z], [x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]] {
+            if key != [x, z] && (!added || !s.has(key)) {
+                continue;
+            }
+            let slot = s.index(key);
+            let sides = Self::sides(s, key);
+            if !added && sides == 0 {
+                break;
+            }
+            let found = self.edges.binary_search_by_key(&slot, |edge| {
+                s.index([
+                    s.center[0] + i32::from(edge.x) / 16,
+                    s.center[1] + i32::from(edge.z) / 16,
+                ])
+            });
+            let pos = found.unwrap_or_else(|at| at);
+            let start = if pos == 0 { 0 } else { self.edges[pos - 1].end };
+            let end = if found.is_ok() {
+                self.edges[pos].end
+            } else {
+                start
+            };
+            work.clear();
+            if sides != 0 {
+                self.stitch(s, s.center, slot, sides, &mut work);
+            }
+            if self.skirts[start..end] == work[..] {
+                continue;
+            }
+            let old = end - start;
+            let count = work.len();
+            first = first.min(start);
+            if count == old {
+                self.skirts[start..end].copy_from_slice(&work);
+                last = last.max(end);
+                continue;
+            }
+            self.skirts.splice(start..end, work.iter().copied());
+            last = usize::MAX;
+            if count == 0 {
+                self.edges.remove(pos);
+            } else if found.is_err() {
+                self.edges.insert(
+                    pos,
+                    Edge {
+                        x: ((key[0] - s.center[0]) * 16) as i16,
+                        z: ((key[1] - s.center[1]) * 16) as i16,
+                        end: start,
+                    },
+                );
+            }
+            for edge in &mut self.edges[pos..] {
+                edge.end = edge.end - old + count;
+            }
+        }
+        self.replacement = Some(work);
+        // A growth can relocate the allocation. Flush it in full in that
+        // case, otherwise preserve the unmodified prefix, even after removal.
+        if capacity != self.skirts.capacity() {
+            upload(&self.skirts);
+        } else if first < self.skirts.len() {
+            upload(&self.skirts[first..last.min(self.skirts.len())]);
+        }
+    }
     fn publish_tile(&mut self, s: &Stream, upload: &mut impl FnMut(&[FarVertex])) {
         let i = s.last_slot;
         let [x, z] = s.slots[i].key.unwrap();
@@ -980,6 +1077,13 @@ impl Horizon {
             }
         }
         if !changed {
+            return;
+        }
+        #[cfg(any(test, feature = "splice"))]
+        if self.replacement.is_some()
+            && old.is_some_and(|(last, n)| last == center && tag.1.wrapping_sub(n) == 1)
+        {
+            self.splice_tile(stream, &mut upload);
             return;
         }
         if let Some((last, n)) = old.filter(|(last, n)| {
@@ -1413,6 +1517,81 @@ fn conservative_culling() {
     assert!(!visible(&m, 0, 16, 16, 512.));
     assert!(!visible(&m, 200, -20, 16, 512.));
     assert!(visible(&m, 0, -520, 16, 512.));
+}
+
+#[test]
+fn spliced_seams_match_every_ordered_vertex_and_upload() {
+    let edits = crate::edit::Edits::default();
+    for (d, r) in [(256, 4), (512, 6), (1024, 8)] {
+        let mut s = Stream::new(Terrain::islands(7), r, 8 << 20);
+        let mut full = Horizon::new(d);
+        let mut fast = Horizon::new(d);
+        fast.enable_splice();
+        assert_eq!(fast.bytes(), full.bytes() + 256 * size_of::<FarVertex>());
+        // Force reallocations. Apply only the actual cache writeback spans
+        // to an independent buffer to detect stale or relocated vertices.
+        fast.skirts = Vec::new();
+        let mut ge = Vec::new();
+        let mut partial = 0;
+        let mut check = |s: &Stream| {
+            let mut writes = Vec::new();
+            let capacity = fast.skirts.capacity();
+            full.sync(s, |_| {});
+            fast.sync(s, |v| writes.push((v.as_ptr() as usize, v.to_vec())));
+            if capacity != fast.skirts.capacity() {
+                ge.clear();
+            }
+            ge.resize(fast.skirts.len(), FarVertex::default());
+            for (p, v) in writes {
+                if !v.is_empty()
+                    && !(fast
+                        .geometry
+                        .as_ptr_range()
+                        .contains(&(p as *const FarVertex)))
+                {
+                    let begin = (p - fast.skirts.as_ptr() as usize) / size_of::<FarVertex>();
+                    ge[begin..begin + v.len()].copy_from_slice(&v);
+                    partial += usize::from(v.len() < ge.len());
+                }
+            }
+            assert_eq!(ge, full.skirts);
+            assert_eq!(fast.skirts, full.skirts);
+            let edge = |b: &Edge| (b.x, b.z, b.end);
+            assert!(fast.edges.iter().map(edge).eq(full.edges.iter().map(edge)));
+            assert_eq!(
+                (fast.changes, fast.deferred, fast.fallback),
+                (full.changes, full.deferred, full.fallback)
+            );
+            assert!(fast
+                .patches
+                .iter()
+                .zip(&full.patches)
+                .all(|(a, b)| (a.key, a.mask) == (b.key, b.mask)));
+        };
+        for center in [[0, 0], [-1, -1], [0, 0], [4, 3], [4, 4], [-1300, 1099]] {
+            s.focus(center, [0., -1.], [0.; 2]);
+            check(&s);
+            let mut n = 0;
+            while s.pending() > 0 {
+                n += 1;
+                s.preload_batch(&edits, if n % 9 == 0 { 3 } else { 1 }, |_, _| {});
+                check(&s);
+            }
+            // An interior edit has no seam. Replace an outer row with
+            // a material and height change, then restore the original.
+            for key in [center, [center[0] - r, center[1]]] {
+                let slot = s.index(key);
+                let original = s.slots[slot].rim[0];
+                for rim in [[(89, 10); 16], original] {
+                    s.last_slot = slot;
+                    s.stats.generated += 1;
+                    s.slots[slot].rim[0] = rim;
+                    check(&s);
+                }
+            }
+        }
+        assert!(partial > 0);
+    }
 }
 
 #[test]
