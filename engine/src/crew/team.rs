@@ -553,6 +553,90 @@ mod tests {
         );
     }
 
+    // At the coast on 8111 both builders can see the very same water cell.
+    // R arrives on the last mining tick, followed by unacknowledged holds.
+    #[test]
+    fn two_builders_mine_and_fill_from_the_same_sea_cell() {
+        use crate::{
+            fluid::WATER,
+            input::L,
+            inventory::{BUCKET, WATER_BUCKET},
+        };
+        let target = [24, 22, 8];
+        for host_fills in [false, true] {
+            let mut g = Game::new(Terrain::islands(8111));
+            g.bag.creative = false;
+            assert_eq!(g.block(target), WATER);
+            assert!(g.sim.node(target).is_none());
+            assert!(g.bag.add(BUCKET, 1));
+            for x in [22, 26] {
+                assert!(g.modify([x, 23, 8], 3) || g.block([x, 23, 8]) == 3);
+            }
+            let builder = |v: &mut Game, x: f32, direction: f32| {
+                v.player = Player::on_ground([1, 0], [x, 24., 8.5]);
+                v.player.pitch = -0.91;
+                v.player.yaw = direction * core::f32::consts::FRAC_PI_2;
+                v.building = true;
+                v.bag.bar[v.material] = BUCKET;
+            };
+            builder(&mut g, 6.5, 1.);
+            let mut h = Host::team();
+            let mut c = Client::team().with_mining();
+            let mut v = island();
+            sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+            builder(h.seats[0].visitor.as_mut().unwrap(), 10.5, -1.);
+            h.tick(&mut g, Input::default());
+            sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+            assert_eq!(g.hit.unwrap().cell, target);
+            assert_eq!(v.hit.unwrap().cell, target);
+            for t in 1..=24 {
+                let fill = if t == 24 { R } else { 0 };
+                let (host, guest) = if host_fills { (fill, L) } else { (L, fill) };
+                sync(&mut h, &mut g, &mut c, &mut v, 0, guest);
+                h.tick(
+                    &mut g,
+                    Input {
+                        keys: host,
+                        ..Default::default()
+                    },
+                );
+                if t < 24 {
+                    assert_eq!(g.block(target), WATER);
+                    let miner = if host_fills {
+                        h.seats[0].visitor.as_ref().unwrap()
+                    } else {
+                        &g
+                    };
+                    assert_eq!(miner.mining.unwrap().ticks, t);
+                }
+            }
+            // The host is processed first. The optional natural refill can leave
+            // water at the same target for the guest to finish mining.
+            let loose = u16::from(!host_fills || cfg!(feature = "sea-refill"));
+            let counts = |world: &Game| [WATER, BUCKET, WATER_BUCKET].map(|id| world.bag.count(id));
+            let expected = [loose, u16::from(!host_fills), u16::from(host_fills)];
+            assert_eq!(g.block(target), 0);
+            assert_eq!(counts(&g), expected);
+            for _ in 0..12 {
+                h.tick(
+                    &mut g,
+                    Input {
+                        keys: if host_fills { R } else { 0 },
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(counts(&g), expected);
+            }
+            sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+            assert_eq!(counts(&v), expected);
+            h.leave(0);
+            let data = save::encode(&g, 1);
+            save::decode(&data).unwrap().restore(&mut g);
+            assert_eq!(counts(&g), expected);
+            assert!(save::encode(&g, 1) == data);
+        }
+    }
+
     #[test]
     fn guest_straddling_chunk_edge_blocks_rock_until_leaving() {
         let mut g = island();
