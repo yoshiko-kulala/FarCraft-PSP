@@ -43,6 +43,12 @@ pub fn reference(
             loaded.sim.deferred,
             bytes.len()
         );
+        if view == "--tower-unload" && (2..=240).contains(&dt) && dt % 2 == 0 {
+            // The fixed 30 Hz replay displays one frame after each pair of ticks.
+            let id = loaded.block([20, 82, 10]);
+            assert!(matches!(id, 0 | 12));
+            println!("BASALT {dt} {id}");
+        }
         let pad = match view {
             "--tower-pass" => farcraft::benchmark::tower_pass(dt),
             "--tower-unload" => farcraft::benchmark::tower_unload(dt),

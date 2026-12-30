@@ -40,6 +40,54 @@ def tower_movie(log, run, reference, view="tower"):
     return row
 
 
+def unload_rock(frame):
+    """Read the central basalt and its shadow, excluding padding and alpha."""
+    def mean(x, y, w, h, channel):
+        return sum(frame[4*(512*j+i)+channel] for j in range(y, y+h) for i in range(x, x+w)) / (w*h)
+
+    # At this fixed camera the rock is purple and the floor shadow dark.
+    # With no rock, both surfaces are neutral and the floor is brighter.
+    if len(frame) != 512*272*4:
+        raise ValueError("incomplete unload frame")
+    green = mean(183, 86, 10, 3, 1)
+    blue = mean(183, 86, 10, 3, 2)
+    shadow = mean(167, 199, 8, 5, 1)
+    if blue-green > 20 and 35 < shadow < 70:
+        return 12
+    if abs(blue-green) < 15 and 70 < shadow < 115:
+        return 0
+    raise ValueError("unreadable basalt or inconsistent shadow")
+
+
+def unload_frames(raw, reference):
+    """Measure the delay from a simulated block change to the first matching frame."""
+    samples = [line.split()[1:] for line in reference.splitlines() if line.startswith("BASALT ")]
+    if len(samples) != 120 or any(len(row) != 2 or int(row[0]) != 2*(i+1) or row[1] not in ("0", "12")
+                                  for i, row in enumerate(samples)):
+        raise ValueError("missing basalt reference")
+    with raw.open("rb") as source:
+        shown = [unload_rock(source.read(512*272*4)) for _ in samples]
+        if source.read(1):
+            raise ValueError("unexpected extra unload frame")
+    return unload_lag([int(row[1]) for row in samples], shown)
+
+
+def unload_lag(expected, shown):
+    if len(expected) != len(shown) or set(expected) != {0, 12} or shown[0] != expected[0]:
+        raise ValueError("different initial rock or no production")
+    changed = stale = longest = run = 0
+    for i, (block, image) in enumerate(zip(expected, shown)):
+        changed += int(i > 0 and block != expected[i-1])
+        if image != block:
+            run += 1
+            longest = max(run, longest)
+            stale += 1
+        else:
+            run = 0
+    return dict(rock_changes=changed, stale_frames=stale, longest_stale_frames=longest,
+                final_image_matches=shown[-1] == expected[-1])
+
+
 def cutter_images(raw, tower, frames):
     """Check the three visible machines independently of their delivery totals."""
     # These rectangles enclose the three rock faces and their shadows in the
@@ -329,6 +377,7 @@ def main():
             if args.route == "tower-unload":
                 counts, = [s.split()[3:] for s in raw_log.splitlines() if s.startswith(f"PV {run} UNLOAD ")]
                 metrics["tower"].update(unload_metrics(counts, metrics["tower"]["basalt"]))
+                metrics["unload_display"] = unload_frames(raw, reference.read_text())
             if args.route == "tower-lines":
                 (counts,) = [line.split()[3:] for line in raw_log.splitlines()
                              if line.startswith(f"PV {run} CUTTERS ")]

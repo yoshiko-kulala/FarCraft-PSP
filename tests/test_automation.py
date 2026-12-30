@@ -946,6 +946,31 @@ class AutomationTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     cutter_images(path, counts, 3)
 
+    def test_unload_lag_uses_world_time_and_includes_the_last_frame(self):
+        from record import unload_lag, unload_rock, unload_frames
+        full = bytearray(512 * 272 * 4)
+        empty = full.copy()
+        for frame, green, shadow, rock in [(full, 74, 56, 12), (empty, 105, 85, 0)]:
+            for y in range(86, 89):
+                for x in range(183, 193):
+                    i = 4*(512*y+x)
+                    frame[i:i+4] = bytes((98, green, 110, x))
+            for y in range(199, 204):
+                for x in range(167, 175):
+                    frame[4*(512*y+x)+1] = shadow
+            self.assertEqual(unload_rock(frame), rock)
+        for frame in (full[:-4], bytes(len(full)), full[:512*100*4]+empty[512*100*4:]):
+            with self.assertRaises(ValueError):
+                unload_rock(frame)
+        expected = [12, 0, 0, 0, 12]
+        self.assertEqual(unload_lag(expected, expected)["stale_frames"], 0)
+        self.assertEqual(unload_lag(expected, [12, 12, 12, 0, 0]),
+                         dict(rock_changes=2, stale_frames=3, longest_stale_frames=2, final_image_matches=False))
+        with self.assertRaises(ValueError):
+            unload_lag(expected, [0]*5)
+        with self.assertRaises(ValueError):
+            unload_frames(Path("unused"), "BASALT 4 12")
+
     def test_full_bin_requires_a_conserved_stack_and_two_jammed_lines(self):
         from metrics import unload_metrics
         counts = [999, 999, 1, 14, 0, 999, 1]
