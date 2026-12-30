@@ -40,57 +40,77 @@ impl Game {
         }
         best
     }
-    // Check only at respawn. A sleeping source may still be two or three
-    // liquid updates away. Look for live pressure before querying the floor.
+    // A sleeping source can fall down several ledges, spending one unit of
+    // pressure for each horizontal step and none for a fall. Inspect at most
+    // four chunks. A distant or weak source needs no terrain queries.
     pub(crate) fn incoming_lava(&self, p: Cell) -> bool {
         if !valid(p) || self.block(p) != 0 {
             return false;
         }
-        if self.pressure(p, true).0 != 0 {
-            return true;
-        }
         let reach = i32::from(LAVA_STRENGTH) - 1;
-        for dz in -reach..=reach {
-            let width = reach - dz.abs();
-            for dx in -width..=width {
-                let distance = dx.abs() + dz.abs();
-                if distance < 2 {
-                    continue;
-                }
-                let q = plus(p, [dx, 0, dz]);
-                if self
-                    .sim
-                    .node(q)
-                    .is_some_and(|n| hot(n.kind) && strength(n) > distance as u8)
-                    && self.level_path(q, p)
-                {
-                    return true;
+        let [left, top] = chunk(plus(p, [-reach, 0, -reach]));
+        let [right, bottom] = chunk(plus(p, [reach, 0, reach]));
+        for x in left..=right {
+            for z in top..=bottom {
+                if let Some(r) = self.sim.regions.get(&[x, z]) {
+                    for (&q, n) in &r.nodes {
+                        if q[1] >= p[1]
+                            && hot(n.kind)
+                            && strength(*n) > 0
+                            && self.lava_path(q, p, i32::from(strength(*n).min(LAVA_STRENGTH)) - 1)
+                        {
+                            return true;
+                        }
+                    }
                 }
             }
         }
         false
     }
 
-    // Any detour adds at least two steps. At distances 2 and 3 only
-    // shortest paths fit the source's three horizontal moves. Check all
-    // orders of the X and Z moves, with the same support rule as pressure.
-    fn level_path(&self, source: Cell, target: Cell) -> bool {
-        let floor = self.block(below(source));
-        if floor == 0 || liquid(floor) {
+    fn lava_path(&self, mut q: Cell, target: Cell, steps: i32) -> bool {
+        let distance = |a: Cell| (a[0] - target[0]).abs() + (a[2] - target[2]).abs();
+        if q == target {
+            return true;
+        }
+        if distance(q) > steps {
             return false;
         }
-        for axis in [0, 2] {
-            if source[axis] == target[axis] {
-                continue;
-            }
-            let mut q = source;
-            q[axis] += (target[axis] - q[axis]).signum();
+        // Resolve a whole vertical run without recursion. Pressure can
+        // also increase in an existing molten stream when its source wakes.
+        let column = self.terrain.column(q[0], q[2]);
+        loop {
             if q == target {
                 return true;
             }
-            // Already flowing cells can gain pressure when the source wakes.
-            if matches!(self.block(q), 0 | MOLTEN) && self.level_path(q, target) {
-                return true;
+            let under = below(q);
+            let m = self
+                .edits
+                .get(under)
+                .unwrap_or_else(|| column.block(under[1]));
+            if matches!(m, 0 | MOLTEN) {
+                if under[1] < target[1] {
+                    return false;
+                }
+                q = under;
+            } else if liquid(m) {
+                return false;
+            } else {
+                break;
+            }
+        }
+        // After a fall the flow can double back underneath an overhang.
+        // Include detours as long as the remaining pressure allows them.
+        if steps > 0 {
+            for d in DIRECTIONS {
+                let next = plus(q, d);
+                if valid(next)
+                    && distance(next) < steps
+                    && matches!(self.block(next), 0 | MOLTEN)
+                    && self.lava_path(next, target, steps - 1)
+                {
+                    return true;
+                }
             }
         }
         false

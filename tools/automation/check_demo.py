@@ -186,7 +186,7 @@ def ascent_route(script, buttons, screens, prefix):
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln", "sorting")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln", "sorting")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     islands = ("7", "73", "971", "3419", "8111", "54321")
@@ -649,6 +649,7 @@ def main():
         for fixture, labels in (
             ("flooded_camp", ("flood-load", "lava-fall", "safe-bank", "flood-save")),
             ("lava_channel", ("channel-load", "channel-escape", "channel-bank", "channel-save")),
+            ("lava_stairs", ("stairs-load", "stairs-escape", "stairs-bank", "stairs-save")),
             ("lava_basin", ("basin-load", "basin-escape", "basin-bank", "basin-save")),
             ("rescue", ("rescue-load", "descent", "respawn", "rescue-save")),
             ("turnout", ("fork-load", "fork-north", "fork-back", "fork-saved")),
@@ -661,14 +662,19 @@ def main():
                 continue
             path = root / "FARCRAFT_DEV"
             path.mkdir(exist_ok=True)
+            steps = fixture == "lava_stairs"
+            example = "lava_channel" if steps else fixture
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
-                     str(ROOT / "engine/Cargo.toml"), "--example", fixture, "--", str(path / "C.FCS")]
+                     str(ROOT / "engine/Cargo.toml"), "--example", example, "--",
+                     *(["--stairs"] if steps else []), str(path / "C.FCS")]
             subprocess.run(probe, cwd=ROOT, check=True)
             flooded = fixture == "flooded_camp"
             end = 17.4 if flooded else 13.0
             shots = [(8.2, labels[0]), (8.7 if fixture == "yard" else 9, labels[1]), (end - .2, labels[2]), (end + 1.6, labels[3])]
             if fixture == "lava_channel":
                 shots.append((9.6, "channel-wake"))
+            if steps:
+                shots.append((9.6, "stairs-wake"))
             if flooded:
                 shots.append((13.3, "camp-covered"))
             actions = []

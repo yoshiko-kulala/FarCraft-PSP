@@ -77,8 +77,14 @@ fn replay(initial: Game, ticks: u32, flood: bool) -> Game {
     g
 }
 fn main() {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let island = channel(2, 1, 81);
+    let mut options = std::env::args_os().skip(1).peekable();
+    let stairs = options.next_if(|arg| arg == "--stairs").is_some();
+    let args: Vec<_> = options.collect();
+    let island = if stairs {
+        cascade(3, 0, 3)
+    } else {
+        channel(2, 1, 81)
+    };
     if let Some(path) = args.get(1) {
         let bytes = fs::read(path).unwrap();
         let mut g = Game::new(Terrain::classic(0));
@@ -122,4 +128,42 @@ fn an_open_path_matters_more_than_proximity() {
     let mut turn = channel(2, 1, 81);
     assert!(turn.modify([-48, 81, 8], 3));
     replay(turn, 900, true);
+}
+
+fn cascade(dx: i32, dz: i32, layers: i32) -> Game {
+    let mut g = channel(dx, dz, 84);
+    let [x, _, z] = HOME;
+    if layers > 0 {
+        assert!(g.modify([x + dx, 83, z + dz], 3));
+    }
+    if layers > 1 {
+        assert!(g.modify([x + 2, 82, z], 3));
+    }
+    if layers > 2 {
+        assert!(g.modify([x + 1, 81, z], 3));
+    }
+    g
+}
+#[test]
+fn molten_stream_can_turn_back_under_a_short_overhang() {
+    replay(cascade(0, 0, 1), 900, true);
+    let mut roof = cascade(0, 0, 1);
+    for d in farcraft::inventory::DIRECTIONS {
+        assert!(roof.modify([HOME[0] + d[0], 83, HOME[2] + d[2]], 3));
+    }
+    replay(roof, 900, false);
+}
+
+#[test]
+fn lava_spreads_again_after_falling() {
+    for steps in 0..=3 {
+        replay(cascade(3, 0, steps), 900, true);
+    }
+    replay(cascade(2, 1, 1), 900, true);
+    replay(cascade(4, 0, 1), 900, false);
+    let mut wall = cascade(3, 0, 1);
+    for h in 81..=84 {
+        assert!(wall.modify([-47, h, 8], 3));
+    }
+    replay(wall, 900, false);
 }
