@@ -382,7 +382,7 @@ impl Scene {
         #[cfg(feature = "fringe")]
         if matches!(
             crate::RENDER,
-            "fringe" | "splice-fringe" | "splice-queue" | "splice-prepare"
+            "fringe" | "splice-fringe" | "splice-queue" | "splice-prepare" | "splice-columns"
         ) && cull
         {
             h.enable_fringe();
@@ -406,15 +406,24 @@ impl Scene {
                     | "splice-shade"
                     | "splice-queue"
                     | "splice-prepare"
+                    | "splice-columns"
             ) {
                 h.enable_scroll_reuse(crate::RENDER != "splice-scroll");
             }
             #[cfg(feature = "splice-lattice")]
             if matches!(
                 crate::RENDER,
-                "splice-lattice" | "splice-shade" | "splice-queue" | "splice-prepare"
+                "splice-lattice"
+                    | "splice-shade"
+                    | "splice-queue"
+                    | "splice-prepare"
+                    | "splice-columns"
             ) {
                 h.enable_patch_sampling(crate::RENDER != "splice-lattice");
+            }
+            #[cfg(feature = "splice-columns")]
+            if crate::RENDER == "splice-columns" {
+                h.enable_columns();
             }
             #[cfg(feature = "splice-rows")]
             if crate::RENDER == "splice-rows" {

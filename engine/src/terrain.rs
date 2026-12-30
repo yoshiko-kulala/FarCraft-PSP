@@ -121,6 +121,19 @@ fn river(s: u32, axis: i32, z: i32) -> i32 {
     noise::<7>(s ^ 51, axis, z) * 3 / 5 + noise::<5>(s ^ 96, axis, z) / 12
 }
 
+// The base and its +5 m light probe can straddle a river interval.
+#[inline]
+fn patch_river(s: u32, x: i32, z: i32, axis: i32) -> impl Fn(i32) -> i32 {
+    let split = axis + 224;
+    let left = axis + river(s, axis, z);
+    let right = if x + 69 < split {
+        left
+    } else {
+        axis + 448 + river(s, axis + 448, z)
+    };
+    move |x| if x < split { left } else { right }
+}
+
 // One 64 m patch and its light probe (+5,+3) touch at most 6x6 hash
 // lattice points at the finest scale. Keep the original interpolation order.
 struct Layer<const S: u32> {
@@ -151,6 +164,44 @@ impl<const S: u32> Layer<S> {
     }
 }
 
+// The first blend is independent of the output row. Cache the
+// integer result, including its floor, for both x and x+5. Only the
+// second (vertical) blend belongs in the 9 by 9 sample loop.
+#[cfg(any(test, feature = "splice-columns"))]
+struct Columns<const S: u32> {
+    first: i32,
+    rows: [[[u8; 9]; 2]; 6],
+}
+
+#[cfg(any(test, feature = "splice-columns"))]
+impl<const S: u32> Columns<S> {
+    fn new(seed: u32, x: i32, z: i32, step: i32) -> Self {
+        let grid = Layer::<S>::new(seed, x, z);
+        let first = grid.origin[1];
+        let count = (((z + 67) >> S) - first + 2) as usize;
+        let mut rows = [[[0; 9]; 2]; 6];
+        for k in 0..=64 / step {
+            for (probe, dx) in [0, 5].into_iter().enumerate() {
+                let a = x + k * step + dx;
+                let i = ((a >> S) - grid.origin[0]) as usize;
+                let u = smooth((a & ((1 << S) - 1)) << (8 - S));
+                for (out, row) in rows[..count].iter_mut().zip(&grid.values) {
+                    out[probe][k as usize] = blend(row[i] as i32, row[i + 1] as i32, u) as u8;
+                }
+            }
+        }
+        Self { first, rows }
+    }
+
+    #[inline]
+    fn row(&self, z: i32, probe: usize) -> impl Fn(usize) -> i32 + '_ {
+        let v = smooth((z & ((1 << S) - 1)) << (8 - S));
+        let j = ((z >> S) - self.first) as usize;
+        let (a, b) = (&self.rows[j][probe], &self.rows[j + 1][probe]);
+        move |i| blend(a[i] as i32, b[i] as i32, v) - 128
+    }
+}
+
 impl Terrain {
     /// Lighting samples are only needed above sea level. Keep an eager
     /// version for comparing both paths with identical noise interpolation.
@@ -168,16 +219,10 @@ impl Terrain {
         let grain = Layer::<4>::new(s ^ 784, x, z);
         let (wide, ridge, rolls, grain) = (&wide, &ridge, &rolls, &grain);
         let axis = (x + 224).div_euclid(448) * 448;
-        let split = axis + 224;
         for j in 0..=64 / step {
             let z = z + j * step;
             let row = |z| {
-                let left = axis + river(s, axis, z);
-                let right = if x + 69 < split {
-                    left
-                } else {
-                    axis + 448 + river(s, axis + 448, z)
-                };
+                let offset = patch_river(s, x, z, axis);
                 move |x| {
                     self.profile(
                         x,
@@ -188,7 +233,7 @@ impl Terrain {
                             rolls.at(x, z),
                             grain.at(x, z),
                         ],
-                        if x < split { left } else { right },
+                        offset(x),
                     )
                 }
             };
@@ -198,6 +243,41 @@ impl Terrain {
                 let x = x + i * step;
                 let c = base(x);
                 let probe = (!SKIP_SUBMERGED || c.ground as i32 > SEA).then(|| shade(x + 5));
+                visit((j * 9 + i) as usize, c, probe);
+            }
+        }
+    }
+
+    #[cfg(any(test, feature = "splice-columns"))]
+    pub(crate) fn patch_columns(
+        self,
+        [a, b]: [i32; 2],
+        step: i32,
+        mut visit: impl FnMut(usize, Column, Option<Column>),
+    ) {
+        let (x, z) = (a * 64, b * 64);
+        let s = self.seed;
+        let wide = Columns::<7>::new(s ^ 749, x, z, step);
+        let ridge = Columns::<6>::new(s ^ 113, x, z, step);
+        let rolls = Columns::<5>::new(s ^ 451, x, z, step);
+        let grain = Columns::<4>::new(s ^ 784, x, z, step);
+        let axis = (x + 224).div_euclid(448) * 448;
+        let row = |z, probe| {
+            let offset = patch_river(s, x, z, axis);
+            let w = wide.row(z, probe);
+            let r = ridge.row(z, probe);
+            let hills = rolls.row(z, probe);
+            let g = grain.row(z, probe);
+            move |i, x| self.profile(x, z, [w(i), r(i), hills(i), g(i)], offset(x))
+        };
+        for j in 0..=64 / step {
+            let z = z + j * step;
+            let base = row(z, 0);
+            let shade = row(z + 3, 1);
+            for i in 0..=64 / step {
+                let x = x + i * step;
+                let c = base(i as usize, x);
+                let probe = (c.ground as i32 > SEA).then(|| shade(i as usize, x + 5));
                 visit((j * 9 + i) as usize, c, probe);
             }
         }
@@ -555,6 +635,21 @@ fn patch_grid_matches_individual_queries() {
                         assert_eq!(a, t.ground(u, v));
                         assert_eq!(b, Some(t.ground(u + 5, v + 3)));
                     });
+                    let mut count = 0;
+                    t.patch_columns([x, z], step, |i, a, b| {
+                        let i = i as i32;
+                        assert_eq!(i, count / (64 / step + 1) * 9 + count % (64 / step + 1));
+                        count += 1;
+                        let u = x * 64 + i % 9 * step;
+                        let v = z * 64 + i / 9 * step;
+                        let expected = t.ground(u, v);
+                        assert_eq!(a, expected);
+                        assert_eq!(
+                            b,
+                            (expected.ground as i32 > SEA).then(|| t.ground(u + 5, v + 3))
+                        );
+                    });
+                    assert_eq!(count, (64 / step + 1).pow(2));
                     t.patch_samples::<true>([x, z], step, |i, a, b| {
                         let u = x * 64 + i as i32 % 9 * step;
                         let v = z * 64 + i as i32 / 9 * step;

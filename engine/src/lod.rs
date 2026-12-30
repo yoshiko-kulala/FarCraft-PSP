@@ -343,6 +343,8 @@ pub struct Horizon {
     lattice: bool,
     #[cfg(any(test, feature = "splice-lattice"))]
     skip_submerged: bool,
+    #[cfg(any(test, feature = "splice-columns"))]
+    columns: bool,
     border: bool,
     tile_edges: bool,
     terrain: Option<Terrain>,
@@ -559,6 +561,8 @@ impl Horizon {
             lattice: false,
             #[cfg(any(test, feature = "splice-lattice"))]
             skip_submerged: false,
+            #[cfg(any(test, feature = "splice-columns"))]
+            columns: false,
             border: false,
             tile_edges: false,
             terrain: None,
@@ -770,6 +774,12 @@ impl Horizon {
         self.skip_submerged = skip_submerged;
     }
 
+    #[cfg(any(test, feature = "splice-columns"))]
+    pub fn enable_columns(&mut self) {
+        assert!(self.last.is_none() && self.skip_submerged && self.ordered_guard);
+        self.columns = true;
+    }
+
     // A private prediction and a synchronous miss must use the same
     // sampling rules and pay for the same number of noise evaluations.
     #[inline]
@@ -786,6 +796,11 @@ impl Horizon {
         let skip = self.skip_submerged;
         #[cfg(not(any(test, feature = "splice-lattice")))]
         let skip = false;
+        #[cfg(any(test, feature = "splice-columns"))]
+        if self.columns {
+            t.patch_columns(k, step, visit);
+            return [low, high];
+        }
         if skip {
             t.patch_samples::<true>(k, step, visit);
         } else {
@@ -2410,6 +2425,17 @@ fn focus_round_trips_cannot_leave_evicted_detail_in_far_masks() {
             }
         }
     }
+}
+
+#[test]
+fn column_interpolation_preserves_every_ordered_upload() {
+    verify_splices(Some(|h| {
+        h.enable_packing();
+        h.enable_scroll_reuse(true);
+        h.enable_patch_sampling(true);
+        h.enable_fringe();
+        h.enable_columns();
+    }));
 }
 
 #[test]
