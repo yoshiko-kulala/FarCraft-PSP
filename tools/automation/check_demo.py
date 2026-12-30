@@ -71,6 +71,37 @@ def check_turnout_frames(folder, prefix, passenger):
         check_junction_pixels(frame, i % 2, blocked=passenger)
 
 
+def check_rack_frame(frame, bag, chest):
+    """The two bars show current quantities. The arrow requires room for another take."""
+    if len(frame) != 480 * 272 * 3:
+        raise ValueError("short rack frame")
+    mint = bytes.fromhex("67eaaf")
+    for x, count, color in [(44, bag, mint), (264, chest, bytes.fromhex("ffdc80"))]:
+        width = (172 * count + 998) // 999
+        row = (480 * 116 + x) * 3
+        expected = color * width + bytes.fromhex("162130") * (172 - width)
+        if frame[row:row+len(expected)] != expected:
+            raise ValueError(f"wrong rack stock at {x} for {count}")
+    if frame.startswith(mint, (480*93+237)*3) != (bag < 999):
+        raise ValueError("unexpected rack transfer arrow")
+    if not frame.startswith(mint, (480*180+33)*3):
+        raise ValueError("rack transfer refused")
+
+
+def verify_rack(dest):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg is required to check the chest displays")
+    for slot, before, taken in [("low", 0, 949), ("mid", 949, 31), ("high", 980, 19)]:
+        for stage, amount in [("plan", 0), ("done", taken)]:
+            png = dest / f"rack-{slot}-{stage}.png"
+            frame = subprocess.check_output([ffmpeg, "-v", "error", "-i", png,
+                                             "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                             "-f", "rawvideo", "-"])
+            check_rack_frame(frame, before + amount, 999 - amount)
+    print("three transfers, six stock previews and capacity checks passed", flush=True)
+
+
 def check_transfer_feedback(dest):
     """The second press must only replace the receipt with the capacity warning."""
     stages = ("take", "full", "denied")
@@ -445,7 +476,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "first_bucket", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "quarry", "quarry_place", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "bend", "elbow", "bottleneck", "crowd", "refill", "bucket", "bucket_backup")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "rack", "quarry", "quarry_place", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "bend", "elbow", "bottleneck", "crowd", "refill", "bucket", "bucket_backup")
     packs = parser.add_mutually_exclusive_group()
     packs.add_argument("--natural-pack", action="store_true",
                        help="verify and export the night and day platforms and underground outlet")
@@ -744,7 +775,7 @@ def main():
             if (dest / "ride-recovered.png").read_bytes() != (dest / "ride-resumed.png").read_bytes():
                 raise ValueError("recovered seat differs from clean reload")
             root = Path(tmp) / "PSP"
-        if args.tower_pack or groups & {"den", "unload", "machine", "quarry", "quarry_place"}:
+        if args.tower_pack or groups & {"den", "unload", "rack", "machine", "quarry", "quarry_place"}:
             # build.sh can relink the same example with poll-depots while
             # PPSSPP is running. Keep the event-driven oracle independent.
             target = ROOT / "engine/target/demo-events"
@@ -788,6 +819,35 @@ def main():
                 if expect_prefix and delayed:
                     raise ValueError(f"delayed mesh at tick {delayed[0]}")
         if quarry_cases:
+            root = Path(tmp) / "PSP"
+        if "rack" in groups:
+            root = Path(tmp) / "rack" / "PSP"
+            base = root / save_folder
+            base.mkdir(parents=True)
+            a, b = base / "A.FCS", base / "B.FCS"
+            command = [probe, "--rack", a]
+            subprocess.run(command, check=True)
+            # Face successively higher chests. In the transfer panel
+            # TRIANGLE selects the limit and each shoulder changes it by 10.
+            buttons = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN),
+                       (4, DOWN), (4.3, CROSS), (4.6, CROSS), (9.4, START),
+                       (10.45, 1), (10.75, 4096), (11.05, L), (11.35, L), (11.65, L),
+                       (11.95, L), (12.25, L), (12.55, CROSS), (13.05, 8192),
+                       (13.35, 4096, 40/60), (14.45, 1), (14.75, R), (15.05, R),
+                       (15.35, R), (15.65, CROSS), (16.55, 8192),
+                       (16.85, 4096, 40/60), (17.95, 1), (18.25, 4096),
+                       (18.55, CROSS), (19.05, 8192),
+                       (21, START), (21.3, DOWN), (21.6, DOWN), (21.9, DOWN),
+                       (22.2, CROSS), (23, START), (23.3, START), (23.6, UP), (23.9, CROSS)]
+            shots = [(t, f"rack-{stage}") for t, stage in [
+                (10, "low"), (12.44, "low-plan"), (12.83, "low-done"),
+                (14.32, "mid"), (15.55, "mid-plan"), (16, "mid-done"),
+                (17.82, "high"), (18.44, "high-plan"), (18.82, "high-done"),
+                (20.8, "running"), (22.7, "save")]]
+            shots += [(9.61 + i / 15, f"rack-{i:03}") for i in range(171)]
+            run("rack", buttons, sorted(shots), 26)
+            subprocess.run([*command, b], check=True)
+            verify_rack(dest)
             root = Path(tmp) / "PSP"
         if "unload" in groups:
             for index in range(3):

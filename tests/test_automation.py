@@ -352,6 +352,23 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_miner_frame(bad, "full")
 
+    def test_last_transfer_requires_full_pack_and_disabled_arrow(self):
+        from check_demo import check_rack_frame
+        frame = bytearray(480 * 272 * 3)
+        mint = bytes.fromhex("67eaaf")
+        def draw(x, y, strip):
+            pos = 3 * (480*y+x)
+            frame[pos:pos+len(strip)] = strip
+        draw(44, 116, mint * 172)
+        draw(264, 116, bytes.fromhex("ffdc80") * 169 + bytes.fromhex("162130") * 3)
+        draw(33, 180, mint)
+        check_rack_frame(frame, 999, 980)
+        with self.assertRaises(ValueError):
+            check_rack_frame(frame, 980, 999)
+        draw(237, 93, mint)
+        with self.assertRaises(ValueError):
+            check_rack_frame(frame, 999, 980)
+
     def test_two_miners_must_trade_the_last_space_in_order(self):
         from check_adhoc import check_team_mining
         log = ("FC TEAM 101 1 998 0 12 0\nFC TEAM 211 2 998 0 12 0\n"

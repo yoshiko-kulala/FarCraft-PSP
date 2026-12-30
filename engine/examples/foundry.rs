@@ -71,7 +71,7 @@ const FLOORS: [(i32, i32, i32); 2] = [(89, 0, 55), (75, 5, 53)];
 const PLATE_POS: [i32; 3] = [8, 82, 14];
 const DOOR: [i32; 3] = [9, 82, 14];
 const TIMER: [i32; 3] = [11, 82, 14];
-fn build(lines: &[i32]) -> Game {
+fn build(lines: &[(i32, i32)]) -> Game {
     let mut g = Game::new(Terrain::islands(7));
     g.player.switch(Mode::Fly);
     g.player.pos = [8.5, 83., 14.5];
@@ -144,41 +144,41 @@ fn build(lines: &[i32]) -> Game {
         }
     }
     assert!(g.modify([16, 84, 5], 5));
-    for &offset in lines {
+    for &(offset, y) in lines {
         for x in 0..=6 {
-            assert!(g.modify([x + offset, 81, 10], 3));
+            assert!(g.modify([x + offset, y - 1, 10], 3));
             for z in [9, 11] {
-                assert!(g.modify([x + offset, 82, z], 3));
+                assert!(g.modify([x + offset, y, z], 3));
             }
         }
         // Two adjacent one-cell drains prevent either flow from reaching the opposite source.
         for x in [3, 4] {
-            assert!(g.modify([x + offset, 81, 10], 0));
+            assert!(g.modify([x + offset, y - 1, 10], 0));
             for p in [
-                [x + offset, 80, 10],
-                [x + offset, 81, 9],
-                [x + offset, 81, 11],
+                [x + offset, y - 2, 10],
+                [x + offset, y - 1, 9],
+                [x + offset, y - 1, 11],
             ] {
                 assert!(g.modify(p, 3));
             }
         }
         for (x, m) in [(0, 3), (1, 5), (5, 17), (6, 3)] {
-            assert!(g.modify([x + offset, 82, 10], m));
+            assert!(g.modify([x + offset, y, 10], m));
         }
     }
     // Let the streams meet. Aim each cutter at the resulting rock.
     advance(&mut g, 72);
-    for &offset in lines {
+    for &(offset, y) in lines {
         let rx = (offset + 2..=offset + 4)
-            .find(|&x| g.block([x, 82, 10]) == 12)
+            .find(|&x| g.block([x, y, 10]) == 12)
             .unwrap();
         g.bag.facing = 0;
-        assert!(g.modify([rx, 82, 11], CUTTER));
-        assert!(g.modify([rx + 1, 82, 11], LEVER));
-        assert!(g.interact([rx + 1, 82, 11]));
+        assert!(g.modify([rx, y, 11], CUTTER));
+        assert!(g.modify([rx + 1, y, 11], LEVER));
+        assert!(g.interact([rx + 1, y, 11]));
         g.bag.facing = 1;
-        assert!(g.modify([rx, 82, 12], INTAKE));
-        assert!(g.modify([rx + 1, 82, 12], CHEST));
+        assert!(g.modify([rx, y, 12], INTAKE));
+        assert!(g.modify([rx + 1, y, 12], CHEST));
     }
     g
 }
@@ -203,6 +203,10 @@ fn start() -> Game {
     start_lines(&[0])
 }
 fn start_lines(lines: &[i32]) -> Game {
+    let columns: Vec<_> = lines.iter().map(|&x| (x, 82)).collect();
+    start_layout(&columns)
+}
+fn start_layout(lines: &[(i32, i32)]) -> Game {
     let mut g = build(lines);
     assert_eq!(g.block(DOOR), OPEN);
     g.player.pos = [8.5, 100., 14.5];
@@ -302,6 +306,8 @@ fn run(restore: bool, boundary: bool) -> Vec<u8> {
     }
     out
 }
+#[path = "trace/rack.rs"]
+mod rack;
 #[path = "trace/room_hour.rs"]
 mod room_hour;
 mod trace;
@@ -401,6 +407,10 @@ fn main() {
                 path == "--paced-hour",
                 path == "--bounds-hour",
             );
+            return;
+        }
+        if path == "--rack" {
+            rack::replay(&args[2..]);
             return;
         }
         if path == "--machine" {
