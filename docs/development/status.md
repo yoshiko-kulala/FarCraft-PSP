@@ -27,8 +27,8 @@
 | 26 | 農業 | 水分、照明、収穫・再播種、箱までの搬送。PC、PPSSPP は作物の成長 | 1 時間の同時運転は 28 で確認。大規模農地の実機評価は未検証 |
 | 27 | 滑空システム | SAIL、BOOST、衝突、[100 m 計時と加速中の保存・復元](../benchmarks/experiments.md#滑空競技の途中再開)、島ごとのベストと HUD。PC、PPSSPP | 実機での競技は未検証。先読みは待ち件数が減ったが実機 fps が下がり実験限定 |
 | 28 | 統合ベンチマーク | [7 設備](../benchmarks/foundry.md)を PC 1 時間 × 2、PPSSPP 通常版で保存比較 | 実機の長時間負荷と保存は対象外。通信の差分試験にも利用 |
-| 29 | マルチプレイ基盤 | [ホスト権威方式](multiplayer.md)、PC 3 プロセス、再同期と共同建築、[4 人の 1 時間の設備運転](../benchmarks/foundry.md#4-人の部屋で-1-時間)を PC 内で模擬 | 持ち物は一時的。[設備の差分転送](multiplayer.md#設備の転送量を比較する実験)を PC と PPSSPP で試作。初回の時刻差が基準を超えたため保留 |
-| 30 | PSPマルチプレイ | [PBP のアドホック探索と共同建築](multiplayer.md#psp-アドホックと-ppsspp)。PPSSPP 4 台で建築・設備運転と退出、[共有状態を 39 件比較](multiplayer.md#変更セルと設備の全バイト比較)、[4 人の同時編集](multiplayer.md#4-人の同時編集)、[旋回中の同時建築](multiplayer.md#旋回中の同時建築)、[移動・旋回中の長押し](multiplayer.md#移動と旋回を伴う連続建築)、[同じ面への競合](multiplayer.md#同じ面に向けた建築)、[共有箱の保護](multiplayer.md#共有の在庫)、[7 設備を 4 台で 67.5 秒連続観測](multiplayer.md#7-設備の連続観測)、3 台で部屋選択、2 台で参加の取り消しと切断後の建築再開。[参加から画面交換まで](multiplayer.md#参加から最初の画面交換まで)を 3 方式で検査。[詳細の再利用と遠景の分割](multiplayer.md#地形再利用と初回の遠景生成)を[通常版でも検証](multiplayer.md#通常版での参加時間)し、同じ島で 1 秒未満。計測版で[68.72 秒で 285 件照合](multiplayer.md#地形を再利用した部屋の連続観測) | 実機間と実機での通信復旧、実機のアナログ入力による連続建築、4 台の PPSSPP での 1 時間運転、公開ルームは未検証 |
+| 29 | マルチプレイ基盤 | [ホスト権威方式](multiplayer.md)、PC 3 プロセス、再同期と共同建築、[4 人の 1 時間の設備運転](../benchmarks/foundry.md#4-人の部屋で-1-時間)を PC 内で模擬 | ゲストの個人状態は一時的。サバイバルはホストが資材と回収地点を保存する。[設備の差分転送](multiplayer.md#設備の転送量を比較する実験)を PC と PPSSPP で試作。初回の時刻差が基準を超えたため保留 |
+| 30 | PSPマルチプレイ | [PBP のアドホック探索と共同建築](multiplayer.md#psp-アドホックと-ppsspp)。[サバイバルの共有資材と拠点復帰](multiplayer.md#サバイバルの共有バッグ)。PPSSPP 4 台で建築・設備運転と退出、[共有状態を 39 件比較](multiplayer.md#変更セルと設備の全バイト比較)、[4 人の同時編集](multiplayer.md#4-人の同時編集)、[旋回中の同時建築](multiplayer.md#旋回中の同時建築)、[移動・旋回中の長押し](multiplayer.md#移動と旋回を伴う連続建築)、[同じ面への競合](multiplayer.md#同じ面に向けた建築)、[共有箱の保護](multiplayer.md#共有の在庫)、[7 設備を 4 台で 67.5 秒連続観測](multiplayer.md#7-設備の連続観測)、3 台で部屋選択、2 台で参加の取り消しと切断後の建築再開。[参加から画面交換まで](multiplayer.md#参加から最初の画面交換まで)を 3 方式で検査。[詳細の再利用と遠景の分割](multiplayer.md#地形再利用と初回の遠景生成)を[通常版でも検証](multiplayer.md#通常版での参加時間)し、同じ島で 1 秒未満。計測版で[68.72 秒で 285 件照合](multiplayer.md#地形を再利用した部屋の連続観測) | 実機間と実機での通信復旧、実機のアナログ入力による連続建築、4 台の PPSSPP での 1 時間運転、公開ルームは未検証 |
 
 [追加の描画研究](../benchmarks/60fps.md) は Phase 11〜30 と並行する。13×13、512 m の実効 59.94 fps は実機未達。計測と比較研究を実装。PSP go の 11 条件を記録。[個別の実験](../benchmarks/optimization-history.md)で遠景同期 0.836 ms、[地中の判定を省く実験](../benchmarks/optimization-history.md#地中の素材判定の実機追試)で面生成 4.029 ms。異なるビルドで得た値。格子点を再利用した実験では同期 0.770 ms まで短縮したが平均 26.49 fps に低下した。[外周の先読み](../benchmarks/60fps.md#外周の先読み)は同期 0.668 ms、先読みを含めると 0.878 ms、29.48 fps。[外周の境界標本の再利用](../benchmarks/optimization-history.md#公開済みの辺から標高と色を再利用)は PPSSPP の高空で 0.189 → 0.162 ms。実機の目標の 0.5 ms と実効 59.94 fps は未達。
 
@@ -43,7 +43,7 @@
 3. `python3 tools/automation/check_demo.py --group all` が通常版と短時間版を生成し、PPSSPP でボタン操作を再生する。7 設備は [配置と計測](../benchmarks/foundry.md)、通信は [隔離試験](multiplayer.md) と照合する。
 4. 描画実験では [条件一覧](../benchmarks/60fps.md) と [画像・速度の差](../benchmarks/optimization-history.md) を確認する。通常版との比較に使う動画は record.py の --keep-source で生成する。実機の表示達成とは分ける。
 
-[通信形式の選択](multiplayer.md#参加時の転送方式の選択)は PPSSPP 計測版で新旧の同席と再参加を確認。通常版は従来形式。
+[通信形式の選択](multiplayer.md#参加時の転送方式の選択)は PPSSPP 計測版で新旧の同席と再参加を確認。通常版の無限資源は従来形式。サバイバルは FCT1。
 
 [接続面の高さの取得](../benchmarks/optimization-history.md#詳細地形に隠れた遠景から高さを読む)は PC と PPSSPP で検証。実機での差は未検証。
 
@@ -132,3 +132,5 @@ PPSSPP の[遠景の補間](../benchmarks/optimization-history.md#地形の補�
 [サバイバルの共有バッグ](multiplayer.md#サバイバルの共有バッグ)を通常版に統合。PPSSPP 4 台で同時工作・食事、退出、ホストの保存一致を検査。PC で切断待ちの溶岩被害、回収と再接続を照合。実機通信とゲストの長期的な個人状態の保存は対象外。
 
 [共有バッグ導入後の 11 場面](../benchmarks/60fps.md#共有バッグを追加した後の基準)と[外周の高さの先読み](../benchmarks/optimization-history.md#外周で最初に必要になる高さを先読みする)を PPSSPP で検証。旋回動画は 180 組一致。0.5 ms を超えた枚数は 12 枚で変わらなかった。次は全域走査と前の外周更新が残る場合を切り分ける。
+
+[外周の走査と先読み](../benchmarks/optimization-history.md#64-m-の外周走査と-16-m-の移動が重なる場合)で PPSSPP 高空・沿岸・旋回 1,080 枚の遠景の最大は 488 µs。斜め 46 m/s は 964 µs、森林は 501 µs。森林の VBlank 逸失 1 回について、地形生成の残り予算を調べる。実機試験は中断中。
