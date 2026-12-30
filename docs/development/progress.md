@@ -43,3 +43,7 @@ PSPLink を終了したり、転送済みの版を上書きしたりしない。
 
 [検証キュー](known-issues.md) ・ [実験記録](../benchmarks/experiments.md) ・
 [性能比較](../benchmarks/scoreboard.md) ・ [次の計画](../../ROADMAP.md)
+
+## 設備と描画の再検査
+
+[窯の状態表示と搬出待ち](../benchmarks/experiments.md#窯の搬出待ち)を通常操作に統合し、[設備と通信](../benchmarks/foundry.md#窯の変更後の設備と通信)を追試した。録画も描画範囲を指定でき、[安定版 11 場面の集計](../benchmarks/60fps.md#窯と録画の更新後の安定版)は実行ログを読み直して整合性を確認する。実機の通信異常後の中断は継続。
