@@ -25,6 +25,7 @@ splice-shade = ["splice-lattice"]
 splice-queue = ["splice-shade", "fringe"]
 splice-prepare = ["splice-queue"]
 splice-columns = ["splice-queue", "farcraft/splice-columns"]
+splice-lead = ["splice-columns", "splice-prepare"]
 splice-rows = ["splice", "farcraft/splice-rows"]
 spans = ["farcraft/spans"]
 

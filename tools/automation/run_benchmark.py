@@ -272,7 +272,7 @@ MODES = ("baseline", "rgb565", "i8", "i16", "indexed", "strip", "small", "reuse"
          "rgba", "clut4", "clut8", "swizzle", "vram", "flush")
 SEAM_TRACES = ("splice", "fringe", "splice-fringe", "splice-pack", "splice-align", "splice-wide",
                "splice-scroll", "splice-retire", "splice-lattice", "splice-shade",
-               "splice-queue", "splice-prepare", "splice-columns")
+               "splice-queue", "splice-prepare", "splice-columns", "splice-lead")
 SEAM_MODES = (*SEAM_TRACES, "footprint", "splice-mask", "splice-rows")
 LIGHTING = ("lamps", "roofs", "lit", "reach", "lightwork", "litmask", "retain", "stride", "strata", "late", "relight")
 TERRAIN_PROFILES = {"performance": (4, 512), "balanced": (6, 512), "quality": (8, 512), "extreme": (6, 1024)}

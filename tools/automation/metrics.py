@@ -49,7 +49,7 @@ FRAME_FIELDS = ("index", "vblanks", "before_wait_us", "after_wait_us", "ge_wait_
 LOD_FIELDS = ("horizon_us", "moved", "published", "rebuilt", "mask_changes", "deferred")
 
 
-def frame_timeline(rows, samples, summary, *, preload=None):
+def frame_timeline(rows, samples, summary, *, preload=None, anticipatory=False):
     """Match ordered PPSSPP flight samples to the independent per-run counters."""
     if not rows or len(rows) != len(samples):
         raise ValueError("missing flight timeline")
@@ -72,8 +72,8 @@ def frame_timeline(rows, samples, summary, *, preload=None):
             entry["marks_us"] = entry["lod_us"] - entry["horizon_us"]
         phases = sum(entry[k] for k in ("sim_us", "survey_us", "meshing_us", "lod_us", "submit_us"))
         if guard:
-            if entry["guard_us"] and not entry["deferred"]:
-                raise ValueError("guard work without pending patches")
+            if entry["guard_us"] and bool(entry["deferred"]) == anticipatory:
+                raise ValueError("guard work in the wrong queue state")
             phases += entry["guard_us"]
             entry["total_horizon_us"] = entry["horizon_us"] + entry["guard_us"]
         cpu = entry["before_wait_us"] + entry["after_wait_us"]
@@ -110,7 +110,7 @@ def frame_timeline(rows, samples, summary, *, preload=None):
 
 def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline", seed=7, view="full",
           radius=6, far=512, renderer="stable", *, timeline=None):
-    guard = renderer in ("guard", "splice-prepare")
+    guard = renderer in ("guard", "splice-prepare", "splice-lead")
     replay = renderer in ("paced", "staged", "ahead")
     prefix = f"PV {run} "
     rows = [s[len(prefix):].split() for s in text.splitlines() if s.startswith(prefix)]
@@ -272,7 +272,8 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
     if timeline is not None:
         if scenario != "glide" or view != "full":
             raise ValueError("timeline requires a full flight")
-        records = frame_timeline(timings, samples, result, preload=preload)
+        records = frame_timeline(timings, samples, result, preload=preload,
+                                 anticipatory=renderer == "splice-lead")
         if preload is not None:
             horizon = [r["horizon_us"] for r in records]
             result.update(horizon_us=sum(horizon), marks_us=result["lod_us"] - sum(horizon),

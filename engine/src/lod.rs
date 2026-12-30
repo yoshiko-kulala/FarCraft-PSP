@@ -684,6 +684,50 @@ impl Horizon {
         let Some(&key) = self.guard.last() else {
             return;
         };
+        self.prepare_key(terrain, key);
+    }
+
+    /// Anticipate just the first outer patch of a 64 m crossing. Only a
+    /// fully populated ring can use the first-strip shortcut. Leave rotations,
+    /// edits, visibility, publication and all GE storage to the normal sync.
+    #[cfg(any(test, feature = "splice-columns"))]
+    pub fn anticipate(&mut self, t: Terrain, p: crate::simulation::Player) {
+        if self.deferred != 0
+            || self.terrain != Some(t)
+            || !self.columns
+            || p.base.map(|c| c.div_euclid(4)) != self.anchor
+        {
+            return;
+        }
+        let mut next = self.anchor;
+        for (i, axis) in [(0, 0), (1, 2)] {
+            // Work in local space so a sub-metre movement near LIMIT survives.
+            let local = (p.base[i].rem_euclid(4) * 16) as f32 + p.pos[axis];
+            let future = local + p.velocity[axis] * (2. * crate::simulation::DT);
+            if future < 0. {
+                next[i] -= 1;
+            }
+            if future >= 64. {
+                next[i] += 1;
+            }
+        }
+        if next == self.anchor {
+            return;
+        }
+        let [x, z] = next;
+        let r = self.radius;
+        // A new northern row precedes either side strip. When moving
+        // south diagonally, the side strip starts above the new bottom row.
+        let key = if z < self.anchor[1] {
+            [x - r, z - r]
+        } else if x != self.anchor[0] {
+            [x + (x - self.anchor[0]) * r, z - r]
+        } else {
+            [x - r, z + r]
+        };
+        self.prepare_key(t, key);
+    }
+    fn prepare_key(&mut self, terrain: Terrain, key: Key) {
         if self
             .prepared
             .as_ref()
@@ -2978,6 +3022,87 @@ fn flat_water_fan_retains_boundary_and_area() {
     }
 }
 
+#[test]
+fn first_strip_prediction_matches_all_directions_and_rejects_stale_samples() {
+    use crate::simulation::Player;
+    for distance in [256, 512, 1024] {
+        let t = Terrain::islands(7);
+        let mut s = Stream::new(t, 6, 8 << 20);
+        let mut normal = Horizon::new(distance);
+        let mut lead = Horizon::new(distance);
+        for h in [&mut normal, &mut lead] {
+            h.enable_splice();
+            h.enable_packing();
+            h.enable_scroll_reuse(true);
+            h.enable_patch_sampling(true);
+            h.enable_fringe();
+            h.enable_columns();
+        }
+        let mut anchor = [-2, 1];
+        for (index, [dx, dz]) in [
+            [0, 1],
+            [1, 0],
+            [-1, 0],
+            [0, -1],
+            [1, 1],
+            [1, -1],
+            [-1, -1],
+            [-1, 1],
+            [0, 1],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut p = Player::on_ground(anchor.map(|c| 4 * c), [0.25, 200., 0.25]);
+            for (i, axis, d) in [(0, 0, dx), (1, 2, dz)] {
+                if d > 0 {
+                    p.base[i] += 3;
+                    p.pos[axis] = 15.75;
+                }
+                p.velocity[axis] = d as f32 * 20.;
+            }
+            s.focus(p.base, [0., -1.], [0.; 2]);
+            loop {
+                normal.sync(&s, |_| {});
+                lead.sync(&s, |_| {});
+                if lead.deferred == 0 {
+                    break;
+                }
+                lead.anticipate(t, p);
+            }
+            let (before, used) = (lead.predictions, lead.reused);
+            let mut still = p;
+            still.velocity = [0.; 3];
+            lead.anticipate(t, still);
+            lead.anticipate(Terrain::islands(8), p);
+            assert_eq!(lead.predictions, before);
+            // Last crossing takes a different axis after the prediction.
+            let changed_course = index == 8;
+            let mut forecast = p;
+            if changed_course {
+                forecast.velocity = [-20., 0., 0.];
+            }
+            lead.anticipate(t, forecast);
+            lead.anticipate(t, forecast);
+            assert_eq!(lead.predictions, before + 1);
+            assert_eq!(normal.geometry, lead.geometry);
+            assert_eq!(normal.guard, lead.guard);
+            anchor[0] += dx;
+            anchor[1] += dz;
+            s.focus([p.base[0] + dx, p.base[1] + dz], [0., -1.], [0.; 2]);
+            let mut a = Vec::new();
+            let mut b = Vec::new();
+            normal.sync(&s, |v| a.push(v.to_vec()));
+            lead.sync(&s, |v| b.push(v.to_vec()));
+            assert_eq!(lead.reused, used + u32::from(!changed_course));
+            assert_eq!(a, b);
+            assert_eq!(normal.geometry, lead.geometry);
+            assert_eq!(normal.guard, lead.guard);
+            assert_eq!(normal.fallback, lead.fallback);
+            assert_eq!(normal.skirts, lead.skirts);
+        }
+    }
+}
 #[test]
 fn ordered_sample_preparation_keeps_private_data_out_of_uploads() {
     for distance in [256, 512, 1024] {

@@ -179,6 +179,12 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(guard_rows[0]["total_horizon_us"], 510)
         self.assertIn("遠景再生成 ＋ 先読み", horizon_table(guard_rows))
         self.assertIn("<td>510.0</td><td>510</td><td>1</td>", horizon_table(guard_rows))
+        # A first-strip prediction must precede the queue, including misses.
+        lead = parse(guarded.replace("18 100", "0 100"), *args, renderer="splice-lead", timeline=[])
+        self.assertEqual(lead["total_horizon_us"], 510)
+        self.assertEqual(lead["guard_used"], 0)
+        with self.assertRaises(ValueError):
+            parse(guarded, *args, renderer="splice-lead", timeline=[])
         for bad in [guarded.replace("GUARD 100", "GUARD 99"),
                     guarded.replace("18 100", "18"),
                     guarded.replace("18 100", "0 100"),
