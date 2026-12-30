@@ -41,6 +41,8 @@ def pressure_metrics(log, mode, reference, require_exit=True):
         raise ValueError("incomplete pressure measurement")
     kept, built, rejected, loading, total = map(int, rows[0][1:])
     peak, packed, planned, quads, fallback = map(int, detail[0])
+    if mode == "early":
+        mode = "spans"  # Require the same physical memory checks after matching the build.
     limit = (32 if mode in ("reference", "frustum") else 8) << 20
     reserve = [line for line in log.splitlines() if line.startswith("FC RESERVE ")]
     if mode in ("repeat", "reserve", "shared", "windowed", "spans", "reference", "frustum"):
@@ -150,6 +152,8 @@ def run(case, mode, dest, source, reference=None, play=None):
         screens = [(8.5+extra, "loaded"), (10.1+extra, "saved"), (10.8+extra, "world")]
         if still:
             screens = screens[:2] + [((166+i)/10, f"fixed-{i:02}") for i in range(40)]
+        elif play == "film":
+            screens.extend([((166+i)/10, f"turn-{i:02}") for i in range(40)])
         elif play == "align":
             # A screenshot request samples the front buffer. Also take its
             # neighbors so a one-swap offset is visible in the comparison.
@@ -183,7 +187,9 @@ def run(case, mode, dest, source, reference=None, play=None):
         if play == "retry":
             values = turn_metrics(log.read_text(), reference, mode == "reserve")
             print(mode, "extra rejects, pending, survey us, mesh us, late", *values, flush=True)
-        distinct = frames[:3] if still else frames
+        distinct = frames[:3] if still or play == "film" else frames
+        if play == "film" and len(set(frames[3:])) < 20:
+            raise ValueError("too few distinct frames in the recorded turn")
         if play == "align":
             if len(set(frames[3:-1])) < 3:
                 raise ValueError("too few distinct views during rotation")
@@ -224,6 +230,37 @@ def replay_midpoints(dest, previous, source, full, parts):
             if frames[2] != original:
                 raise ValueError(f"{renderer}: heading {ticks} did not reproduce {mode} midpoint")
         print(mode, "midpoint reproduced on both renderers at tick", ticks, flush=True)
+
+
+def run_early(dest, still, turn, scatter):
+    case = "scatter224" if scatter else "varied224"
+    play = "film" if turn else "still" if still else None
+    with TemporaryDirectory(dir=LOCAL) as tmp:
+        path = Path(tmp) / "initial.fcs"
+        rows = subprocess.check_output([ROOT / "engine/target/release/examples/mesh_pressure",
+                                        path, "224", "--early", "--scatter" if scatter else "--vary"],
+                                       text=True, cwd=ROOT)
+        old, early, full = [list(map(int, row.split())) for row in rows.splitlines()]
+        source = path.read_bytes()
+    if (old[:2] != ([167, 2] if scatter else [169, 0])
+            or early[:2] != [169, 0] or early[:2] != full[:2] or early[5] != full[5]
+            or early[2] >= old[2] or min(early[6:]) <= 0 or early[6] <= old[6]):
+        raise ValueError("early sharing did not reduce peak bytes and cover the entire island")
+    before = run(case, "spans", dest, source, old, play)
+    after = run(case, "early", dest, source, early, play)
+    reference = run(case, "frustum", dest, source, full, play)
+    static = 3 if turn else len(reference)
+    if after[:static] != reference[:static]:
+        raise ValueError("different geometry at the initial viewpoint")
+    if scatter and before[2] == reference[2]:
+        raise ValueError("missing warning on overflow")
+    if not scatter and before[:static] != after[:static]:
+        raise ValueError("unchanged coverage but static images differ")
+    print(case, static, "static captures match the 32 MiB reference", flush=True)
+    if turn:
+        print(case, "turn frames matching the reference at the same requested time",
+              sum(a == b for a, b in zip(after[3:], reference[3:])), "of 40", flush=True)
+        compare_endpoints(case, dest, source, {"frustum": full, "early": early})
 
 
 def run_spans(dest, still, turn, scatter, equal_cull, midpoint):
@@ -336,7 +373,7 @@ def run_cycle(mode, dest):
     # A, C and E use separate slots. Alternate between a dense repeated
     # build, the ordinary grid and the borrowed grid in one process.
     demo = mode in ("demo", "demo-spans")
-    spans = mode in ("spans", "demo-spans")
+    spans = mode in ("spans", "demo-spans", "early")
     pbp = ROOT / "build" / ("demo-ppsspp" if demo else f"restore-{mode}") / "EBOOT.PBP"
     verify(pbp.parent, "farcraft-psp.prx")
     if demo and pbp.read_bytes() != (ROOT / "build/demo/EBOOT.PBP").read_bytes():
@@ -346,16 +383,19 @@ def run_cycle(mode, dest):
         base.mkdir(parents=True)
         references = []
         policy = "--spans" if spans else "--shared" if mode in ("shared", "windowed") else "--reserve"
+        pattern = "--vary"
+        if mode == "early":
+            policy, pattern = "--early", "--scatter"
         for slot, count in zip("ACE", (224, 175, 192)):
             rows = subprocess.check_output([ROOT / "engine/target/release/examples/mesh_pressure",
                                             base / f"{slot}.FCS", str(count), policy,
-                                            *(["--vary"] if spans and slot == "A" else [])], text=True)
+                                            *([pattern] if spans and slot == "A" else [])], text=True)
             references.append([int(v) for v in rows.splitlines()[1].split()])
         originals = {p.name: p.read_bytes() for p in base.iterdir()}
         keys = []
         shots = []
         names = []
-        cycles = 2 if demo else 6 if mode in ("shared", "windowed", "spans") else 4
+        cycles = 2 if demo else 6 if spans or mode in ("shared", "windowed") else 4
         for step in range(cycles*3):
             start = 2.8 + step * 9.5
             buttons = [8, 64, 64, 64, 64] + ([32] if step else []) + [16384, 16384]
@@ -395,8 +435,10 @@ def main():
                         help="also compare reuse of the 512 m natural horizon")
     parser.add_argument("--reserve", action="store_true",
                         help="compare planned meshes against borrowing space from a smaller far grid")
-    parser.add_argument("--cycle", choices=("demo", "demo-spans", "reserve", "shared", "windowed", "spans"),
+    parser.add_argument("--cycle", choices=("demo", "demo-spans", "reserve", "shared", "windowed", "spans", "early"),
                         help="repeat loads of three isolated dense islands in one process, without saving")
+    parser.add_argument("--early", action="store_true",
+                        help="compare two sharing thresholds and full geometry with identical culling")
     parser.add_argument("--spans", action="store_true",
                         help="compare partially matching layers with whole layers and a 32 MiB reference")
     parser.add_argument("--midpoint", type=Path, metavar="DIR",
@@ -404,7 +446,7 @@ def main():
     parser.add_argument("--equal-cull", action="store_true",
                         help="compare --spans to a full 32 MiB reference with the same frustum cuts")
     parser.add_argument("--scatter", action="store_true",
-                        help="with --spans, spread material differences throughout the upper section")
+                        help="with --spans or --early, spread material differences throughout the upper section")
     parser.add_argument("--windowed", action="store_true",
                         help="compare the same shared meshes with tighter frustum limits")
     parser.add_argument("--vary", action="store_true",
@@ -423,13 +465,16 @@ def main():
         parser.error("--midpoint requires --spans alone and a previous equal-cull rotation directory")
     if args.equal_cull and (not args.spans or args.scatter):
         parser.error("--equal-cull requires --spans without --scatter")
-    if args.scatter and (not args.spans or args.turn or args.still):
+    if args.early and any((args.spans, args.pressure, args.windowed, args.shared, args.far,
+                           args.cycle, args.case, args.reserve, args.vary)):
+        parser.error("use --early alone or with --scatter, --turn or --still")
+    if args.scatter and not args.early and (not args.spans or args.turn or args.still):
         parser.error("--scatter requires --spans alone")
     if args.spans and any((args.pressure, args.windowed, args.shared, args.far, args.cycle,
                            args.case, args.reserve, args.vary)):
         parser.error("--spans has its own material pattern, use alone or with --turn or --still")
-    if args.still and not (args.windowed or args.spans):
-        parser.error("use --still with --shared --windowed or --spans")
+    if args.still and not (args.windowed or args.spans or args.early):
+        parser.error("use --still with --shared --windowed, --early or --spans")
     if args.windowed and not args.shared:
         parser.error("use --windowed with --shared")
     if args.vary and (not args.shared or args.pressure != [224]):
@@ -440,7 +485,7 @@ def main():
         parser.error("use --shared for more than 224 blocks")
     if args.cycle and (args.pressure or args.far or args.case or args.reserve or args.turn):
         parser.error("--cycle uses its own three slots")
-    if args.turn and not (args.shared or args.spans):
+    if args.turn and not (args.shared or args.spans or args.early):
         if args.pressure or args.far or args.case or args.reserve:
             parser.error("--turn uses its own dense island and retry policies")
         args.reserve = True
@@ -457,10 +502,14 @@ def main():
     dest = ROOT / "results/screenshots" / f"restore-{secrets.token_hex(4)}"
     dest.mkdir(parents=True)
     print(dest, flush=True)
-    if args.pressure or args.cycle or args.spans:
-        features = ["--features", "spans"] if args.spans or args.cycle in ("spans", "demo-spans") else []
+    if args.pressure or args.cycle or args.spans or args.early:
+        spans = args.early or args.spans or args.cycle in ("spans", "demo-spans", "early")
+        features = ["--features", "spans"] if spans else []
         subprocess.run(["cargo", "build", "--locked", "--quiet", "--release", "--manifest-path",
                         "engine/Cargo.toml", "--example", "mesh_pressure", *features], check=True, cwd=ROOT)
+        if args.early:
+            run_early(dest, args.still, args.turn, args.scatter)
+            return
         if args.spans:
             run_spans(dest, args.still, args.turn, args.scatter, args.equal_cull, args.midpoint)
             return

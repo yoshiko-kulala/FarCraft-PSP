@@ -529,6 +529,12 @@ class AutomationTest(unittest.TestCase):
                "FC LAYERS 94 43008\nFC PARTS 93 2839648\nFC EXIT\n")
         data = [169, 0, 8287936, 0, 169, 295251, 94, 43008, 93, 2839648]
         self.assertEqual(pressure_metrics(log, "spans", data)[2], data[2])
+        early = log.replace("spans", "early")
+        self.assertEqual(pressure_metrics(early, "early", data), pressure_metrics(log, "spans", data))
+        with self.assertRaises(ValueError):
+            pressure_metrics(log, "early", data)
+        with self.assertRaises(ValueError):
+            pressure_metrics(early.replace("FC PARTS 93", "FC PARTS 92"), "early", data)
         for wrong in ("", "FC PARTS 94 2839648", "FC PARTS 93 0", "FC PARTS 93 2839648\nFC PARTS 93 2839648"):
             with self.assertRaises(ValueError):
                 pressure_metrics(log.replace("FC PARTS 93 2839648", wrong), "spans", data)
