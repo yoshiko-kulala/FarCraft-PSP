@@ -477,7 +477,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "first_bucket", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "rack", "quarry", "quarry_place", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "bend", "elbow", "bottleneck", "crowd", "refill", "bucket", "bucket_backup")
+               "foundry", "fauna", "yard", "wagon", "wagon_pail", "wagon_full", "wagon_backup", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "rack", "quarry", "quarry_place", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "bend", "elbow", "bottleneck", "crowd", "refill", "bucket", "bucket_backup")
     packs = parser.add_mutually_exclusive_group()
     packs.add_argument("--natural-pack", action="store_true",
                        help="verify and export the night and day platforms and underground outlet")
@@ -1140,6 +1140,20 @@ def main():
                 raise ValueError(f"unexpected data after {name} recovery")
             return [(dest / f"{tag}.png").read_bytes() for _, tag in shots]
 
+        if "wagon_backup" in groups:
+            # The newer generation is structurally sound but holds 65 items.
+            paths = [Path(tmp) / f"wagon-{n}.fcs" for n in ("first", "bad", "repaired")]
+            subprocess.run(["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                            str(ROOT / "engine/Cargo.toml"), "--example", "wagon", "--",
+                            "--backup", *paths], cwd=ROOT, check=True)
+            first, bad, repaired = [p.read_bytes() for p in paths]
+            if (bad == repaired or bad[-4:] != struct.pack("<I", zlib.crc32(bad[:-4]))
+                    or struct.unpack_from("<II", bad, 4) != (3, 2)):
+                raise ValueError("expected a v3 wagon with an invalid count and a valid checksum")
+            recover_copy("overloaded", first, bad, {
+                "A.FCS": first, "B.FCS": repaired, "C.FCS": first})
+            print("recovered 64 water pails, repaired and copied", len(first), "bytes", flush=True)
+            root = Path(tmp) / "PSP"
         if "bucket_backup" in groups:
             # The restore and copy actions stay in the pause menu. Every byte
             # except sequence and CRC must come from the surviving generation.
@@ -1332,7 +1346,8 @@ def main():
             ("rescue", ("rescue-load", "descent", "respawn", "rescue-save")),
             ("turnout", ("fork-load", "fork-north", "fork-back", "fork-saved")),
             ("passenger", ("seat-load", "seat-north", "seat-back", "seat-saved")),
-            ("wagon", ("wagon-load", "wagon-full", "wagon-replaced", "wagon-saved")),
+            *((key, tuple(f"{key}-{tag}" for tag in ("load", "full", "replaced", "saved")))
+              for key in ("wagon", "wagon_pail", "wagon_full")),
             ("yard", ("yard-load", "yard-falling", "yard-settled", "yard-saved")),
             ("fauna", ("herd-load", "herd-start", "herd-running", "herd-saved")),
             ("cutters", ("cutters-load", "cutters-start", "cutters-end", "cutters-save")),
@@ -1345,6 +1360,8 @@ def main():
             steps = fixture == "lava_stairs"
             passenger = fixture == "passenger"
             example = "lava_channel" if steps else "turnout" if passenger else fixture
+            if fixture.startswith("wagon_"):
+                example = "wagon"
             slot = natural_slots[fixture] if args.natural_pack else 1
             first, second = (path / (s[slot] + ".FCS") for s in ("ACE", "BDF"))
             deck = fixture in ("deck_day", "deck_night")
@@ -1359,6 +1376,7 @@ def main():
                      str(ROOT / "engine/Cargo.toml"), "--example", example, "--",
                      *(["--stairs"] if steps else ["--passenger"] if passenger else []),
                      *(["--cutters"] if fixture == "cutters" else []),
+                     *(["--" + fixture.removeprefix("wagon_")] if fixture.startswith("wagon_") else []),
                      *(["--" + fixture.replace("_", "-")] if deck_probe else []), str(first)]
             if not args.natural_pack:
                 subprocess.run(probe, cwd=ROOT, check=True)
@@ -1389,11 +1407,13 @@ def main():
             if fixture == "swim":
                 actions = [(9.4, L | R, 3.8)]
                 shots += [(9.9, "swim-deep"), (10.55, "swim-rise"), (11.4, "swim-surface")]
-            if fixture == "wagon":
+            if example == "wagon":
                 # A loaded cart cannot be picked up. Unload it first, hold
                 # L beyond the mining threshold, then replace it with R.
                 actions = [(9.1, L), (9.7, UP), (10.4, L, .82), (11.8, R)]
-                shots += [(9.5, "wagon-protected"), (10.2, "wagon-empty"), (11.5, "wagon-track")]
+                shots += [(9.5, fixture + "-protected"), (10.2, fixture + "-empty"), (11.5, fixture + "-track")]
+                if fixture == "wagon_pail":
+                    shots += [(8.8 + i / 20, f"freight-{i:03}") for i in range(80)]
             select_slot = [(4.3, 32 if slot == 1 else 128)] if slot else []
             run(fixture, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                           *select_slot, (4.6, CROSS), (4.9, CROSS), (8.4, START),
@@ -1409,11 +1429,14 @@ def main():
                     for tag in ("north", "east", "north-again", "east-again")]
                 if north == east or north != north_again or east != east_again:
                     raise ValueError("turnout guide did not repeat with the signal")
-            if fixture == "wagon":
+            if example == "wagon":
                 full, protected, empty, track, replaced = [
-                    (dest / f"wagon-{tag}.png").read_bytes()
+                    (dest / f"{fixture}-{tag}.png").read_bytes()
                     for tag in ("full", "protected", "empty", "track", "replaced")]
-                if full != protected or empty != replaced or len({full, empty, track}) != 3:
+                if fixture == "wagon_full":
+                    if not full == protected == empty == track == replaced:
+                        raise ValueError("short pack accepted cargo or a loaded wagon was collected")
+                elif full != protected or empty != replaced or len({full, empty, track}) != 3:
                     raise ValueError("cargo protection, empty wagon or track image differs")
             saved = [str(second)]
             if fixture == "dive":
