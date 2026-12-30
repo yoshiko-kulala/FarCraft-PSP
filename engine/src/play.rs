@@ -144,6 +144,7 @@ pub struct Game {
     pub pending: Vec<(Key, u8)>,
     pub edit_count: u32,
     consumed_buttons: u16,
+    build_jump_held: bool,
     repeat: u8,
     acc: u32,
 }
@@ -199,6 +200,7 @@ impl Game {
             pending: Vec::new(),
             edit_count: 0,
             consumed_buttons: 0,
+            build_jump_held: false,
             repeat: 0,
         }
     }
@@ -371,6 +373,10 @@ impl Game {
         self.tick_with_view(pad, BuildView::Local);
     }
     pub(crate) fn tick_with_view(&mut self, pad: Input, view: BuildView) {
+        // The previous chord can continue only through uninterrupted play.
+        // A menu transition or releasing either shoulder cancels the hold.
+        let holding_jump = self.build_jump_held && pad.keys & (L | R) == (L | R);
+        self.build_jump_held = false;
         let pressed = pad.keys & !self.old;
         self.old = pad.keys;
         // A press that closes the pack or pause menu belongs to that UI
@@ -652,14 +658,16 @@ impl Game {
                 let jump = self.player.mode == Mode::Walk
                     && pad.keys & (L | R) == L | R
                     && pressed & (L | R) != 0;
-                if jump {
+                self.build_jump_held = jump || (holding_jump && self.player.mode == Mode::Walk);
+                if self.build_jump_held {
                     self.consumed_buttons |= L | R;
                     pad.keys &= mask;
                 }
                 self.player.tick(
                     &blocks,
                     Input {
-                        keys: pad.keys & mask,
+                        // Swimming uses held R. A jump on land uses the edge below.
+                        keys: (pad.keys & mask) | if self.build_jump_held { R } else { 0 },
                         ..pad
                     },
                     (pressed & mask) | if jump { R } else { 0 },
@@ -919,6 +927,45 @@ fn fork_selection_requires_a_fresh_press_and_can_be_cancelled() {
     g.notice = Some(Notice::Choose(records));
     press(&mut g, START);
     assert!(!g.paused && g.notice.is_none() && g.action.is_none());
+}
+
+// A submerged builder must be able to surface without using the selected
+// item, mining the pool wall or leaving build mode.
+#[test]
+fn swim_up_in_build_mode_and_release_either_shoulder_safely() {
+    for tail in [L, R] {
+        let mut g = Game::new(Terrain::islands(7));
+        g.bag.creative = false;
+        g.building = true;
+        g.player.switch(Mode::Walk);
+        for y in 81..=85 {
+            for [x, z] in [[8, 7], [8, 9], [7, 8], [9, 8]] {
+                assert!(g.modify([x, y, z], 3));
+            }
+            assert!(g.modify([8, y, 8], crate::fluid::WATER));
+        }
+        assert!(g.modify([8, 80, 8], 3));
+        g.player.pos = [8.5, 81., 8.5];
+        let start = g.edits.clone();
+        let at = g.edit_count;
+        let press = |keys| Input {
+            keys,
+            ..Input::default()
+        };
+        g.life.breath = 35;
+        for _ in 0..72 {
+            g.tick(press(L | R));
+        }
+        assert!(g.player.eye()[1] >= 86., "eye {:?}", g.player.eye());
+        assert!(g.life.breath > 35);
+        for _ in 0..16 {
+            g.tick(press(tail));
+        }
+        assert!(g.building && g.mining.is_none());
+        assert_eq!(g.edit_count, at);
+        assert_eq!(g.edits, start);
+        assert_eq!((g.life.hp, g.life.deaths), (20, 0));
+    }
 }
 
 #[test]

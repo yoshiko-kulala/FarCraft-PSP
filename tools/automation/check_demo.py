@@ -301,7 +301,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "machine", "swim")
     parser.add_argument("--tower-pack", action="store_true",
                         help="verify three trap tower islands and export fresh PPSSPP saves under build/")
     parser.add_argument("--group", choices=("all", *choices), action="append",
@@ -927,6 +927,7 @@ def main():
             ("lava_channel", ("channel-load", "channel-escape", "channel-bank", "channel-save")),
             ("lava_stairs", ("stairs-load", "stairs-escape", "stairs-bank", "stairs-save")),
             ("lava_basin", ("basin-load", "basin-escape", "basin-bank", "basin-save")),
+            ("swim", ("swim-load", "swim-start", "swim-end", "swim-save")),
             ("rescue", ("rescue-load", "descent", "respawn", "rescue-save")),
             ("turnout", ("fork-load", "fork-north", "fork-back", "fork-saved")),
             ("passenger", ("seat-load", "seat-north", "seat-back", "seat-saved")),
@@ -963,6 +964,9 @@ def main():
             if example == "turnout":
                 prefix = "seat" if passenger else "fork"
                 shots += [(10, f"{prefix}-east"), (11, f"{prefix}-north-again"), (12, f"{prefix}-east-again")]
+            if fixture == "swim":
+                actions = [(9.4, L | R, 3.8)]
+                shots += [(9.9, "swim-deep"), (10.55, "swim-rise"), (11.4, "swim-surface")]
             if fixture == "wagon":
                 # A loaded cart cannot be picked up. Unload it first, hold
                 # L beyond the mining threshold, then replace it with R.
