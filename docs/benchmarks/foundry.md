@@ -459,3 +459,23 @@ PC では各取引直後に保存し直して復元した場合と、連続運�
 cargo test --locked --release --manifest-path engine/Cargo.toml --example foundry --features mesh-bank,fair-edits,mesh-start rack:: -- --nocapture
 python3 tools/automation/check_demo.py --group rack
 ```
+
+## 二層の塔を動かしながら自動農場を見る
+
+264948a の `tower-farm`。島 7 の専用試験。DEN を使う上下の塔、造石機、鉄道などを動かしたまま、[16,85,10] から農場を観察。初期状態は 3,042 tick、上段と下段は羽 6 個ずつ、回収箱には穀物 4 個。新規サバイバルからの [手作業の食事](experiments.md#収穫した種から次の食事へ)とは別経路。
+
+|開始からの tick|種の段階|回収箱|観察点|
+|---:|---:|---:|---|
+|0|3/5|4|畑の水分は 7/7|
+|54|4/5|4|まだ穀物にならない|
+|174|0/5|4|収穫機が同じ更新で植え直し、搬送中の 1 個を含め合計 5|
+|180|1/5|5|収穫物が箱に着く|
+
+PC は上の時刻と個数を直接検査。PPSSPP の 30 Hz 映像は 120 枚、3,282 tick、上段 7、下段 8。刈り取りと播種が同じ更新のため、熟した見た目を経由しない。試験の観測値は段階ごとにビットを立て、描画間隔によって見えない場合がある 0/5 のみ省略を許す。終了時の畑、種、箱、落下、両階の回収、RAM 保存の長さと CRC32 は別に確認。[実機](../hardware/psp-go.md#二層の塔と自動農場の収穫)でも全段階を観測。
+
+```sh
+source tools/setup/env.sh
+cargo test --locked --manifest-path engine/Cargo.toml --features poll-depots --example foundry tower_keeps_collecting_during_the_farm_close_up
+python3 tools/automation/run_benchmark.py --target ppsspp --language rust --scenario walk --view tower-farm --duration 4 --capture
+python3 tools/automation/record.py tower-farm --duration 4
+```

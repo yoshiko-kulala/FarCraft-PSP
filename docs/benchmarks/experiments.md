@@ -1861,3 +1861,21 @@ cargo test --locked --manifest-path engine/Cargo.toml --example first_tools
 python3 tools/automation/check_harvest.py "$SHORE/0/sea.fcs" --case dry
 python3 tools/automation/check_harvest.py "$SHORE/0/sea.fcs" --case wet
 ```
+
+## 収穫した種から次の食事へ
+
+593b103、63a8cec、16570f7。[最初の畑](#作ったバケツで畑を潤す)で 1 回収穫したときの手動保存（島 8111、3 世代目、4,326 tick）を複製して再開。海岸までの歩行と注水用のバケツの取得は [別の操作記録](#作ったバケツを海まで運ぶ)を参照。ここでは PPSSPP の通常 PBP にボタンだけを送った。
+
+- 流れの中で SEED を選び、× で下を向く。水が手前に入る。L と R で浮上し、いったん両方を離す。約 0.9 秒の画像で FIELD WATER 7/7 が見える。R を押し直して 1 個植え、△ で照準を種に戻す。水中から跳んでいる間だけ狙えた。手操作での再現性は未確認。
+- 2 回目も L 長押しで収穫。持ち物に穀物 2、種 1、空バケツ 1。持ち物で RATION を選び START、× で割り当てる。照準の先にブロックがない状態で R を 40 tick 保持。食事は 1 回、空腹 10 → 16。種とバケツが 1 個ずつ残る。
+- 4 世代目、5,212 tick、3,599 B。PC と通常 PBP 7395e763、5b47ab31 が全バイト一致。再開時の画像と直前の画像が一致し、保護した前世代も不変。PC では生育中に再起動する場合も、同じ世代で保存した連続プレイと比較した。
+
+絵は畝、芽、穂、パンの順。16×16 の矩形の組み合わせを品目番号から引き、持ち物と手元で共有。1 個あたり最大 15 組の頂点を表示リストに確保して一度に描く。バケツの絵も同じ方式にまとめた。変更前後で 10 Hz の 151 枚ずつを比較し、4 品目の表示領域以外は全画素一致。空腹ゲージは幅 30 → 48 px を全 4 行で確認。照準を外すと畑の成長を見分けにくい。作物自体の絵は未変更。
+
+```sh
+source tools/setup/env.sh
+cargo test --locked --manifest-path engine/Cargo.toml --example first_tools
+./tools/setup/demo.sh 7
+# WET は --case wet が出力したディレクトリ
+python3 tools/automation/check_harvest.py "$WET/wet.fcs" --case meal
+```
