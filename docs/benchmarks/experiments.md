@@ -932,3 +932,9 @@ PPSSPP の通常版では 1 台を狙ったサバイバルの島を読み込み�
 ## PSPLink の終了確認の模擬試験
 
 PC 上で `python3 -m unittest discover -s tests -p test_release.py` を実行。修正前は模擬応答 8 条件で、一覧要求の時期、回数、内容の不整合の扱いが期待と異なった。修正後は断片化の継続を加え 4 テストが成功。実機を起動せず、[終了確認](../hardware/psp-go.md#メモリとモジュールの照合)の呼び出し順を検査した。実機で先に発生した通信エラーの原因は未確定。
+
+## 接続面の隣接チャンク
+
+- PC で半径 1〜8、負座標の 16 通りの位置合わせ、空・部分・全体の 384 状態で登録済みチャンクの開いた方角を総当たりと照合。256 / 512 / 1024 m の移動と複数確定、編集、復元で接続面の頂点順と転送範囲を検査。時間比較は `cargo run --release --locked --manifest-path engine/Cargo.toml --features splice-rows --example horizon -- --splice-rows`。
+- PPSSPP は `run_benchmark.py --target ppsspp --scenario glide --mode high --renderer splice-rows --duration 3 --capture` と `splice` を比較。沿岸、沿岸の Extreme、建築も実施し、`compare.py --check-same-draws` と静止画 4 組で一致。実機指定はビルドと実行の両方で拒否する。
+- 録画は `record.py high --renderer splice-rows --duration 3 --keep-source` と同様に 4 組を別に取得し、`frame_diff.py --check-terrain --require-identical` で各 90 組、合計 360 組が全画素一致。実行時の詳細は 169、遠景は 361 または 1,225 パッチ。両方式の最終補完数は高空 12、沿岸 4、沿岸 Extreme 4、建築 0。両方式で同じ箇所の欠落が起きないことまでは保証しない。

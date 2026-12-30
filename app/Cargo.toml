@@ -10,6 +10,7 @@ splice = ["farcraft/splice"]
 fringe = ["farcraft/fringe"]
 footprint = ["farcraft/footprint"]
 splice-mask = ["splice", "footprint"]
+splice-rows = ["splice", "farcraft/splice-rows"]
 spans = ["farcraft/spans"]
 
 [dependencies]

@@ -158,6 +158,46 @@ impl SharedGrid {
     }
 }
 
+// One word per world row, with a zero border around the largest
+// 17-by-17 detail square. Ring neighbors across an outer edge must
+// never count as adjacent chunks.
+#[cfg(any(test, feature = "splice-rows"))]
+struct SeamRows {
+    bits: [u32; 19],
+    origin: Key,
+}
+
+#[cfg(any(test, feature = "splice-rows"))]
+impl SeamRows {
+    fn new(stream: &Stream) -> Self {
+        debug_assert!((1..=8).contains(&stream.radius));
+        let mut bits = [0u32; 19];
+        let origin = stream.center.map(|v| v - 9);
+        for slot in &stream.slots {
+            if let Some([x, z]) = slot.key {
+                bits[(z - origin[1]) as usize] |= 1 << (x - origin[0]);
+            }
+        }
+        Self { bits, origin }
+    }
+
+    fn sides(&self, [x, z]: Key) -> u8 {
+        let bit = 1u32 << (x - self.origin[0]);
+        let row = (z - self.origin[1]) as usize;
+        let left = self.bits[row] << 1;
+        let right = self.bits[row] >> 1;
+        let north = self.bits[row - 1];
+        let south = self.bits[row + 1];
+        if left & right & north & south & bit != 0 {
+            return 0;
+        }
+        u8::from(left & bit == 0)
+            | (u8::from(right & bit == 0) << 1)
+            | (u8::from(north & bit == 0) << 2)
+            | (u8::from(south & bit == 0) << 3)
+    }
+}
+
 pub struct Horizon {
     pub grid: Option<alloc::boxed::Box<SharedGrid>>,
     stride: usize,
@@ -189,6 +229,8 @@ pub struct Horizon {
     edges: Vec<Edge>,
     #[cfg(any(test, feature = "splice"))]
     replacement: Option<Vec<FarVertex>>,
+    #[cfg(any(test, feature = "splice-rows"))]
+    row_seams: bool,
     pub count: usize,
     pub changes: u32,
     pub fallback: usize,
@@ -328,6 +370,11 @@ impl Horizon {
         assert!(self.last.is_none() && !self.incremental && self.group == 0);
         self.replacement = Some(Vec::with_capacity(4 * 16 * 4));
     }
+    #[cfg(any(test, feature = "splice-rows"))]
+    pub fn enable_seam_rows(&mut self) {
+        assert!(self.last.is_none() && self.replacement.is_some());
+        self.row_seams = true;
+    }
     /// Remember the pending outer patches in standard scan order.
     #[cfg(any(test, feature = "fringe"))]
     pub fn enable_fringe(&mut self) {
@@ -393,6 +440,8 @@ impl Horizon {
             edges: Vec::with_capacity(80),
             #[cfg(any(test, feature = "splice"))]
             replacement: None,
+            #[cfg(any(test, feature = "splice-rows"))]
+            row_seams: false,
             changes: 0,
             fallback: 0,
             updates: 0,
@@ -1231,17 +1280,26 @@ impl Horizon {
         }
         self.skirts.clear();
         self.edges.clear();
-        for slot in &stream.slots {
+        #[cfg(any(test, feature = "splice-rows"))]
+        let rows = self.row_seams.then(|| SeamRows::new(stream));
+        for (_slot_id, slot) in stream.slots.iter().enumerate() {
             let Some([x, z]) = slot.key else { continue };
+            let scan = || (stream.index([x, z]), Self::sides(stream, [x, z]));
+            #[cfg(any(test, feature = "splice-rows"))]
+            let (index, open) = if let Some(map) = &rows {
+                let sides = map.sides([x, z]);
+                if sides == 0 {
+                    continue;
+                }
+                (_slot_id, sides)
+            } else {
+                scan()
+            };
+            #[cfg(not(any(test, feature = "splice-rows")))]
+            let (index, open) = scan();
             let start = self.skirts.len();
             let mut buffer = core::mem::take(&mut self.skirts);
-            self.stitch(
-                stream,
-                center,
-                stream.index([x, z]),
-                Self::sides(stream, [x, z]),
-                &mut buffer,
-            );
+            self.stitch(stream, center, index, open, &mut buffer);
             self.skirts = buffer;
             if self.skirts.len() != start {
                 self.edges.push(Edge {
@@ -1648,6 +1706,10 @@ fn local_footprint_counts_sparse_and_full_masks_at_every_alignment() {
                             }
                         }
                     }
+                    let rows = SeamRows::new(&s);
+                    for key in s.slots.iter().filter_map(|slot| slot.key) {
+                        assert_eq!(rows.sides(key), Horizon::sides(&s, key));
+                    }
                     full.update_masks(&s, prev);
                     fast.update_masks(&s, prev);
                     assert_eq!((fast.fallback, fast.changes), (full.fallback, full.changes));
@@ -1764,24 +1826,29 @@ fn verify_ordered_updates(fringe: bool) {
 
 #[test]
 fn spliced_seams_match_every_ordered_vertex_and_upload() {
-    verify_splices(false);
+    verify_splices(None);
 }
 
 #[test]
 fn spliced_seams_with_local_masks_match_after_scroll_and_multi_publish() {
-    verify_splices(true);
+    verify_splices(Some(Horizon::enable_footprint));
+}
+
+#[test]
+fn spliced_seams_with_row_neighbors_preserve_order_and_uploads() {
+    verify_splices(Some(Horizon::enable_seam_rows));
 }
 
 #[cfg(test)]
-fn verify_splices(local_masks: bool) {
+fn verify_splices(extra: Option<fn(&mut Horizon)>) {
     let edits = crate::edit::Edits::default();
     for (d, r) in [(256, 4), (512, 6), (1024, 8)] {
         let mut s = Stream::new(Terrain::islands(7), r, 8 << 20);
         let mut full = Horizon::new(d);
         let mut fast = Horizon::new(d);
         fast.enable_splice();
-        if local_masks {
-            fast.enable_footprint();
+        if let Some(enable) = extra {
+            enable(&mut fast);
         }
         assert_eq!(fast.bytes(), full.bytes() + 256 * size_of::<FarVertex>());
         // Force reallocations. Apply only the actual cache writeback spans
@@ -1826,7 +1893,7 @@ fn verify_splices(local_masks: bool) {
         };
         for center in [[0, 0], [-1, -1], [0, 0], [4, 3], [4, 4], [-1300, 1099]] {
             s.focus(center, [0., -1.], [0.; 2]);
-            if local_masks && center != [0, 0] {
+            if extra.is_some() && center != [0, 0] {
                 // A move and a publication share a sync. A single-patch
                 // update cannot account for all evicted owners here.
                 s.preload_batch(&edits, 1, |_, _| {});

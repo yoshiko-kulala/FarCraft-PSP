@@ -280,12 +280,12 @@ def main():
     parser.add_argument("--terrain", choices=TERRAIN_PROFILES, default="balanced")
     parser.add_argument("--clip", choices=("standard", "ge", "overlap"), default="standard",
                         help="PPSSPP experiment for the near clipping correction")
-    parser.add_argument("--renderer", choices=("stable",*LIGHTING,"ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","crop","window","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","tileedges","gridfar","splice","fringe","footprint","splice-mask","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
+    parser.add_argument("--renderer", choices=("stable",*LIGHTING,"ranges","words","offsets","formats","equipment","colors","inlays","buried","guard","occlusion","crop","window","slabs","paced","staged","ahead","projected","sphere","patchbits","materials","lattice","linear","water","predict","portals","rim","border","tileedges","gridfar","splice","fringe","footprint","splice-mask","splice-rows","direct","buffered","pipeline","origin","batch","masks","slices","adaptive","order","seams","sections","atlas","balanced"), default="stable")
     parser.add_argument("--rust-opt", choices=("2", "3", "s", "z"),
                         help="override Cargo release optimization in a PPSSPP Rust build")
     parser.add_argument("--budget-ms", type=int, choices=(2,4,6,8,14), default=14)
     args = parser.parse_args()
-    if args.renderer in ("ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "crop", "window", "tileedges", "gridfar", "splice", "fringe", "footprint", "splice-mask") and args.target != "ppsspp":
+    if args.renderer in ("ranges", "words", "offsets", "formats", "equipment", "colors", "inlays", "crop", "window", "tileedges", "gridfar", "splice", "fringe", "footprint", "splice-mask", "splice-rows") and args.target != "ppsspp":
         parser.error("these rendering experiments require PPSSPP")
     if args.rust_opt and (args.target != "ppsspp" or args.language != "rust"):
         parser.error("--rust-opt requires Rust and PPSSPP")

@@ -361,8 +361,12 @@ impl Scene {
             h.enable_fringe();
         }
         #[cfg(feature = "splice")]
-        if matches!(crate::RENDER, "splice" | "splice-mask") && cull {
+        if matches!(crate::RENDER, "splice" | "splice-mask" | "splice-rows") && cull {
             h.enable_splice();
+            #[cfg(feature = "splice-rows")]
+            if crate::RENDER == "splice-rows" {
+                h.enable_seam_rows();
+            }
         }
         if matches!(crate::RENDER, "origin" | "batch") {
             h.group(crate::RENDER == "batch");

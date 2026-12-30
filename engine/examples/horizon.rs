@@ -222,17 +222,22 @@ fn footprint_benchmark() {
 
 // Run the same resident stream through both seam renderers. Separate the
 // centre changes and grouped publications from the single-slot fast path.
-#[cfg(all(feature = "splice", feature = "footprint"))]
-fn splice_mask_benchmark() {
+#[cfg(all(
+    feature = "splice",
+    any(feature = "footprint", feature = "splice-rows")
+))]
+fn splice_benchmark(enable: fn(&mut Horizon)) {
     let edits = farcraft::edit::Edits::default();
     for d in [512, 1024] {
         let mut stream = Stream::new(Terrain::islands(7), 6, 8 << 20);
         let mut versions = [Horizon::new(d), Horizon::new(d)];
-        versions[1].enable_footprint();
+        for h in &mut versions {
+            h.enable_splice();
+        }
+        enable(&mut versions[1]);
         stream.focus([0, 0], [0., -1.], [0.; 2]);
         stream.preload_batch(&edits, 169, |_, _| {});
         for h in &mut versions {
-            h.enable_splice();
             h.sync(&stream, |_| {});
         }
         let mut times: [[Vec<u128>; 2]; 3] = Default::default();
@@ -300,7 +305,11 @@ fn splice_mask_benchmark() {
 fn main() {
     #[cfg(all(feature = "splice", feature = "footprint"))]
     if std::env::args().nth(1).as_deref() == Some("--splice-mask") {
-        return splice_mask_benchmark();
+        return splice_benchmark(Horizon::enable_footprint);
+    }
+    #[cfg(feature = "splice-rows")]
+    if std::env::args().nth(1).as_deref() == Some("--splice-rows") {
+        return splice_benchmark(Horizon::enable_seam_rows);
     }
     #[cfg(feature = "footprint")]
     if std::env::args().nth(1).as_deref() == Some("--footprint") {
