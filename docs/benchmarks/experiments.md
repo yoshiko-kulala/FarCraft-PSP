@@ -1879,3 +1879,38 @@ cargo test --locked --manifest-path engine/Cargo.toml --example first_tools
 # WET は --case wet が出力したディレクトリ
 python3 tools/automation/check_harvest.py "$WET/wet.fcs" --case meal
 ```
+
+## 海水と設置済みの水源をバケツで回収する
+
+9858b37、79f72a4。海水の補充と[直接採掘が重なる](#くんだ海水を続けて掘る)場合を比較。いずれも PPSSPP 専用の入力再生版、透過 4 m。通常 PBP 62b5d25f の新規サバイバルで木材、採掘、精錬、バケツの製作、地上への帰還まで進めた。島 8111 の 806 B をコピーして使う。海水をくんでから L を 27 tick、再起動後に砂浜へ注いだ。
+
+|補充つきの実験|L で採掘できない範囲|回収後 3,192 tick|注水後 3,431 tick|回収した水ブロック|
+|---|---|---:|---:|---:|
+|0f173bcc|なし|863 B|3,484 B|1|
+|05637783|天然の海水|853 B|3,474 B|0|
+|78fbe619|全水源|853 B|3,474 B|0|
+
+全条件で水入りバケツ 1 個を得た。制限なしでは L で手前の水面に穴が開き、再起動後も残る。後の 2 条件は水面に穴がなく、L を押している間だけ USE EMPTY PAIL、離すと AIM AT LAND。右下の案内の背景、単語の位置、水面の 36×12 px、両世代を検査。後の 2 条件は 20 Hz の 210 枚と 2 回の保存全バイトが互いに一致。3 条件とも PC と個別に照合した。
+
+### 置いた水を掘る場合
+
+- 砂浜では流れが広がり、手前の流水に照準が移った。同じ水源を狙える時間が短いため、PC の囲いと PPSSPP の水路でも比較した。
+- PC の専用試験では海と囲いの間で立ち位置だけを切り替える。天然の海水だけを制限した場合、くむ、注ぐ、再起動、掘るの 2 周で空バケツ 1 個を残して水ブロック 2 個を取得できた。全水源を対象にすると L で採掘が始まらず、R で水入りバケツ 1 個を回収できた。
+- PPSSPP は島 7。[水路](#バケツで水路を空にして再び満たす)で PC が製作・回収・注水した第 3 世代 1,120 B を使った。スティック再生の対象外の島で、メニュー操作と L、R の入力のみ。48 tick 目から L、135 tick 目から R を各 36 tick。全交換の入力履歴を確認した。両方とも 276 tick 後に空の水路と第 4 世代 723 B。保存の内容は異なり、各方式の PC と全バイト一致した。
+- 天然水だけの制限では L で水ブロック 1 と空のバケツが残る。全水源の制限では照準下に採掘ゲージが出ず、R で水入りバケツ 1、空バケツと水ブロックは 0。水源の表示が消えてから残る水が弱まり、底が見えた。
+
+```sh
+source tools/setup/env.sh
+for rule in 0 1 all
+do
+  FC_SCENE=play FC_TIMELINE=1 FC_SHORE=1 FC_SHALLOWS=4 FC_SEA_REFILL=1 FC_SEA_PAIL=$rule ./tools/setup/build.sh rust ppsspp 1
+done
+# FIRST は通常版 check_demo.py --group first_bucket の出力先
+python3 tools/automation/check_shore.py "$FIRST/forged.fcs" --refill --dig
+python3 tools/automation/check_shore.py "$FIRST/forged.fcs" --refill --dig --pail
+python3 tools/automation/check_shore.py "$FIRST/forged.fcs" --refill --dig --water-pail
+python3 tools/automation/check_intake.py sea
+python3 tools/automation/check_intake.py all
+```
+
+FFmpeg を使う。PSP 実機への導入は行わない。[既存ワールドへの影響](../development/simulation.md#水源回収の範囲を変える比較)を評価するまで実験扱い。

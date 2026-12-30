@@ -701,3 +701,7 @@ for first in fill mine; do
     unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --team-shore "$first" --players 2 --delay-ms 12 --shore-leave
 done
 ```
+
+### 補充する海水を二人で採掘した場合
+
+[採掘と回収の競合](#二人で同じ海水を取る)を PC 上のホストと訪問者で再検査。sea-refill だけでは、ホストがくんだ場合に訪問者が同じ海水の採掘を完了できる。sea-pail と water-pail では採掘ゲージが始まらず、どちらの役でも R の操作で水入りバケツ 1 個、空バケツと水ブロックは 0。再同期後に両者の在庫と水源を確認し、退出後に保存を再符号化した。これらは[実験](simulation.md#水源回収の範囲を変える比較)で、接続中の PPSSPP と実機には導入していない。
