@@ -1562,3 +1562,26 @@ FFmpeg が必要。生成した ZIP はローカルの PPSSPP 専用。新しい
 b12d069。通常版の `python3 tools/automation/check_demo.py --group refill` は別の一時メモリースティックを使う。確認した PBP は c5e819ae。水路、視点と選択中の WATER を用意したサバイバルの島。通常のボタンで枠 2 をロードし、L を約半秒押して回収。275 tick 後に空の水路と手持ち 1 個で保存。メニューから終了し、同じ PBP と同じ一時スティックで PPSSPP を再起動。枠 2 をロードし、R で再設置。275 tick 後に水源 1、流水 6、手持ち 0 で保存。2 世代目 837 B、3 世代目 1,234 B。更新のたびに読み込み元の世代はそのまま残る。
 
 通常版は入力の tick を記録しない。指定した押下時刻の前後 4 tick を PC で再生し、両方の保存がそれぞれ全バイト一致することを検査。回収は 9 通り、設置は 6 通りの開始時刻で一致したため、正確な押下 tick は一意に決まらない。回収後と再起動後、回収前と再設置後でそれぞれ PNG が一致。通常版はまだ青く不透明で、強度は照準を向けて確認する。
+
+### 二つの水源に挟まれた水を繰り返し採る
+
+[水源再生成の条件](../development/simulation.md#水源を二つの隣から補う試験)を変える比較。PPSSPP の独立したメモリースティックのみ。両版の描画は 4 m 透過、流れる模様と傾斜あり。セーブの形式は同じでも水源の増え方が異なるため、試験の島を通常プレイで使い回さない。
+
+```sh
+source tools/setup/env.sh
+cargo build --release --locked --manifest-path engine/Cargo.toml --example shallows
+cargo build --release --locked --manifest-path engine/Cargo.toml --example shallows --features renew-sources --target-dir .local/renew-check
+FC_SCENE=play FC_TIMELINE=1 FC_SHALLOWS=4 FC_RIPPLES=1 FC_WATER_GRADE=1 ./tools/setup/build.sh rust ppsspp 1
+FC_SCENE=play FC_TIMELINE=1 FC_SHALLOWS=4 FC_RIPPLES=1 FC_WATER_GRADE=1 FC_WATER_RENEW=1 ./tools/setup/build.sh rust ppsspp 1
+python3 tools/automation/check_shallows.py --renew
+```
+
+島 7 の準備済みサバイバル水路。x=14、15、16 の 3 マスに水源を置き、岸から x=15 を照準に入れた状態で開始。通常のボタン操作で中央を 2 回取り除く。L を約半秒押して離し、少し待って同じ操作を繰り返す。両方ともスティックは中立。最初の回収で中央は空気になり、両端から給水される。
+
+- 対照は WATER STILL 6/7。2 回目に取り除くのは流水なので手持ちは 1 個のまま。
+- 再生成版では WATER SOURCE が戻る。2 回目も回収でき、手持ちが 2 個に増える。3 個の水源が残り、更新待ちは 0。
+- 目視では水の外観がよく似ている。両側が満水のため共有する 4 隅が同じ高さになり、閉じた流れでは模様も動かない。上の種類と左下の所持数を別々に検査した。素材を見ただけで区別できる表現は未完。
+
+ac79497。6c1ee2c4 と 060323e4 の入力列は同一で、照合できた共通視点は 257。各 276 tick 後の保存全体をそれぞれ PC で再現。比較版同士では手持ちと水源が違うため保存は異なる。対照 57.32 fps、再生成版 56.02 fps、1% Low は両方 29.97 fps。再生成で地形更新が増え、VBlank 超過は 12 → 18。各 1 回で実機性能は判断できない。
+
+水源が 1 個だけの[回収と再設置](#水源を回収して流れを戻す)も両方で再生し、入力、248 視点、終点の保存全体、計 80 枚の RGB が版間で一致した。最初の比較はホスト側の中断があり、4 試行をすべて再実行した。
