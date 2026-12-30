@@ -17,7 +17,6 @@ pub(super) struct Trial {
     stock: [u32; 2],
     falling: u8,
     peak: usize,
-    delivered: u32,
     states: [[u32; 2]; 3],
     previous: [u8; 3],
     switches: [u32; 3],
@@ -50,7 +49,6 @@ impl Trial {
             stock: first,
             falling: 0,
             peak: 0,
-            delivered: 0,
             states: [[0; 2]; 3],
             previous: [u8::MAX; 3],
             switches: [0; 3],
@@ -87,14 +85,16 @@ impl Trial {
         }
     }
 
-    // This stationary fixture edits only three resident chunks. The synchronous
-    // path publishes at most one per frame. Report what reached the mesh,
-    // including consecutive publications that show the same material.
-    pub(super) fn published(&mut self, g: &Game, stream: &farcraft::stream::Stream) {
-        if crate::VIEW != "tower-lines" || stream.stats.generated == 169 + self.delivered {
+    // No simulation step can intervene while this frame uploads the
+    // three distinct slots, so one bit suffices for each cutter.
+    pub(super) fn published(&mut self, g: &Game, mask: u8) {
+        if crate::VIEW != "tower-lines" || mask == 0 {
             return;
         }
-        if let Some([x @ 0..=2, 0]) = stream.slots[stream.last_slot].key {
+        for x in 0..3 {
+            if mask & (1 << x) == 0 {
+                continue;
+            }
             let m = g.block([4 + x * 16, 82, 10]);
             if matches!(m, 0 | 12) {
                 let i = x as usize;
@@ -102,7 +102,6 @@ impl Trial {
                 self.switches[i] += u32::from(before != u8::MAX && m != before);
                 self.previous[i] = m;
                 self.states[i][usize::from(m == 12)] += 1;
-                self.delivered += 1;
             }
         }
     }

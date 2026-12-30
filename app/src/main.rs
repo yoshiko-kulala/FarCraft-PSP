@@ -426,7 +426,7 @@ unsafe fn benchmark() {
         #[cfg(feature = "tower")]
         tower.published(
             session.as_ref().unwrap(),
-            landscape.as_ref().unwrap().stream.as_ref().unwrap(),
+            landscape.as_ref().unwrap().cutter_mask,
         );
         dl = dl.max(sceGuFinish());
         if let Some(land) = &landscape {

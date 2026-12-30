@@ -8,6 +8,7 @@ license = "MIT"
 [features]
 tower = ["farcraft/poll-depots"]
 tower-recall = ["tower", "farcraft/mesh-recall"]
+tower-bank = ["tower-recall", "farcraft/mesh-bank", "farcraft/fair-edits", "farcraft/lamp-roofs"]
 movie-coverage = []
 play-preview = ["splice-quads"]
 play-cycle = ["farcraft/mesh-recall"]

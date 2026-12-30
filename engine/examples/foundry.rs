@@ -632,3 +632,69 @@ fn full_stone_bins_resume_independently_while_the_tower_keeps_collecting() {
     };
     assert!(run(false) == run(true));
 }
+
+// The first changed chunk pays for a normal job. For additional chunks,
+// accept only exact matches that need a single preparation step.
+#[cfg(all(feature = "mesh-bank", feature = "fair-edits"))]
+#[test]
+fn group_completed_meshes_only_and_keep_every_cutter_visible() {
+    use farcraft::stream::{Stream, DETAIL_LIMIT};
+    let mut g = start_lines(&[0, 16, 32]);
+    tower_view(&mut g);
+    let data = save::encode(&g, 1);
+    save::decode(&data).unwrap().restore(&mut g);
+    g.paused = false;
+    let fresh = |g: &Game| {
+        let mut s = Stream::new(g.terrain, 1, DETAIL_LIMIT);
+        s.focus(g.player.base, [0., -1.], [0.; 2]);
+        s.preload_batch(&g.edits, usize::MAX, |_, _| {});
+        s
+    };
+    let mut s = fresh(&g);
+    let mut seen = [[0; 2]; 3];
+    let mut grouped = 0;
+    let mut pending = 0;
+    let mut max_updates = 0;
+    for _ in 0..60 {
+        g.advance(66_667, |_| Input::default());
+        for (k, mask) in g.pending.drain(..) {
+            s.dirty_sections(k, mask);
+        }
+        s.focus(g.player.base, [0., -1.], [0.; 2]);
+        let reference = fresh(&g);
+        let mut updates = 0;
+        for _ in 0..6 {
+            if s.pending() == 0 || updates > 0 && !s.next_is_retired(&g.edits) {
+                break;
+            }
+            let before = s.stats.recalled;
+            let output = s.step_with(&g.edits);
+            if updates > 0 {
+                assert!(output.is_some());
+                assert_eq!(s.stats.recalled, before + 1);
+                grouped += 1;
+            }
+            if let Some(i) = output {
+                updates += 1;
+                let (a, b) = (&s.slots[i], &reference.slots[i]);
+                assert_eq!(a.key, b.key);
+                assert!(a.mesh.vertices == b.mesh.vertices);
+                assert_eq!(a.rim, b.rim);
+                let [x, z] = a.key.unwrap();
+                assert_eq!(z, 0);
+                let m = g.block([4 + 16 * x, 82, 10]);
+                assert!(matches!(m, 0 | 12));
+                seen[x as usize][usize::from(m == 12)] += 1;
+            }
+        }
+        max_updates = max_updates.max(updates);
+        pending += usize::from(s.pending() > 0);
+    }
+    println!("grouped={grouped} pending={pending} published={} reused={} maximum={max_updates} states={seen:?}",s.stats.generated-9,s.stats.recalled);
+    assert_eq!(chests(&g), [7, 7]);
+    assert_eq!(g.total(12), 555);
+    assert_eq!((grouped, max_updates, pending), (73, 3, 5));
+    assert_eq!((s.stats.generated - 9, s.stats.recalled), (115, 108));
+    assert!(seen.iter().flatten().all(|&n| n >= 18));
+    assert_eq!(s.stats.rejected, 0);
+}

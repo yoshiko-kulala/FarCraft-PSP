@@ -104,6 +104,8 @@ pub struct Scene {
     #[cfg(feature = "timeline")]
     pub horizon_us: u32,
     pub guard_us: u32,
+    #[cfg(feature = "tower")]
+    pub cutter_mask: u8,
     pub edit_started: Option<u32>,
     pub edit_worst: u32,
     pub edit_batches: u32,
@@ -168,6 +170,8 @@ impl Scene {
             #[cfg(feature = "timeline")]
             horizon_us: 0,
             guard_us: 0,
+            #[cfg(feature = "tower")]
+            cutter_mask: 0,
             edit_started: None,
             edit_worst: 0,
             edit_batches: 0,
@@ -578,7 +582,12 @@ impl Scene {
         self.frame_start = t;
         let stream = self.stream.as_mut().unwrap();
         stream.focus(center, forward, motion);
-        // A nearby edit gets at most one completed chunk or 8 ms of work.
+        // One new mesh or 8 ms of work. The batch experiment can
+        // additionally upload ready matches within this same budget.
+        #[cfg(feature = "tower")]
+        {
+            self.cutter_mask = 0;
+        }
         let editing = self.edit_started.is_some();
         // An edited mesh may be prepared privately after submission. The
         // preceding wait has retired the old mesh before this publish.
@@ -597,8 +606,20 @@ impl Scene {
             self.profile[index] = self.profile[index].wrapping_add(crate::clock().wrapping_sub(t0));
             if let Some(i) = done {
                 detail_upload(&mut self.copies, stream, i);
+                #[cfg(feature = "tower")]
+                if crate::VIEW == "tower-lines" {
+                    if let Some([x @ 0..=2, 0]) = stream.slots[i].key {
+                        self.cutter_mask |= 1 << x;
+                    }
+                }
                 if editing {
-                    break;
+                    #[cfg(feature = "tower-bank")]
+                    let again = crate::RENDER == "sky-batch" && stream.next_is_retired(edits);
+                    #[cfg(not(feature = "tower-bank"))]
+                    let again = false;
+                    if !again {
+                        break;
+                    }
                 }
             }
             n += 1;
@@ -980,7 +1001,7 @@ impl Scene {
                 && self.stream.as_ref().is_some_and(|s| s.shared_bytes() != 0));
         let window = matches!(
             crate::RENDER,
-            "window" | "sky-window" | "sky-cycle" | "sky-fair" | "sky-bank"
+            "window" | "sky-window" | "sky-cycle" | "sky-fair" | "sky-bank" | "sky-batch"
         );
         let by_section = window || matches!(crate::RENDER, "slabs" | "sky-slabs" | "occlusion");
         for (index, (x, z, mesh, slot_id)) in self.meshes().enumerate() {

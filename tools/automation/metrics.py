@@ -130,17 +130,18 @@ def tower_metrics(values):
     return t
 
 
-def cutter_metrics(values, frames, total=None):
+def cutter_metrics(values, frames, total=None, *, batch=False):
     fields = tuple(f"cutter_{i}_{kind}" for i in range(3) for kind in ("air", "stone", "switches"))
     data = dict(zip(fields, map(int, values), strict=True))
     delivered = 0
     for i in range(3):
         air, stone, switches = (data[name] for name in fields[i*3:i*3+3])
-        if (min(air, stone, switches) < 0 or switches > min(2 * min(air, stone), max(0, air + stone - 1))
+        if (min(air, stone, switches) < 0 or air + stone > frames
+                or switches > min(2 * min(air, stone), max(0, air + stone - 1))
                 or min(air, stone) > 0 and not switches):
             raise ValueError("inconsistent cutter state transitions")
         delivered += air + stone
-    if not 0 < delivered <= frames or total is not None and total != delivered:
+    if not 0 < delivered <= (3 if batch else 1) * frames or total is not None and total != delivered:
         raise ValueError("unaccounted cutter updates")
     return data
 
@@ -227,8 +228,9 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         if view == "tower-lines":
             if rows[1][:1] != ["CUTTERS"]:
                 raise ValueError("missing cutter updates")
-            result.update(cutter_metrics(rows.pop(1)[1:], result["frames"], result["generated"] - 169))
-        if renderer in ("sky-cycle", "sky-bank"):
+            result.update(cutter_metrics(rows.pop(1)[1:], result["frames"], result["generated"] - 169,
+                                         batch=renderer == "sky-batch"))
+        if renderer in ("sky-cycle", "sky-bank", "sky-batch"):
             if rows[1][:1] != ["RECALL"] or len(rows[1]) != 2:
                 raise ValueError("missing mesh reuse count")
             count = int(rows.pop(1)[1])

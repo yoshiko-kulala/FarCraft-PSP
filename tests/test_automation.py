@@ -809,6 +809,15 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_tower_reference(row, bad)
 
+    def test_tower_batch_counts_distinct_chunks_but_never_one_twice_in_a_frame(self):
+        from metrics import cutter_metrics
+        counts = [10, 10, 19] * 3
+        self.assertEqual(cutter_metrics(counts, 20, 60, batch=True)["cutter_2_stone"], 10)
+        with self.assertRaises(ValueError):
+            cutter_metrics(counts, 20, 60)
+        with self.assertRaises(ValueError):
+            cutter_metrics([11, 10, 19, 9, 10, 18, 10, 10, 19], 20, 60, batch=True)
+
     def test_tower_lines_check_visible_rock_and_ignore_alpha_and_padding(self):
         from record import cutter_images
         counts = {f"cutter_{i}_switches": i for i in range(3)}

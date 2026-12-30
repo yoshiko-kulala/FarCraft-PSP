@@ -1661,7 +1661,7 @@ pub unsafe fn movie() {
             #[cfg(feature = "tower")]
             {
                 trial.observe(&g);
-                trial.published(&g, scene.stream.as_ref().unwrap());
+                trial.published(&g, scene.cutter_mask);
                 trial.hud(&mut line);
             }
         }

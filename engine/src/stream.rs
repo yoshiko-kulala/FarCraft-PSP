@@ -214,16 +214,17 @@ impl History {
         self.hit = false;
     }
 
+    fn available(&self, terrain: Terrain, k: Key, edits: &Edits) -> Option<i32> {
+        let (world, key, top) = self.spare.source?;
+        ((world, key) == (terrain, k) && self.spare.changes == edits.0).then_some(top)
+    }
+
     fn begin(&mut self, terrain: Terrain, k: Key, edits: &Edits) -> Option<i32> {
         // Even a cancelled job may overwrite the spare before publication.
-        self.hit = false;
-        let (world, key, top) = self.spare.source.take()?;
-        if (world, key) == (terrain, k) && self.spare.changes == edits.0 {
-            self.hit = true;
-            Some(top)
-        } else {
-            None
-        }
+        let ready = self.available(terrain, k, edits);
+        self.spare.source = None;
+        self.hit = ready.is_some();
+        ready
     }
 
     fn replace(&mut self, terrain: Terrain, k: Key, top: i32, edits: &Edits) {
@@ -791,6 +792,31 @@ impl Stream {
                 .resident
                 .source
                 .is_none_or(|(world, key, _)| (world, key) == (self.terrain, k))
+    }
+
+    /// A second publication in the same frame may only use already
+    /// completed geometry. Leave the queue, scratch and histories intact
+    /// on a miss. The caller still checks its time and stage limits.
+    #[cfg(feature = "mesh-bank")]
+    pub fn next_is_retired(&self, edits: &Edits) -> bool {
+        let Some(&k) = self.queue.last() else {
+            return false;
+        };
+        if self.preview
+            || self.job.is_some()
+            || self.allocation != Allocation::Grow
+            || !self.recall_eligible(k)
+        {
+            return false;
+        }
+        core::iter::once(&self.history)
+            .chain(self.retired.iter().map(|r| &r.history))
+            .find(|h| {
+                h.resident
+                    .source
+                    .is_some_and(|(t, key, _)| (t, key) == (self.terrain, k))
+            })
+            .is_some_and(|h| h.available(self.terrain, k, edits).is_some())
     }
 
     // Keep the active work buffer plus two other chunks. On a fourth

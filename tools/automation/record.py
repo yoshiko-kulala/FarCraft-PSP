@@ -9,7 +9,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from metrics import TOWER_VIEWS, check_tower_reference, cutter_metrics, postwait_metrics, tower_metrics
-from run_benchmark import CUTTER_TRIALS, FLIGHTS, LIGHTING, LOCAL, ROOT, SEAM_MODES, TERRAIN_PROFILES, TOWER_TRIALS, verify
+from run_benchmark import BANK_TRIALS, CUTTER_TRIALS, FLIGHTS, LIGHTING, LOCAL, ROOT, SEAM_MODES, TERRAIN_PROFILES, TOWER_TRIALS, verify
 
 
 DEPOTS = ("depot", "shuttle")
@@ -224,7 +224,7 @@ def main():
     if args.per_tick and not args.coverage:
         parser.error("per-tick recording requires coverage")
     if (args.route == "tower-lines" and args.renderer not in CUTTER_TRIALS
-            or args.renderer == "sky-bank" and args.route != "tower-lines"):
+            or args.renderer in BANK_TRIALS and args.route != "tower-lines"):
         parser.error("select a matching tower-lines renderer")
     rate = 15 if args.route == "tower-lines" else 60 if args.per_tick else 30
     if args.renderer in ("aged", "aged-ring", "carry") and args.route not in FLIGHTS:
@@ -304,7 +304,8 @@ def main():
             if args.route == "tower-lines":
                 (counts,) = [line.split()[3:] for line in raw_log.splitlines()
                              if line.startswith(f"PV {run} CUTTERS ")]
-                metrics["tower"].update(cutter_metrics(counts, metrics["frames"]))
+                metrics["tower"].update(cutter_metrics(counts, metrics["frames"],
+                                                       batch=args.renderer == "sky-batch"))
                 metrics["cutter_image_changes"] = cutter_images(raw, metrics["tower"], metrics["frames"])
                 if args.renderer != "sky-window" and min(metrics["cutter_image_changes"]) < 2:
                     raise ValueError("a stone cutter never completed a visible cycle")
