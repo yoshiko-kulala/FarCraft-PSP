@@ -906,3 +906,33 @@ fn first_return(retain: bool) {
         s.stats.recalled, s.stats.peak
     );
 }
+
+// The offline timing analysis needs the actual set of dirty keys at
+// every tick, including the first tick after a PPSSPP slot is restored.
+#[test]
+fn cutter_trace_changes_only_the_same_three_keys_every_six_ticks() {
+    let mut g = cutters();
+    save::decode(&save::encode(&g, 1)).unwrap().restore(&mut g);
+    g.paused = false;
+    let mut cycles = 0;
+    assert_eq!(g.ticks, 2952);
+    assert!(g.pending.is_empty());
+    let base = g.player.base;
+    for dt in 1..=300 {
+        advance(&mut g, 1);
+        assert_eq!(g.player.base, base);
+        if dt % 6 == 0 {
+            cycles += 1;
+            g.pending.sort_unstable();
+            assert_eq!(g.pending.len(), 3);
+            for (x, &(key, mask)) in g.pending.iter().enumerate() {
+                assert_eq!(key, [x as i32, 0], "tick {dt}");
+                assert_ne!(mask, 0);
+            }
+            g.pending.clear();
+        } else {
+            assert!(g.pending.is_empty(), "tick {dt}");
+        }
+    }
+    assert_eq!(cycles, 50);
+}

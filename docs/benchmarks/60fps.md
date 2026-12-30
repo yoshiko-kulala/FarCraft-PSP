@@ -1109,3 +1109,32 @@ python3 tools/automation/check_demo.py --group cutters --time-play --preview-ini
 python3 tools/automation/run_benchmark.py --target ppsspp --scenario walk --view tower-lines --duration 4 --renderer sky-initial --capture
 python3 tools/automation/record.py tower-lines --duration 4 --renderer sky-initial --keep-source
 ```
+
+## 造石機の待ち件数から反映数を求める
+
+PPSSPP の操作版で `--group cutters --time-play` を付けて記録した 2 つのフォルダーを指定する。
+
+```sh
+python3 tools/automation/play_timing.py cutters "$BEFORE" "$AFTER"
+```
+
+`before.cutter_work` と `after.cutter_work` は、島を読んでメニューを閉じてから保存画面を開くまでの第 2 区間だけを使う。PC の `foundry` で同じセーブを復元し、2,952 tick から 300 tick を 1 tick ずつ進めて、6 tick ごとに (0, 0)、(1, 0)、(2, 0) のみが変わることを検査した。新しい周期が始まると、前の未反映分は新しい変更に置き換わり、3 区画の更新が必要になる。そこから処理途中の 1 件も含むフレーム末の待ち件数を引くと、何区画を反映したか推定できる。視点が違う、再開の START 以外の入力がある、1 周期以上時刻が飛ぶ、補完や容量不足がある場合などは集計しない。
+
+| 方式 | 周期数 | 上書き | 最後の待ち | 反映数の推定 | 3 区画同時の枚数 |
+|---|---:|---:|---:|---:|---:|
+| stable | 45 | 88 | 2 | 45 | 0 |
+| cycle | 45 | 0 | 0 | 135 | 0 |
+| fair | 45 | 0 | 0 | 135 | 0 |
+| bank | 46 | 0 | 2 | 136 | 0 |
+| batch | 46 | 0 | 0 | 138 | 44 |
+| initial | 46 | 0 | 0 | 138 | 45 |
+
+反映数 `inferred_publications` は `cycles` の 3 倍から `superseded` と `remaining` を引いた値。上書きは表示待ちの旧状態を数える。箱の中身と、他の区間も含む再利用回数は別に計測した。
+
+| initial の分類 | 枚数 | 平均 CPU ms | 平均 GE 完了待ち ms | CPU と待ちの合計の最大 ms | 逃した VBlank |
+|---|---:|---:|---:|---:|---:|
+| 更新なし | 224 | 2.525 | 8.517 | 11.064 | 0 |
+| 1 区画 | 3 | 11.890 | 8.504 | 20.926 | 3 |
+| 3 区画 | 45 | 7.385 | 8.487 | 16.213 | 0 |
+
+`by_count` のキーは更新なしの `idle`、未完のまま反映 0 件の `partial`、反映した区画数の 1、2、3。観測した分類だけ出す。各時間は µs で、CPU、GE 完了待ち、VBlank 待ち、遠景同期の平均を記録。最大値 `peak_cpu_ge_us` はフレームごとに CPU と GE 完了待ちを足した値で、VBlank 待ちとバッファ交換を除く。初回の 3 枚で遅れた。再利用できた 45 枚でも最大値は 1 周期の約 0.47 ms 手前。GE の実処理時間は不明。PSP go の専用試験にこの区間別のログはなく、分類結果は PPSSPP に限る。

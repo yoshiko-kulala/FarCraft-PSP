@@ -48,6 +48,39 @@ class PlayTiming(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         check_preview(trace, wrong)
 
+    def test_infer_only_fixed_three_cutter_publications(self):
+        from play_timing import cutter_work
+        rows = [dict.fromkeys(FIELDS, 0) | dict(tick=2952+i, chunk_x=1, chunk_z=1,
+                x_bits=1083179008, y_bits=1119748096, z_bits=1098383360, pitch_bits=3205287117,
+                vblanks=1, buttons=8 if i < 6 else 0, cpu_us=4000, ge_wait_us=8500)
+                for i in range(1, 241)]
+        # Three changed, then one published. Two are still waiting when
+        # the same three keys change again. The last change is unfinished.
+        for i in range(5, 11):
+            rows[i]["pending"] = 3 if i == 5 else 2
+        rows[5]["vblanks"] = 2
+        rows[-1]["pending"] = 1
+        result = cutter_work(rows)
+        self.assertEqual((result["cycles"], result["superseded"], result["remaining"]), (40, 2, 1))
+        self.assertEqual(result["inferred_publications"], 117)
+        groups = result["by_count"]
+        self.assertEqual(groups["3"]["frames"], 38)
+        self.assertEqual(groups["partial"]["missed_vblanks"], 1)
+        self.assertEqual(groups["idle"]["peak_cpu_ge_us"], 12500)
+        self.assertEqual(sum(g["frames"] for g in groups.values()), 240)
+        for field, value in (("buttons", 8), ("tick", 3112), ("fallback", 1),
+                             ("center_miss", 1), ("pending", 1), ("pending", 4),
+                             ("x_bits", 1), ("rejected", 1), ("chunk_x", 2)):
+            changed = list(rows)
+            changed[20] = rows[20] | {field: value}
+            with self.assertRaises(ValueError):
+                cutter_work(changed)
+        for invalid in ([], rows[1:], rows[:-1], [r | {"y_bits": 0} for r in rows],
+                        [r | {"buttons": 0} for r in rows],
+                        rows[:1]+[rows[1] | {"buttons": 0}]+rows[2:]):
+            with self.assertRaises(ValueError):
+                cutter_work(invalid)
+
     def test_multiple_play_segments_and_combined_costs(self):
         rows = parse_play(sample(0, tick=302) + sample(1, segment=2, vblanks=2,
                           elapsed_us=33366, cpu_us=21683, guard_us=5)

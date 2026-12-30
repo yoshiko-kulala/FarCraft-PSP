@@ -3,6 +3,7 @@ import csv
 import json
 from math import ceil
 from statistics import median
+from struct import pack, unpack
 
 from metrics import cadence
 
@@ -180,6 +181,57 @@ def edit_responses(name, folder, rows):
     return results
 
 
+def cutter_work(rows):
+    """Infer publications from the fixed three-cutter replay, never from console averages.
+
+    See cutter_trace_changes_only_the_same_three_keys_every_six_ticks.
+    Each change replaces pending work for those exact three keys. The
+    pending counter includes the partial job, even when the queue is empty.
+    """
+    camera = ("x_bits", "y_bits", "z_bits", "yaw_bits", "pitch_bits")
+    view = unpack("<5I", pack("<5f", 4.5, 95., 15.5, 0., -0.55))
+    previous = 2952
+    outstanding = 0
+    replaced = 0
+    cycles = 0
+    groups = {}
+    if (not rows or rows[0]["tick"] != previous + 1 or not 240 <= rows[-1]["tick"] - previous <= 300
+            or rows[0]["buttons"] != 8):
+        raise ValueError("not the fixed cutter replay")
+    released = False
+    for row in rows:
+        tick = row["tick"]
+        if (not 0 <= tick - previous < 6 or not 0 <= row["pending"] <= 3 or
+                (row["buttons"] and (row["buttons"] != 8 or tick > 2958 or released)) or
+                any(row[k] for k in ("center_miss", "fallback", "rejected")) or
+                (row["chunk_x"], row["chunk_z"]) != (1, 1) or
+                tuple(row[k] for k in camera) != view):
+            raise ValueError("unaccounted movement or terrain in cutter trace")
+        released |= not row["buttons"]
+        if tick // 6 != previous // 6:
+            replaced += outstanding
+            outstanding = 3
+            cycles += 1
+        count = outstanding - row["pending"]
+        if count < 0:
+            raise ValueError("pending work increased without a cutter tick")
+        key = str(count) if count else ("partial" if outstanding else "idle")
+        groups.setdefault(key, []).append(row)
+        outstanding = row["pending"]
+        previous = tick
+
+    def costs(group):
+        n = len(group)
+        return dict(frames=n, missed_vblanks=sum(max(0, r["vblanks"]-1) for r in group),
+                    peak_cpu_ge_us=max(r["cpu_us"] + r["ge_wait_us"] for r in group),
+                    **{k: sum(r[k] for r in group) / n for k in
+                       ("cpu_us", "ge_wait_us", "vblank_us", "horizon_us")})
+
+    return dict(cycles=cycles, superseded=replaced, remaining=outstanding,
+                inferred_publications=3*cycles-replaced-outstanding,
+                by_count={k: costs(group) for k, group in groups.items()})
+
+
 def compare_play(name, left, right, check_edits=False):
     x, a = read_play(left, name)
     y, b = read_play(right, name)
@@ -190,6 +242,9 @@ def compare_play(name, left, right, check_edits=False):
 
     result = dict(scene=name, segment=WINDOWS[name][0], before=describe(x, a),
                   after=describe(y, b), paired=paired_views(x, y))
+    if name == "cutters":
+        result["before"]["cutter_work"] = cutter_work(x)
+        result["after"]["cutter_work"] = cutter_work(y)
     if check_edits:
         if name not in ("archive", "workshop"):
             raise ValueError("edit checks need archive or workshop")
