@@ -758,6 +758,14 @@ class AutomationTest(unittest.TestCase):
                         + " 14 4 185 133 4 0 0 10358 1234" for dt in range(301))
         row = measure(raw)
         check_tower_reference(row, ref)
+        def recall(n):
+            log = raw.replace("169 0 0", "208 0 0").replace("PV abc US", f"PV abc RECALL {n}\nPV abc US")
+            return parse(log, "abc", "build", "head", 4, "walk", view="tower", renderer="sky-cycle")
+
+        self.assertEqual(recall(37)["mesh_recalled"], 37)
+        for n in (-1, 0, 40):
+            with self.assertRaises(ValueError):
+                recall(n)
         from record import tower_movie
         movie = raw.replace("239 3191", "240 3192")
         self.assertEqual(tower_movie(movie, "abc", ref)["ticks"], 3192)

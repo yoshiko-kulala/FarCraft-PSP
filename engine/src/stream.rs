@@ -97,6 +97,8 @@ enum Blocked {
 pub struct Stats {
     pub discarded: u32,
     pub generated: u32,
+    #[cfg(feature = "mesh-recall")]
+    pub recalled: u32,
     pub packed: u32,
     pub planned: u32,
     pub replaced: u32,
@@ -172,6 +174,63 @@ impl Allocation {
         self == Self::Shared
     }
 }
+// A repeated machine edit can restore the exact input of the mesh that
+// just left the resident slot. Keep only its provenance, never a pointer
+// to GE memory. The vertices themselves already live in work.mesh.
+#[cfg(feature = "mesh-recall")]
+#[derive(Default)]
+struct Snapshot {
+    source: Option<(Terrain, Key, i32)>,
+    changes: Vec<crate::edit::Change>,
+}
+
+#[cfg(feature = "mesh-recall")]
+#[derive(Default)]
+struct History {
+    resident: Snapshot,
+    spare: Snapshot,
+    hit: bool,
+}
+
+#[cfg(feature = "mesh-recall")]
+impl History {
+    fn clear(&mut self) {
+        self.resident.source = None;
+        self.spare.source = None;
+        self.hit = false;
+    }
+
+    fn begin(&mut self, terrain: Terrain, k: Key, edits: &Edits) -> Option<i32> {
+        // Even a cancelled job may overwrite the spare before publication.
+        self.hit = false;
+        let (world, key, top) = self.spare.source.take()?;
+        if (world, key) == (terrain, k) && self.spare.changes == edits.0 {
+            self.hit = true;
+            Some(top)
+        } else {
+            None
+        }
+    }
+
+    fn replace(&mut self, terrain: Terrain, k: Key, top: i32, edits: &Edits) {
+        core::mem::swap(&mut self.resident, &mut self.spare);
+        self.resident.source = None;
+        self.resident.changes.clear();
+        // Two lists of at most 1,024 edits. Larger islands and allocation
+        // failures simply take the ordinary section path on the next edit.
+        if edits.0.len() <= 1024
+            && self
+                .resident
+                .changes
+                .try_reserve_exact(edits.0.len())
+                .is_ok()
+        {
+            self.resident.changes.extend_from_slice(&edits.0);
+            self.resident.source = Some((terrain, k, top));
+        }
+    }
+}
+
 struct Job {
     part: usize,
     start: usize,
@@ -200,6 +259,8 @@ pub struct Stream {
     queue: Vec<Key>,
     light: crate::light::Field,
     work: Work,
+    #[cfg(feature = "mesh-recall")]
+    history: History,
     preview: bool,
     job: Option<Job>,
     limit: usize,
@@ -229,6 +290,8 @@ impl Stream {
             queue: Vec::with_capacity(len),
             light: Default::default(),
             work: Work::default(),
+            #[cfg(feature = "mesh-recall")]
+            history: History::default(),
             preview: false,
             job: None,
             limit,
@@ -411,6 +474,8 @@ impl Stream {
         let mut overdue = false;
         let moved = self.center != center;
         if moved {
+            #[cfg(feature = "mesh-recall")]
+            self.history.clear();
             self.focus_epoch = self.focus_epoch.wrapping_add(1);
         }
         self.center = center;
@@ -574,6 +639,8 @@ impl Stream {
             }
         }
         self.work.mesh = Mesh::default();
+        #[cfg(feature = "mesh-recall")]
+        self.history.clear();
         self.stats = Stats::default();
         self.share_dense = false;
         self.direction = [99, 99];
@@ -636,6 +703,22 @@ impl Stream {
         slot.key == Some(job.key) && slot.dirty_sections & (1 << (job.y / 16)) != 0
     }
 
+    #[cfg(feature = "mesh-recall")]
+    fn can_recall(&self, k: Key) -> bool {
+        let slot = &self.slots[self.index(k)];
+        self.path == Path::Standard
+            && self.allocation == Allocation::Grow
+            && self.occlusion.is_none()
+            && slot.key == Some(k)
+            && slot.dirty_sections != 0
+            && slot.upper.is_none()
+            && self
+                .history
+                .resident
+                .source
+                .is_none_or(|(world, key, _)| (world, key) == (self.terrain, k))
+    }
+
     /// Writes only the work buffer. Resident slots may still be in use by the GE.
     pub fn prepare(&mut self, edits: &Edits, cache: Option<(Key, &Tile)>) {
         if self.ready() {
@@ -645,6 +728,21 @@ impl Stream {
             let Some(k) = self.queue.pop() else {
                 return;
             };
+            #[cfg(feature = "mesh-recall")]
+            {
+                if !self.can_recall(k) {
+                    self.history.clear();
+                } else if let Some(top) = self.history.begin(self.terrain, k, edits) {
+                    self.job = Some(Job {
+                        key: k,
+                        part: 0,
+                        start: 0,
+                        y: crate::terrain::HEIGHT,
+                        top,
+                    });
+                    return;
+                }
+            }
             if let Some((_, columns)) =
                 cache.filter(|(origin, _)| *origin == [k[0] * 16, k[1] * 16])
             {
@@ -855,6 +953,15 @@ impl Stream {
                 return None;
             }
             self.slots[i].mesh = Mesh::default();
+            #[cfg(feature = "mesh-recall")]
+            self.history.clear();
+        }
+        #[cfg(feature = "mesh-recall")]
+        if self.can_recall(job.key) {
+            self.stats.recalled += u32::from(self.history.hit);
+            self.history.replace(self.terrain, job.key, job.top, edits);
+        } else {
+            self.history.clear();
         }
         let slot = &mut self.slots[i];
         core::mem::swap(&mut self.work.mesh, &mut slot.mesh);
@@ -1136,6 +1243,81 @@ fn edits_cross_seams_survive_eviction_and_restore_original_mesh() {
     settle(&mut s, &edits, [0, 0]);
     assert_eq!(count(&s), base);
     assert!(edits.0.is_empty());
+}
+
+#[cfg(feature = "mesh-recall")]
+#[test]
+fn returning_to_a_machine_state_requires_the_exact_retired_inputs() {
+    let t = Terrain::islands(7);
+    let key = [-1, 0];
+    let mut s = Stream::new(t, 1, DETAIL_LIMIT);
+    let focus = |s: &mut Stream| s.focus(key, [0., -1.], [0.; 2]);
+    focus(&mut s);
+    s.preload_batch(&Edits::default(), usize::MAX, |_, _| {});
+    let i = s.index(key);
+    let mut a = Edits::default();
+    assert!(a.set(t, [-1, 90, 3], 12));
+    let b = Edits::default();
+    let replace = |s: &mut Stream, edits: &Edits| {
+        s.dirty(key);
+        focus(s);
+        s.preload_batch(edits, usize::MAX, |_, _| {});
+        s.slots[i].mesh.vertices.clone()
+    };
+    let first = replace(&mut s, &a);
+    let other = replace(&mut s, &b);
+    assert!(first != other);
+    s.dirty(key);
+    focus(&mut s);
+    let resident = s.slots[i].mesh.vertices.as_ptr();
+    s.prepare(&a, None);
+    assert!(s.ready() && s.history.hit);
+    assert_eq!(resident, s.slots[i].mesh.vertices.as_ptr());
+    assert!(s.slots[i].mesh.vertices == other);
+    assert_eq!(s.publish(&a), Some(i));
+    assert!(s.slots[i].mesh.vertices == first);
+    assert_eq!(s.stats.recalled, 1);
+    // An edit across the seam can change faces and cast light.
+    let mut c = b.clone();
+    assert!(c.set(t, [0, 90, 3], crate::light::PEARL));
+    s.dirty(key);
+    focus(&mut s);
+    s.prepare(&c, None);
+    assert!(!s.ready());
+    // Cancelling after the spare was overwritten must force new work.
+    s.dirty(key);
+    focus(&mut s);
+    s.prepare(&b, None);
+    assert!(!s.ready());
+    assert!(replace(&mut s, &b) == other);
+    assert_eq!(s.stats.recalled, 1);
+    s.focus([3, 0], [0., -1.], [0.; 2]);
+    assert!(s.history.spare.source.is_none() && s.history.resident.source.is_none());
+}
+
+#[cfg(feature = "mesh-recall")]
+#[test]
+fn history_bounds_and_island_identity() {
+    let t = Terrain::islands(7);
+    let k = [-1, 1];
+    let e = Edits::default();
+    let mut history = History::default();
+    for (terrain, key) in [
+        (Terrain::classic(7), k),
+        (Terrain::islands(8), k),
+        (t, [2, 1]),
+    ] {
+        history.replace(t, k, 63, &e);
+        history.replace(t, k, 63, &e);
+        assert_eq!(history.begin(terrain, key, &e), None);
+    }
+    let mut large = Edits::default();
+    for i in 0..1025 {
+        assert!(large.set(t, [i, 95, 0], 12));
+    }
+    history.replace(t, k, 95, &large);
+    history.replace(t, k, 63, &e);
+    assert_eq!(history.begin(t, k, &large), None);
 }
 
 #[test]

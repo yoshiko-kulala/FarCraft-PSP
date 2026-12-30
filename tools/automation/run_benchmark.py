@@ -318,7 +318,7 @@ SEAM_TRACES = ("splice", "fringe", "splice-fringe", "splice-pack", "splice-align
                "splice-queue", "splice-prepare", "splice-columns", "splice-lead", "splice-strips", "splice-lead-strips",
                *CROSSING_MODES)
 SEAM_MODES = (*SEAM_TRACES, "footprint", "splice-mask", "splice-rows")
-TOWER_TRIALS = ("sky-limit", "sky-copy", "sky-merge", "sky-slabs", "sky-window")
+TOWER_TRIALS = ("sky-limit", "sky-copy", "sky-merge", "sky-slabs", "sky-window", "sky-cycle")
 LIGHTING = ("lamps", "roofs", "lit", "reach", "lightwork", "litmask", "retain", "stride", "strata", "late", "relight")
 TERRAIN_PROFILES = {"performance": (4, 512), "balanced": (6, 512), "quality": (8, 512), "extreme": (6, 1024)}
 FLIGHTS = ("summit", "high", "forest", "dive", "turn", "coast", "frontier")

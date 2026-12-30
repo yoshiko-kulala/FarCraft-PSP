@@ -640,6 +640,13 @@ unsafe fn benchmark() {
         emit(&line);
         #[cfg(feature = "tower")]
         tower.report(&mut g, &mut line);
+        #[cfg(feature = "tower-recall")]
+        {
+            let stream = landscape.as_ref().unwrap().stream.as_ref().unwrap();
+            line.clear();
+            writeln!(line, "PV {RUN} RECALL {}", stream.stats.recalled).unwrap();
+            emit(&line);
+        }
         if SCENE == "build" {
             let land = landscape.as_ref().unwrap();
             line.clear();

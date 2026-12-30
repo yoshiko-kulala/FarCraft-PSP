@@ -412,4 +412,6 @@ fn tower_replacements_reach_the_renderer_during_production() {
     assert_eq!(chests(&g), [7, 7]);
     assert_eq!(updates, 39);
     assert_eq!(published, updates);
+    #[cfg(feature = "mesh-recall")]
+    assert_eq!(s.stats.recalled, updates - 2);
 }

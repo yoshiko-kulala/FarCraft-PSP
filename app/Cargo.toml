@@ -7,6 +7,7 @@ license = "MIT"
 
 [features]
 tower = ["farcraft/poll-depots"]
+tower-recall = ["tower", "farcraft/mesh-recall"]
 movie-coverage = []
 play-preview = ["splice-quads"]
 postwait = []

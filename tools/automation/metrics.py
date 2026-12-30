@@ -205,6 +205,13 @@ def parse(text, run, build, revision, seconds, scenario="hello", mode="baseline"
         if t["tower_end"] != state["ticks"] or result["rejected"] or result["center_misses"]:
             raise ValueError("invalid tower terrain or tick")
         result.update(t)
+        if renderer == "sky-cycle":
+            if rows[1][:1] != ["RECALL"] or len(rows[1]) != 2:
+                raise ValueError("missing mesh reuse count")
+            count = int(rows.pop(1)[1])
+            if not 0 < count <= result["generated"] - 169:
+                raise ValueError("invalid mesh reuse count")
+            result["mesh_recalled"] = count
     if scenario == "build":
         if rows[1][:1] != ["EDIT"]:
             raise ValueError("missing editing counters")
