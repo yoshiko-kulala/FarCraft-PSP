@@ -278,3 +278,19 @@ slabs、crop、window には各 result.json のあるディレクトリ、left�
 ## 接続面での高さの取得
 
 [境界の高さ](../research/psp-rendering.md#詳細地形の下にある遠景の高さ)を比較する。`cargo run --release --locked --manifest-path engine/Cargo.toml --example horizon -- --edges` は詳細地形を生成したあと、同じ外周の 48 チャンクを再公開した場合の処理を繰り返す。移動、描画、GE 待ちは含まない。PPSSPP では[外周の高さと色の再利用](#外周の高さと色の再利用)の比較を `border` と `tileedges` に変更。3 秒 1 回ずつ。沿岸の 1024 m は `--mode coast --terrain extreme` を指定。録画は 512 m のみ。[比較表](optimization-history.md#詳細地形に隠れた遠景から高さを読む)。
+
+## 遠景格子と頂点数
+
+[頂点共有の設計](../research/psp-rendering.md#遠景格子の頂点共有)と[結果](optimization-history.md#遠景格子を直接描く)。高空と沿岸は 512 m、沿岸は `--terrain extreme` も検査する。PPSSPP の各試行の result.json を含むディレクトリを before と after に渡す。
+
+```sh
+source tools/setup/env.sh
+cargo test --release --locked --manifest-path engine/Cargo.toml --lib shared_grid_preserves
+for mode in stable gridfar
+do
+  python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode high --duration 3 --renderer "$mode" --capture
+  python3 tools/automation/record.py high --renderer "$mode" --duration 3 --keep-source
+done
+python3 tools/automation/compare.py "$before" "$after" --check-grid --out results/reports/gridfar.html
+python3 tools/automation/frame_diff.py "$left" "$right" --require-identical
+```

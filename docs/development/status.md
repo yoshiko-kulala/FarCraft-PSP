@@ -46,3 +46,5 @@
 [通信形式の選択](multiplayer.md#参加時の転送方式の選択)は PPSSPP 計測版で新旧の同席と再参加を確認。通常版は従来形式。
 
 [接続面の高さの取得](../benchmarks/optimization-history.md#詳細地形に隠れた遠景から高さを読む)は PC と PPSSPP で検証。実機での差は未検証。
+
+[遠景格子の頂点共有](../benchmarks/optimization-history.md#遠景格子を直接描く)は PC と PPSSPP で検証。512 m の遠景を約 0.48 MiB 削減。実機の速度は未確認。

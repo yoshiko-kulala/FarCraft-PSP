@@ -71,6 +71,23 @@ def culling_issues(a, b, before, after, *, same_draws=False):
     return issues
 
 
+def grid_issues(a, b, before, after):
+    """Identical triangle submission, with fewer distinct far vertices."""
+    issues = culling_issues(a, b, before, after)
+    for key in ("sum_faces", "sum_calls", "matrix_sets", "texture_sets",
+                "peak_fallback", "peak_pending", "tiles"):
+        if a[key] != b[key] and key not in issues:
+            issues.append(key)
+    for key in ("sum_vertices", "lod_bytes", "vertex_bytes"):
+        if not 0 < b[key] < a[key] and key not in issues:
+            issues.append(key)
+    if b["writeback_bytes"] > a["writeback_bytes"]:
+        issues.append("writeback_bytes")
+    if b["center_misses"] or b["rejected"] or b["sum_calls"] <= 0:
+        issues.append("incomplete terrain")
+    return issues
+
+
 def building_issues(a, b, before, after):
     """Compare completed edits independently of the number of frames presented."""
     if any(r["target"] != "ppsspp" or r["scenario"] != "build" or not r["capture"] for r in (a, b)):
@@ -102,11 +119,16 @@ def main():
                         help="require equal PPSSPP draw, state and upload counts as well as final PNG")
     checks.add_argument("--check-culling", action="store_true",
                         help="also compare PPSSPP simulation, mesh counts and final PNG")
+    checks.add_argument("--check-grid", action="store_true",
+                        help="require unchanged PPSSPP geometry, reduced vertex storage and identical final PNG")
     checks.add_argument("--check-building", action="store_true",
                         help="compare PPSSPP building counters, RAM restore and final PNG across frame rates")
     args = parser.parse_args()
     (a, first), (b, last) = map(read, (args.before, args.after))
     issues = regressions(a, b)
+    if args.check_grid:
+        issues += grid_issues(a, b, (args.before / "screen.png").read_bytes(),
+                              (args.after / "screen.png").read_bytes())
     if args.check_building:
         issues += building_issues(a, b, (args.before / "screen.png").read_bytes(),
                                   (args.after / "screen.png").read_bytes())

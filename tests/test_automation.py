@@ -962,6 +962,24 @@ class RegressionTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 culling_issues(row, row | change, png, png)
 
+    def test_shared_grid_saves_memory_without_omitting_faces(self):
+        from compare import grid_issues
+        first = dict(target="ppsspp", terrain="balanced", capture=True, rust_opt=None,
+                     budget_ms=14, frames=120, ticks=119, player_x=4, player_y=24, player_z=-9,
+                     sum_pending=0, sum_fallback=0, generated=169, switches=169, center_misses=0,
+                     rejected=0, sum_faces=200, sum_vertices=800, sum_calls=30, matrix_sets=13,
+                     texture_sets=2, writeback_bytes=100, peak_fallback=6, peak_pending=6, tiles=361,
+                     lod_bytes=760000, vertex_bytes=2000000)
+        png = b"\x89PNG\r\n\x1a\nabc"
+        second = first | dict(sum_vertices=600, vertex_bytes=1800000, lod_bytes=500000)
+        self.assertEqual(grid_issues(first, second, png, png), [])
+        for key in ("sum_vertices", "vertex_bytes", "lod_bytes"):
+            self.assertIn(key, grid_issues(first, second | {key:first[key]}, png, png))
+        for bad in [dict(sum_faces=199), dict(sum_calls=25), dict(matrix_sets=12), dict(tiles=360),
+                    dict(rejected=1), dict(writeback_bytes=101), dict(peak_pending=7), dict(ticks=120)]:
+            self.assertTrue(grid_issues(first, second | bad, png, png))
+        self.assertIn("final PNG", grid_issues(first, second, png, png+b"d"))
+
     def test_conditions_and_thresholds(self):
         from compare import regressions
         a = dict(target="psp", fps=30, low_1pct_fps=20, slow_fraction=.05, seed=7,

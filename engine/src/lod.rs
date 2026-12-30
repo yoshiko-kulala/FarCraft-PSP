@@ -108,7 +108,59 @@ fn grid(t: Terrain, k: Key, step: i32, nodes: &mut Samples) -> [i16; 2] {
     }
     [low, high]
 }
+/// One shared row-major grid per patch. Tile runs retain exactly the
+/// triangle order of the unshared 4-corner quads, even around holes.
+pub struct SharedGrid {
+    pub triangles: Vec<u16>,
+    unique: [[u8; 16]; 16],
+}
+impl SharedGrid {
+    fn new(n: usize, strip: &mut [u16]) -> Self {
+        let index = |vertex: usize| {
+            let cell = vertex / 4;
+            let tile = cell / (n * n);
+            let x = tile % 4 * n + cell % n + (vertex & 1);
+            let z = tile / 4 * n + cell / n % n + (vertex / 2 & 1);
+            (z * (4 * n + 1) + x) as u16
+        };
+        for v in strip {
+            *v = index(*v as usize);
+        }
+        let mut grid = Self {
+            triangles: (0..16 * n * n)
+                .flat_map(|q| [0, 1, 2, 2, 1, 3].map(|i| index(q * 4 + i)))
+                .collect(),
+            unique: [[0; 16]; 16],
+        };
+        // Count referenced vertices per draw, not index fetches. A vertex
+        // shared by two separate submissions counts once in each.
+        for first in 0..16 {
+            let mut touched = [false; 81];
+            let mut count = 0;
+            for tile in first..16 {
+                for &i in &grid.triangles[tile * 6 * n * n..(tile + 1) * 6 * n * n] {
+                    if !touched[i as usize] {
+                        count += 1;
+                        touched[i as usize] = true;
+                    }
+                }
+                grid.unique[first][tile] = count;
+            }
+        }
+        grid
+    }
+    pub fn run(&self, first: usize, len: usize) -> (&[u16], usize) {
+        let size = self.triangles.len() / 16;
+        (
+            &self.triangles[first * size..(first + len) * size],
+            self.unique[first][first + len - 1] as usize,
+        )
+    }
+}
+
 pub struct Horizon {
+    pub grid: Option<alloc::boxed::Box<SharedGrid>>,
+    stride: usize,
     prepared: Option<alloc::boxed::Box<Guard>>,
     pub predictions: u32,
     pub reused: u32,
@@ -262,12 +314,28 @@ fn initial_horizon_can_pause_without_exposing_partial_geometry() {
 
 impl Horizon {
     pub fn new(distance: i32) -> Self {
+        Self::build(distance, false)
+    }
+    pub fn shared_grid(distance: i32) -> Self {
+        Self::build(distance, true)
+    }
+    fn build(distance: i32, shared: bool) -> Self {
         assert!(matches!(distance, 256 | 512 | 1024));
         let radius = distance / 64 + 1;
         let step = if distance == 1024 { 16 } else { 8 };
         let len = ((radius * 2 + 1).pow(2)) as usize;
         let count = ((16 / step) * (16 / step) * 4) as usize;
+        let n = (16 / step) as usize;
+        let mut strip = strip_indices(n);
+        let grid = shared.then(|| alloc::boxed::Box::new(SharedGrid::new(n, &mut strip)));
+        let stride = if shared {
+            (4 * n + 1).pow(2)
+        } else {
+            16 * count
+        };
         Self {
+            grid,
+            stride,
             prepared: None,
             predictions: 0,
             reused: 0,
@@ -288,10 +356,10 @@ impl Horizon {
             step,
             count,
             patches: vec![Patch::default(); len],
-            geometry: vec![FarVertex::default(); len * 16 * count],
+            geometry: vec![FarVertex::default(); len * stride],
             fan: Vec::new(),
             water: Vec::new(),
-            strip: strip_indices((16 / step) as usize),
+            strip,
             skirts: Vec::with_capacity(8192),
             edges: Vec::with_capacity(80),
             changes: 0,
@@ -304,7 +372,9 @@ impl Horizon {
     /// Keep every shared edge sample. A full flat patch needs only one
     /// interior vertex, regardless of the level of detail of its neighbours.
     pub fn simplify_water(&mut self) {
-        assert!(self.last.is_none() && self.group == 0 && self.fan.is_empty());
+        assert!(
+            self.last.is_none() && self.group == 0 && self.fan.is_empty() && self.grid.is_none()
+        );
         self.water.resize(self.patches.len(), false);
         let n = 16 / self.step;
         let w = n * 4;
@@ -330,6 +400,10 @@ impl Horizon {
             + (self.geometry.capacity() + self.skirts.capacity()) * size_of::<FarVertex>()
             + self.patches.capacity() * size_of::<Patch>()
             + (self.strip.capacity() + self.fan.capacity()) * 2
+            + self
+                .grid
+                .as_ref()
+                .map_or(0, |g| size_of::<SharedGrid>() + 2 * g.triangles.capacity())
             + self.water.capacity()
             + self.edges.capacity() * size_of::<Edge>()
             + self.guard.capacity() * size_of::<Key>()
@@ -341,7 +415,7 @@ impl Horizon {
                 .sum::<usize>()
     }
     pub fn patch(&self, i: usize) -> &[FarVertex] {
-        &self.geometry[i * 16 * self.count..(i + 1) * 16 * self.count]
+        &self.geometry[i * self.stride..(i + 1) * self.stride]
     }
     // The near edge is always inside the resident grid, even with radius 8
     // at 256 m. Read the first vertex of the cell starting at this grid node.
@@ -351,6 +425,10 @@ impl Horizon {
         let i = (b.rem_euclid(side) * side + a.rem_euclid(side)) as usize;
         debug_assert_eq!(self.patches[i].key, Some([a, b]));
         let [u, v] = [x, z].map(|c| c.rem_euclid(64));
+        if self.grid.is_some() {
+            let index = (v / self.step) * (64 / self.step + 1) + (u / self.step);
+            return self.patch(i)[index as usize].xyz[1] as i32;
+        }
         let tile = v / 16 * 4 + u / 16;
         let cell = v % 16 / self.step * (16 / self.step) + u % 16 / self.step;
         self.patch(i)[tile as usize * self.count + cell as usize * 4].xyz[1] as i32
@@ -478,23 +556,36 @@ impl Horizon {
         } else {
             k.map(|x| x.rem_euclid(16) * 64)
         };
-        let mut out = i * 16 * self.count;
-        for j in 0..16 {
-            for dz in 0..n {
-                for dx in 0..n {
-                    for a in 0..4 {
-                        let x = j % 4 * n + dx + (a & 1);
-                        let z = j / 4 * n + dz + (a >> 1);
-                        let (y, color) = nodes[(z * 9 + x) as usize];
-                        self.geometry[out] = FarVertex {
-                            color,
-                            xyz: [
-                                ((x * step + offset[0]) * 16) as i16,
-                                y,
-                                ((z * step + offset[1]) * 16) as i16,
-                            ],
-                        };
-                        out += 1;
+        let mut out = i * self.stride;
+        if self.grid.is_some() {
+            for z in 0..=n * 4 {
+                for x in 0..=n * 4 {
+                    let (y, color) = nodes[(z * 9 + x) as usize];
+                    self.geometry[out] = FarVertex {
+                        color,
+                        xyz: [(x * step * 16) as i16, y, (z * step * 16) as i16],
+                    };
+                    out += 1;
+                }
+            }
+        } else {
+            for j in 0..16 {
+                for dz in 0..n {
+                    for dx in 0..n {
+                        for a in 0..4 {
+                            let x = j % 4 * n + dx + (a & 1);
+                            let z = j / 4 * n + dz + (a >> 1);
+                            let (y, color) = nodes[(z * 9 + x) as usize];
+                            self.geometry[out] = FarVertex {
+                                color,
+                                xyz: [
+                                    ((x * step + offset[0]) * 16) as i16,
+                                    y,
+                                    ((z * step + offset[1]) * 16) as i16,
+                                ],
+                            };
+                            out += 1;
+                        }
                     }
                 }
             }
@@ -516,7 +607,7 @@ impl Horizon {
     /// Tile islands of 16x16 patches share an immutable quantization origin.
     /// Every coordinate is in 0..=16384 and remains valid when the ring scrolls.
     pub fn group(&mut self, batch: bool) {
-        assert!(self.last.is_none());
+        assert!(self.last.is_none() && self.grid.is_none());
         self.group = if batch { 8 } else { 1 };
         let len = self.strip.len();
         for part in 1..self.group {
@@ -805,6 +896,7 @@ impl Horizon {
     pub fn retain_standard(&mut self, stream: &Stream) -> bool {
         if self.distance != 512
             || self.incremental
+            || self.grid.is_some()
             || self.group != 0
             || !self.water.is_empty()
             || self.deferred != 0
@@ -1321,6 +1413,72 @@ fn conservative_culling() {
     assert!(!visible(&m, 0, 16, 16, 512.));
     assert!(!visible(&m, 200, -20, 16, 512.));
     assert!(visible(&m, 0, -520, 16, 512.));
+}
+
+#[test]
+fn shared_grid_preserves_every_tile_run_strip_and_seam() {
+    for d in [256, 512, 1024] {
+        let mut s = Stream::new(Terrain::islands(7), 3, 8 << 20);
+        let mut full = Horizon::new(d);
+        let mut compact = Horizon::shared_grid(d);
+        let raw = full.count * 16;
+        assert_eq!(compact.stride, if d == 1024 { 25 } else { 81 });
+        assert!(compact.bytes() < full.bytes());
+        for center in [[-4, 3], [-5, 4], [-4, 3], [0, -1], [101, -85], [0, 0]] {
+            s.focus(center, [0., -1.], [1., -1.]);
+            for _ in 0..8 {
+                for _ in 0..41 {
+                    if s.pending() == 0 {
+                        break;
+                    }
+                    s.step();
+                }
+                let mut old = Vec::new();
+                let mut new = Vec::new();
+                full.sync(&s, |v| old.push(v.len()));
+                compact.sync(&s, |v| new.push(v.len()));
+                assert_eq!(old.len(), new.len());
+                for (a, b) in old.into_iter().zip(new) {
+                    assert!(a == b || (a == raw && b == compact.stride));
+                }
+                assert_eq!(full.skirts, compact.skirts);
+                assert_eq!(
+                    (full.changes, full.deferred, full.fallback),
+                    (compact.changes, compact.deferred, compact.fallback)
+                );
+                if s.pending() == 0 && compact.deferred == 0 {
+                    break;
+                }
+            }
+            let grid = compact.grid.as_ref().unwrap();
+            for i in 0..full.patches.len() {
+                let (a, b) = (&full.patches[i], &compact.patches[i]);
+                assert_eq!((a.key, a.heights, a.mask), (b.key, b.heights, b.mask));
+                let (v, w) = (full.patch(i), compact.patch(i));
+                assert_eq!(full.strip.len(), compact.strip.len());
+                for (&p, &q) in full.strip.iter().zip(&compact.strip) {
+                    assert_eq!(v[p as usize], w[q as usize]);
+                }
+                for (triangle, q) in grid.triangles.chunks_exact(6).zip(v.chunks_exact(4)) {
+                    for (&id, corner) in triangle.iter().zip([0, 1, 2, 2, 1, 3]) {
+                        assert_eq!(q[corner], w[id as usize]);
+                    }
+                }
+            }
+        }
+        let grid = compact.grid.as_ref().unwrap();
+        for first in 0..16 {
+            for len in 1..=16 - first {
+                let (indices, count) = grid.run(first, len);
+                assert_eq!(indices.len(), len * full.count / 4 * 6);
+                let mut unique = indices.to_vec();
+                unique.sort_unstable();
+                unique.dedup();
+                assert_eq!(unique.len(), count);
+                assert!((unique.last().copied().unwrap() as usize) < compact.stride);
+            }
+        }
+    }
 }
 
 #[test]

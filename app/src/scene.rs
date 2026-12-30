@@ -278,7 +278,9 @@ impl Scene {
     }
     pub unsafe fn extend(&mut self, distance: i32, cull: bool) {
         self.cull = cull;
-        let mut h = if crate::RENDER == "tileedges" && cull {
+        let mut h = if crate::RENDER == "gridfar" {
+            Horizon::shared_grid(distance)
+        } else if crate::RENDER == "tileedges" && cull {
             Horizon::tile_edges(distance, self.stream.as_ref().unwrap().terrain)
         } else if crate::RENDER == "border" && cull {
             Horizon::border(distance, self.stream.as_ref().unwrap().terrain)
@@ -307,6 +309,9 @@ impl Scene {
         }
         sync(&mut h, stream, &mut self.copies);
         ge::writeback(&h.strip);
+        if let Some(grid) = &h.grid {
+            ge::writeback(&grid.triangles);
+        }
         if crate::RENDER == "linear" {
             // Immutable for the entire fixed-scene trial. Keep original quads
             // for identical slice selection and near-plane corrections.
@@ -710,45 +715,66 @@ impl Scene {
                 VertexType::COLOR_5650 | VertexType::VERTEX_16BIT | VertexType::INDEX_16BIT,
             );
             let mut far_models = ge::TerrainModels::new(2048.);
-            let mut submit = |v: &[FarVertex], run: usize, fan: bool| {
-                if fan {
-                    sceGuDrawArray(
-                        GuPrimitive::TriangleFan,
-                        far_format.next(),
-                        h.fan.len() as i32,
-                        h.fan.as_ptr().cast(),
-                        v.as_ptr().cast(),
-                    );
-                    let equivalents = (h.fan.len() - 2) / 2;
-                    faces += equivalents;
-                    saved_vertices += 4 * equivalents - (h.fan.len() - 1);
-                    calls += 1;
-                    return;
-                }
-                if run != 0 {
-                    sceGuDrawArray(
-                        GuPrimitive::TriangleStrip,
-                        far_format.next(),
-                        h.strip_for(run).len() as i32,
-                        h.strip.as_ptr().cast(),
-                        v.as_ptr().cast(),
-                    );
-                    faces += v.len() / 4;
-                    calls += 1;
-                    return;
-                }
-                for part in v.chunks(BATCH * 4) {
-                    sceGuDrawArray(
-                        GuPrimitive::Triangles,
-                        far_format.next(),
-                        (part.len() / 4 * 6) as i32,
-                        self.indices.as_ptr().cast(),
-                        part.as_ptr().cast(),
-                    );
-                    faces += part.len() / 4;
-                    calls += 1;
-                }
-            };
+            let mut submit =
+                |v: &[FarVertex], run: usize, fan: bool, tiles: Option<(usize, usize)>| {
+                    if let Some((first, len)) = tiles {
+                        let grid = h.grid.as_ref().unwrap();
+                        let (indices, unique) = grid.run(first, len);
+                        let (primitive, indices) = if len == 16 {
+                            (GuPrimitive::TriangleStrip, &h.strip[..])
+                        } else {
+                            (GuPrimitive::Triangles, indices)
+                        };
+                        sceGuDrawArray(
+                            primitive,
+                            far_format.next(),
+                            indices.len() as i32,
+                            indices.as_ptr().cast(),
+                            v.as_ptr().cast(),
+                        );
+                        faces += len * h.count / 4;
+                        saved_vertices += len * h.count - unique;
+                        calls += 1;
+                        return;
+                    }
+                    if fan {
+                        sceGuDrawArray(
+                            GuPrimitive::TriangleFan,
+                            far_format.next(),
+                            h.fan.len() as i32,
+                            h.fan.as_ptr().cast(),
+                            v.as_ptr().cast(),
+                        );
+                        let equivalents = (h.fan.len() - 2) / 2;
+                        faces += equivalents;
+                        saved_vertices += 4 * equivalents - (h.fan.len() - 1);
+                        calls += 1;
+                        return;
+                    }
+                    if run != 0 {
+                        sceGuDrawArray(
+                            GuPrimitive::TriangleStrip,
+                            far_format.next(),
+                            h.strip_for(run).len() as i32,
+                            h.strip.as_ptr().cast(),
+                            v.as_ptr().cast(),
+                        );
+                        faces += v.len() / 4;
+                        calls += 1;
+                        return;
+                    }
+                    for part in v.chunks(BATCH * 4) {
+                        sceGuDrawArray(
+                            GuPrimitive::Triangles,
+                            far_format.next(),
+                            (part.len() / 4 * 6) as i32,
+                            self.indices.as_ptr().cast(),
+                            part.as_ptr().cast(),
+                        );
+                        faces += part.len() / 4;
+                        calls += 1;
+                    }
+                };
             if matches!(crate::RENDER, "origin" | "batch") {
                 let mut old = None;
                 h.ranges(s.center, self.cull, &frustum, |shift, v, n| {
@@ -759,7 +785,7 @@ impl Scene {
                         );
                         old = Some(shift);
                     }
-                    submit(v, n, false);
+                    submit(v, n, false, None);
                 });
             } else {
                 let sphere = farcraft::lod::Distance::new(eye, far);
@@ -785,12 +811,17 @@ impl Scene {
                     while bits != 0 {
                         let begin = bits.trailing_zeros() as usize;
                         let len = (bits >> begin).trailing_ones() as usize;
-                        submit(
-                            &patch[begin * h.count..(begin + len) * h.count],
-                            usize::from(p.mask == 0),
-                            crate::RENDER == "water" && h.flat_water(i)
-                                || crate::RENDER == "projected" && p.small_relief(&view, x, z),
-                        );
+                        if crate::RENDER == "gridfar" {
+                            submit(patch, 0, false, Some((begin, len)));
+                        } else {
+                            submit(
+                                &patch[begin * h.count..(begin + len) * h.count],
+                                usize::from(p.mask == 0),
+                                crate::RENDER == "water" && h.flat_water(i)
+                                    || crate::RENDER == "projected" && p.small_relief(&view, x, z),
+                                None,
+                            );
+                        }
                         bits &= !((((1u32 << len) - 1) << begin) as u16);
                     }
                 }
@@ -801,7 +832,7 @@ impl Scene {
             } else {
                 &self.marks.vertices[..]
             };
-            submit(marks, 0, false);
+            submit(marks, 0, false, None);
             if self.cull {
                 if matches!(
                     crate::RENDER,
@@ -818,10 +849,10 @@ impl Scene {
                     } else {
                         v
                     };
-                    submit(v, 0, false)
+                    submit(v, 0, false, None)
                 });
             } else {
-                submit(&h.skirts, 0, false);
+                submit(&h.skirts, 0, false, None);
             }
             far_format.finish();
             self.vertex_count += faces * 4 - saved_vertices;
@@ -837,10 +868,9 @@ impl Scene {
     }
     pub fn index_bytes(&self) -> usize {
         self.indices.len() * 2
-            + self
-                .horizon
-                .as_ref()
-                .map_or(0, |h| (h.strip.len() + h.fan.len()) * 2)
+            + self.horizon.as_ref().map_or(0, |h| {
+                (h.strip.len() + h.fan.len() + h.grid.as_ref().map_or(0, |g| g.triangles.len())) * 2
+            })
     }
     pub fn vertex_bytes(&self) -> usize {
         self.linear
