@@ -77,6 +77,8 @@ if [[ $FC_RESTORE_TRIAL != off ]]; then
     [[ $FC_RESTORE_TRIAL =~ ^(full|reuse|far|packed|planned)$ && $FC_SCENE == play && $target == ppsspp &&
        $language == rust && $FC_ROOM_TRACE == 0 && $FC_RENDER == stable ]] || exit 2
 fi
+export FC_ROOM_LOAD=${FC_ROOM_LOAD:-reuse}
+[[ $FC_ROOM_LOAD =~ ^(full|reuse)$ ]] || exit 2
 export FC_ROOM_REUSE=${FC_ROOM_REUSE:-0}
 if [[ $FC_ROOM_REUSE != 0 ]]; then
     [[ $FC_ROOM_TRACE == 1 && $FC_ROOM_REUSE == 1 ]] || exit 2

@@ -22,7 +22,7 @@ def wire_counts(log, mode):
     return requests, replies, packed, size
 
 
-def check_cancellation(log, *, reused=False):
+def check_cancellation(log, *, reused=False, traced=True):
     entries = [line for line in log.splitlines() if line.startswith("FC ROOM END ")]
     if (len(entries) != 1 or log.count("FC ROOM JOINED") != 1
             or any(event in log for event in ("FC ROOM LOST", "FC READY ", "FC PRESENT ", "FC ROWS READY"))):
@@ -30,8 +30,8 @@ def check_cancellation(log, *, reused=False):
     if reused and log.splitlines().count("FC RETAIN 169") != 1:
         raise RuntimeError("expected a completely natural island")
     _, _, _, count, _, edits = entries[0].split()
-    if int(count) < 1 or int(edits) != 0 or "FC FINAL " not in log:
-        raise RuntimeError("missing first snapshot or trace for cancelled guest")
+    if int(count) < 1 or int(edits) != 0 or ("FC FINAL " in log) != traced:
+        raise RuntimeError("missing first snapshot or unexpected trace mode for cancelled guest")
 
 
 def retained_chunks(log):
@@ -403,6 +403,8 @@ def main():
     parser.add_argument("--delay-ms", type=int, choices=range(0, 201), default=0)
     parser.add_argument("--transfer", choices=("classic", "packed", "paced"),
                         help="measure snapshot traffic in a local foundry or ride recording")
+    parser.add_argument("--normal-load", choices=("full", "reuse"),
+                        help="compare regular --foundry or --cancel builds without tracing snapshots")
     parser.add_argument("--rows", action="store_true", help="poll the link between rows of distant terrain")
     parser.add_argument("--reuse", action="store_true", help="retain unedited guest terrain on initial join")
     parser.add_argument("--minute", action="store_true",
@@ -421,6 +423,8 @@ def main():
         parser.error("--minute requires --foundry --players 4")
     if options.cart_long and (not options.ride or not options.cart_motion or options.players != 2 or options.cart_rejoin):
         parser.error("--cart-long requires --ride --cart-motion and two players without --cart-rejoin")
+    if options.normal_load and (not (options.foundry or options.cancel) or options.minute or options.exact or options.reuse):
+        parser.error("--normal-load requires --foundry or --cancel without tracing")
     if options.cart_rejoin and (not options.ride or not options.cart_motion or options.players != 2):
         parser.error("--cart-rejoin requires --ride --cart-motion and two players")
     extra = 60 if options.minute else 10 if options.cart_rejoin else 0
@@ -440,7 +444,7 @@ def main():
         options.exact = True
     if options.exact and not fixture:
         parser.error("--exact requires --foundry, --joint, --stock or --ride")
-    folder = "trace-ppsspp" if options.exact or options.cancel else "demo-ppsspp"
+    folder = "trace-ppsspp" if options.exact or (options.cancel and not options.normal_load) else "demo-ppsspp"
     if options.transfer in ("packed", "paced"):
         folder += "-" + options.transfer
     if options.reuse:
@@ -537,11 +541,12 @@ def main():
                     # Offset from the four existing screenshots, including t=19.
                     screens += "".join(f",{17.05+n/10:.2f}:{dest}/ride-{n:02}.png" for n in range(60))
                 if options.cancel:
-                    cancel_at = 7.68 if options.reuse else 8.6
+                    early = options.reuse or options.normal_load == "reuse"
+                    cancel_at = 7.68 if early else 8.6
                     keys = ("2.8:8:0.1,3.2:32768:0.1,12.3:8:0.12" if role == "host" else
                             f"2.8:8:0.1,3.2:4096:0.1,7.5:16384:0.15,{cancel_at}:8:0.12")
                     keys += ",14:16:0.1,14.4:16384:0.1"
-                    moments = (7, 7.65, 8.4, 9, 12) if options.reuse else (7, 8.4, 9, 12)
+                    moments = (7, 7.65, 8.4, 9, 12) if early else (7, 8.4, 9, 12)
                     screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
                 if options.rejoin:
                     # Host leaves after the first edit and returns after the guest
@@ -606,16 +611,19 @@ def main():
             if options.transfer and role == "host":
                 requests, replies, packed, size = wire_counts(log, options.transfer)
                 print(f"Host processed {requests} requests, {replies} replies ({packed} packed), {size} bytes")
-            if options.transfer and role != "host":
-                if options.reuse:
+            if options.normal_load and any(event in log for event in ("FC FINAL ", "FC WIRE ", "FC ROOM LOST")):
+                raise RuntimeError("expected a regular uninterrupted room")
+            if (options.transfer or options.normal_load) and role != "host" and not options.cancel:
+                warm = options.normal_load == "reuse"
+                if options.reuse or warm:
                     print(f"{role} kept {retained_chunks(log)} of 169 chunks")
                 elif "FC RETAIN " in log:
                     raise RuntimeError("unexpected retained terrain in baseline")
-                if log.count("FC ROWS READY") != int(options.rows):
+                if log.count("FC ROWS READY") != int(options.rows or warm):
                     raise RuntimeError("unexpected far terrain loading mode")
                 wait, load, total = initial_presentation(log)
                 print(f"{role} first state {wait} us, load to swap {load} us, total {total} us")
-                span, updates = check_initial_load(log, enforce_limit=False)
+                span, updates = check_initial_load(log, enforce_limit=warm)
                 print(f"{role} initial snapshot to first observation: {span} host ticks, "
                       f"{updates} updates, 120-tick criterion: {'pass' if span <= 120 else 'fail'}")
             if options.cart_rejoin and role == "guest":
@@ -626,7 +634,8 @@ def main():
                     print("Guest changed chunks", follow_cart(log), flush=True)
                 rides.append((role, log))
             if options.cancel and role == "guest":
-                check_cancellation(log, reused=options.reuse)
+                check_cancellation(log, reused=options.reuse or options.normal_load == "reuse",
+                                   traced=not options.normal_load)
             co_build = not fixture and not options.cancel
             if "FC EXIT" not in log or "FC ROOM END" not in log or (co_build and "FC ROOM EDITS 2" not in log):
                 raise RuntimeError("room or co-build not confirmed")

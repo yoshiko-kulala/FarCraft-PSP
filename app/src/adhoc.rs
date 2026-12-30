@@ -164,8 +164,12 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     });
     let tracing = option_env!("FC_ROOM_TRACE") == Some("1") && env!("PV_LINK") == "0";
     let stride = tracing && option_env!("FC_ROOM_STRIDE") == Some("1");
-    let reuse = tracing && option_env!("FC_ROOM_REUSE") == Some("1");
-    let rows = reuse && option_env!("FC_ROOM_ROWS") == Some("1");
+    let ordinary = !tracing
+        && crate::RENDER == "stable"
+        && env!("PV_LINK") == "0"
+        && option_env!("FC_ROOM_LOAD") == Some("reuse");
+    let reuse = ordinary || (tracing && option_env!("FC_ROOM_REUSE") == Some("1"));
+    let rows = ordinary || (reuse && option_env!("FC_ROOM_ROWS") == Some("1"));
     let mut far_load = farcraft::lod::HorizonLoad::default();
     let transfer = option_env!("FC_ROOM_TRANSFER").unwrap_or("classic");
     let packed = tracing && matches!(transfer, "packed" | "paced");
@@ -193,6 +197,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
     let mut acc = 0;
     let mut refreshed = false;
     let mut loading = false;
+    let mut retained = 0;
     let mut initial_tick = 0;
     let mut picked_at = 0;
     let mut received_at = None;
@@ -285,9 +290,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                     match installed {
                         Ok(true) => {
                             if !refreshed {
-                                if tracing {
-                                    received_at = Some(clock());
-                                }
+                                received_at = Some(clock());
                                 emit("FC ROOM JOINED\n");
                             } else if lost {
                                 // REJOIN can still draw the last snapshot.
@@ -327,9 +330,10 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                                         ROOM_RADIUS,
                                     );
                                 }
+                                retained = kept.unwrap_or(0);
                                 if reuse {
                                     line.clear();
-                                    writeln!(line, "FC RETAIN {}", kept.unwrap_or(0)).unwrap();
+                                    writeln!(line, "FC RETAIN {retained}").unwrap();
                                     emit(line);
                                 }
                                 refreshed = true;
@@ -497,6 +501,15 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                 }
                 continue;
             }
+            // As in solo restores, a retained allocation must never
+            // displace an edited chunk. A fresh preload can retry once.
+            if retained != 0 && scene.stream.as_ref().unwrap().stats.rejected != 0 {
+                retained = 0;
+                view.pending.clear();
+                scene.begin_preload(view.terrain, view.player.base, ROOM_RADIUS);
+                emit("FC RETAIN RETRY\n");
+                continue;
+            }
             if rows {
                 let Some(h) =
                     far_load.next_row(scene.stream.as_ref().unwrap(), |v| ge::writeback(v))
@@ -511,11 +524,9 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                 scene.extend(512, true);
             }
             loading = false;
-            if tracing {
-                line.clear();
-                writeln!(line, "FC READY {} {} {}", initial_tick, view.ticks, updates).unwrap();
-                emit(line);
-            }
+            line.clear();
+            writeln!(line, "FC READY {} {} {}", initial_tick, view.ticks, updates).unwrap();
+            emit(line);
         }
         if hosting || count > 0 {
             scene.guest_us = us;

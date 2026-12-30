@@ -165,6 +165,11 @@ class AutomationTest(unittest.TestCase):
         from check_adhoc import check_cancellation
         good = "FC ROOM JOINED\nFC FINAL 124 0\nFC ROOM END 7 EDITS 0\n"
         check_cancellation(good)
+        ordinary = good.replace("FC FINAL 124 0", "FC RETAIN 169")
+        check_cancellation(ordinary, reused=True, traced=False)
+        for bad in [ordinary+"FC PRESENT 1 2 3\n", good, ordinary.replace("169", "0")]:
+            with self.assertRaises(RuntimeError):
+                check_cancellation(bad, reused=True, traced=False)
         check_cancellation(good + "FC RETAIN 169\n", reused=True)
         with self.assertRaises(RuntimeError):
             check_cancellation(good + "FC RETAIN 168\n", reused=True)
