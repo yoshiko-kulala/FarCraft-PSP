@@ -39,6 +39,8 @@ PPSSPP で機械が 2 状態を繰り返す際に地形を再利用する試験�
 
 PPSSPP で[浅い水路の流れ](docs/benchmarks/experiments.md#浅い水路で流れる向きを見る)を試せます。リンク先の手順で 2 つの版をビルドし、FFmpeg のある環境で `python3 tools/automation/check_shallows.py --pack` を実行します。ZIP を新しい場所に展開し、`memstick` を専用の仮想メモリースティックに指定します。`build/timing-ppsspp-shallows-4-ripples/EBOOT.PBP` を開き、START で WORLD を選び、左右で枠を選択し、× を 2 回、START で再開します。1 は右向き、2 は左向き。3 はスティックを離すと水流で移動します。模様が動くのは 4 m 以内の浅い水平流の上面です。通常版の水は不透明です。
 
+[地形の模様を手元で交換](docs/development/terrain-tiles.md)するには、自分で用意した不透明な 16×16 PNG と一覧を `.local/art/` に置きます。`python3 tools/automation/terrain_tiles.py .local/art/manifest.json` で作った `TERRAIN.FCT` を専用の仮想メモリースティックの `PSP/FARCRAFT_PREVIEW/` にコピーします。流水版のビルドに `FC_LOCAL_TILES=1` を加え、PPSSPP で `build/timing-ppsspp-shallows-4-ripples-tiles/EBOOT.PBP` を開きます。現状は地形 8 グループの明暗を交換できます。水と溶岩は模様を共有し、色はそれぞれ維持します。ファイルがないか壊れている場合は内蔵の仮素材で開きます。
+
 [DEN を使わず自然に出現する塔](docs/benchmarks/foundry.md#den-なしの高床と開放した水路)は `python3 tools/automation/check_demo.py --natural-pack` で試せます。ZIP を新しい場所に展開し、他の塔や既存のセーブと分けて `memstick` を PPSSPP に指定します。`build/demo/EBOOT.PBP` を開き、START → WORLD で枠を選び、× を 2 回、START で再開します。1 は夜の高床で、約 1 秒後に手前の水面に個体が現れます。2 は同じ高床の昼。3 は地下の回収室で、3 秒待って方向キー上で箱から羽を取れます。
 
 2 階建てのトラップタワーを試すには `python3 tools/automation/check_demo.py --tower-pack --preview-batch` を実行します。操作できる比較版を作り、3 枠の読込と保存を検査してから、試遊用セーブの ZIP を `build/` に出力します。新しい場所に展開し、既存のセーブと分けて `memstick` を PPSSPP の専用仮想メモリースティックにします。`build/preview-ppsspp-batch/EBOOT.PBP` を開き、START → WORLD で枠を選び、× を 2 回、START で再開します。1 は造石機 3 台の全景、2 は上段の巣が稼働中、3 は上段だけレバーで停止した状態です。`--preview-batch` を省くと通常版 `build/demo/EBOOT.PBP` と対応する ZIP を作ります。[造石機 3 台の比較](docs/benchmarks/60fps.md#操作版で造石機を-3-台同時に動かす)で PPSSPP の平均は 30.51 → 58.63 fps でした。
@@ -81,7 +83,7 @@ USB 接続を終了して **ゲーム → 本体メモリー → FarCraft PSP** 
 元の島を残すには、保存の行で左右を押し、別の空き枠に SAVE COPY してください。SAVED AND VERIFIED が表示されると、以降の保存先もその枠になります。
 SAVE CONFLICT は、同じ世代番号で内容が違う正常な記録が 2 つあることを示します。ファイル名、シード、ゲーム内時刻（tick）を確認し、× で先頭、R で後ろの記録を読み込みます。方向キーで選択を取り消せます。両方の原本を保護するため、続ける場合は SAVE COPY で空き枠に保存してください。
 
-BACKUP LOADED   COPY ONLY が出た場合、片方の世代を安全に読み込めなかったため、正常な記録から復元しています。SAVE COPY で空き枠に保存してください。もう一方のファイルが後から消えても、元の枠は保護されます。
+BACKUP LOADED   COPY ONLY が出た場合、片方の世代を安全に読み込めなかったため、正常な記録から復元しています。もう一方のファイルが後から消えても、元の枠は保護されます。同じ世代の競合から選んだ場合も、ポーズメニューに COPY ONLY と表示されます。この行で左右を押して空き枠を選ぶと SAVE COPY に変わります。× で保存先を切り替え、SAVED AND VERIFIED を確認してください。
 
 次の起動時に WORLD で左右を押して枠を選び、 × を 2 回押すと復元します。未保存の変更は消えます。
 本体メモリーが使える場合は本体、その他ではメモリースティックの `PSP/FARCRAFT_DEV/` に
