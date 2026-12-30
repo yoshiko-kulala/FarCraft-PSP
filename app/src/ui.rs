@@ -298,12 +298,17 @@ pub unsafe fn swatch(x: i32, y: i32, id: u8) {
 }
 unsafe fn chest_panel(g: &Game, chest: farcraft::depot::Chest) {
     use farcraft::inventory::MAX_STACK;
-    let stock = g.bag.count(chest.item());
-    let ready = chest.limit(g).is_ok();
+    let stock = g.bag.count(chest.display_item());
+    let limit = chest.limit(g);
+    let positive = limit.is_ok()
+        || (chest.moved().is_some() && limit != Err(farcraft::depot::Transfer::Changed));
     rect(16, 14, 448, 244, INK);
     rect(16, 14, 448, 3, MINT);
     swatch(32, 28, farcraft::depot::CHEST);
-    for (x, id, count) in [(32, chest.item(), stock), (252, chest.stored, chest.count)] {
+    for (x, id, count) in [
+        (32, chest.display_item(), stock),
+        (252, chest.stored, chest.count),
+    ] {
         let source = (x == 252) == chest.take;
         rect(x, 56, 196, 78, PANEL);
         if source {
@@ -320,7 +325,7 @@ unsafe fn chest_panel(g: &Game, chest: farcraft::depot::Chest) {
         };
         rect(x + 12, 114, fill, 5, if source { SUN } else { MINT });
     }
-    if ready {
+    if limit.is_ok() {
         let dx = if chest.take { -1 } else { 1 };
         rect(233, 92, 14, 3, MINT);
         for i in 0..4 {
@@ -334,7 +339,7 @@ unsafe fn chest_panel(g: &Game, chest: farcraft::depot::Chest) {
         }
     }
     rect(32, 174, 416, 24, PANEL);
-    rect(32, 174, 3, 24, if ready { MINT } else { 0xff7579f4 });
+    rect(32, 174, 3, 24, if positive { MINT } else { 0xff7579f4 });
 }
 
 unsafe fn chest_text(g: &Game, chest: farcraft::depot::Chest, line: &mut String) {
@@ -359,7 +364,7 @@ unsafe fn chest_text(g: &Game, chest: farcraft::depot::Chest, line: &mut String)
     );
     let limit = chest.limit(g);
     for (x, id, count) in [
-        (44, chest.item(), g.bag.count(chest.item())),
+        (44, chest.display_item(), g.bag.count(chest.display_item())),
         (264, chest.stored, chest.count),
     ] {
         label(x, 68, if x == 44 { "PACK\0" } else { "CHEST\0" });
@@ -392,14 +397,26 @@ unsafe fn chest_text(g: &Game, chest: farcraft::depot::Chest, line: &mut String)
     label(80, 152, "UP    STORE\0");
     label(289, 152, "DOWN    TAKE\0");
     line.clear();
-    match limit {
-        Ok(max) => write!(
+    match (chest.moved(), limit) {
+        (_, Err(Transfer::Changed)) => line.push_str("TARGET CHANGED    CLOSE AND REOPEN\0"),
+        (Some((item, amount)), next) => {
+            let action = if chest.take { "TOOK" } else { "STORED" };
+            let hint = match next {
+                Ok(_) => "X AGAIN FOR 1",
+                Err(Transfer::BagFull) => "PACK FULL",
+                Err(Transfer::ChestFull) => "CHEST FULL",
+                _ if chest.take => "CHEST EMPTY",
+                _ => "DOWN TO TAKE",
+            };
+            write!(line, "{action} {amount} {}    {hint}\0", name(item)).unwrap();
+        }
+        (None, Ok(max)) => write!(
             line,
             "AMOUNT   {} / {}             X CONFIRM\0",
             chest.amount, max
         )
         .unwrap(),
-        Err(reason) => line.push_str(match reason {
+        (None, Err(reason)) => line.push_str(match reason {
             Transfer::EmptyChest => "CHEST EMPTY    UP TO STORE\0",
             Transfer::EmptyBag => "NO STOCK    CHOOSE ANOTHER ITEM\0",
             Transfer::BagFull => "PACK FULL    MAKE SPACE FIRST\0",
@@ -466,6 +483,16 @@ pub unsafe fn bag_text(g: &Game, line: &mut String) {
     let item = pack_item(g.cursor);
     if let Some((status, costs)) = g.ingredients(item) {
         line.clear();
+        if g.crafted == Some(item) {
+            let next = match status {
+                Craft::Ready => "START AGAIN",
+                Craft::Missing => "X ASSIGN",
+                Craft::Full => "STACK FULL",
+            };
+            write!(line, "MADE 1 {}    {next}\0", name(item)).unwrap();
+            label(32, 242, line);
+            return;
+        }
         line.push_str(match status {
             Craft::Ready => "START CRAFT",
             Craft::Missing => "NEED ITEMS",

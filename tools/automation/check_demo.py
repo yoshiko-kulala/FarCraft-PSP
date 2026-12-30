@@ -71,6 +71,34 @@ def check_turnout_frames(folder, prefix, passenger):
         check_junction_pixels(frame, i % 2, blocked=passenger)
 
 
+def check_transfer_feedback(dest):
+    """The second press must only replace the receipt with the capacity warning."""
+    stages = ("take", "full", "denied")
+    paths = [dest / f"chest-{stage}.png" for stage in stages]
+    if len({p.read_bytes() for p in paths}) != 3:
+        raise ValueError("chest preview, transfer and warning must be distinct")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("FFmpeg missing, skipping chest region comparison", flush=True)
+        return
+    take, full, denied = [
+        subprocess.check_output([ffmpeg, "-v", "error", "-i", p, "-vf", "crop=480:272:0:0",
+                                 "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+        for p in paths]
+    stride = 480 * 3
+    if any(len(f) != stride * 272 for f in (take, full, denied)):
+        raise ValueError("short chest frame")
+    if (take[:174*stride] == full[:174*stride] or full[:174*stride] != denied[:174*stride]
+            or full[198*stride:] != denied[198*stride:]):
+        raise ValueError("denied transfer changed the displayed stock")
+    arrow = 93 * stride + 237 * 3
+    if take[arrow:arrow+3] != bytes.fromhex("67eaaf") or full[arrow:arrow+3] == take[arrow:arrow+3]:
+        raise ValueError("transfer arrow remained available at the pack limit")
+    i = 180 * stride + 33 * 3
+    if full[i:i+3] != bytes.fromhex("67eaaf") or denied[i:i+3] != bytes.fromhex("f47975"):
+        raise ValueError("missing transfer success or full pack warning")
+
+
 def check_placement_pixels(frame, stage):
     """Check the mint wire in the central field of the side-aim fixture."""
     if len(frame) != 480 * 272 * 3:
@@ -803,9 +831,7 @@ def main():
                          (10.8, "chest-full"), (11.2, "chest-denied"), (12.5, "chest-store"),
                          (13.1, "chest-after"), (13.6, "chest-pack"), (14.4, "chest-back"),
                          (16.8, "chest-save")], 20)
-                    full, denied = [(dest / f"chest-{state}.png").read_bytes() for state in ("full", "denied")]
-                    if full != denied or full == (dest / "chest-take.png").read_bytes():
-                        raise ValueError("unexpected stack limit or stale preview")
+                    check_transfer_feedback(dest)
                 else:
                     run("chest-kiln", buttons + [(10.9, 8192)] + finish(15.5),
                         [(10.2, "chest-batch"), (10.8, "chest-empty"), (15.2, "chest-cooking"),

@@ -435,6 +435,14 @@ mod tests {
         g.tick(Input::default());
         g.tick(make);
         assert_eq!(g.bag.count(PICK), 1);
+        assert_eq!(g.crafted, Some(PICK));
+        g.tick(make);
+        g.tick(Input::default());
+        assert_eq!(g.crafted, Some(PICK));
+        let after = crate::save::encode(&g, 1);
+        g.tick(make);
+        assert_eq!(g.crafted, None);
+        assert_eq!(crate::save::encode(&g, 1), after);
         assert_eq!(g.ingredients(PICK).unwrap().0, Craft::Missing);
         assert!(g.bag.add(PICK, MAX_STACK - 1));
         assert!(g.bag.add(6, 2));

@@ -140,6 +140,8 @@ pub struct Game {
     pub material: usize,
     pub bag: crate::inventory::Bag,
     pub panel: bool,
+    // Feedback belongs to this menu interaction, never to a save.
+    pub crafted: Option<u8>,
     pub(crate) chest: Option<crate::depot::Chest>,
     pub cursor: usize,
     pub pending: Vec<(Key, u8)>,
@@ -196,6 +198,7 @@ impl Game {
             material: 0,
             bag: Default::default(),
             panel: false,
+            crafted: None,
             chest: None,
             cursor: 0,
             pending: Vec::new(),
@@ -408,13 +411,19 @@ impl Game {
         } else {
             self.consumed_buttons &= pad.keys;
         }
+        if !self.panel || pressed != 0 {
+            self.crafted = None;
+        }
         if self.panel {
             if let Some(chest) = self.chest() {
                 self.chest_input(chest, pressed);
                 return;
             }
             if pressed & START != 0 {
-                self.craft(pack_item(self.cursor));
+                let item = pack_item(self.cursor);
+                if self.craft(item) {
+                    self.crafted = Some(item);
+                }
                 return;
             }
             if pressed & (SELECT | CIRCLE) != 0 {

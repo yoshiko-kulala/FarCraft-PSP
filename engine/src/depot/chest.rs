@@ -22,9 +22,20 @@ pub struct Chest {
     in_pack: u16,
     pub take: bool,
     pub amount: u16,
+    moved: Option<(u8, u16)>,
 }
 
 impl Chest {
+    pub fn moved(self) -> Option<(u8, u16)> {
+        self.moved
+    }
+
+    // Taking the last item empties the chest. Keep its identity visible
+    // beside the new pack count until the next input.
+    pub fn display_item(self) -> u8 {
+        self.moved.map_or_else(|| self.item(), |(item, _)| item)
+    }
+
     pub fn item(self) -> u8 {
         if self.take && self.stored != 0 {
             self.stored
@@ -96,6 +107,8 @@ impl Chest {
                 debug_assert!(spent);
             }
         }
+        // Record the item before the last withdrawal clears the chest's ID.
+        self.moved = Some((self.item(), n));
         let node = g.sim.node(self.cell).unwrap();
         self.stored = node.item;
         self.count = node.count;
@@ -126,6 +139,7 @@ impl Game {
             }),
             take: node.count > 0,
             amount: 1,
+            moved: None,
         })
     }
 
@@ -139,6 +153,10 @@ impl Game {
             self.panel = pressed & (SELECT | CIRCLE) == 0;
             return;
         }
+        if pressed == 0 {
+            return;
+        }
+        chest.moved = None;
         // Ignore chords; never change the preview and transfer on one press.
         match pressed {
             UP | DOWN => {
@@ -159,7 +177,7 @@ impl Game {
                 }
                 .clamp(1, limit);
             }
-            _ => return,
+            _ => (),
         }
         self.chest = Some(chest);
     }
@@ -238,6 +256,29 @@ mod tests {
     }
 
     #[test]
+    fn taking_the_last_item_shows_what_moved_until_the_next_input() {
+        let mut g = fixture();
+        assert!(g.deposit(P, ALLOY, 3));
+        click(&mut g, SELECT);
+        click(&mut g, TRIANGLE);
+        click(&mut g, CROSS);
+        let chest = g.chest().unwrap();
+        assert_eq!(chest.stored, 0);
+        assert_eq!(chest.moved(), Some((ALLOY, 3)));
+        assert_eq!(chest.display_item(), ALLOY);
+        assert_eq!(g.bag.count(chest.display_item()), 3);
+        let bytes = save::encode(&g, 1);
+        click(&mut g, CROSS);
+        let chest = g.chest().unwrap();
+        assert_eq!(chest.moved(), None);
+        assert_eq!(chest.limit(&g), Err(Transfer::EmptyChest));
+        assert_eq!(save::encode(&g, 1), bytes);
+        click(&mut g, UP);
+        click(&mut g, SQUARE);
+        assert!(g.panel && g.chest().is_none());
+    }
+
+    #[test]
     fn full_bag_partial_take_and_stale_aim_do_not_lose_items() {
         let mut g = fixture();
         assert!(g.bag.add(6, 995));
@@ -247,8 +288,10 @@ mod tests {
         assert_eq!(g.chest().unwrap().amount, 4);
         click(&mut g, CROSS);
         assert_eq!(g.chest().unwrap().limit(&g), Err(Transfer::BagFull));
+        assert_eq!(g.chest().unwrap().moved(), Some((6, 4)));
         let unchanged = save::encode(&g, 1);
         click(&mut g, CROSS);
+        assert_eq!(g.chest().unwrap().moved(), None);
         click(&mut g, UP);
         assert_eq!(g.chest().unwrap().limit(&g), Err(Transfer::DifferentItem));
         click(&mut g, CROSS);
