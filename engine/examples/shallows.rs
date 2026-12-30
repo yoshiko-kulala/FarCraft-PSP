@@ -10,7 +10,7 @@ use farcraft::{
 fn island(place: &str) -> Game {
     let mut g = Game::new(Terrain::islands(7));
     match place {
-        "coast" => {
+        "coast" | "wade" => {
             // Sand at (35, -16), then one and two metres of natural water.
             g.player.base = [2, -1];
             g.player.pos = [3.5, 23., 0.5];
@@ -47,10 +47,14 @@ fn island(place: &str) -> Game {
             }
             g.player.pos = [8.5, 83., 12.5];
         }
-        _ => panic!("expected coast or tank"),
+        _ => panic!("expected coast, wade or tank"),
     }
     g.player.yaw = -0.45;
     g.player.pitch = -0.55;
+    if place == "wade" {
+        g.player.yaw = 0.;
+        g.bag.creative = false;
+    }
     g.player.grounded = true;
     g
 }
@@ -72,19 +76,24 @@ fn main() {
     let mut sim = Game::new(g.terrain);
     save::decode(&initial).unwrap().restore(&mut sim);
     sim.paused = false;
-    let inputs = std::fs::read(&args[4]).unwrap();
-    assert_eq!(inputs.len(), dt as usize);
-    for key in inputs {
-        let keys = match key {
-            0 => 0,
-            1 => CIRCLE,
-            2 => SQUARE,
-            _ => panic!("unexpected key"),
-        };
-        sim.tick(Input {
-            keys,
-            ..Input::default()
-        });
+    if args[1] == "wade" {
+        let trace = walk(&mut sim, dt);
+        std::fs::write(&args[4], trace).unwrap();
+    } else {
+        let inputs = std::fs::read(&args[4]).unwrap();
+        assert_eq!(inputs.len(), dt as usize);
+        for key in inputs {
+            let keys = match key {
+                0 => 0,
+                1 => CIRCLE,
+                2 => SQUARE,
+                _ => panic!("unexpected key"),
+            };
+            sim.tick(Input {
+                keys,
+                ..Input::default()
+            });
+        }
     }
     let mut actual = Game::new(g.terrain);
     result.restore(&mut actual);
@@ -98,6 +107,56 @@ fn main() {
     );
     assert_eq!(actual.player.xyz(), g.player.xyz());
     assert!(save::encode(&sim, 2) == bytes, "complete save differs");
+}
+
+fn walk(g: &mut Game, dt: u32) -> String {
+    use std::fmt::Write;
+    let mut trace = String::new();
+    let mut air = 100;
+    let mut change = None;
+    for tick in 0..dt {
+        g.tick(farcraft::benchmark::wade(tick));
+        let p = g.player;
+        writeln!(
+            trace,
+            "{} {} {} {} {} {} {} {}",
+            g.ticks,
+            p.base[0],
+            p.base[1],
+            p.pos[0].to_bits(),
+            p.pos[1].to_bits(),
+            p.pos[2].to_bits(),
+            p.yaw.to_bits(),
+            p.pitch.to_bits()
+        )
+        .unwrap();
+        air = air.min(g.life.breath);
+        let state = (p.base, p.xyz()[1], p.eye()[1] < 23.);
+        if change != Some(state) {
+            println!(
+                "wade {} {:?} {:?} air={}",
+                g.ticks,
+                p.xyz(),
+                p.eye(),
+                g.life.breath
+            );
+            change = Some(state);
+        }
+    }
+    println!(
+        "min air {air} actual {} hp={} position {:?}",
+        g.life.breath, g.life.hp, g.player.pos
+    );
+    assert!(air < 100);
+    assert_eq!((g.life.hp, g.life.breath, g.life.deaths), (20, 100, 0));
+    assert_eq!(g.player.xyz(), [35, 23, -16]);
+    trace
+}
+
+#[test]
+fn leave_and_reach_the_beach() {
+    let mut g = island("wade");
+    walk(&mut g, 275);
 }
 
 #[test]

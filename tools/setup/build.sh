@@ -137,8 +137,10 @@ fi
 export FC_EQUIPMENT=${FC_EQUIPMENT:-patterned}
 [[ $FC_EQUIPMENT =~ ^(classic|patterned)$ ]] || exit 2
 export FC_SHALLOWS=${FC_SHALLOWS:-0}
-if [[ $FC_SHALLOWS != 0 ]]; then
-    [[ $FC_SHALLOWS =~ ^(4|8)$ && $target == ppsspp && $language == rust &&
+export FC_WADE=${FC_WADE:-0}
+[[ $FC_WADE =~ ^[01]$ ]] || exit 2
+if [[ $FC_SHALLOWS != 0 || $FC_WADE == 1 ]]; then
+    [[ $FC_SHALLOWS =~ ^(0|4|8)$ && $target == ppsspp && $language == rust &&
        $FC_SCENE == play && $FC_TIMELINE == 1 && $FC_RENDER == stable && $FC_LIGHTING == local ]] || exit 2
 fi
 export FC_POOL=${FC_POOL:-auto}
@@ -289,6 +291,11 @@ else
             if [[ $FC_SHALLOWS != 0 ]]; then
                 features+=(--features shallows)
                 out=$ROOT/build/timing-ppsspp-shallows-$FC_SHALLOWS
+                mkdir -p "$out"
+            fi
+            if [[ $FC_WADE == 1 ]]; then
+                features+=(--features wade)
+                out=$out-wade
                 mkdir -p "$out"
             fi
         elif [[ $FC_TIMELINE == 1 ]]; then

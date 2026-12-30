@@ -36,6 +36,24 @@ pub fn tower_unload(elapsed: u32) -> crate::input::Input {
     }
 }
 
+/// Walk off a sandbar, sink, then hold R and back up onto the same beach.
+/// The inputs are indexed by simulation time, not by the number of swaps.
+pub fn wade(tick: u32) -> crate::input::Input {
+    crate::input::Input {
+        x: 0,
+        y: match tick {
+            24..104 => -127,
+            150..230 => 127,
+            _ => 0,
+        },
+        keys: if (132..230).contains(&tick) {
+            crate::input::R
+        } else {
+            0
+        },
+    }
+}
+
 pub const N: i16 = 12;
 pub fn voxel(scene: &str, [x, y, z]: [i16; 3]) -> bool {
     if [x, y, z].iter().any(|v| !(0..N).contains(v)) {

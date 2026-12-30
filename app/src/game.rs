@@ -1340,6 +1340,20 @@ pub unsafe fn run() {
             continue;
         }
         let idle = (game.paused || game.panel) && input.keys == game.old;
+        #[cfg(feature = "wade")]
+        {
+            // PPSSPP Headless injects buttons but not analog axes. Keep
+            // the menu and START real, feed the stick once per fixed tick.
+            let beach = game.world == 1 && !game.panel && !game.paused && input.keys == 0;
+            game.advance(us, |tick| {
+                if beach {
+                    farcraft::benchmark::wade(tick)
+                } else {
+                    input
+                }
+            });
+        }
+        #[cfg(not(feature = "wade"))]
         game.advance(us, |_| input);
         #[cfg(feature = "play-timing")]
         if game.paused || game.panel || game.action.is_some() {
@@ -1604,6 +1618,8 @@ pub unsafe fn run() {
     sceGuTerm();
     #[cfg(feature = "play-timing")]
     timing.report(&mut line);
+    #[cfg(feature = "wade")]
+    crate::emit("FC WADE\n");
     #[cfg(feature = "shallows")]
     {
         line.clear();

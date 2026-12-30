@@ -1366,3 +1366,20 @@ python3 tools/automation/check_shallows.py
 ```
 
 [再生と比較](../../tools/automation/check_shallows.py)には FFmpeg が必要。PPSSPP 専用の一時メモリースティックを使う。調べるのは左上 120×36 の陸・空と表示、手前 160×107 の水面。中央向きの 19 枚目で赤成分が 18 を超えて変化した画素を数える。比較用動画は左から不透明、4 m、8 m の順。20 Hz で 4 秒を保存する。描画性能は動画の枚数から求めず、プレイ中のバッファ交換記録を使う。
+
+### 砂浜と水中を歩いて往復する
+
+PPSSPP の Headless 版の `--press` はボタン専用。計測版に限り `FC_WADE=1` を有効にし、準備した 2 番の島で [スティックと R](../../engine/src/benchmark.rs) の入力を 60 Hz で再生する。中央のカメラ座標やプレイヤーの状態を直接書き換えない。メニュー、読込、保存、終了は通常のボタンを使う。手で操作した試験と区別する。
+
+```bash
+source tools/setup/env.sh
+cargo build --release --locked --manifest-path engine/Cargo.toml --example shallows
+for r in 0 4 8; do
+    FC_SCENE=play FC_TIMELINE=1 FC_SHALLOWS=$r FC_WADE=1 ./tools/setup/build.sh rust ppsspp 1
+done
+python3 tools/automation/check_shallows.py --wade
+```
+
+自然の海に歩いて入り、88 tick で潜った。酸素は最低 91。132 tick から R を押して 139 tick に浮上。初回は 204 tick で R を離すと [35, 22, −17] の水中の段差で止まり、歩行入力を終えるまでに戻れなかった。R を後退終了まで保つ場合は 224 tick に元のチャンクへ戻り、275 tick に [35, 23, −16]、酸素 100、体力 20、死亡 0。足元が水のとき R を保つと足が水面を超えて何度も上下する。水面に沿って泳ぐ動作は未完成。
+
+修正前の不透明 / 4 m / 8 m は 59.50 / 56.45 / 49.48 fps。各 273 / 259 / 227 区間のカメラを PC の同一 tick と比較し、保存は全条件 223 B が一致。固定位置の旋回と違い、移動すると透過版の負荷が増した。全条件で水中に潜ると 4 m 先で砂の床が途切れ、地形の裏と空が見えた。既存の 9³ の連結探索の端に一致した。

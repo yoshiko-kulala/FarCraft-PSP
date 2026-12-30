@@ -1,4 +1,5 @@
 """Compare water in three isolated, instrumented PPSSPP play builds."""
+import argparse
 import hashlib
 import json
 import os
@@ -39,6 +40,9 @@ def turn_inputs(rows):
 def capture(root, place, radius):
     name = f"shallows-{radius}" if radius else "stable"
     folder = ROOT / f"build/timing-ppsspp-{name}"
+    wade = place == "wade"
+    if wade:
+        folder = folder.with_name(folder.name + "-wade")
     out = root / f"{place}-{radius}"
     out.mkdir()
     verify(folder, "farcraft-psp.prx")
@@ -52,14 +56,17 @@ def capture(root, place, radius):
         pbp = mem / "EBOOT.PBP"
         pbp.write_bytes((folder / "EBOOT.PBP").read_bytes())
         print(place, name, hashlib.sha256(pbp.read_bytes()).hexdigest(), flush=True)
+        controls = KEYS.replace("9.4:8192:0.4,10.6:32768:0.4,", "") if wade else KEYS
         times = ",".join(f"{8.7+i/20:.2f}:{out}/{i:03d}.png" for i in range(80))
         with (out / "run.log").open("wb") as log:
             subprocess.run([LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software",
-                            f"--memstick={mem}", "--timeout-emulated=20", f"--press={KEYS}",
+                            f"--memstick={mem}", "--timeout-emulated=20", f"--press={controls}",
                             f"--screenshot-at={times}", pbp], check=True, timeout=200,
                            cwd=mem, env=dict(os.environ, HOME=str(mem)), stdout=log,
                            stderr=subprocess.STDOUT)
         log = (out / "run.log").read_text(errors="replace")
+        if log.splitlines().count("FC WADE") != int(wade):
+            raise ValueError("wrong analog playback build")
         if "FC EXIT" not in log or initial.read_bytes() != source:
             raise RuntimeError("unclean game exit or changed source save")
         marker = [line.split()[2:] for line in log.splitlines() if line.startswith("FC SHALLOWS ")]
@@ -75,7 +82,7 @@ def capture(root, place, radius):
         rows = parse_play(log, "stable")
         rows = [row for row in rows if row["segment"] == 2]
         stats = summary(rows)
-        keys = turn_inputs(rows)
+        keys = bytearray() if wade else turn_inputs(rows)
         inputs = mem / "turns.bin"
         inputs.write_bytes(keys)
         print(stats, keys.count(1), keys.count(2), flush=True)
@@ -86,6 +93,12 @@ def capture(root, place, radius):
         # Matching input ticks alone would not establish an identical camera.
         poses = [(r["tick"], r["chunk_x"], r["chunk_z"], r["x_bits"], r["y_bits"],
                   r["z_bits"], r["yaw_bits"], r["pitch_bits"]) for r in rows]
+        if wade:
+            expected = [tuple(map(int, line.split())) for line in inputs.read_text().splitlines()]
+            if not poses or poses[-1][0] != len(expected) or any(
+                    not 1 <= t[0] <= len(expected) or t != expected[t[0]-1] for t in poses):
+                raise ValueError("camera differs from PC at the same tick")
+            print("matched", len(poses), "walking camera samples", flush=True)
         return source, result.read_bytes(), keys, poses
 
 
@@ -104,6 +117,16 @@ def compare(root, place):
         if len(raw) != 480 * 272 * 3:
             raise ValueError("invalid sample")
         samples.append(raw)
+    if place != "wade":
+        check_surface(samples, place)
+    subprocess.run(["ffmpeg", "-v", "error", "-n", *inputs, "-filter_complex",
+                    "[0:v]crop=480:272:0:0[a];[1:v]crop=480:272:0:0[b];"
+                    "[2:v]crop=480:272:0:0[c];[a][b][c]hstack=inputs=3",
+                    "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16",
+                    "-movflags", "+faststart", root / f"{place}.mp4"], check=True, timeout=60)
+
+
+def check_surface(samples, place):
     if any(s[y*1440:y*1440+360] != samples[0][y*1440:y*1440+360]
            for y in range(36) for s in samples):
         raise ValueError("the dry control strip changed")
@@ -117,22 +140,21 @@ def compare(root, place):
     if min(delta) < 1000 or delta[1] <= delta[0]:
         raise ValueError(f"missing near or extended bed in {place} {delta}")
     print(place, "changed red samples", delta, flush=True)
-    subprocess.run(["ffmpeg", "-v", "error", "-n", *inputs, "-filter_complex",
-                    "[0:v]crop=480:272:0:0[a];[1:v]crop=480:272:0:0[b];"
-                    "[2:v]crop=480:272:0:0[c];[a][b][c]hstack=inputs=3",
-                    "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16",
-                    "-movflags", "+faststart", root / f"{place}.mp4"], check=True, timeout=60)
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wade", action="store_true", help="Replay the analog stick at fixed ticks")
+    args = parser.parse_args()
     os.umask(0o077)
     root = ROOT / "results/videos" / f"shallows-{secrets.token_hex(4)}"
     root.mkdir(parents=True)
     print(root, flush=True)
-    for place in ("coast", "tank"):
+    for place in (("wade",) if args.wade else ("coast", "tank")):
         ref = capture(root, place, 0)
         for radius in (4, 8):
-            if capture(root, place, radius) != ref:
+            other = capture(root, place, radius)
+            if (args.wade and other[0] != ref[0]) or (not args.wade and other != ref):
                 raise ValueError("save, input or camera path differs from the reference")
         compare(root, place)
 
