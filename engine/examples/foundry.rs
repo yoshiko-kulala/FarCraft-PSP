@@ -314,6 +314,16 @@ fn tower_reference(path: &str, mut continuous: Game, moving: bool) {
     }
 }
 
+fn cutters() -> Game {
+    let mut g = start_lines(&[0, 16, 32]);
+    tower_view(&mut g);
+    // Look across the three machines while staying within simulation range.
+    g.player.pos = [4.5, 95., 15.5];
+    g.player.yaw = 0.;
+    g.player.pitch = -0.55;
+    g
+}
+
 const UPPER_DEN: [i32; 3] = [4, 89, 0];
 
 fn inspect_den(case: &str) -> Game {
@@ -409,13 +419,41 @@ fn main() {
             return;
         }
         if path == "--tower-lines" {
-            let mut g = start_lines(&[0, 16, 32]);
-            tower_view(&mut g);
-            // Look across all three working cutters without leaving simulation range.
-            g.player.pos = [4.5, 95., 15.5];
-            g.player.yaw = 0.;
-            g.player.pitch = -0.55;
-            tower_reference(&args[2], g, false);
+            tower_reference(&args[2], cutters(), false);
+            return;
+        }
+        if path == "--cutters" {
+            let mut g = cutters();
+            let input = save::encode(&g, 1);
+            if let Some(out) = args.get(3) {
+                let stock = |g: &Game| {
+                    [5, 21, 37].map(|x| {
+                        let bin = g.sim.node([x, 82, 12]).unwrap();
+                        assert_eq!((bin.kind, bin.item), (CHEST, 12));
+                        bin.count
+                    })
+                };
+                assert_eq!(std::fs::read(&args[2]).unwrap(), input);
+                let bytes = std::fs::read(out).unwrap();
+                let mut loaded = Game::new(g.terrain);
+                save::decode(&bytes).unwrap().restore(&mut loaded);
+                let dt = loaded.ticks - g.ticks;
+                assert!((240..=300).contains(&dt));
+                let before = stock(&g);
+                advance(&mut g, dt);
+                let after = stock(&g);
+                assert!(bytes == save::encode(&g, 2));
+                assert!(before.iter().zip(after).all(|(&a, b)| b > a));
+                assert_eq!(chests(&g), [7, 7]);
+                assert!(!g.sim.blocked && g.sim.deferred == 0);
+                println!(
+                    "cutters {dt} ticks exact, bins {before:?} -> {after:?}, plume {:?}, {} bytes",
+                    chests(&g),
+                    bytes.len()
+                );
+            } else {
+                std::fs::write(&args[2], input).unwrap();
+            }
             return;
         }
         let mut g = start();

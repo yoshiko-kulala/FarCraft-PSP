@@ -243,7 +243,7 @@ def ascent_route(script, buttons, screens, prefix):
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     islands = ("7", "73", "971", "3419", "8111", "54321")
@@ -252,7 +252,7 @@ def main():
     parser.add_argument("--edit-frames", action="store_true",
                         help="capture steps around edits in the archive or workshop")
     parser.add_argument("--time-play", action="store_true",
-                        help="record PPSSPP swap intervals in active play for race, archive, foundry or workshop")
+                        help="record PPSSPP swap intervals in active play for race, archive, foundry, cutters or workshop")
     parser.add_argument("--preview-cycle", action="store_true",
                         help="test the opt-in PPSSPP build for repeated equipment edits")
     parser.add_argument("--preview-quads", action="store_true",
@@ -265,8 +265,8 @@ def main():
         groups = set(choices)
     if args.edit_frames and (not args.time_play or groups - {"archive", "workshop"}):
         parser.error("--edit-frames requires --time-play with archive or workshop")
-    if args.time_play and groups - {"race", "archive", "workshop", "foundry"}:
-        parser.error("--time-play requires --group race, archive, foundry or workshop")
+    if args.time_play and groups - {"race", "archive", "workshop", "foundry", "cutters"}:
+        parser.error("--time-play requires --group race, archive, foundry, cutters or workshop")
     cycle = args.preview_cycle or os.environ.get("FC_LIGHTING") == "cycle"
     if cycle and (args.preview_quads or os.environ.get("FC_LIGHTING") not in (None, "cycle")):
         parser.error("use the cycle preview alone")
@@ -819,6 +819,7 @@ def main():
             ("wagon", ("wagon-load", "wagon-full", "wagon-replaced", "wagon-saved")),
             ("yard", ("yard-load", "yard-falling", "yard-settled", "yard-saved")),
             ("fauna", ("herd-load", "herd-start", "herd-running", "herd-saved")),
+            ("cutters", ("cutters-load", "cutters-start", "cutters-end", "cutters-save")),
             ("foundry", ("works-load", "tower", "works", "works-save")),
         ):
             if fixture not in groups:
@@ -828,9 +829,12 @@ def main():
             steps = fixture == "lava_stairs"
             passenger = fixture == "passenger"
             example = "lava_channel" if steps else "turnout" if passenger else fixture
+            if fixture == "cutters":
+                example = "foundry"
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
                      str(ROOT / "engine/Cargo.toml"), "--example", example, "--",
-                     *(["--stairs"] if steps else ["--passenger"] if passenger else []), str(path / "C.FCS")]
+                     *(["--stairs"] if steps else ["--passenger"] if passenger else []),
+                     *(["--cutters"] if fixture == "cutters" else []), str(path / "C.FCS")]
             subprocess.run(probe, cwd=ROOT, check=True)
             flooded = fixture == "flooded_camp"
             end = 17.4 if flooded else 13.0

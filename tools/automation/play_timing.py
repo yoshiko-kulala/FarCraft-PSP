@@ -90,7 +90,7 @@ def save_play(dest, name, log, renderer, digest):
 
 # Only the segment containing the requested action is comparable. The
 # first island opens at a different time when generation is faster.
-WINDOWS = {"archive": (2, 3), "foundry": (2, 3), "workshop": (2, 3), "race-impact": (2, 3),
+WINDOWS = {"archive": (2, 3), "foundry": (2, 3), "cutters": (2, 3), "workshop": (2, 3), "race-impact": (2, 3),
            "race": (3, 4), "race-resume": (2, 3), "race-best": (2, 2)}
 
 
