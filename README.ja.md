@@ -148,6 +148,7 @@ PC で `cargo run --locked --manifest-path engine/Cargo.toml --example first_mat
 砂と砂利が落下中の保存をアイテム 96 スタックと一緒に復元するには `--group yard` を使います。
 箱の一部取り出しと精錬中の再開は `--group chest` で検査します。
 `--group den` では稼働中のトラップタワーの上階を点検し、信号、照明、壁で出現が止まる場合を確認します。
+自然湧きした個体が落下中のセーブを開いて箱から回収するには `--group natural_trap` を使います。
 `--group swim` では建築中に浮上し、保存全体を PC と照合します。
 `--group machine` では造石機と収穫機を点検し、`--group unload` では満杯の造石機を 1 台ずつ再開します。
 
