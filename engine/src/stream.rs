@@ -6,6 +6,13 @@ use crate::{
 };
 use alloc::{rc::Rc, vec::Vec};
 
+// Bound the head start for idle slots and repeated edits. Keep the full
+// waiting time while a replacement is queued, including cancelled jobs.
+#[cfg(feature = "fair-edits")]
+fn cap_edit_credit(last: u32, now: u32) -> u32 {
+    now.wrapping_sub(now.wrapping_sub(last).min(6))
+}
+
 /// Preparation time in microseconds. Issue one allowance at the start of
 /// each frame, keeping at most one unused allowance from earlier frames.
 /// A direction can finish late, so charge the actual duration even if it
@@ -62,6 +69,10 @@ pub struct Slot {
     upper: Option<Layer>,
     pub dirty_sections: u8,
     blocked: Blocked,
+    #[cfg(feature = "fair-edits")]
+    last_edit: u32,
+    #[cfg(feature = "fair-edits")]
+    unpaired: bool,
     // One-based number of successive centers still requesting this key.
     #[cfg(feature = "aged")]
     waiting: u8,
@@ -453,6 +464,16 @@ impl Stream {
             self.slots[i].blocked = Blocked::No;
         }
         if self.has(key) {
+            // Repeated edits cancel stale work but retain their place in line.
+            #[cfg(feature = "fair-edits")]
+            if mask != 0 {
+                let s = &mut self.slots[i];
+                if s.dirty_sections == 0 {
+                    // Idle slots can bring only a short credit to the queue.
+                    s.last_edit = cap_edit_credit(s.last_edit, self.stats.generated);
+                }
+                s.unpaired = !s.unpaired;
+            }
             self.slots[i].dirty_sections |= mask;
             if let Some(field) = &mut self.occlusion {
                 field.open_slot(i);
@@ -509,6 +530,11 @@ impl Stream {
                     slot.upper = None;
                     slot.mesh.clear();
                     slot.dirty_sections = 0;
+                    #[cfg(feature = "fair-edits")]
+                    {
+                        slot.last_edit = 0;
+                        slot.unpaired = false;
+                    }
                     #[cfg(feature = "aged")]
                     {
                         // An overlapping world coordinate keeps its slot. A
@@ -552,6 +578,17 @@ impl Stream {
             let (x, z) = (k[0] - center[0], k[1] - center[1]);
             let slot = &self.slots[index(k)];
             let score = direction[0] * x + direction[1] * z - 16 * (x * x + z * z);
+            #[cfg(feature = "fair-edits")]
+            let score = if slot.dirty_sections != 0 {
+                // Many machines alternate two states. After two notifications
+                // the resident may already look right. This is only a bounded
+                // scheduling hint, never permission to skip a rebuild.
+                let age = self.stats.generated.wrapping_sub(slot.last_edit);
+                let credit = age.min(65535) as i32 + 3 * i32::from(slot.unpaired);
+                score + credit * 4096
+            } else {
+                score
+            };
             #[cfg(feature = "aged")]
             if overdue {
                 // The directional score spans <4096 even at radius 8.
@@ -1014,6 +1051,16 @@ impl Stream {
             field.publish(i, &self.work.tile, !edits.region(job.key).is_empty());
         }
         slot.key = Some(job.key);
+        #[cfg(feature = "fair-edits")]
+        if slot.dirty_sections != 0 {
+            let next = self.stats.generated.wrapping_add(1);
+            slot.last_edit = if slot.unpaired {
+                next
+            } else {
+                cap_edit_credit(slot.last_edit, next)
+            };
+            slot.unpaired = false;
+        }
         slot.dirty_sections = 0;
         #[cfg(feature = "aged")]
         {
@@ -1058,6 +1105,46 @@ mod tests {
             s.step();
         }
         panic!("queue did not drain")
+    }
+    #[cfg(feature = "fair-edits")]
+    #[test]
+    fn a_cancelled_edit_keeps_priority_but_a_wrapped_key_does_not() {
+        let mut s = Stream::new(Terrain::classic(7), 1, DETAIL_LIMIT);
+        let view = [-1, -1];
+        let focus = |s: &mut Stream, center| s.focus(center, [1., 0.], [0.; 2]);
+        focus(&mut s, view);
+        settle(&mut s);
+        let far = [-2, -2];
+        let i = s.index(far);
+        s.dirty(far);
+        focus(&mut s, view);
+        s.step();
+        assert!(s.job.is_some());
+        let since = s.slots[i].last_edit;
+        s.dirty(far);
+        assert!(s.job.is_none());
+        // Keep notifying newer edits under a fixed camera. Even a distant
+        // paired change must go before fresh requests within a bounded time.
+        for _ in 0..12 {
+            s.dirty(view);
+            s.dirty(far);
+            s.dirty(far);
+            assert_eq!(s.slots[i].last_edit, since);
+            focus(&mut s, view);
+            if (0..8).find_map(|_| s.step()).unwrap() == i {
+                break;
+            }
+        }
+        assert_eq!(s.slots[i].dirty_sections, 0);
+        s.dirty(far);
+        assert!(s.slots[i].unpaired);
+        focus(&mut s, [0, -1]);
+        settle(&mut s);
+        assert_eq!(s.slots[i].key, Some([1, -2]));
+        assert!(!s.slots[i].unpaired);
+        assert_eq!(s.slots[i].last_edit, 0);
+        assert_eq!(cap_edit_credit(u32::MAX - 1, 1), u32::MAX - 1);
+        assert_eq!(cap_edit_credit(u32::MAX - 9, 1), u32::MAX - 4);
     }
     #[cfg(feature = "aged")]
     #[test]

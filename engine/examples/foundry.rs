@@ -31,7 +31,7 @@ const FLOORS: [(i32, i32, i32); 2] = [(89, 0, 55), (75, 5, 53)];
 const PLATE_POS: [i32; 3] = [8, 82, 14];
 const DOOR: [i32; 3] = [9, 82, 14];
 const TIMER: [i32; 3] = [11, 82, 14];
-fn build() -> Game {
+fn build(lines: &[i32]) -> Game {
     let mut g = Game::new(Terrain::islands(7));
     g.player.switch(Mode::Fly);
     g.player.pos = [8.5, 83., 14.5];
@@ -104,32 +104,42 @@ fn build() -> Game {
         }
     }
     assert!(g.modify([16, 84, 5], 5));
-    for x in 0..=6 {
-        assert!(g.modify([x, 81, 10], 3));
-        for z in [9, 11] {
-            assert!(g.modify([x, 82, z], 3));
+    for &offset in lines {
+        for x in 0..=6 {
+            assert!(g.modify([x + offset, 81, 10], 3));
+            for z in [9, 11] {
+                assert!(g.modify([x + offset, 82, z], 3));
+            }
+        }
+        // Two adjacent one-cell drains prevent either flow from reaching the opposite source.
+        for x in [3, 4] {
+            assert!(g.modify([x + offset, 81, 10], 0));
+            for p in [
+                [x + offset, 80, 10],
+                [x + offset, 81, 9],
+                [x + offset, 81, 11],
+            ] {
+                assert!(g.modify(p, 3));
+            }
+        }
+        for (x, m) in [(0, 3), (1, 5), (5, 17), (6, 3)] {
+            assert!(g.modify([x + offset, 82, 10], m));
         }
     }
-    // Two adjacent one-cell drains prevent either flow from reaching the opposite source.
-    for x in [3, 4] {
-        assert!(g.modify([x, 81, 10], 0));
-        for p in [[x, 80, 10], [x, 81, 9], [x, 81, 11]] {
-            assert!(g.modify(p, 3));
-        }
-    }
-    for (x, m) in [(0, 3), (1, 5), (5, 17), (6, 3)] {
-        assert!(g.modify([x, 82, 10], m));
-    }
-    // Let the streams meet. Aim the cutter at the resulting rock.
+    // Let the streams meet. Aim each cutter at the resulting rock.
     advance(&mut g, 72);
-    let rx = (2..=4).find(|&x| g.block([x, 82, 10]) == 12).unwrap();
-    g.bag.facing = 0;
-    assert!(g.modify([rx, 82, 11], CUTTER));
-    assert!(g.modify([rx + 1, 82, 11], LEVER));
-    assert!(g.interact([rx + 1, 82, 11]));
-    g.bag.facing = 1;
-    assert!(g.modify([rx, 82, 12], INTAKE));
-    assert!(g.modify([rx + 1, 82, 12], CHEST));
+    for &offset in lines {
+        let rx = (offset + 2..=offset + 4)
+            .find(|&x| g.block([x, 82, 10]) == 12)
+            .unwrap();
+        g.bag.facing = 0;
+        assert!(g.modify([rx, 82, 11], CUTTER));
+        assert!(g.modify([rx + 1, 82, 11], LEVER));
+        assert!(g.interact([rx + 1, 82, 11]));
+        g.bag.facing = 1;
+        assert!(g.modify([rx, 82, 12], INTAKE));
+        assert!(g.modify([rx + 1, 82, 12], CHEST));
+    }
     g
 }
 fn advance(g: &mut Game, n: u32) {
@@ -150,7 +160,10 @@ fn chests(g: &Game) -> [usize; 2] {
     })
 }
 fn start() -> Game {
-    let mut g = build();
+    start_lines(&[0])
+}
+fn start_lines(lines: &[i32]) -> Game {
+    let mut g = build(lines);
     assert_eq!(g.block(DOOR), OPEN);
     g.player.pos = [8.5, 100., 14.5];
     advance(&mut g, 900);
@@ -430,4 +443,102 @@ fn tower_replacements_reach_the_renderer_during_production() {
     assert_eq!(published, updates);
     #[cfg(feature = "mesh-recall")]
     assert_eq!(s.stats.recalled, updates - 2);
+}
+
+#[cfg(feature = "lamp-prefix")]
+#[test]
+fn several_cutters_make_progress_while_both_shafts_collect() {
+    use farcraft::stream::{Stream, DETAIL_LIMIT};
+    // Model two, three or four VBlanks per frame for about four seconds.
+    // Start with a three-VBlank interval in the slowest trace.
+    for (frames, interval) in [(61, 66_733), (81, 50_050), (121, 33_367)] {
+        for n in [2, 3] {
+            let mut g = start_lines(&[0, 16, 32][..n]);
+            tower_view(&mut g);
+            let data = save::encode(&g, 1);
+            save::decode(&data).unwrap().restore(&mut g);
+            g.paused = false;
+            let fresh = |game: &Game| {
+                let mut s = Stream::new(game.terrain, 1, DETAIL_LIMIT);
+                s.focus(game.player.base, [-0.56, -0.82], [0.; 2]);
+                s.preload_batch(&game.edits, usize::MAX, |_, _| {});
+                s
+            };
+            let mut s = fresh(&g);
+            let mut counts = [[0; 2]; 3];
+            let mut changes = [0; 3];
+            let mut last = [None; 3];
+            let mut switches = [0; 3];
+            let mut intervals = [0; 3];
+            let mut longest = [0; 3];
+            let mut published = 0;
+            for frame in 0..frames {
+                g.advance(
+                    match frame {
+                        0 => 0,
+                        1 if frames == 61 => 50_050,
+                        _ => interval,
+                    },
+                    |_| Input::default(),
+                );
+                for (k, mask) in g.pending.drain(..) {
+                    assert_eq!(k[1], 0);
+                    changes[k[0] as usize] += 1;
+                    s.dirty_sections(k, mask);
+                }
+                for i in 0..n {
+                    intervals[i] += 1;
+                    longest[i] = longest[i].max(intervals[i]);
+                }
+                s.focus(g.player.base, [-0.56, -0.82], [0.; 2]);
+                for _ in 0..3 {
+                    if let Some(i) = s.step_with(&g.edits) {
+                        let reference = fresh(&g);
+                        let (a, b) = (&s.slots[i], &reference.slots[i]);
+                        assert_eq!(a.key, b.key);
+                        assert!(a.mesh.vertices == b.mesh.vertices);
+                        assert_eq!(a.rim, b.rim);
+                        let x = a.key.unwrap()[0];
+                        let material = g.block([4 + x * 16, 82, 10]);
+                        assert!(matches!(material, 0 | 12));
+                        let x = x as usize;
+                        counts[x][usize::from(material == 12)] += 1;
+                        if last[x].replace(material).is_some_and(|old| old != material) {
+                            switches[x] += 1;
+                        }
+                        intervals[x] = 0;
+                        published += 1;
+                        break;
+                    }
+                }
+            }
+            println!(
+                "frames={frames} lines={n} changes={changes:?} published={published} \
+                 states={counts:?} switches={switches:?} longest={longest:?}"
+            );
+            assert_eq!(chests(&g), [7, 7]);
+            assert_eq!(g.total(12), 185 * n);
+            assert!(changes[..n]
+                .iter()
+                .all(|&v| v == if frames == 61 { 39 } else { 40 }));
+            if cfg!(feature = "fair-edits") {
+                for i in 0..n {
+                    assert!(longest[i] <= 6);
+                    assert!(counts[i].iter().all(|&v| v >= 6));
+                    assert!(switches[i] >= 10);
+                }
+            }
+            // Stop the machines. Any coalesced change must still reach the screen.
+            for _ in 0..3 * n {
+                s.step_with(&g.edits);
+            }
+            assert_eq!(s.pending(), 0);
+            assert!(!s.pending_edits());
+            let expected = fresh(&g);
+            for (a, b) in s.slots.iter().zip(&expected.slots) {
+                assert!(a.mesh.vertices == b.mesh.vertices);
+                assert_eq!(a.rim, b.rim);
+            }
+        }
+    }
 }
