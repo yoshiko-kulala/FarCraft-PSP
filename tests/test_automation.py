@@ -112,6 +112,26 @@ class AutomationTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, f"byte {i}"):
                     validate_worlds([state, damaged])
 
+    def test_preview_checks_both_the_wire_and_warning(self):
+        from check_adhoc import check_shoulder_frame
+        rgb = bytearray(480 * 272 * 3)
+        check_shoulder_frame(rgb, "idle")
+        with self.assertRaises(ValueError):
+            check_shoulder_frame(rgb, "blocked")
+        for y in range(205, 224):
+            start = 3 * (480 * y + 326)
+            rgb[start:start+12] = bytes.fromhex("ffdc80") * 4
+        check_shoulder_frame(rgb, "blocked")
+        top = 480 * 60 * 3
+        rgb[top:top+480*3*2] = bytes.fromhex("67eaab") * 960
+        for state in ("blocked", "clear"):
+            with self.assertRaises(ValueError):
+                check_shoulder_frame(rgb, state)
+        rgb[205*480*3:] = bytes((272-205)*480*3)
+        check_shoulder_frame(rgb, "clear")
+        with self.assertRaises(ValueError):
+            check_shoulder_frame(rgb[:-1], "clear")
+
     def test_guest_bounds_are_opt_in_and_block_only_occupied_corners(self):
         from check_adhoc import check_bounds, check_shoulder
         joined = "FC ROOM JOINED\n"

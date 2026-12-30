@@ -3,6 +3,7 @@ import os
 import argparse
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -435,6 +436,33 @@ def check_bounds(log, enabled):
         raise RuntimeError(f"unexpected guest collision layout: {events}")
 
 
+def check_shoulder_frame(frame, expected):
+    if len(frame) != 480 * 272 * 3:
+        raise ValueError("incomplete guest placement frame")
+    mint = bytes.fromhex("67eaab")
+    warning = bytes.fromhex("ffdc80") * 4
+    wire = sum(frame.startswith(mint, (480 * y + x) * 3)
+               for y in range(40, 211) for x in range(145, 322))
+    stripe = sum(frame.startswith(warning, (480 * y + 326) * 3) for y in range(205, 224))
+    if (stripe != (19 if expected == "blocked" else 0)
+            or not (wire >= 300 if expected == "clear" else wire == 0)):
+        raise ValueError(f"{expected}: unexpected guest wire {wire}, warning {stripe}")
+    return wire
+
+
+def verify_shoulder_images(dest, clear, classic):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg is required to verify the guest preview")
+    for at, state in ((15, "idle"), (19, "clear" if clear or classic else "blocked"),
+                      (23, "clear" if classic and not clear else "blocked")):
+        image = dest / f"guest-{at}.png"
+        frame = subprocess.check_output([ffmpeg, "-v", "error", "-i", image,
+                                         "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                         "-f", "rawvideo", "-"])
+        print(f"Guest {at}s {state}, {check_shoulder_frame(frame, state)} wire pixels")
+
+
 def check_shoulder(log, clear):
     edits = [int(line.split()[3]) for line in log.splitlines() if line.startswith("FC ROOM EDITS ")]
     if edits != ([1, 2] if clear else [1]) or "FC ROOM LOST" in log:
@@ -516,6 +544,8 @@ def main():
     if options.stock:
         fixture = "stock"
     if options.shoulder:
+        if not (options.require_bounds or options.classic_room):
+            parser.error("--shoulder requires --require-bounds or --classic-room")
         if options.players != 2 or options.exact:
             parser.error("--shoulder requires two ordinary players")
         fixture = "shoulder"
@@ -826,6 +856,8 @@ def main():
                         for tick, n in flows[-1]:
                             if int.from_bytes(worlds[-1][tick][13:17], "little") != n:
                                 raise RuntimeError("wrong wall size in trace")
+        if options.shoulder:
+            verify_shoulder_images(dest, options.shoulder == "clear", options.classic_room is not None)
         if options.team_rescue:
             print("One host rescue, shared recovery of 18 items pending, no guest saves")
         elif options.team:
