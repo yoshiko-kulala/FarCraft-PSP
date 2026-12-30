@@ -37,6 +37,8 @@ GE の描画中に編集の再計算を進める試験版は `FC_SCENE=play FC_R
 
 PPSSPP で機械が 2 状態を繰り返す際に地形を再利用する試験版は `FC_SCENE=play FC_LIGHTING=cycle ./tools/setup/build.sh rust ppsspp 1` で作ります。`build/preview-ppsspp-cycle/EBOOT.PBP` を開いてください。他の試験版と同じ 3 枠を使います。PPSSPP の[7 設備の操作試験](docs/benchmarks/60fps.md#操作版で-7-設備の島を開く)では平均 58.63 fps でした。PSP go は別の計測版で[塔を上から下まで 4 秒間飛ぶ試験](docs/benchmarks/60fps.md#トラップタワーの上から箱まで飛ぶ)を行い、平均 19.82 fps でした。
 
+PPSSPP で[浅い水路の流れ](docs/benchmarks/experiments.md#浅い水路で流れる向きを見る)を試せます。リンク先の手順で 2 つの版をビルドし、FFmpeg のある環境で `python3 tools/automation/check_shallows.py --pack` を実行します。ZIP を新しい場所に展開し、`memstick` を専用の仮想メモリースティックに指定します。`build/timing-ppsspp-shallows-4-ripples/EBOOT.PBP` を開き、START で WORLD を選び、左右で枠を選択し、× を 2 回、START で再開します。1 は右向き、2 は左向き。3 はスティックを離すと水流で移動します。模様が動くのは 4 m 以内の浅い水平流の上面です。通常版の水は不透明です。
+
 [DEN を使わず自然に出現する塔](docs/benchmarks/foundry.md#den-なしの高床と開放した水路)は `python3 tools/automation/check_demo.py --natural-pack` で試せます。ZIP を新しい場所に展開し、他の塔や既存のセーブと分けて `memstick` を PPSSPP に指定します。`build/demo/EBOOT.PBP` を開き、START → WORLD で枠を選び、× を 2 回、START で再開します。1 は夜の高床で、約 1 秒後に手前の水面に個体が現れます。2 は同じ高床の昼。3 は地下の回収室で、3 秒待って方向キー上で箱から羽を取れます。
 
 2 階建てのトラップタワーを試すには `python3 tools/automation/check_demo.py --tower-pack --preview-batch` を実行します。操作できる比較版を作り、3 枠の読込と保存を検査してから、試遊用セーブの ZIP を `build/` に出力します。新しい場所に展開し、既存のセーブと分けて `memstick` を PPSSPP の専用仮想メモリースティックにします。`build/preview-ppsspp-batch/EBOOT.PBP` を開き、START → WORLD で枠を選び、× を 2 回、START で再開します。1 は造石機 3 台の全景、2 は上段の巣が稼働中、3 は上段だけレバーで停止した状態です。`--preview-batch` を省くと通常版 `build/demo/EBOOT.PBP` と対応する ZIP を作ります。[造石機 3 台の比較](docs/benchmarks/60fps.md#操作版で造石機を-3-台同時に動かす)で PPSSPP の平均は 30.51 → 58.63 fps でした。
