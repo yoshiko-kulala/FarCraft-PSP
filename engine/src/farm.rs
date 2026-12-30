@@ -12,6 +12,14 @@ pub fn farm(m: u8) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Growth {
+    NoField,
+    Dry,
+    Dark,
+    Growing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HarvestState {
     Ready,
     NoPower,
@@ -81,6 +89,20 @@ impl Game {
         }
     }
 
+    /// Evaluate a seed at this cell without advancing its scheduled update.
+    pub fn growth(&self, p: Cell) -> Growth {
+        match self.sim.node(below(p)).filter(|n| n.kind == FIELD) {
+            None => Growth::NoField,
+            Some(n) if n.level == 0 => Growth::Dry,
+            Some(_)
+                if Field::default().amount(self.terrain, &self.edits, above(p), self.sun()) < 8 =>
+            {
+                Growth::Dark
+            }
+            _ => Growth::Growing,
+        }
+    }
+
     pub(crate) fn cultivate(&mut self, p: Cell, n: Node) {
         match n.kind {
             FIELD => {
@@ -93,12 +115,7 @@ impl Game {
                 self.sim.schedule(p, 10);
             }
             SEED => {
-                if self
-                    .sim
-                    .node(below(p))
-                    .is_some_and(|a| a.kind == FIELD && a.level > 0)
-                    && Field::default().amount(self.terrain, &self.edits, above(p), self.sun()) >= 8
-                {
+                if self.growth(p) == Growth::Growing {
                     if n.level >= 4 {
                         self.replace(p, GRAIN, n.face);
                         return;
@@ -129,6 +146,40 @@ impl Game {
 mod tests {
     use super::*;
     use crate::{depot::*, pulse::LEVER, save, terrain::Terrain};
+    #[test]
+    fn inspecting_a_seed_predicts_growth_without_touching_the_save() {
+        use Growth::*;
+        let mut g = Game::new(Terrain::islands(8111));
+        let seed = [-16, 71, 15];
+        let bed = below(seed);
+        let source = [-17, 70, 15];
+        g.player.base = chunk(seed);
+        assert!(g.modify(seed, SEED));
+        let check = |g: &mut Game, expected| {
+            let before = save::encode(g, 1);
+            assert_eq!(g.growth(seed), expected);
+            assert!(before == save::encode(g, 1));
+            let n = g.sim.node(seed).unwrap();
+            g.cultivate(seed, n);
+            assert_eq!(
+                g.sim.node(seed).unwrap().level,
+                n.level + u8::from(expected == Growing)
+            );
+        };
+        check(&mut g, NoField);
+        assert!(g.modify(bed, FIELD));
+        check(&mut g, Dry);
+        assert!(g.modify(source, crate::fluid::WATER));
+        g.cultivate(bed, g.sim.node(bed).unwrap());
+        check(&mut g, Growing);
+        g.sun_offset = crate::light::DAY / 2;
+        check(&mut g, Dark);
+        assert!(g.modify([-16, 72, 16], crate::light::PEARL));
+        check(&mut g, Growing);
+        assert!(g.modify(bed, 0));
+        check(&mut g, NoField);
+    }
+
     #[test]
     fn harvester_inspection_matches_the_next_scheduled_action() {
         use HarvestState::*;

@@ -25,6 +25,29 @@ def sfo(keys):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_field_hints_fit_the_backing_strip_and_change_at_harvest(self):
+        from check_harvest import check_crop_strip, check_growth
+        dark = bytes.fromhex("182332")
+        for ready, color in [(False, "ffdc80"), (True, "65eba2")]:
+            row = bytes.fromhex(color)*4 + dark*290
+            blank = row*18
+            hint = row[:45] + b"\xff"*60 + row[105:]
+            frame = row*5 + hint*8 + row*5
+            check_crop_strip(frame, green=ready)
+            with self.assertRaises(ValueError):
+                check_crop_strip(frame, green=not ready)
+            for bad in (blank, frame[:-3], frame[:-3]+b"\xff"*3, dark+frame[3:]):
+                with self.assertRaises(ValueError):
+                    check_crop_strip(bad, green=ready)
+
+        def glyph(x):
+            i = (294*6+x)*3
+            return frame[:i]+b"\xff"*3+frame[i+3:]
+        check_growth(frame, glyph(54), glyph(76))
+        for second, last in [(frame, glyph(76)), (glyph(54), glyph(54)), (glyph(60), glyph(76))]:
+            with self.assertRaises(ValueError):
+                check_growth(frame, second, last)
+
     def test_shore_coverage_needs_one_crossing_and_an_empty_queue(self):
         from check_shore import check_coverage
         start = dict(chunk_x=0, chunk_z=0, center_miss=0, rejected=0, fallback=0, pending=0)

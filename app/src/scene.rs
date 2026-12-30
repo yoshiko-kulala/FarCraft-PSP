@@ -71,6 +71,7 @@ pub struct Scene {
     pub kiln: Option<farcraft::life::Kiln>,
     pub harvester: Option<farcraft::farm::Harvester>,
     pub sorter: Option<farcraft::depot::Sorter>,
+    pub seed_status: Option<(farcraft::edit::Cell, u32, u8, farcraft::farm::Growth)>,
     pub den: Option<(farcraft::edit::Cell, u32, farcraft::wild::DenInfo)>,
     pub detail_warning: bool,
     pub(crate) placement_hint: Option<crate::game::PlacementHint>,
@@ -147,6 +148,7 @@ impl Scene {
             kiln: None,
             harvester: None,
             sorter: None,
+            seed_status: None,
             den: None,
             detail_warning: false,
             placement_hint: None,
@@ -269,6 +271,7 @@ impl Scene {
         }
     }
     fn reset_overlays(&mut self) {
+        self.seed_status = None;
         self.den = None;
         self.pool = Default::default();
         #[cfg(feature = "shallows")]

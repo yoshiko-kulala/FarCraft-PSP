@@ -11,6 +11,57 @@ from check_demo import ascent_route, START, CROSS, UP, DOWN
 from run_benchmark import ROOT, LOCAL, verify
 
 
+def check_crop_strip(rgb, *, green):
+    """Check both the highlight and text stay inside the 294 by 18 px backing."""
+    if len(rgb) != 294*18*3:
+        raise ValueError("incomplete crop label")
+    accent = bytes.fromhex("65eba2" if green else "ffdc80")
+    dark = bytes.fromhex("182332")
+    ink = 0
+    for y in range(18):
+        row = rgb[294*y*3:294*(y+1)*3]
+        if not row.startswith(accent*4 + dark*5) or not row.endswith(dark*3):
+            raise ValueError("wrong crop indicator or label overrun")
+        for x in range(9, 291):
+            pixel = row[3*x:3*x+3]
+            if pixel == b"\xff"*3:
+                ink += 1
+            elif pixel != dark:
+                raise ValueError("uncovered text background")
+    if ink < 120:
+        raise ValueError("crop instructions missing")
+
+
+def check_growth(first, second, ripe):
+    for rgb in (first, second, ripe):
+        check_crop_strip(rgb, green=True)
+    # Only the one-digit stage can change between the 3/5 and 4/5 labels.
+    changed = {i//3 % 294 for i, (a, b) in enumerate(zip(first, second)) if a != b}
+    if not changed or not changed <= set(range(51, 59)) or ripe in (first, second):
+        raise ValueError("unexpected seed stages")
+
+
+def check_crop_images(dest, case):
+    def strip(label):
+        raw = subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
+                                       "-i", dest / f"{case}-{label}.png",
+                                       "-vf", "crop=294:18:174:12", "-pix_fmt", "rgb24",
+                                       "-f", "rawvideo", "-"], timeout=30)
+        if label not in ("growing", "140", "ripe"):
+            check_crop_strip(raw, green=False)
+        return raw
+
+    field, sown = strip("plant"), strip("sown")
+    if field == sown:
+        raise ValueError("planted field still shows the same help")
+    if case == "wet":
+        check_growth(strip("growing"), strip("140"), strip("ripe"))
+    elif strip("finish") != sown:
+        raise ValueError("unexpected dry seed growth")
+    if (dest / f"{case}-finish.png").read_bytes() != (dest / f"{case}-restored.png").read_bytes():
+        raise ValueError("the harvest view changed on reload")
+
+
 def route(script, case):
     buttons = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                (4.3, CROSS), (4.6, CROSS), (9.7, START)]
@@ -62,6 +113,7 @@ def check(source, data, package, dest, case):
         run_game(root, dest, pbp, case+"-load", restore)
         if field.read_bytes() != result or sea.read_bytes() != data or source.read_bytes() != data:
             raise ValueError("restoring changed a generation")
+        check_crop_images(dest, case)
         print(case, "saved and restored", len(result), "bytes", flush=True)
 
 

@@ -404,6 +404,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
         },
     );
     if !game.pending.is_empty() {
+        scene.seed_status = None;
         scene.den = None;
         scene.edit_started.get_or_insert(clock());
         let stream = scene.stream.as_mut().unwrap();
@@ -495,6 +496,7 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     scene.kiln = None;
     scene.harvester = None;
     scene.sorter = None;
+    let previous_seed = scene.seed_status.take();
     let previous_den = scene.den.take();
     scene.detail_warning = crate::SCENE == "play"
         && env!("PV_LINK") == "0"
@@ -579,6 +581,32 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
                         0xffe3b360
                     };
                     sky::rect(174, 12, 4, 18, stripe);
+                }
+                if show_crop(n.kind) {
+                    use farcraft::farm::Growth;
+                    use farcraft::life::{FIELD, GRAIN, SEED};
+                    let accent = match n.kind {
+                        SEED => {
+                            // A light query can visit many cells. Share its result
+                            // until the next world step, edit or target change.
+                            let step = game.ticks / 6;
+                            let status = previous_seed
+                                .filter(|&(at, t, _, _)| at == cell && t == step)
+                                .map_or_else(|| game.growth(cell), |(_, _, _, status)| status);
+                            scene.seed_status = Some((cell, step, n.level, status));
+                            if status == Growth::Growing {
+                                0xffa2eb65
+                            } else {
+                                0xff80dcff
+                            }
+                        }
+                        FIELD if n.level > 0 => 0xffe3b360,
+                        GRAIN if game.full_drop(GRAIN).is_some() => 0xff7579f4,
+                        GRAIN => 0xffa2eb65,
+                        _ => 0xff80dcff,
+                    };
+                    sky::rect(174, 12, 294, 18, 0xff322318);
+                    sky::rect(174, 12, 4, 18, accent);
                 }
                 if show_den(n.kind) {
                     // The den checks its spawn conditions on simulation steps.
@@ -675,6 +703,11 @@ unsafe fn junction_map(route: &farcraft::rail::Junction) {
         sky::rect(u - 2, v - 2, 5, 5, color);
     }
     sky::rect(x - 3, y - 3, 7, 7, 0xff80dcff);
+}
+
+fn show_crop(kind: u8) -> bool {
+    use farcraft::life::{FIELD, GRAIN, SEED};
+    crate::SCENE == "play" && env!("PV_LINK") == "0" && matches!(kind, FIELD | SEED | GRAIN)
 }
 
 fn show_harvester(kind: u8) -> bool {
@@ -933,6 +966,18 @@ fn liquid_text(
 }
 
 pub unsafe fn building_labels(scene: &Scene, line: &mut String) {
+    if let Some((_, _, level, status)) = scene.seed_status {
+        use farcraft::farm::Growth;
+        let hint = match status {
+            Growth::NoField => "NEEDS FIELD BELOW",
+            Growth::Dry => "ADD WATER BY FIELD",
+            Growth::Dark => "NEEDS LIGHT",
+            Growth::Growing => "GROWING",
+        };
+        line.clear();
+        write!(line, "SEED {level}/5   {hint}\0").unwrap();
+        label(185, 17, line);
+    }
     if let Some((_, _, info)) = scene.den {
         den_labels(info, line);
     }
@@ -1180,6 +1225,7 @@ pub(crate) unsafe fn overlay(
                     && !show_sorter(n.kind)
                     && !show_den(n.kind)
                     && !show_harvester(n.kind)
+                    && !(show_crop(n.kind) && n.kind == farcraft::life::SEED)
             })
         {
             line.clear();
@@ -1221,6 +1267,26 @@ pub(crate) unsafe fn overlay(
             };
             if show_liquid(n.kind) {
                 liquid_text(game, cell, n, line);
+            } else if show_crop(n.kind) {
+                use farcraft::life::{FIELD, GRAIN, SEED};
+                if n.kind == FIELD {
+                    let hint = if n.level == 0 {
+                        "ADD WATER BESIDE"
+                    } else {
+                        match game.block(farcraft::dynamics::above(cell)) {
+                            0 => "PLANT SEED ON TOP",
+                            SEED | GRAIN => "CROP ABOVE",
+                            _ => "CLEAR TOP",
+                        }
+                    };
+                    write!(line, "FIELD  WATER {}/7  {hint}\0", n.level).unwrap();
+                } else if let Some(item) = game.full_drop(GRAIN) {
+                    write!(line, "GRAIN   {} FULL\0", name(item)).unwrap();
+                } else if game.bag.creative {
+                    line.push_str("GRAIN   L REMOVE\0");
+                } else {
+                    line.push_str("GRAIN   HOLD L FOR GRAIN AND SEED\0");
+                }
             } else if crate::SCENE == "play"
                 && env!("PV_LINK") == "0"
                 && farcraft::rail::track(n.kind)
@@ -1242,7 +1308,8 @@ pub(crate) unsafe fn overlay(
                 .unwrap();
             }
             label(185, 17, line);
-            if matches!(n.kind, farcraft::life::FIELD | farcraft::life::SEED) {
+            if !show_crop(n.kind) && matches!(n.kind, farcraft::life::FIELD | farcraft::life::SEED)
+            {
                 line.clear();
                 if n.kind == farcraft::life::FIELD {
                     write!(line, "MOISTURE {}/7\0", n.level).unwrap();

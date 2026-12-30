@@ -383,17 +383,21 @@ fn grow(before: &[u8], wet: bool, emit: bool, restart: bool) -> Game {
             ..Default::default()
         });
     }
-    r.hold(0, 373, "grown");
-    assert_eq!(r.game.block(crop), if wet { GRAIN } else { SEED });
     if wet {
-        // The outflow carries us away. Look just over the stream to harvest.
+        // The outflow carries us away. Watch the last growth stages over the stream.
         assert_eq!(r.game.player.xyz(), [24, 23, 7]);
         r.hold(CIRCLE, 13, "");
-        r.hold(TRIANGLE, 35, "ripe");
+        r.hold(TRIANGLE, 35, "growing");
         assert_eq!(r.game.hit.unwrap().cell, crop);
+        assert_eq!(r.game.block(crop), SEED);
+        r.hold(0, 373, "ripe");
+        assert_eq!(r.game.hit.unwrap().cell, crop);
+        assert_eq!(r.game.block(crop), GRAIN);
         r.hold(L, 14, "picked");
         assert_eq!(r.game.block(crop), 0);
     } else {
+        r.hold(0, 373, "grown");
+        assert_eq!(r.game.block(crop), SEED);
         assert_eq!(r.game.sim.node(crop).unwrap().level, 0);
         r.hold(CIRCLE, 16, "");
         r.hold(TRIANGLE, 16, "dry");
