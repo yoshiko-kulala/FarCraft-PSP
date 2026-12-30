@@ -35,6 +35,8 @@ GE の描画中に編集の再計算を進める試験版は `FC_SCENE=play FC_R
 
 通常版は線路、収納箱、機械を見分けやすくするため、独自の模様を 15 種追加しています。`FC_EQUIPMENT=classic ./tools/setup/demo.sh 7` で従来の模様に戻せます。短時間の PSPLink 版は常に従来の表示です。
 
+PPSSPP で機械が 2 状態を繰り返す際に地形を再利用する試験版は `FC_SCENE=play FC_LIGHTING=cycle ./tools/setup/build.sh rust ppsspp 1` で作ります。`build/preview-ppsspp-cycle/EBOOT.PBP` を開いてください。他の試験版と同じ 3 枠を使います。PPSSPP の[7 設備の操作試験](docs/benchmarks/60fps.md#操作版で-7-設備の島を開く)では平均 58.63 fps でした。PSP go は別の計測版で[塔を上から下まで 4 秒間飛ぶ試験](docs/benchmarks/60fps.md#トラップタワーの上から箱まで飛ぶ)を行い、平均 19.82 fps でした。
+
 通常版では PEARL を並べた部屋での建築時に、周囲の影の更新を効率化しました。`FC_LIGHTING=classic ./tools/setup/demo.sh 7` で従来の照明処理と比較できます。短時間の PSPLink 版は従来の設定です。
 
 `FC_LIGHTING=deferred ./tools/setup/demo.sh 7` で、GE の描画中に編集したメッシュを生成する試作を選べます。既定は `local` です。PPSSPP で 10 秒間に照明を 40 回編集したとき、試作は 600 回の VBlank で 600 枚を描画しました。別の固定速度の録画で一部の表示が 1 枚遅れました。実機性能は未確認です。

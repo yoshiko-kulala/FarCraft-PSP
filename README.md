@@ -28,6 +28,8 @@ For dense islands, add `FC_MESH_ALLOC=early-words` to the automatic preview comm
 
 The PBP adds 15 original patterns to distinguish rails, crates and machinery. Run `FC_EQUIPMENT=classic ./tools/setup/demo.sh 7` to build it with the earlier textures. The short PSPLink build always uses the earlier textures.
 
+An optional PPSSPP build reuses terrain meshes when a machine alternates between two states. Run `FC_SCENE=play FC_LIGHTING=cycle ./tools/setup/build.sh rust ppsspp 1` and open `build/preview-ppsspp-cycle/EBOOT.PBP`. It uses the same three preview slots as the other experimental builds. The [seven-machine test](docs/benchmarks/60fps.md#操作版で-7-設備の島を開く) averaged 58.63 fps in PPSSPP. The [four-second flight down the tower](docs/benchmarks/60fps.md#トラップタワーの上から箱まで飛ぶ) averaged 19.82 fps on a PSP go with a different test build.
+
 Rooms with many PEARL lights update nearby shadows when you build. To compare the original lighting code, use `FC_LIGHTING=classic ./tools/setup/demo.sh 7`. The short PSPLink build keeps the earlier settings.
 
 Use `FC_LIGHTING=deferred ./tools/setup/demo.sh 7` to try building edited meshes while the GE draws. The default is `local`. In a 10-second PPSSPP test with 40 lamp edits the experimental renderer presented 600 frames over 600 VBlanks. A separate fixed-rate recording showed some changes one frame later. Hardware performance remains unverified.

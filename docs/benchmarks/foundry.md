@@ -169,3 +169,16 @@ python3 tools/automation/run_benchmark.py --target ppsspp --scenario walk --view
 | 71b3b47 sky-cycle | 3191 | 239 | 10,358 B | 17.545 ms |
 
 RAM 内で復元・再符号化したデータは各試験の復元前と全バイト一致。実機と PC の間では各終点の在庫、設備・物体数、詰まり、持ち越し、保存長と CRC32 が一致した。終点の tick が異なるため試験間での保存全体の一致は求めない。長時間の生産量や保存媒体の耐久性はこの試験からは判断できない。[描画と更新の比較](60fps.md#トラップタワーと造石機)。
+
+## 周期的な編集の試験版
+
+[操作時の測定](60fps.md#操作版で-7-設備の島を開く)と同じエンジン機能を有効にして、PC で 7 設備を再検査した。
+
+```sh
+source tools/setup/env.sh
+cargo run --manifest-path engine/Cargo.toml --locked --release --features spans,mesh-recall,lamp-grid,lamp-reach,lamp-roofs,equipment,shade-table,edit-words --example foundry
+```
+
+ゲーム内 1 時間、216,000 tick。描画なしの連続運転は 721 ms、6 tick ごとの処理は p50 が 15.741 µs、p99 が 59.623 µs、追加ヒープ最大 314,536 B。途中復元ありは 664 ms、p50 が 15.081 µs、p99 が 51.813 µs、追加ヒープ最大 354,936 B。別のビルドと並行しており、この時間差から復元の速度は評価しない。
+
+上側の増分 1,198、下側 1,199、羽の総数 2,412。穀物は 248、玄武岩は 835 増加。アイテム総数 3,966、物体は最大 4、最後に 3。信号は 11,999 回切り替わり、詰まりなし、処理の持ち越し 0。両方の最終保存 10,341 B は全バイト一致。実機の試験時間とは区別する。
