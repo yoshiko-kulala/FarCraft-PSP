@@ -133,6 +133,9 @@ struct Track {
     delta: [i8; 3],
     start: u32,
     duration: u8,
+    // Sixteenths of a tick, up to one confirmed 12-tick step.
+    progress: u8,
+    seated: bool,
 }
 
 impl Fleet {
@@ -141,7 +144,35 @@ impl Fleet {
     }
 
     pub fn offset(&mut self, g: &crate::play::Game, b: &crate::dynamics::Body) -> [f32; 3] {
+        self.offset_at(g, b, 0)
+    }
+
+    /// Visitors[0] is the host. Use the same offset for both the avatar and
+    /// the occupied car. Do not touch the local player's camera or simulator.
+    pub fn passenger(&mut self, g: &crate::play::Game, us: u32) -> [f32; 3] {
+        use crate::dynamics::{awake, chunk};
+        if g.visitor && !g.building && g.sim.bodies != 0 {
+            if let Some(&cell) = g.visitors.first() {
+                if awake(chunk(cell), g.player.base) {
+                    if let Some(b) = g.vehicle(cell) {
+                        if b.kind == super::RIDE && b.flags & 1 != 0 {
+                            return self.offset_at(g, &b, us);
+                        }
+                    }
+                }
+            }
+        }
+        [0.; 3]
+    }
+
+    pub fn offset_at(
+        &mut self,
+        g: &crate::play::Game,
+        b: &crate::dynamics::Body,
+        us: u32,
+    ) -> [f32; 3] {
         use crate::dynamics::{above, MAX_BODIES};
+        let seated = b.kind == super::RIDE && b.flags & 1 != 0;
         let now = g.ticks;
         let phase = now % 6;
         let car = match self.0.binary_search_by_key(&b.id, |e| e.id) {
@@ -163,6 +194,8 @@ impl Fleet {
                             delta: [0; 3],
                             start: now,
                             duration: 0,
+                            progress: 0,
+                            seated,
                         },
                     );
                 }
@@ -172,7 +205,15 @@ impl Fleet {
         let dt = now.wrapping_sub(car.last);
         car.last = now;
         car.seen = true;
-        if car.to != b.cell {
+        if car.seated != seated {
+            car.to = b.cell;
+            car.seated = seated;
+            car.duration = 0;
+            return [0.; 3];
+        }
+        let moved = car.to != b.cell;
+        if moved {
+            car.progress = 0;
             let d: [i32; 3] = core::array::from_fn(|i| car.to[i] - b.cell[i]);
             car.to = b.cell;
             car.duration = 0;
@@ -201,13 +242,32 @@ impl Fleet {
         // If the old cell fills in, cancel the transition permanently.
         if g.block(from) != 0
             || g.player.overlaps(from)
+            || g.other_at(from)
+            || (seated
+                && (g.block(above(from)) != 0
+                    || g.player.overlaps(above(from))
+                    || g.other_at(above(from))
+                    || (dy < 0 && g.block(above(above(from))) != 0)
+                    || (dy > 0 && g.block(above(above(car.to))) != 0)))
             || (dy < 0 && g.block(above(from)) != 0)
             || (dy > 0 && g.block(above(car.to)) != 0)
         {
             car.duration = 0;
             return [0.; 3];
         }
-        let t = age as f32 / car.duration as f32;
+        // The guest often draws the same snapshot twice. Finish only the
+        // last observed step, even if more pages fail to arrive. Never
+        // rewind it when an update arrives behind the presentation clock.
+        if g.visitor && !moved {
+            let elapsed = (us.min(200_000) * 960 + 500_000) / 1_000_000;
+            car.progress = car.progress.saturating_add(elapsed as u8);
+        }
+        car.progress = car.progress.max((age * 16) as u8);
+        if car.progress >= car.duration * 16 {
+            car.duration = 0;
+            return [0.; 3];
+        }
+        let t = car.progress as f32 / (car.duration * 16) as f32;
         // Clear the vertical face before crossing a step, and move over the
         // lower track before descending. The wheels span most of a block.
         let (along, height) = match dy {
@@ -286,6 +346,74 @@ mod exterior {
                 assert_eq!([y, z], [0., 0.]);
             }
         }
+    }
+
+    fn observed(g: &mut Game, f: &mut Fleet, tick: u32, x: i32, us: u32) -> [f32; 3] {
+        // Each installed snapshot replaces the whole simulator.
+        g.ticks = tick;
+        g.visitors[0] = [x, 82, 1];
+        g.sim = Default::default();
+        assert!(g.sim.spawn(Body {
+            cell: g.visitors[0],
+            kind: crate::rail::RIDE,
+            flags: 1,
+            wait: 1,
+            ..Default::default()
+        }));
+        let saved = save::encode(g, 1);
+        let result = f.passenger(g, us);
+        f.finish();
+        assert_eq!(saved, save::encode(g, 1));
+        result
+    }
+
+    #[test]
+    fn delayed_passenger_stays_on_the_confirmed_step() {
+        let mut g = Game::new(Terrain::islands(7));
+        let mut f = Fleet::default();
+        g.visitor = true;
+        g.visitors.push([0; 3]);
+        assert_eq!(observed(&mut g, &mut f, 4, -1, 0), [0.; 3]);
+        assert_eq!(observed(&mut g, &mut f, 6, 0, 33333), [-1., 0., 0.]);
+        for (i, tick) in [6, 6, 7, 7, 9, 9, 10, 10].into_iter().enumerate() {
+            let [x, y, z] = observed(&mut g, &mut f, tick, 0, 33333);
+            assert!((x + 1. - ((i + 1) as f32 / 6.).min(1.)).abs() < 0.00001);
+            assert_eq!([y, z], [0.; 2]);
+        }
+        // No extrapolation, no invented path across a missing packet or reconnect.
+        assert_eq!(observed(&mut g, &mut f, 10, 0, u32::MAX), [0.; 3]);
+        assert_eq!(observed(&mut g, &mut f, 18, 1, 0), [0.; 3]);
+        assert_eq!(observed(&mut g, &mut f, 24, 3, 0), [0.; 3]);
+        assert_eq!(observed(&mut g, &mut f, 6, 2, 0), [0.; 3]);
+        assert_eq!(observed(&mut g, &mut f, 12, 1, 0), [1., 0., 0.]);
+        assert_eq!(observed(&mut g, &mut f, 12, 1, u32::MAX), [0.; 3]);
+    }
+
+    #[test]
+    fn visiting_builder_and_blocked_passenger_use_the_exact_cell() {
+        let mut g = Game::new(Terrain::islands(7));
+        let mut f = Fleet::default();
+        g.visitor = true;
+        g.visitors.push([0; 3]);
+        observed(&mut g, &mut f, 4, 15, 0);
+        assert_eq!(observed(&mut g, &mut f, 6, 16, 0), [-1., 0., 0.]);
+        assert!(g.modify([15, 83, 1], 3));
+        assert_eq!(observed(&mut g, &mut f, 7, 16, 0), [0.; 3]);
+        assert!(g.modify([15, 83, 1], 0));
+        assert_eq!(observed(&mut g, &mut f, 8, 16, 0), [0.; 3]);
+        g.visitors.push([16, 82, 1]);
+        assert_eq!(observed(&mut g, &mut f, 12, 17, 0), [0.; 3]);
+        g.building = true;
+        assert_eq!(observed(&mut g, &mut f, 18, 18, 0), [0.; 3]);
+        g.building = false;
+        assert_eq!(observed(&mut g, &mut f, 24, 19, 0), [0.; 3]);
+        assert_eq!(observed(&mut g, &mut f, 30, 20, 0), [-1., 0., 0.]);
+        g.visitor = false;
+        assert_eq!(observed(&mut g, &mut f, 31, 20, 0), [0.; 3]);
+        g.visitor = true;
+        g.visitors[0] = [20, 82, 0];
+        assert_eq!(f.passenger(&g, 0), [0.; 3]);
+        assert!(f.0.is_empty());
     }
 
     #[test]

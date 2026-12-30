@@ -96,12 +96,24 @@ unsafe fn actors(game: &Game, rider_pos: [f32; 3], scene: &mut Scene) -> (usize,
     let mut group = 0;
     let [a, b] = game.player.base;
     ge::matrix(MatrixMode::Model, camera::model(1., [0.; 3]));
-    for &[x, y, z] in &game.visitors {
+    let passenger = if smooth && game.visitor {
+        scene.fleet.passenger(game, scene.guest_us)
+    } else {
+        [0.; 3]
+    };
+    let trace = option_env!("FC_ROOM_TRACE") == Some("1") && game.visitor;
+    let absolute_x = |local: f32| libm::roundf((local - 0.5 + (a * 16) as f32) * 1024.) as i32;
+    let mut host_x = 0;
+    for (i, &[x, y, z]) in game.visitors.iter().enumerate() {
+        let shift = if i == 0 { passenger } else { [0.; 3] };
         let (x, y, z) = (
-            (x - a * 16) as f32 + 0.5,
-            y as f32,
-            (z - b * 16) as f32 + 0.5,
+            (x - a * 16) as f32 + 0.5 + shift[0],
+            y as f32 + shift[1],
+            (z - b * 16) as f32 + 0.5 + shift[2],
         );
+        if trace && i == 0 {
+            host_x = absolute_x(x);
+        }
         cuboid([x, y + 0.91, z], [0.31, 0.40, 0.21], 10);
         cuboid([x, y + 1.52, z], [0.26, 0.24, 0.26], 11);
         for dx in [-0.15, 0.15] {
@@ -149,15 +161,24 @@ unsafe fn actors(game: &Game, rider_pos: [f32; 3], scene: &mut Scene) -> (usize,
             } else {
                 &model::LOADED
             };
-            let center =
-                if body.kind == farcraft::rail::RIDE && body.flags & 1 != 0 && !game.visitor {
-                    [rider_pos[0], rider_pos[1] + 0.5, rider_pos[2]]
-                } else if smooth && !game.visitor && !game.building {
-                    let delta = scene.fleet.offset(game, body);
-                    core::array::from_fn(|i| center[i] + delta[i])
+            let occupied = body.kind == farcraft::rail::RIDE && body.flags & 1 != 0;
+            let center = if occupied && !game.visitor {
+                [rider_pos[0], rider_pos[1] + 0.5, rider_pos[2]]
+            } else if smooth && !game.building {
+                let delta = if occupied {
+                    passenger
+                } else if game.visitor {
+                    scene.fleet.offset_at(game, body, scene.guest_us)
                 } else {
-                    center
+                    scene.fleet.offset(game, body)
                 };
+                core::array::from_fn(|i| center[i] + delta[i])
+            } else {
+                center
+            };
+            if trace && occupied {
+                scene.peer_cart = Some([x, host_x, absolute_x(center[0])]);
+            }
             if matches!(crate::MODE, "depot" | "shuttle") {
                 scene.depot_x = [
                     x,

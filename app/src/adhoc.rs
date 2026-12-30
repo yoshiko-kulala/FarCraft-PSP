@@ -289,6 +289,9 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                                 }
                                 emit("FC ROOM JOINED\n");
                             } else if lost {
+                                // REJOIN can still draw the last snapshot.
+                                // Never connect that pose to the resumed room.
+                                scene.fleet = Default::default();
                                 emit("FC ROOM RESUMED\n");
                             }
                             lost = false;
@@ -341,7 +344,10 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                         Ok(false) => {
                             last_seen = now;
                         }
-                        Err(_) => client.reconnect(),
+                        Err(_) => {
+                            scene.fleet = Default::default();
+                            client.reconnect();
+                        }
                     }
                 }
             }
@@ -456,6 +462,7 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                 if now.wrapping_sub(last_seen) > TIMEOUT_US {
                     found = None;
                     lost = true;
+                    scene.fleet = Default::default();
                     client.reconnect();
                     emit("FC ROOM LOST\n");
                 } else if now.wrapping_sub(last_send) >= 30000 {
@@ -510,12 +517,20 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
             }
         }
         if hosting || count > 0 {
+            scene.guest_us = us;
             let (faces, _) = game::frame(view, scene);
             sceGuFinish();
             scene.prepare_next(view);
             ge::wait();
             game::draw_hud(view, us, faces, line, true);
             game::building_labels(scene, line);
+            if tracing {
+                if let Some([cell, rider, car]) = scene.peer_cart.take() {
+                    line.clear();
+                    writeln!(line, "FC ROLL {} {cell} {rider} {car}", view.ticks).unwrap();
+                    emit(line);
+                }
+            }
         } else {
             crate::ui::loading(if found.is_none() {
                 "SEARCHING ISLE   START CANCEL\0"

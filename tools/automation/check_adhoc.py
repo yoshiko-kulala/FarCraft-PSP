@@ -174,6 +174,53 @@ def validate_worlds(peers, example="foundry", plan=(), same=False, turn=False, s
           flush=True)
 
 
+def cart_motion(log, mode):
+    frames = [tuple(map(int, row.split()[2:])) for row in log.splitlines() if row.startswith("FC ROLL ")]
+    if len(frames) < 2 or any(len(frame) != 4 for frame in frames):
+        raise RuntimeError("incomplete guest cart positions")
+    times = sorted({frame[0] for frame in frames})
+    if times[0] < 0 or times[-1] > 5400:
+        raise RuntimeError("ride outside fixture")
+    trace = subprocess.check_output(
+        [ROOT / "engine/target/release/examples/ride", "--world-trace", *map(str, times)], text=True)
+    seats = {int(t): int(x) for t, x in (line.split()[1:] for line in trace.splitlines()
+                                       if line.startswith("SEAT "))}
+    return check_cart_path(frames, seats, mode)
+
+
+def check_cart_path(frames, seats, mode):
+    last, start = None, None
+    moving, between, steps, drawn = 0, 0, [], []
+    for tick, cell, actor, cart in frames:
+        if seats.get(tick) != cell or actor != cart:
+            raise RuntimeError("rider separated from seat or incorrect host cell")
+        distance = abs(cart - 1024 * cell)
+        if last is None:
+            start = cell
+        else:
+            previous, old, _, pos = last
+            if tick < previous:
+                raise RuntimeError("guest ran backwards in time")
+            if tick - previous > 6 or abs(old - cell) > 1:
+                start = cell
+            elif old != cell:
+                start = old
+            elif distance > abs(pos - 1024 * cell):
+                raise RuntimeError("cart reversed on one confirmed step")
+            steps.append(abs(cell - old) * 1024)
+            drawn.append(abs(cart - pos))
+            between += int(tick == previous and pos != cart)
+        if not min(start, cell) * 1024 <= cart <= max(start, cell) * 1024:
+            raise RuntimeError("cart passed an unconfirmed cell")
+        moving += int(0 < distance < 1024)
+        if mode == "step" and distance:
+            raise RuntimeError("step mode interpolated a cart")
+        last = (tick, cell, actor, cart)
+    if not any(steps) or (mode == "smooth" and not moving):
+        raise RuntimeError("guest did not observe cart motion")
+    return len(frames), moving, between, sum(d >= 1024 for d in steps), sum(d >= 1024 for d in drawn)
+
+
 def check_stock_presses(log, guests):
     """Each guest must try UP on a stocked container and then try L."""
     seen = [[] for _ in range(guests)]
@@ -281,6 +328,10 @@ def main():
     layouts.add_argument("--cancel", action="store_true", help="cancel with START while the guest is loading")
     layouts.add_argument("--choose", action="store_true", help="second host joins discovery later")
     parser.add_argument("--loss", type=int, default=0, choices=range(0, 21))
+    parser.add_argument("--cart-motion", choices=("step", "smooth"),
+                        help="check the guest's display for every frame of --ride")
+    parser.add_argument("--cart-frames", action="store_true",
+                        help="also capture the guest view at 10 Hz for six seconds")
     parser.add_argument("--players", type=int, choices=(2, 3, 4), default=2)
     parser.add_argument("--delay-ms", type=int, choices=range(0, 201), default=0)
     parser.add_argument("--transfer", choices=("classic", "packed", "paced"),
@@ -310,6 +361,10 @@ def main():
         fixture = "joint"
     if options.stock:
         fixture = "stock"
+    if options.cart_frames and not options.cart_motion:
+        parser.error("--cart-frames requires --cart-motion")
+    if options.cart_motion and not options.ride:
+        parser.error("--cart-motion requires --ride")
     if options.ride or options.joint or options.stock or options.minute:
         options.exact = True
     if options.exact and not fixture:
@@ -399,6 +454,9 @@ def main():
                     if options.turn:
                         moments = [18, 19, 20, 21, 23]
                     screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
+                if options.cart_frames and role == "guest":
+                    # Offset from the four existing screenshots, including t=19.
+                    screens += "".join(f",{17.05+n/10:.2f}:{dest}/ride-{n:02}.png" for n in range(60))
                 if options.cancel:
                     cancel_at = 7.68 if options.reuse else 8.6
                     keys = ("2.8:8:0.1,3.2:32768:0.1,12.3:8:0.12" if role == "host" else
@@ -440,7 +498,7 @@ def main():
             if "TIMEOUT" in log.splitlines():
                 raise TimeoutError(f"{role} exceeded the PPSSPP wall time limit")
             print(role, [s for s in log.splitlines()
-                         if s.startswith("FC ") and not s.startswith("FC DATA ") and not (fixture and s.startswith("FC ROOM EDITS "))
+                         if s.startswith("FC ") and not s.startswith(("FC DATA ", "FC ROLL ")) and not (fixture and s.startswith("FC ROOM EDITS "))
                          and not (options.minute and s.startswith("FC ROOM LIVE "))],
                   flush=True)
             if options.rejoin:
@@ -480,6 +538,10 @@ def main():
                 span, updates = check_initial_load(log, enforce_limit=False)
                 print(f"{role} initial snapshot to first observation: {span} host ticks, "
                       f"{updates} updates, 120-tick criterion: {'pass' if span <= 120 else 'fail'}")
+            if options.cart_motion and role != "host":
+                n, part, held, before, after = cart_motion(log, options.cart_motion)
+                print(f"{role} displayed {n} frames, {part} partial, {held} changed on repeated ticks, "
+                      f"steps of at least 1 m: {before} confirmed, {after} drawn", flush=True)
             if options.cancel and role == "guest":
                 check_cancellation(log, reused=options.reuse)
             co_build = not fixture and not options.cancel
@@ -527,6 +589,10 @@ def main():
         if options.minute:
             start, end = continuous_window(flows, 60)
             print(f"Common simulation from tick {start} through {end}, {end-start} ticks")
+        if options.cart_frames:
+            frames = [(dest / f"ride-{n:02}.png").read_bytes() for n in range(60)]
+            if any(not frame.startswith(b"\x89PNG") for frame in frames) or len(set(frames)) < 2:
+                raise RuntimeError("missing or stale ride pictures")
         if any(codes):
             raise RuntimeError(codes)
 

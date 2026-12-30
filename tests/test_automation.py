@@ -221,6 +221,22 @@ class AutomationTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check_detail_warning(bad, expected)
 
+    def test_guest_cart_path_must_follow_one_confirmed_cell(self):
+        from check_adhoc import check_cart_path
+        seats = {4: -1, 6: 0, 9: 0, 18: 1}
+        frames = [(4, -1, -1024, -1024), (6, 0, -1024, -1024), (6, 0, -768, -768),
+                  (9, 0, -512, -512), (18, 1, 1024, 1024)]
+        self.assertEqual(check_cart_path(frames, seats, "smooth"), (5, 2, 1, 2, 1))
+        step = [(t, c, c*1024, c*1024) for t, c, _, _ in frames]
+        self.assertEqual(check_cart_path(step, seats, "step"), (5, 0, 0, 2, 2))
+        for wrong in [(9, 0, -800, -800), (9, 0, -10, -9), (9, 0, 1, 1),
+                      (9, 1, 1024, 1024), (18, 1, 512, 512), (4, -1, -1024, -1024)]:
+            with self.assertRaises(RuntimeError):
+                check_cart_path(frames[:3]+[wrong], seats, "smooth")
+        for path, mode in [(frames, "step"), (step, "smooth")]:
+            with self.assertRaises(RuntimeError):
+                check_cart_path(path, seats, mode)
+
     def test_mesh_pressure_checks_pc_counts_footprints_and_capacity(self):
         from check_restore import pressure_metrics
         fixture = ("FC RESTORE planned 0 168 1 4000000 4100000\n"
