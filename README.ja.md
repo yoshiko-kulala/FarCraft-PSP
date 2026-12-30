@@ -58,7 +58,7 @@ USB 接続を終了して **ゲーム → 本体メモリー → FarCraft PSP** 
 | 上下反転 | ポーズの LOOK SPEED で △ |
 | 終了 | START → 上 → × |
 
-建築中は黄色い枠が照準、緑の枠が R で置く位置です。車両は横から狙っても線路の上に置きます。置き場所が塞がっているとき、持ち物が足りないとき、必要な足場がないときはホットバーの上に理由が出ます。
+建築中は黄色い枠が照準、緑の枠が R で置く位置です。サバイバルでは左上に狙った素材名とその所持数が出ます。ホットバーには選択中の枠の情報が出ます。車両は横から狙っても線路の上に置きます。置き場所が塞がっているとき、持ち物が足りないとき、必要な足場がないときはホットバーの上に理由が出ます。
 
 **終了前に手動で保存してください。** ポーズから SAVE WORLD を選び、× を押します。起動直後の島を既存の枠に保存する場合は SLOT IN USE が表示され、もう一度 × を押すと置き換えます。START で取り消せます。
 
@@ -124,7 +124,8 @@ python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mod
 ```
 
 通常版 PBP にボタン入力を送り、建築、保存、再起動、復元、飛行、終了を確認します。
-`python3 tools/automation/check_demo.py --group first_tools` で、新しい島 8111 での採掘、窯の建築、パイプの製作、地上への復帰と再読込を PPSSPP で検証します。
+PC で `cargo run --locked --manifest-path engine/Cargo.toml --example first_materials` を実行すると、6 つの島で採掘からツルハシの製作、使用までを検証します。
+`python3 tools/automation/check_demo.py --group first_tools` で、新しい島 8111 での採掘、窯の建築、パイプの製作、地上への復帰と再読込を PPSSPP で検証します。前回と同じ通常版を使うときは `--reuse-pbp` の後に PBP 行の SHA-256 を指定します。
 
 生物 48 体の動作と保存を PC と比較するには `python3 tools/automation/check_demo.py --group fauna` を使います。
 砂と砂利が落下中の保存をアイテム 96 スタックと一緒に復元するには `--group yard` を使います。

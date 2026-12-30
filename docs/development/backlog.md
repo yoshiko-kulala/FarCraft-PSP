@@ -237,7 +237,7 @@ AGENTS.mdの許可範囲に従うこと。
 通常操作だけで資源収集から
 建築、加工、設備製作まで進行できること。
 
-[シード 8111 での確認](../benchmarks/experiments.md#新しい島から精錬と搬送まで)を PC と PPSSPP で実施。ほかのシードでの材料の入手性は未確認。
+[シード 8111 での確認](../benchmarks/experiments.md#新しい島から精錬と搬送まで)を PC と PPSSPP で実施。[6 種の島でのツルハシ製作](../benchmarks/experiments.md#6-つの島で最初の道具を作る)を PC で検証。ほかのシードの精錬と運搬は未確認。
 
 ## Phase 24 プレイヤー状態
 

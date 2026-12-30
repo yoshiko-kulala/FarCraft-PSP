@@ -440,7 +440,12 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     } else if game.paused {
         crate::ui::menu(game);
     } else {
-        sky::rect(12, 12, 110, 18, 0xff322318);
+        let width = if game.building && !game.bag.creative {
+            154
+        } else {
+            110
+        };
+        sky::rect(12, 12, width, 18, 0xff322318);
         sky::rect(12, 12, 4, 18, 0xffa2eb65);
         sky::rect(235, 135, 11, 3, 0xff382819);
         sky::rect(239, 131, 3, 11, 0xff382819);
@@ -747,6 +752,10 @@ pub(crate) unsafe fn overlay(
         17,
         if game.rider().is_some() {
             "CART  UP OUT\0"
+        } else if let Some((item, count)) = game.gathering() {
+            line.clear();
+            write!(line, "BUILD {} X{}\0", name(item), count).unwrap();
+            line
         } else if game.building {
             "BUILD\0"
         } else if p.mode == Mode::Glide {

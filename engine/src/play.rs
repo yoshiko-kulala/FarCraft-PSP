@@ -295,15 +295,27 @@ impl Game {
         if !self.building {
             return None;
         }
-        edit::ray(
-            &Local {
-                terrain: self.terrain,
-                tile: &self.tile,
-                edits: &self.edits,
-                origin: self.origin,
-            },
-            self.player,
-        )
+        edit::ray(&self.local_blocks(), self.player)
+    }
+    fn local_blocks(&self) -> Local<'_> {
+        Local {
+            terrain: self.terrain,
+            tile: &self.tile,
+            edits: &self.edits,
+            origin: self.origin,
+        }
+    }
+    /// What the yellow outline encloses and how much is already in the pack.
+    /// Machines have their own panels. Flowing cells do not yield an item.
+    pub fn gathering(&self) -> Option<(u8, u16)> {
+        if !self.building || self.bag.creative {
+            return None;
+        }
+        let [x, y, z] = self.hit?.cell;
+        let item = self.local_blocks().block(x, y, z);
+        (1..=crate::fluid::LAVA)
+            .contains(&item)
+            .then(|| (item, self.bag.count(item)))
     }
     pub fn tick(&mut self, pad: Input) {
         self.tick_with_view(pad, BuildView::Local);
@@ -888,6 +900,40 @@ fn build_jump_cancels_mining_and_does_not_equip_or_repeat() {
     assert_eq!(g.life.wear, 64);
 }
 
+#[test]
+fn gathering_tracks_the_outlined_cell_instead_of_the_selected_slot() {
+    let mut g = Game::new(Terrain::islands(8111));
+    g.player.pitch = -1.5;
+    g.tick(Input {
+        keys: DOWN,
+        ..Input::default()
+    });
+    assert_eq!(g.gathering(), None);
+    g.bag.creative = false;
+    assert_eq!(g.gathering(), Some((1, 0)));
+    let cell = g.hit.unwrap().cell;
+    assert!(g.modify(cell, 12));
+    assert!(g.bag.add(12, crate::inventory::MAX_STACK));
+    assert_eq!(g.gathering(), Some((12, 999)));
+    assert!(g.modify(cell, 0));
+    assert_eq!(g.gathering(), None);
+    g.tick(Input::default());
+    assert_eq!(g.gathering(), Some((2, 0)));
+    for _ in 0..12 {
+        g.tick(Input {
+            keys: L,
+            ..Input::default()
+        });
+    }
+    assert_eq!(g.gathering(), Some((2, 1)));
+    assert!(g.modify(g.hit.unwrap().cell, crate::depot::CHEST));
+    assert_eq!(g.gathering(), None);
+    g.tick(Input {
+        keys: DOWN,
+        ..Input::default()
+    });
+    assert_eq!(g.gathering(), None);
+}
 #[test]
 fn assign_hotbar_with_buttons() {
     let mut g = Game::new(Terrain::classic(7));

@@ -48,7 +48,7 @@ On a PSP go in USB storage mode, identify the internal **SS** volume with `lsblk
 | Invert vertical look | Pause, highlight LOOK SPEED and press △ |
 | Exit | START, up, × |
 
-In build mode, the yellow frame marks your target. The green frame shows where R will place the selected block or cart. Carts go above the rail even when you aim from the side. If the spot is blocked, your stack is empty or you need a different surface, look for a hint above the hotbar.
+In build mode, the yellow frame marks your target. In survival, the top left shows the material you are aiming at and how many you carry. The hotbar still shows the selected slot. The green frame shows where R will place the selected block or cart. Carts go above the rail even when you aim from the side. If the spot is blocked, your stack is empty or you need a different surface, look for a hint above the hotbar.
 
 **Save manually before exiting.** In the pause menu select SAVE WORLD and press ×. If a fresh game would replace a saved world, SLOT IN USE asks for a second ×. Press START to cancel or use ← / → on the save row to select SAVE COPY. A copy requires an empty slot. Once SAVED AND VERIFIED appears, future saves go to that slot and the original stays intact.
 
@@ -108,7 +108,7 @@ python3 tools/automation/check_saves.py --changes 65536
 python3 tools/automation/run_benchmark.py --target ppsspp --scenario glide --mode high --duration 5 --repeat 3
 ```
 
-Run `python3 tools/automation/check_demo.py --group first_tools` to start empty-handed on island 8111, mine materials, build a kiln, craft a pipe, climb out and reload the save in PPSSPP.
+Run `cargo run --locked --manifest-path engine/Cargo.toml --example first_materials` on PC to mine, craft and use a pick on all six islands. Run `python3 tools/automation/check_demo.py --group first_tools` to start empty-handed on island 8111, mine materials, build a kiln, craft a pipe, climb out and reload the save in PPSSPP. To repeat a test with the same package, add `--reuse-pbp` followed by the SHA-256 printed on the PBP line.
 
 The full replay suite drives the normal PBP through building, saving, relaunching, loading, flight and exit. Run `python3 tools/automation/check_demo.py --group fauna` to compare a save with 48 moving animals against the PC simulation. Use `--group yard` to reload falling sand and gravel alongside 96 item stacks. Use `--group chest` for partial stacks and a kiln restart. Use `--group kiln` to check active, full and empty kilns against PC saves and inspect the meter with FFmpeg. With `--group warehouse`, 1,024 idle pipes and ejectors share the island with a working conveyor and kiln. Empty devices wake on incoming stock. Use `--group sorting` to redirect a filter with 1,024 blocked lines nearby. Loaded conveyors wait for a free slot or a route change. Set `FC_DEPOT_POLICY=poll` with either warehouse or sorting to restore periodic checks. Results stay in `results/`. The original Rust and C++ probes are available with `--scenario hello --language rust` or `--language cpp`. The PSP go ran 100 consecutive one-second Rust triangle probes. Emulator timing cannot establish console performance.
 
