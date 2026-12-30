@@ -484,11 +484,20 @@ fn main() {
             });
             return;
         }
-        if path == "--raised-hour" {
-            let solo = RAISED.run(&[16667, 16667, 16666], false);
-            let saved = RAISED.run(&[33334, 33333, 33333], true);
-            assert!(save::encode(&solo, 1) == save::encode(&saved, 1));
-            println!("Raised trap saves match after one hour.");
+        if path == "--raised-hour" || path == "--underground-hour" {
+            let trap = if path == "--raised-hour" {
+                RAISED
+            } else {
+                UNDERGROUND
+            };
+            let solo = trap.run(&[16667, 16667, 16666], false);
+            let saved = trap.run(&[33334, 33333, 33333], true);
+            let bytes = save::encode(&solo, 1);
+            assert!(bytes == save::encode(&saved, 1));
+            if let Some(out) = std::env::args_os().nth(2) {
+                tower::write_hour(out, &bytes);
+            }
+            println!("Natural trap saves match after one hour.");
             return;
         }
         if path == "--room-hour" || path == "--raised-room-hour" {
@@ -499,7 +508,11 @@ fn main() {
             };
             let solo = trap.run(&[16667, 16667, 16666], false);
             let four = room(trap, HOUR);
-            assert!(save::encode(&solo, 1) == save::encode(&four, 1));
+            let bytes = save::encode(&four, 1);
+            assert!(save::encode(&solo, 1) == bytes);
+            if let Some(out) = std::env::args_os().nth(2) {
+                tower::write_hour(out, &bytes);
+            }
             println!("solo and four-player saves match after one hour");
             return;
         }

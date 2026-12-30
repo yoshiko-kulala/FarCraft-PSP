@@ -6,6 +6,15 @@ use farcraft::{
     save,
 };
 
+// Host-only comparison output. Never overwrite an existing save.
+pub fn write_hour(path: impl AsRef<std::path::Path>, bytes: &[u8]) {
+    use std::io::Write;
+    std::fs::File::create_new(path)
+        .unwrap()
+        .write_all(bytes)
+        .unwrap();
+}
+
 pub fn reference(
     path: &str,
     mut continuous: Game,

@@ -389,7 +389,7 @@ fn inspect_both_levels_when_the_upper_spawn_is_blocked() {
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
-    if let Some(path) = args.get(1) {
+    if let Some(path) = args.get(1).filter(|p| *p != "--save-hour") {
         if matches!(
             path.as_str(),
             "--room-hour" | "--packed-hour" | "--paced-hour" | "--bounds-hour"
@@ -541,6 +541,9 @@ fn main() {
     let a = run(false, false);
     let b = run(true, false);
     assert!(a == b);
+    if args.get(1).is_some_and(|mode| mode == "--save-hour") {
+        tower::write_hour(&args[2], &a);
+    }
     println!("byte-identical after 60 minutes");
 }
 
