@@ -484,7 +484,24 @@ impl Game {
         self.life.hp = self.life.hp.saturating_sub(amount);
         self.life.cooldown = 5;
     }
-    // Only needed if the entire home tile, including its apron, is hot.
+    fn clear_camp(&self, [x, y, z]: Cell) -> bool {
+        if self.block([x, y, z]) != CAMP {
+            return false;
+        }
+        // A falling stream may still be several updates above the camp.
+        // Match fluid_update: only air transmits the fall. A solid roof
+        // protects the camp even if there is lava further up the column.
+        let column = self.terrain.column(x, z);
+        for h in y + 1..crate::terrain::HEIGHT {
+            let m = self.edits.get([x, h, z]).unwrap_or_else(|| column.block(h));
+            if m != 0 {
+                return h > y + 2 && !crate::fluid::hot(m);
+            }
+        }
+        true
+    }
+
+    // Used when the local fallback is hot or about to flood.
     // Lava and its flow are dynamic nodes. Even at capacity there are
     // more columns in this square than there can be lava cells.
     #[inline(never)]
@@ -574,10 +591,7 @@ impl Game {
             *lost += take;
         }
         let home = self.life.home;
-        let mut p = if self.block(home) == CAMP
-            && self.block(above(home)) == 0
-            && self.block(above(above(home))) == 0
-        {
+        let mut p = if self.clear_camp(home) {
             crate::simulation::Player::on_ground(
                 chunk(home),
                 [
@@ -603,8 +617,12 @@ impl Game {
                 base,
             )
         };
-        if crate::fluid::hot(self.block(below(p.xyz()))) {
-            if let Some(safe) = self.escape_lava(p.xyz()) {
+        let feet = p.xyz();
+        if crate::fluid::hot(self.block(below(feet)))
+            || self.incoming_lava(feet)
+            || self.incoming_lava(above(feet))
+        {
+            if let Some(safe) = self.escape_lava(feet) {
                 p = safe;
             }
         }

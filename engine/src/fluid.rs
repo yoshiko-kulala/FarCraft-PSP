@@ -39,6 +39,11 @@ impl Game {
         }
         best
     }
+    // A dormant source can spread on the first update after respawn.
+    // Use the same support and remaining strength checks as flow_to.
+    pub(crate) fn incoming_lava(&self, p: Cell) -> bool {
+        valid(p) && self.block(p) == 0 && self.pressure(p, true).0 != 0
+    }
     fn flow_to(&mut self, p: Cell, q: Cell, lava: bool) {
         if !valid(q) || self.block(q) != 0 {
             return;
