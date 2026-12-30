@@ -497,7 +497,7 @@ impl Scene {
             }
         }
         #[cfg(feature = "splice-xz")]
-        if crate::RENDER == "splice-xz" {
+        if matches!(crate::RENDER, "splice-xz" | "splice-quads") {
             h.keep_local_axes();
         }
         if matches!(crate::RENDER, "origin" | "batch") {
@@ -681,7 +681,10 @@ impl Scene {
                             "splice-next" | "splice-next-crest"
                         ) {
                             #[cfg(feature = "splice-prefix")]
-                            if matches!(crate::RENDER, "splice-early" | "splice-xz") {
+                            if matches!(
+                                crate::RENDER,
+                                "splice-early" | "splice-xz" | "splice-quads"
+                            ) {
                                 h.predict_early(g.terrain, g.player);
                             } else {
                                 h.predict_strip(g.terrain, g.player);

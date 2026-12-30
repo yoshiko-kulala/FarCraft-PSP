@@ -10,7 +10,9 @@ const RENDER: &str = env!("FC_RENDER");
 /// Collision and prediction trials share the same mesher and publication rules.
 fn seam_renderer() -> &'static str {
     match RENDER {
-        "splice-slide" | "splice-prefix" | "splice-early" | "splice-xz" => "splice-slopes",
+        "splice-slide" | "splice-prefix" | "splice-early" | "splice-xz" | "splice-quads" => {
+            "splice-slopes"
+        }
         other => other,
     }
 }

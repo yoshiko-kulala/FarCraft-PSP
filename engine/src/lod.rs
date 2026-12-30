@@ -88,15 +88,52 @@ fn move_seam(vertices: &mut [FarVertex], a: usize, b: usize, dest: usize) {
     vertices.copy_within(a..b, dest);
     #[cfg(feature = "splice-wide")]
     {
-        if dest < a {
-            for i in 0..b - a {
-                vertices[dest + i] = vertices[a + i];
-            }
-        } else {
-            for i in (0..b - a).rev() {
-                vertices[dest + i] = vertices[a + i];
-            }
+        // Each seam consists of complete quads. A move by whole quads
+        // cannot overlap within one assignment. Keep the scalar path for
+        // arbitrary ranges and for the comparison build.
+        #[cfg(feature = "splice-quads")]
+        if (a | b | dest) & 3 == 0 {
+            let (quads, _) = vertices.as_chunks_mut::<4>();
+            move_wide(quads, a / 4, b / 4, dest / 4);
+            return;
         }
+        move_wide(vertices, a, b, dest);
+    }
+}
+
+#[cfg(feature = "splice-wide")]
+#[inline(always)]
+fn move_wide<T: Copy>(data: &mut [T], a: usize, b: usize, dest: usize) {
+    if dest < a {
+        for i in 0..b - a {
+            data[dest + i] = data[a + i];
+        }
+    } else {
+        for i in (0..b - a).rev() {
+            data[dest + i] = data[a + i];
+        }
+    }
+}
+
+#[cfg(all(test, feature = "splice-quads"))]
+#[test]
+fn whole_quad_moves_leave_tail_and_both_sides_intact() {
+    let source: [FarVertex; 263] = core::array::from_fn(|i| FarVertex {
+        color: i as u16,
+        xyz: [i as i16, -(i as i16), i as i16 * 2],
+    });
+    for (a, b, dest) in [
+        (4, 260, 0),
+        (0, 256, 4),
+        (8, 248, 16),
+        (32, 112, 176),
+        (1, 260, 4),
+    ] {
+        let mut actual = source;
+        let mut reference = source;
+        reference.copy_within(a..b, dest);
+        move_seam(&mut actual, a, b, dest);
+        assert_eq!(actual, reference);
     }
 }
 
