@@ -45,7 +45,7 @@ impl Near {
 }
 /// Move each clipped corner along the average of its two outward screen
 /// normals. Clamp the miter near parallel edges and leave depth untouched.
-/// Only used in a separate image comparison, never on the default path.
+/// Also used on solid faces when omitting their original geometry.
 fn overlap(points: &mut [Near]) {
     const LIMIT: f32 = 0.125 / (136. * 1.55);
     let n = points.len();
@@ -136,7 +136,7 @@ pub fn repair_with<const OVERLAP: bool>(
     m: &Mat,
     near: f32,
 ) {
-    find_repairs::<OVERLAP>(out, v, [x, z], eye, m, near, |_| {});
+    find_repairs::<OVERLAP, false>(out, v, [x, z], eye, m, near, |_| {});
 }
 
 /// Compare a single submission of repaired faces with the normal overlay.
@@ -153,7 +153,7 @@ pub fn repair_once<'a>(
     mut draw: impl FnMut(&'a [Vertex]),
 ) {
     let mut start = 0;
-    find_repairs::<false>(out, v, offset, eye, m, near, |k| {
+    find_repairs::<false, true>(out, v, offset, eye, m, near, |k| {
         // Keep the liquid surface at the original depth and colour.
         // The waterline has its own near-plane repair and visual tests.
         if *budget == 0 || crate::fluid::liquid(v[k].pad) {
@@ -170,7 +170,7 @@ pub fn repair_once<'a>(
     }
 }
 
-fn find_repairs<const OVERLAP: bool>(
+fn find_repairs<const OVERLAP: bool, const SEAL_SOLIDS: bool>(
     out: &mut Vec<Near>,
     v: &[Vertex],
     [x, z]: [i32; 2],
@@ -227,7 +227,13 @@ fn find_repairs<const OVERLAP: bool>(
         }
         if clipped && all == 0 {
             let before = out.len();
-            clip::<OVERLAP>(points, out, near);
+            // The GE quantizes projected vertices independently of the
+            // CPU intersections. Cover the subpixel gap on solid repairs.
+            if SEAL_SOLIDS && !crate::fluid::liquid(f[0].pad) {
+                clip::<true>(points, out, near);
+            } else {
+                clip::<OVERLAP>(points, out, near);
+            }
             if before + 21 <= MAX_VERTICES && out.len() > before {
                 repaired(index * 4);
             }
@@ -321,11 +327,17 @@ fn only_complete_repairs_replace_their_original_quad() {
         |v| raw.extend_from_slice(v),
     );
     assert!(!wet.is_empty());
+    let mut original = Vec::new();
+    repair(&mut original, &water, 0, 0, eye, &view);
+    assert_eq!(wet.len(), original.len());
+    for (a, b) in wet.iter().zip(&original) {
+        assert_eq!((a.xyz, a.uv, a.color), (b.xyz, b.uv, b.color));
+    }
     assert_eq!(raw, water);
     assert_eq!(budget, 1);
 
     let mut reference = Vec::new();
-    repair(&mut reference, &input, 0, 0, eye, &view);
+    repair_with::<true>(&mut reference, &input, 0, 0, eye, &view, 0.30);
     assert!(!reference.is_empty());
     for (available, splits, keep) in [
         (0, 2, 5),

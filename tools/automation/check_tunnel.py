@@ -65,8 +65,24 @@ def score(folder):
     return counts
 
 
+def sky_samples(folder):
+    # This camera is below solid ground. Scan the wall/ceiling seam as well
+    # as the wall. The inventory, hotbar and health bars lie outside the band.
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", folder / "%03d.png", "-vf", "crop=480:150:0:32",
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "-"
+    ], timeout=45)
+    if len(raw) != 480 * 150 * 3 * 48:
+        raise ValueError("missing ceiling samples")
+    return sum(b > 126 and b > r + 40 for r, b in zip(raw[0::3], raw[2::3]))
+
+
 def compare(left, right, movie):
     before, after = score(left), score(right)
+    gaps = sky_samples(left), sky_samples(right)
+    print(right.name, "sky-coloured pixels before and after", gaps, flush=True)
+    if not gaps[0] or gaps[1]:
+        raise ValueError("unexpected control or a gap at the ceiling")
     if before[0] < 100 or after[0] > 10 or sum(after) * 10 > sum(before):
         raise ValueError("unexpected control or persistent stripes")
     subprocess.run(["ffmpeg", "-v", "error", "-n", "-framerate", "30", "-i", left / "%03d.png",
