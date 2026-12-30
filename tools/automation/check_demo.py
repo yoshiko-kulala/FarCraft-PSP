@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import zlib
 
 from run_benchmark import LOCAL, ROOT, verify
+from play_timing import EDIT_PREVIEWS, check_preview, recall_counts
 
 START, UP, DOWN, CROSS, L, R = 8, 16, 64, 16384, 256, 512
 
@@ -253,8 +254,10 @@ def main():
                         help="capture steps around edits in the archive or workshop")
     parser.add_argument("--time-play", action="store_true",
                         help="record PPSSPP swap intervals in active play for race, archive, foundry, cutters or workshop")
-    parser.add_argument("--preview-cycle", action="store_true",
-                        help="test the opt-in PPSSPP build for repeated equipment edits")
+    modes = parser.add_mutually_exclusive_group()
+    for mode in EDIT_PREVIEWS:
+        modes.add_argument(f"--preview-{mode}", dest="preview", action="store_const", const=mode,
+                           help=f"test the opt-in PPSSPP {mode} build for repeated equipment edits")
     parser.add_argument("--preview-quads", action="store_true",
                         help="test the opt-in PPSSPP build with independent saves")
     parser.add_argument("--reuse-pbp", metavar="SHA256",
@@ -267,9 +270,10 @@ def main():
         parser.error("--edit-frames requires --time-play with archive or workshop")
     if args.time_play and groups - {"race", "archive", "workshop", "foundry", "cutters"}:
         parser.error("--time-play requires --group race, archive, foundry, cutters or workshop")
-    cycle = args.preview_cycle or os.environ.get("FC_LIGHTING") == "cycle"
-    if cycle and (args.preview_quads or os.environ.get("FC_LIGHTING") not in (None, "cycle")):
-        parser.error("use the cycle preview alone")
+    lighting = os.environ.get("FC_LIGHTING")
+    preview = args.preview or (lighting if lighting in EDIT_PREVIEWS else None)
+    if preview and (args.preview_quads or lighting not in (None, preview)):
+        parser.error("use one equipment preview at a time")
     if args.shaft_seed and "shafts" not in groups:
         parser.error("--shaft-seed requires the shafts group")
     if os.environ.get("FC_DEPOT_POLICY") == "poll" and groups - {"warehouse", "sorting"}:
@@ -296,16 +300,16 @@ def main():
         if not args.preview_quads or args.time_play or edit_ms != "auto":
             parser.error("early-words requires the automatic PPSSPP preview without timing")
         folder = ROOT / "build/preview-ppsspp-auto-dense"
-    if cycle:
-        folder = ROOT / ("build/timing-ppsspp-cycle" if args.time_play else "build/preview-ppsspp-cycle")
-    isolated = args.preview_quads or args.time_play or cycle
+    if preview:
+        folder = ROOT / (f"build/timing-ppsspp-{preview}" if args.time_play else f"build/preview-ppsspp-{preview}")
+    isolated = args.preview_quads or args.time_play or preview is not None
     save_folder = "FARCRAFT_PREVIEW" if isolated else "FARCRAFT_DEV"
     if args.reuse_pbp is None:
         with (dest / "build.log").open("wb") as log:
             if isolated:
                 subprocess.run([ROOT / "tools/setup/build.sh", "rust", "ppsspp", "1"],
                                env=dict(os.environ, FC_SCENE="play", FC_RENDER=renderer,
-                                        FC_LIGHTING="cycle" if cycle else os.environ.get("FC_LIGHTING", "local"),
+                                        FC_LIGHTING=preview or lighting or "local",
                                         FC_TIMELINE="1" if args.time_play else "0",
                                         FC_MODE="baseline", FC_SEED="7"),
                                check=True, stdout=log, stderr=subprocess.STDOUT)
@@ -339,16 +343,12 @@ def main():
                 if not (dest / f"{label}.png").is_file():
                     raise ValueError(f"missing capture {label}")
             trace = (dest / f"{name}.log").read_bytes()
-            if (b"FC PREVIEW CYCLE" in trace) != cycle:
-                raise ValueError("wrong repeated edit preview")
-            if cycle:
-                from play_timing import recall_counts
+            check_preview(trace.decode(errors="replace"), preview or renderer)
+            if preview:
                 recalled, generated = recall_counts(trace.decode())
-                if name == "foundry" and not recalled:
+                if not recalled and (name == "foundry" or name == "cutters" and preview in ("bank", "batch")):
                     raise ValueError("no mesh reuse during equipment operation")
                 print(name, "recalled", recalled, "of", generated, flush=True)
-            if (b"FC PREVIEW QUADS" in trace) != args.preview_quads:
-                raise ValueError("unexpected PBP variant")
             if (b"FC EDIT AUTO" in trace) != (edit_ms == "auto"):
                 raise ValueError("unexpected edit scheduler")
             if (b"FC DENSE WORDS" in trace) != early:
@@ -359,7 +359,7 @@ def main():
                 raise ValueError(f"no clean exit in {name}")
             if args.time_play:
                 from play_timing import save_play
-                save_play(dest, name, trace, "cycle" if cycle else renderer, digest)
+                save_play(dest, name, trace, preview or renderer, digest)
             elif b"FC INTERVALS " in trace:
                 raise ValueError("unexpected timing instrumentation")
             print(name, "ok", flush=True)

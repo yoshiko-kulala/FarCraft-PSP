@@ -94,7 +94,7 @@ impl Trace {
             line,
             "FC INTERVALS {} {} {}",
             if cfg!(feature = "play-cycle") {
-                "cycle"
+                env!("FC_LIGHTING")
             } else {
                 crate::RENDER
             },

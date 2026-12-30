@@ -794,6 +794,18 @@ impl Stream {
                 .is_none_or(|(world, key, _)| (world, key) == (self.terrain, k))
     }
 
+    // The playable preview starts with ordinary, unsplit meshes. Withdraw
+    // its extra buffers before the allocator can start sharing dense runs.
+    #[cfg(feature = "mesh-bank")]
+    fn can_park(&self, k: Key) -> bool {
+        let allowed = self.allocation == Allocation::Grow;
+        #[cfg(feature = "spans")]
+        let allowed = allowed
+            || (self.allocation == Allocation::Spans
+                && self.stats.peak < self.allocation.sharing_threshold(self.limit));
+        allowed && self.recall_eligible(k)
+    }
+
     /// A second publication in the same frame may only use already
     /// completed geometry. Leave the queue, scratch and histories intact
     /// on a miss. The caller still checks its time and stage limits.
@@ -802,11 +814,7 @@ impl Stream {
         let Some(&k) = self.queue.last() else {
             return false;
         };
-        if self.preview
-            || self.job.is_some()
-            || self.allocation != Allocation::Grow
-            || !self.recall_eligible(k)
-        {
+        if self.preview || self.job.is_some() || !self.can_park(k) {
             return false;
         }
         core::iter::once(&self.history)
@@ -823,7 +831,7 @@ impl Stream {
     // key reuse ordinary scratch space rather than grow the pool.
     #[cfg(feature = "mesh-bank")]
     fn select_retired(&mut self, k: Key) {
-        if self.allocation != Allocation::Grow || !self.recall_eligible(k) {
+        if !self.can_park(k) {
             self.retired.clear();
             return;
         }
@@ -1497,8 +1505,20 @@ fn returning_to_a_machine_state_requires_the_exact_retired_inputs() {
 #[cfg(feature = "mesh-bank")]
 #[test]
 fn park_only_retired_meshes_and_release_them_before_rejecting_edits() {
+    check_retired_meshes(Allocation::Grow);
+}
+
+#[cfg(all(feature = "mesh-bank", feature = "spans"))]
+#[test]
+fn park_only_unsplit_meshes_before_the_dense_sharing_threshold() {
+    check_retired_meshes(Allocation::Spans);
+}
+
+#[cfg(all(test, feature = "mesh-bank"))]
+fn check_retired_meshes(allocation: Allocation) {
     let terrain = Terrain::islands(7);
     let mut s = Stream::new(terrain, 1, DETAIL_LIMIT);
+    s.allocation = allocation;
     let center = [-1, -1];
     let focus = |s: &mut Stream| s.focus(center, [1., 0.], [0.; 2]);
     let empty = Edits::default();
@@ -1533,6 +1553,23 @@ fn park_only_retired_meshes_and_release_them_before_rejecting_edits() {
         assert!(slot.mesh.vertices == mesh);
         assert_eq!(slot.rim, rim);
     }
+    if allocation.shares() {
+        let k = s.retired[0].history.resident.source.unwrap().1;
+        s.dirty(k);
+        focus(&mut s);
+        assert!(s.can_park(k));
+        s.limit = 2 * s.stats.peak;
+        assert!(!s.can_park(k));
+        assert!(!s.next_is_retired(&empty));
+        s.prepare(&empty, None);
+        assert!(s.retired.is_empty());
+        s.preload_batch(&empty, usize::MAX, |_, _| {});
+        assert_eq!(s.stats.rejected, 0);
+        assert!(!s.share_dense);
+        s.limit = DETAIL_LIMIT;
+        settle(&mut s, &empty);
+        settle(&mut s, &raised);
+    }
     // Pull a parked candidate out during GE work and then cancel it.
     let key = s.retired[0].history.resident.source.unwrap().1;
     let i = s.index(key);
@@ -1563,7 +1600,13 @@ fn park_only_retired_meshes_and_release_them_before_rejecting_edits() {
         s.preload_batch(&empty, usize::MAX, |_, _| {});
         assert!(s.retired.len() <= 2);
     }
-    assert_eq!(s.retired.len(), 2);
+    if allocation.shares() {
+        // A stream that started splitting dense runs stays in that mode,
+        // even if a caller subsequently increases the memory allowance.
+        assert!(s.share_dense && s.retired.is_empty());
+    } else {
+        assert_eq!(s.retired.len(), 2);
+    }
     s.focus([-2, -1], [1., 0.], [0.; 2]);
     assert!(s.retired.is_empty());
 }

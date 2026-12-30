@@ -60,6 +60,13 @@ class PreviewBuild(unittest.TestCase):
                 ("ppsspp", {"FC_MESH_ALLOC": "early-words"}),
                 ("ppsspp", {"FC_MESH_ALLOC": "early-words", "FC_EDIT_MS": "auto",
                             "FC_LIGHTING": "deferred", "FC_TIMELINE": "1"}),
+                *(("psp", {"FC_RENDER": "stable", "FC_LIGHTING": mode})
+                  for mode in ("cycle", "fair", "bank", "batch")),
+                ("ppsspp", {"FC_LIGHTING": "bank"}),
+                ("ppsspp", {"FC_RENDER": "stable", "FC_LIGHTING": "batch", "FC_ROOM_TRACE": "1"}),
+                ("ppsspp", {"FC_RENDER": "stable", "FC_LIGHTING": "batch", "FC_RADIUS": "4"}),
+                ("ppsspp", {"FC_RENDER": "stable", "FC_LIGHTING": "batch", "FC_FAR": "1024"}),
+                ("ppsspp", {"FC_RENDER": "stable", "FC_LIGHTING": "batch", "FC_MESH_ALLOC": "grow"}),
                 ("psp", {"FC_RENDER": "stable", "FC_RESTORE_TRIAL": "early"}),
                 ("psp", {"FC_RENDER": "stable", "FC_RESTORE_TRIAL": "early-align"}),
                 ("psp", {"FC_RENDER": "stable", "FC_RESTORE_TRIAL": "early-words"}),

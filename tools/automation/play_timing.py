@@ -6,12 +6,23 @@ from statistics import median
 
 from metrics import cadence
 
+EDIT_PREVIEWS = ("cycle", "fair", "bank", "batch")
+
 FIELDS = (
     "index", "segment", "tick", "vblanks", "elapsed_us", "cpu_us", "ge_wait_us",
     "vblank_us", "swap_us", "horizon_us", "guard_us", "terrain_faces", "terrain_calls",
     "pending", "fallback", "center_miss", "rejected", "chunk_x", "chunk_z",
     "x_bits", "y_bits", "z_bits", "yaw_bits", "pitch_bits", "buttons",
 )
+
+
+def check_preview(trace, renderer):
+    markers = [line for line in trace.splitlines() if line.startswith("FC PREVIEW ")]
+    expected = ["FC PREVIEW " + renderer.upper()] if renderer in EDIT_PREVIEWS else []
+    if renderer == "splice-quads":
+        expected = ["FC PREVIEW QUADS"]
+    if markers != expected:
+        raise ValueError("wrong or duplicate PBP variant")
 
 
 def recall_counts(text):
@@ -121,11 +132,10 @@ def paired_views(left, right):
 def read_play(folder, name):
     meta = json.loads((folder / f"{name}.json").read_text())
     trace = (folder / f"{name}.log").read_text()
-    if ("FC EXIT" not in trace.splitlines() or meta["renderer"] not in ("stable", "splice-quads", "cycle")
-            or ("FC PREVIEW CYCLE" in trace.splitlines()) != (meta["renderer"] == "cycle")
-            or ("FC PREVIEW QUADS" in trace.splitlines()) != (meta["renderer"] == "splice-quads")):
+    if "FC EXIT" not in trace.splitlines() or meta["renderer"] not in ("stable", "splice-quads", *EDIT_PREVIEWS):
         raise ValueError("wrong renderer or no clean exit")
-    if meta["renderer"] == "cycle":
+    check_preview(trace, meta["renderer"])
+    if meta["renderer"] in EDIT_PREVIEWS:
         recall_counts(trace)
     rows = parse_play(trace, meta["renderer"])
     if meta.get("target") != "ppsspp" or meta != dict(

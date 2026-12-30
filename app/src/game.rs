@@ -1092,7 +1092,12 @@ mod pace;
 
 pub unsafe fn run() {
     #[cfg(feature = "play-cycle")]
-    crate::emit("FC PREVIEW CYCLE\n");
+    crate::emit(match env!("FC_LIGHTING") {
+        "batch" => "FC PREVIEW BATCH\n",
+        "bank" => "FC PREVIEW BANK\n",
+        "fair" => "FC PREVIEW FAIR\n",
+        _ => "FC PREVIEW CYCLE\n",
+    });
     #[cfg(feature = "play-preview")]
     crate::emit("FC PREVIEW QUADS\n");
     #[cfg(feature = "play-preview")]

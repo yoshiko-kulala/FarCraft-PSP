@@ -616,9 +616,11 @@ impl Scene {
                     }
                 }
                 if editing {
-                    #[cfg(feature = "tower-bank")]
-                    let again = crate::RENDER == "sky-batch" && stream.next_is_retired(edits);
-                    #[cfg(not(feature = "tower-bank"))]
+                    #[cfg(any(feature = "tower-bank", feature = "play-bank"))]
+                    let again = (crate::RENDER == "sky-batch"
+                        || (cfg!(feature = "play-bank") && env!("FC_LIGHTING") == "batch"))
+                        && stream.next_is_retired(edits);
+                    #[cfg(not(any(feature = "tower-bank", feature = "play-bank")))]
                     let again = false;
                     if !again {
                         break;

@@ -33,6 +33,21 @@ class PlayTiming(unittest.TestCase):
         with self.assertRaises(ValueError):
             focus("foundry", rows[:-1])
 
+    def test_playable_machine_variants_cannot_be_mixed(self):
+        from play_timing import EDIT_PREVIEWS, check_preview
+        rows = [{"segment": v} for v in (1, 2, 2, 3)]
+        self.assertEqual(focus("cutters", rows), rows[1:3])
+        for name in EDIT_PREVIEWS:
+            trace = f"FC PREVIEW {name.upper()}\n"
+            check_preview(trace, name)
+            for bad in ("", trace + trace, trace + "FC PREVIEW QUADS"):
+                with self.assertRaises(ValueError):
+                    check_preview(bad, name)
+            for wrong in ("stable", "splice-quads", *EDIT_PREVIEWS):
+                if wrong != name:
+                    with self.assertRaises(ValueError):
+                        check_preview(trace, wrong)
+
     def test_multiple_play_segments_and_combined_costs(self):
         rows = parse_play(sample(0, tick=302) + sample(1, segment=2, vblanks=2,
                           elapsed_us=33366, cpu_us=21683, guard_us=5)
