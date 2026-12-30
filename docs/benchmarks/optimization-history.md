@@ -1460,7 +1460,11 @@ for ms in 8 6 4 2 auto; do
     --time-play --preview-quads --edit-frames --group archive --group workshop
 done
 python3 tools/automation/play_timing.py workshop "$before" "$after" --check-edits
+python3 tools/automation/edit_report.py "$before" "$after" results/reports/edit-response.html \
+  --labels '固定 8 ms' '自動予算'
 ```
+
+最後の例では 8 ms 固定と自動予算の記録を指定する。新しいファイル名を使うこと。HTML には設置 1 回と採掘 2 回の画像 54 枚を埋め込む。各操作で時刻を選ぶと左右の撮影指定時刻が揃う。
 
 `before` と `after` は各試行の先頭に表示される記録フォルダー。メニューを閉じて操作した区間を比較する。最大処理は CPU と GE 待ちの合計 ms。反映はボタンを読み取ったフレームから地形面数が変わり待ちが空になったフレームまでの VBlank 数。撮影はボタンの指定時刻から −24、0、17、34、51、68、85、102、119 ms の指定で行い、最後まで同じ画像が続いた最初の指定時刻を記載した。実機の入力遅延は測定していない。
 

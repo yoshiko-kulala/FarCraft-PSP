@@ -74,3 +74,24 @@ class PlayTiming(unittest.TestCase):
             path.write_bytes(b"x")
             with self.assertRaises(ValueError):
                 edit_responses("archive", folder, rows)
+
+    def test_offline_report_pairs_all_capture_requests_and_escapes_labels(self):
+        from unittest.mock import patch
+        from edit_report import report
+        response = dict(vblanks=2, settled_capture_ms=68)
+        meta = dict(summary(parse_play(sample()+END, "stable")), sha256="a"*64,
+                    edits=[response, response])
+        with (
+            patch("edit_report.compare_play", return_value={"before": meta, "after": meta}),
+            patch("edit_report.screen", return_value="image") as capture,
+        ):
+            page = report(Path("left"), Path("right"), "<unsafe>", "second")
+            self.assertNotIn("<unsafe>", page)
+            self.assertIn("&lt;unsafe&gt;", page)
+            self.assertEqual(capture.call_count, 54)
+            self.assertEqual(page.count(" checked>"), 3)
+            for group in ("archive-0", "workshop-0", "workshop-1"):
+                for i in range(len(EDIT_TIMES)):
+                    self.assertIn(f'#t-{group}-{i}:checked~#p-{group}-{i}', page)
+                    self.assertIn(f'for="t-{group}-{i}"', page)
+                    self.assertIn(f'id="p-{group}-{i}"', page)
