@@ -184,9 +184,17 @@ fn start() -> Game {
     g.player.base = [0, 0];
     g
 }
-fn run(restore: bool) -> Vec<u8> {
-    let baseline = LIVE.load(Relaxed);
+fn hour_world(boundary: bool) -> Game {
     let mut g = start();
+    if boundary {
+        // Overlap four horizontal cells at a height spanning three layers.
+        g.player.pos = [8.1, 100.65, 14.95];
+    }
+    g
+}
+fn run(restore: bool, boundary: bool) -> Vec<u8> {
+    let baseline = LIVE.load(Relaxed);
+    let mut g = hour_world(boundary);
     let initial = chests(&g);
     let before = [g.total(GRAIN), g.total(12)];
     let mut times = Vec::with_capacity(36000);
@@ -247,9 +255,13 @@ fn main() {
     if let Some(path) = args.get(1) {
         if matches!(
             path.as_str(),
-            "--room-hour" | "--packed-hour" | "--paced-hour"
+            "--room-hour" | "--packed-hour" | "--paced-hour" | "--bounds-hour"
         ) {
-            room_hour::hour(path != "--room-hour", path == "--paced-hour");
+            room_hour::hour(
+                matches!(path.as_str(), "--packed-hour" | "--paced-hour"),
+                path == "--paced-hour",
+                path == "--bounds-hour",
+            );
             return;
         }
         let mut g = start();
@@ -294,8 +306,8 @@ fn main() {
         }
         return;
     }
-    let a = run(false);
-    let b = run(true);
+    let a = run(false, false);
+    let b = run(true, false);
     assert!(a == b);
     println!("byte-identical after 60 minutes");
 }
