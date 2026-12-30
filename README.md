@@ -48,7 +48,7 @@ On a PSP go in USB storage mode, identify the internal **SS** volume with `lsblk
 | Invert vertical look | Pause, highlight LOOK SPEED and press △ |
 | Exit | START, up, × |
 
-In build mode, the yellow frame marks your target. In survival, the top left shows the material you are aiming at and how many you carry. The hotbar shows EQUIPPED when the selected pick or guard is in use. N counts spares, and TOOL and DEF show the remaining durability. The green frame shows where R will place the selected block or cart. Carts go above the rail even when you aim from the side. If the spot is blocked, your stack is empty or you need a different surface, look for a hint above the hotbar.
+In build mode, the yellow frame marks your target. In survival, the top left shows the material you are aiming at and how many you carry. The hotbar shows EQUIPPED when the selected pick or guard is in use. N counts spares, and TOOL and DEF show the remaining durability. The hit that breaks a guard still deals half damage, rounded up. When DEF reaches zero, select GUARD and press R to equip a spare. The green frame shows where R will place the selected block or cart. Carts go above the rail even when you aim from the side. If the spot is blocked, your stack is empty or you need a different surface, look for a hint above the hotbar.
 
 **Save manually before exiting.** In the pause menu select SAVE WORLD and press ×. If a fresh game would replace a saved world, SLOT IN USE asks for a second ×. Press START to cancel or use ← / → on the save row to select SAVE COPY. A copy requires an empty slot. Once SAVED AND VERIFIED appears, future saves go to that slot and the original stays intact.
 

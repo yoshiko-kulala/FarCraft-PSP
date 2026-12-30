@@ -26,21 +26,39 @@ def sfo(keys):
 
 class AutomationTest(unittest.TestCase):
     def test_equipped_pick_does_not_show_an_empty_slot_warning(self):
-        from check_demo import check_pick_stock
+        from check_demo import check_gear_stock
         frame = bytearray(480*272*3)
-        check_pick_stock(frame)
+        check_gear_stock(frame)
         for y in range(205, 224):
             pos = (y*480 + 326)*3
             frame[pos:pos+12] = bytes.fromhex("ffdc80")*4
-        check_pick_stock(frame, empty=True)
+        check_gear_stock(frame, empty=True)
         with self.assertRaisesRegex(ValueError, "warning"):
-            check_pick_stock(frame)
+            check_gear_stock(frame)
         frame[pos] = 0
         for expected in (True, False):
             with self.assertRaisesRegex(ValueError, "warning"):
-                check_pick_stock(frame, empty=expected)
+                check_gear_stock(frame, empty=expected)
         with self.assertRaisesRegex(ValueError, "incomplete"):
-            check_pick_stock(frame[:-1])
+            check_gear_stock(frame[:-1])
+
+    def test_guard_hud_after_landing_checks_health_action_and_empty_warning(self):
+        from check_demo import check_guard_pixels
+        frame = bytearray(480*272*3)
+        for y in range(201, 205):
+            pos = (y*480 + 20)*3
+            frame[pos:pos+192] = bytes.fromhex("f47975")*64
+        for i, char in enumerate("GUARD  R EQUIP"):
+            if char != " ":
+                pos = (241*480 + 248 + 8*i)*3
+                frame[pos:pos+3] = bytes.fromhex("ffffff")
+        check_guard_pixels(frame, 16, "EQUIP")
+        for hp, action in [(15, "EQUIP"), (17, "EQUIP"), (16, "EQUIPPED"), (16, "EMPTY")]:
+            with self.subTest(hp=hp, action=action), self.assertRaises(ValueError):
+                check_guard_pixels(frame, hp, action)
+        frame[(204*480 + 83)*3] = 0
+        with self.assertRaisesRegex(ValueError, "health bar"):
+            check_guard_pixels(frame, 16, "EQUIP")
 
     def test_ascent_button_spacing_and_capture_names(self):
         from check_demo import ascent_route

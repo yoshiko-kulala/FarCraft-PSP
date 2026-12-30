@@ -38,14 +38,48 @@ def check_placement_pixels(frame, stage):
     return total
 
 
-def check_pick_stock(frame, empty=False):
-    """Only show the warning after breaking the pick and before crafting another."""
+def check_gear_stock(frame, empty=False):
+    """Show the warning only when there is neither equipped gear nor a spare."""
     if len(frame) != 480 * 272 * 3:
         raise ValueError("incomplete equipment frame")
     stripe = bytes.fromhex("ffdc80") * 4
     rows = sum(frame.startswith(stripe, (480*y + 326)*3) for y in range(205, 224))
     if rows != (19 if empty else 0):
-        raise ValueError("wrong placement warning for current pick stock")
+        raise ValueError("wrong placement warning for current gear stock")
+
+
+def check_guard_pixels(frame, hp, action):
+    check_gear_stock(frame, empty=action == "EMPTY")
+    # Check the full HP stripe including the empty part. The text check only
+    # measures word spacing so it does not depend on copying a glyph set.
+    for y in range(201, 205):
+        for x in range(80):
+            red = frame.startswith(bytes.fromhex("f47975"), (480*y + 20 + x)*3)
+            if red != (x < 4 * hp):
+                raise ValueError(f"wrong guard health bar for HP {hp}")
+    label = {"EQUIPPED": "GUARD EQUIPPED", "EMPTY": "GUARD  EMPTY",
+             "EQUIP": "GUARD  R EQUIP"}[action]
+    for i, char in enumerate(label.ljust(15)):
+        ink = any(frame.startswith(bytes.fromhex("ffffff"), (480*y + 248 + 8*i + x)*3)
+                  for y in range(241, 249) for x in range(8))
+        if ink != (char != " "):
+            raise ValueError(f"wrong hotbar spacing for {label}")
+
+
+def verify_guard(folder, stock):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("FFmpeg missing, skipping guard pixel checks", flush=True)
+        return
+    spare = stock == "spare"
+    after = "EQUIPPED" if spare else "EMPTY"
+    for key, hp, action in [("worn", 20, "EQUIPPED"), ("broken", 16, "EQUIP" if spare else "EMPTY"),
+                            ("next", 16, after), ("landed", 12 if spare else 9, after)]:
+        png = folder / f"guard-{stock}-{key}.png"
+        frame = subprocess.check_output([ffmpeg, "-v", "error", "-i", png,
+                                         "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                         "-f", "rawvideo", "-"])
+        check_guard_pixels(frame, hp, action)
 
 
 def check_sorter_pixels(frame, jammed):
@@ -148,7 +182,7 @@ def ascent_route(script, buttons, screens, prefix):
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln", "sorting")
+               "foundry", "fauna", "yard", "wagon", "rescue", "flooded_camp", "kit", "guard", "copies", "ride", "archive", "workshop", "turnout", "placement", "recovery", "density", "chest", "warehouse", "kiln", "sorting")
     parser.add_argument("--group", choices=("all", *choices), action="append",
                         help="repeat to test several groups on the same PBP")
     islands = ("7", "73", "971", "3419", "8111", "54321")
@@ -681,6 +715,29 @@ def main():
             subprocess.run(probe + [str(path / "D.FCS")], cwd=ROOT, check=True)
             for name in ("C.FCS", "D.FCS"):
                 (path / name).unlink()
+        if "guard" in groups:
+            program = ["cargo", "run", "--quiet", "--locked", "--manifest-path",
+                       str(ROOT / "engine/Cargo.toml"), "--example", "guard", "--"]
+            for stock in ("spare", "empty"):
+                name = "guard-" + stock
+                root = Path(tmp) / name / "PSP"
+                base = root / "FARCRAFT_DEV"
+                base.mkdir(parents=True)
+                a, b = base / "A.FCS", base / "B.FCS"
+                subprocess.run([*program, "--write", stock, a], check=True)
+                initial = a.read_bytes()
+                run(name, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                           (4.3, CROSS), (4.6, CROSS), (9.1, START), (9.5, R), (10, L, 0.83),
+                           (12.6, R), (13.2, L, 0.83), (15.8, START), (16.1, DOWN), (16.4, DOWN),
+                           (16.7, DOWN), (17, CROSS), (17.9, START), (18.2, START),
+                           (18.5, UP), (18.8, CROSS)],
+                    [(9.85, name + "-worn"), (12.45, name + "-broken"), (13.05, name + "-next"),
+                     (15.65, name + "-landed"), (17.7, name + "-saved")], 21)
+                if a.read_bytes() != initial:
+                    raise ValueError("guard check overwrote the starting platform")
+                subprocess.run([*program, "--check", stock, b], check=True)
+                verify_guard(dest, stock)
+            root = Path(tmp) / "PSP"
         if "kit" in groups:
             path = root / "FARCRAFT_DEV"
             path.mkdir(exist_ok=True)
@@ -811,7 +868,7 @@ def main():
                         frame = subprocess.check_output([
                             ffmpeg, "-v", "error", "-i", dest / f"{name}-{stage}.png",
                             "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
-                        check_pick_stock(frame, empty=stage == "spent")
+                        check_gear_stock(frame, empty=stage == "spent")
                 else:
                     print("FFmpeg missing, skipping equipment pixel check", flush=True)
             root = Path(tmp) / "PSP"
