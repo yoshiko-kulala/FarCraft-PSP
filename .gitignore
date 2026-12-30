@@ -18,3 +18,5 @@ __pycache__/
 *.SFO
 *.log
 *.core
+# Local worlds and terrain overrides
+*.[Ff][Cc][SsTt]

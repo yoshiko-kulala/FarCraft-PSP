@@ -57,8 +57,9 @@ tools. This inventory covers the source repository. It is not a complete
 license bundle for a binary release.
 
 [FFmpeg](https://ffmpeg.org/legal.html) is an optional external tool for encoding local
-silent demo recordings. Licensing depends on its build options. The Ubuntu 24.04
-binary used for testing includes GPL components and is not distributed here.
+silent demo recordings and converting PNGs for the terrain preview.
+Licensing depends on its build options. The Ubuntu 24.04 binary used for testing
+includes GPL components and is not distributed here.
 
 ## Rendering research
 

@@ -122,6 +122,25 @@ unsafe fn open(create: bool, world: usize) -> Result<Store, Error> {
     Ok(s)
 }
 unsafe fn read(path: &CStr) -> Result<Option<Vec<u8>>, Error> {
+    read_bounded(path, save::MAX_BYTES)
+}
+
+#[cfg(feature = "local-tiles")]
+pub unsafe fn terrain_tiles(atlas: &mut [u8; farcraft::voxel::BYTES]) {
+    use farcraft::voxel::tiles;
+    if env!("PV_LINK") != "0" {
+        return;
+    }
+    let path = c"ms0:/PSP/FARCRAFT_PREVIEW/TERRAIN.FCT";
+    let status = match read_bounded(path, tiles::MAX_BYTES) {
+        Ok(None) => "FC TILES DEFAULT\n",
+        Ok(Some(data)) if tiles::apply(&data, atlas) => "FC TILES LOCAL\n",
+        _ => "FC TILES INVALID\n",
+    };
+    emit(status);
+}
+
+unsafe fn read_bounded(path: &CStr, limit: usize) -> Result<Option<Vec<u8>>, Error> {
     let fd = sceIoOpen(path.as_ptr().cast(), IoOpenFlags::RD_ONLY, 0);
     if fd.0 as u32 == 0x80010002 {
         // PPSSPP also reports file-not-found for an existing directory.
@@ -139,7 +158,7 @@ unsafe fn read(path: &CStr) -> Result<Option<Vec<u8>>, Error> {
         if n < 0 {
             return Err(Error::Io);
         }
-        if n > save::MAX_BYTES as i64 {
+        if n > limit as i64 {
             // An unreadable tag protects this slot but lets the other one load.
             return Ok(Some(Vec::new()));
         }

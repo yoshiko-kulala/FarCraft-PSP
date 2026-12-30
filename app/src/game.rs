@@ -1264,6 +1264,9 @@ pub unsafe fn run() {
     let t = Terrain::islands(env!("FC_SEED").parse().unwrap());
     let mut game = Game::new(t);
     let mut revision = None;
+    #[cfg(feature = "local-tiles")]
+    let mut scene = Scene::with_local_tiles();
+    #[cfg(not(feature = "local-tiles"))]
     let mut scene = Scene::new();
     sceCtrlSetSamplingMode(CtrlMode::Analog);
     ge::init(false);

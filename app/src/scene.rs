@@ -130,6 +130,13 @@ impl Scene {
         (stream.center, stream.stats.generated, h.updates, h.changes)
     }
 
+    #[cfg(feature = "local-tiles")]
+    pub unsafe fn with_local_tiles() -> Self {
+        let mut scene = Self::new();
+        crate::storage::terrain_tiles(&mut scene.pixels.0);
+        scene
+    }
+
     pub fn new() -> Self {
         let palette = core::array::from_fn(|i| 0xff000000 | (150 + i as u32 * 7) * 0x010101);
         const PIXELS: [u8; farcraft::voxel::BYTES] = farcraft::voxel::atlas();

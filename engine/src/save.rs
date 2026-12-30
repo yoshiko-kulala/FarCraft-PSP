@@ -60,7 +60,7 @@ impl Snapshot {
         g.selected = 4;
     }
 }
-fn crc(bytes: &[u8]) -> u32 {
+pub(crate) fn crc(bytes: &[u8]) -> u32 {
     const TABLE: [u32; 16] = {
         let mut table = [0; 16];
         let mut i = 0;

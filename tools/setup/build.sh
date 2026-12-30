@@ -162,6 +162,11 @@ if [[ $FC_RIPPLES != 0 ]]; then
     [[ $FC_RIPPLES == 1 && $FC_SHALLOWS == 4 && $target == ppsspp &&
        $FC_SCENE == play && $FC_TIMELINE == 1 && ${FC_WADE:-0} == 0 ]] || exit 2
 fi
+export FC_LOCAL_TILES=${FC_LOCAL_TILES:-0}
+if [[ $FC_LOCAL_TILES != 0 ]]; then
+    [[ $FC_LOCAL_TILES == 1 && $FC_SHALLOWS == 4 && $target == ppsspp &&
+       $FC_SCENE == play && $FC_TIMELINE == 1 && ${FC_WADE:-0} == 0 ]] || exit 2
+fi
 export FC_WADE=${FC_WADE:-0}
 [[ $FC_WADE =~ ^[01]$ ]] || exit 2
 if [[ $FC_SHALLOWS != 0 || $FC_WADE == 1 ]]; then
@@ -329,6 +334,10 @@ else
                 if [[ $FC_RIPPLES == 1 ]]; then
                     features+=(--features ripples)
                     out=$out-ripples
+                fi
+                if [[ $FC_LOCAL_TILES == 1 ]]; then
+                    features+=(--features local-tiles)
+                    out=$out-tiles
                 fi
                 mkdir -p "$out"
             fi

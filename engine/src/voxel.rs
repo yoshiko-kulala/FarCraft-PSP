@@ -1,6 +1,7 @@
 //! Palette in ABGR word order. 0 denotes air.
 #[cfg(feature = "equipment")]
 mod equipment;
+pub mod tiles;
 pub const HEIGHT: usize = if cfg!(feature = "equipment") {
     256
 } else {
