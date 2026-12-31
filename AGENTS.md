@@ -84,3 +84,5 @@
 全水源の回収規則を変える試験では [バケツを持たない水路](docs/benchmarks/experiments.md#バケツのない水路を土で止める)の止水と回収を両方試す。`check_intake.py all --plug` と `check_intake.py all` で前後の保存と画面を確認し、[同じ水源への同時入力](docs/development/multiplayer.md#同じ水源をふさぐ操作と回収が重なる場合)を PC で確認する。
 
 貨車や移動体の保存を変更したら[満載と前世代への復旧](docs/benchmarks/experiments.md#貨車の積荷と水入りバケツの空き)を確認する。上限 64 と手持ち 999 を区別し、荷下ろし、回収、軌道、原本とコピーを調べる。共有の回収操作では[応答が届かないままの再参加](docs/development/multiplayer.md#水をくんだ結果が届く前に再参加する)も試す。
+
+車両、線路、通信の照準や L 長押しの変更後は [発車直後の線路](docs/development/multiplayer.md#車両が発車した直後の線路)を確認する。押した時点で実際に車両を狙っていたか、離すまで線路を掘らないか、押し直すと掘れるかを区別する。
