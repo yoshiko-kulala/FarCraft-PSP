@@ -1996,6 +1996,10 @@ fn partial_light_updates_match_every_vertex_after_seam_edits() {
         ([0, 85, 0], 0),
         ([-1, 85, 0], 0),
         ([0, 85, -1], 0),
+        ([-3, 79, -1], crate::fluid::LAVA),
+        ([-2, 79, -1], crate::fluid::MOLTEN),
+        ([-3, 79, -1], 0),
+        ([-2, 79, -1], 12),
     ] {
         assert!(g.modify(p, m));
         for (k, mask) in g.pending.drain(..) {

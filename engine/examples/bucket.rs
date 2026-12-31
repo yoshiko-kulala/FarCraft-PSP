@@ -228,10 +228,20 @@ fn main() {
     }
     let liquid = match args[0].as_str() {
         "water" => WATER,
-        "lava" => LAVA,
-        _ => panic!("select water or lava"),
+        "lava" | "roof-lava" => LAVA,
+        _ => panic!("select water, lava or roof-lava"),
     };
-    let original = save::encode(&channel(liquid), 1);
+    let mut g = channel(liquid);
+    if args[0] == "roof-lava" {
+        // Keep the camera and the input replay identical to the open
+        // channel. Cover both banks across the x=16 chunk boundary.
+        for x in 9..=21 {
+            for z in 4..=13 {
+                assert!(g.modify([x, 85, z], 3));
+            }
+        }
+    }
+    let original = save::encode(&g, 1);
     assert_eq!(original[4], 2);
     if args.len() == 4 && args[1] == "--backup" {
         let filled = replay(&original, liquid, false, 204, 75);

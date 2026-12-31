@@ -8,6 +8,9 @@ pub const LIMIT: i32 = 100_000_000;
 pub struct Terrain {
     pub seed: u32,
     pub islands: bool,
+    /// Lighting is a session rule. It is never stored in the world file.
+    #[cfg(feature = "lava-light")]
+    pub lava_light: bool,
 }
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Biome {
@@ -301,12 +304,16 @@ impl Terrain {
         Self {
             seed,
             islands: false,
+            #[cfg(feature = "lava-light")]
+            lava_light: false,
         }
     }
     pub const fn islands(seed: u32) -> Self {
         Self {
             seed,
             islands: true,
+            #[cfg(feature = "lava-light")]
+            lava_light: true,
         }
     }
     pub fn biome(self, x: i32, z: i32) -> Biome {

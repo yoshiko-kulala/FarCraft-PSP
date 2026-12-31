@@ -279,6 +279,23 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_quarry_placement(frames, True)
 
+    def test_lava_warms_both_banks_and_cools_after_filling_the_pail(self):
+        from check_demo import check_roof_lava
+        dry = bytes([50])*(480*272*3)
+        bright = bytearray(dry)
+        for x, y in ((120, 96), (205, 95), (360, 100), (308, 39)):
+            i = (480*y+x)*3
+            bright[i:i+54] = bytes([165])*54
+        check_roof_lava(bright, dry, True)
+        check_roof_lava(dry, dry, False)
+        for wet, empty, active in ((bright, dry, False), (dry, dry, True), (bright, bright, True),
+                                   (bright[:-1], dry, True), (bytes([255])*len(dry), dry, True)):
+            with self.assertRaises(ValueError):
+                check_roof_lava(wet, empty, active)
+        bright[(480*120+13)*3] = 230
+        with self.assertRaisesRegex(ValueError, "shore"):
+            check_roof_lava(bright, dry, True)
+
     def test_quarry_distinguishes_the_rendered_rock_from_the_target(self):
         from check_demo import quarry_frame
         frame = bytearray(480*272*3)
@@ -304,6 +321,14 @@ class AutomationTest(unittest.TestCase):
         for y in range(90, 110):
             fill(210, y, 60, "363f3e")
         self.assertEqual(quarry_frame(frame), (False, False, 0))
+        with self.assertRaises(ValueError):
+            quarry_frame(frame, lava_light=True)
+        for y in range(90, 110):
+            fill(210, y, 60, "4d3b4e")
+        self.assertEqual(quarry_frame(frame, lava_light=True), (True, False, 0))
+        for y in range(90, 110):
+            fill(210, y, 60, "534b42")
+        self.assertEqual(quarry_frame(frame, lava_light=True), (False, False, 0))
         for bad in (frame[:-3], bytearray(len(frame))):
             with self.assertRaises(ValueError):
                 quarry_frame(bad)

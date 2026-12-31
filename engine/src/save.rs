@@ -244,9 +244,10 @@ pub(crate) fn decode_for(v: &[u8], peers: Option<&[crate::edit::Cell]>) -> Resul
         return Err(Invalid);
     }
     let sequence = word(8);
-    let terrain = Terrain {
-        seed: word(12),
-        islands,
+    let terrain = if islands {
+        Terrain::islands(word(12))
+    } else {
+        Terrain::classic(word(12))
     };
     let f = |i| f32::from_bits(word(i));
     let p = Player {

@@ -21,6 +21,17 @@ END = "FC INTERVALS stable 1 0\n"
 
 
 class PlayTiming(unittest.TestCase):
+    def test_bucket_comparison_skips_crafting_and_reload(self):
+        rows = [dict(segment=k, buttons=b) for k, b in
+                ((1, 0), (2, 8), (3, 16384), (3, 512), (3, 512), (3, 0), (4, 8))]
+        for liquid in ("water", "lava", "roof-lava"):
+            self.assertEqual(focus(liquid+"-fill", rows), rows[2:6])
+            second = [rows[0]] + [dict(r, segment=r["segment"]-1) for r in rows[2:]]
+            self.assertEqual(focus(liquid+"-pour", second), second[1:5])
+            for bad in (rows[:-1], rows[:3]+rows[5:], rows[:4]+[rows[5]]+rows[4:]):
+                with self.assertRaises(ValueError):
+                    focus(liquid+"-fill", bad)
+
     def test_quarry_checks_presented_states_between_screenshots(self):
         from play_timing import quarry_delays
         rows = [dict(tick=t, pending=0, center_miss=0, fallback=0, rejected=0,
@@ -32,6 +43,20 @@ class PlayTiming(unittest.TestCase):
                     [dict(r, center_miss=1) for r in rows]):
             with self.assertRaises(ValueError):
                 quarry_delays(bad)
+
+    def test_busy_lighting_requires_a_settled_quarry_reference(self):
+        from play_timing import quarry_delays
+        ref = [dict(tick=t, pending=0, center_miss=0, fallback=0, rejected=0,
+                    terrain_faces=101 + t//6 % 2) for t in range(18)]
+        lit = [dict(r, pending=1) for r in ref]
+        with self.assertRaises(ValueError):
+            quarry_delays(lit)
+        self.assertEqual(quarry_delays(lit, ref), [])
+        lit[8]["terrain_faces"] = 101
+        self.assertEqual(quarry_delays(lit, ref), [8])
+        for bad in (ref[1:], lit, [], ref[:-1], [dict(r, rejected=1) for r in ref]):
+            with self.assertRaises(ValueError):
+                quarry_delays(lit, bad)
 
     def test_machine_reuse_and_foundry_window(self):
         from play_timing import recall_counts

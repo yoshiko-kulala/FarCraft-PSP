@@ -1401,6 +1401,8 @@ pub(crate) unsafe fn overlay(
 mod pace;
 
 pub unsafe fn run() {
+    #[cfg(feature = "lava-light")]
+    crate::emit("FC LAVA LIGHT\n");
     #[cfg(feature = "play-prefix")]
     crate::emit("FC EDIT PREFIX\n");
     #[cfg(feature = "play-cycle")]

@@ -88,14 +88,26 @@ pub struct Field {
     origin: Option<(Terrain, Key)>,
     base: Cell,
 }
-pub fn lamps(e: &Edits, [a, b]: Key, mut visit: impl FnMut(Cell)) {
+// All active emitters start at 15, keeping the multi-source queue FIFO.
+// The same predicate must cover the grid, slow path and source removal.
+impl Terrain {
+    pub(crate) fn emits(self, material: u8) -> bool {
+        #[cfg(feature = "lava-light")]
+        if self.lava_light && crate::fluid::hot(material) {
+            return true;
+        }
+        material == PEARL
+    }
+}
+
+pub fn lamps(t: Terrain, e: &Edits, [a, b]: Key, mut visit: impl FnMut(Cell)) {
     if e.0.is_empty() {
         return;
     }
     for x in a - 1..=a + 1 {
         for z in b - 1..=b + 1 {
             for v in e.region([x, z]) {
-                if v.material == PEARL {
+                if t.emits(v.material) {
                     visit(v.cell);
                 }
             }
@@ -135,7 +147,7 @@ impl Field {
         self.base = [a * 16 - 8, y - 8, b * 16 - 8];
         self.values.clear();
         self.todo.clear();
-        lamps(e, [a, b], |cell| {
+        lamps(t, e, [a, b], |cell| {
             if let Some(i) = self.index(cell) {
                 if self.values.is_empty() {
                     self.values.resize(32768, 0);
@@ -171,7 +183,7 @@ impl Field {
                         }
                         if let Some(j) = self.index(c.cell) {
                             self.values[j] = match c.material {
-                                PEARL => 15,
+                                m if t.emits(m) => 15,
                                 0 | 5 | 62 => OPEN,
                                 _ => CLOSED,
                             };
@@ -312,6 +324,30 @@ fn roof_occlusion_and_seam_removal() {
 }
 
 #[test]
+fn lava_and_molten_streams_share_the_seven_step_flood() {
+    use crate::fluid::{LAVA, MOLTEN};
+    let t = Terrain::islands(7);
+    let mut edits = Edits::default();
+    let mut light = Field::default();
+    let level = |v| if cfg!(feature = "lava-light") { v } else { 0 };
+    for x in -1..=7 {
+        assert!(edits.set(t, [x, 84, -1], 3));
+    }
+    // The sample crosses a chunk boundary and a vertical section boundary.
+    for material in [LAVA, MOLTEN] {
+        assert!(edits.set(t, [-1, 79, -1], material));
+        for x in -1..=6 {
+            assert_eq!(
+                light.amount(t, &edits, [x, 80, -1], 0),
+                level(15u8.saturating_sub(2 * (x + 2) as u8))
+            );
+        }
+        assert!(edits.set(t, [-1, 79, -1], 12));
+        assert_eq!(light.amount(t, &edits, [0, 80, -1], 0), 0);
+    }
+}
+
+#[test]
 fn cached_lighting_matches_every_cell_across_seams_and_seed_changes() {
     let mut direct = Field::default();
     let mut cached = Field::default();
@@ -331,6 +367,8 @@ fn cached_lighting_matches_every_cell_across_seams_and_seed_changes() {
                         2 => 5,
                         3 => 62,
                         4 => 0,
+                        5 => crate::fluid::LAVA,
+                        6 => crate::fluid::MOLTEN,
                         _ => continue,
                     };
                     edits.set(t, cell, m);

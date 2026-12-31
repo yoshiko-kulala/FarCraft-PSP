@@ -214,6 +214,12 @@ if [[ $FC_SHORE == 1 ]]; then
        $FC_TIMELINE == 1 && $FC_RENDER == stable && $FC_LIGHTING == local &&
        $FC_WADE == 0 && $FC_WATER_RENEW == 0 && $FC_LOCAL_TILES == 0 ]] || exit 2
 fi
+FC_LAVA_LIGHT=${FC_LAVA_LIGHT:-0}
+if [[ $FC_LAVA_LIGHT != 0 ]]; then
+    [[ $FC_LAVA_LIGHT == 1 && $target == ppsspp && $language == rust &&
+       $FC_SCENE == play && $FC_TIMELINE == 1 && $FC_RENDER == stable &&
+       $FC_LIGHTING == local && $FC_SHORE == 0 && $FC_SHALLOWS == 0 && $FC_WADE == 0 ]] || exit 2
+fi
 export FC_SEA_REFILL=${FC_SEA_REFILL:-0}
 [[ $FC_SEA_REFILL =~ ^[01]$ ]] || exit 2
 if [[ $FC_SEA_REFILL == 1 ]]; then
@@ -381,6 +387,11 @@ else
         fi
         if [[ $FC_SCENE == play && $FC_TIMELINE == 1 ]]; then
             features+=(--features play-timing)
+            if [[ $FC_LAVA_LIGHT == 1 ]]; then
+                features+=(--features lava-light)
+                out=$ROOT/build/timing-ppsspp-lava-light
+                mkdir -p "$out"
+            fi
             if [[ $FC_SHALLOWS != 0 ]]; then
                 features+=(--features shallows)
                 out=$ROOT/build/timing-ppsspp-shallows-$FC_SHALLOWS

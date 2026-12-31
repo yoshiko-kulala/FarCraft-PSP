@@ -105,25 +105,43 @@ def save_play(dest, name, log, renderer, digest):
 WINDOWS = {"quarry": (2, 3), "archive": (2, 3), "foundry": (2, 3), "cutters": (2, 3), "workshop": (2, 3), "race-impact": (2, 3),
            "race": (3, 4), "race-resume": (2, 3), "race-best": (2, 2)}
 
+# The first launch opens the pack to make the pail, the second already
+# has the full pail selected. Compare only the interval containing R.
+for liquid in ("water", "lava", "roof-lava"):
+    WINDOWS[f"{liquid}-fill"] = (3, 4)
+    WINDOWS[f"{liquid}-pour"] = (2, 3)
+
 
 def focus(name, rows):
     segment, count = WINDOWS[name]
     if {r["segment"] for r in rows} != set(range(1, count + 1)):
         raise ValueError(f"unexpected menu transitions for {name}")
-    return [r for r in rows if r["segment"] == segment]
+    active = [r for r in rows if r["segment"] == segment]
+    if name.endswith(("-fill", "-pour")):
+        held = [i for i, r in enumerate(active) if r["buttons"] & 512]
+        if not held or held[-1] - held[0] + 1 != len(held):
+            raise ValueError("expected one held R in the bucket segment")
+    return active
 
 
-def quarry_delays(rows):
+def quarry_delays(rows, reference=None):
     """Check every presented view, including changes between screenshots."""
+    # A light-only variant may never drain the queue outside the camera.
+    # In that case require a clean run of the same geometry and time span.
+    if reference is not None:
+        if (not reference or not rows or quarry_delays(reference)
+                or (reference[0]["tick"], reference[-1]["tick"]) != (rows[0]["tick"], rows[-1]["tick"])):
+            raise ValueError("invalid quarry control")
     # The PC replay checks the alternation every six ticks. Learn the face
-    # counts from settled frames of this exact build, never the transition.
+    # counts from settled frames, never the transition.
     settled = [set(), set()]
     phases = set()
     for r in rows:
-        phase, age = divmod(r["tick"], 6)
-        phases.add(phase)
+        phases.add(r["tick"] // 6)
         if r["center_miss"] or r["fallback"] or r["rejected"]:
             raise ValueError("incomplete quarry geometry")
+    for r in rows if reference is None else reference:
+        phase, age = divmod(r["tick"], 6)
         if age >= 2 and not r["pending"]:
             settled[phase % 2].add(r["terrain_faces"])
     if (not phases or len(phases) != max(phases)-min(phases)+1

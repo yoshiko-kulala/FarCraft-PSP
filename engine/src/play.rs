@@ -334,12 +334,12 @@ impl Game {
             // path passes through this cell, consuming at least the
             // Manhattan distance to the closest source. Include the
             // previous source when removing a lamp.
-            let mut distance = if old == Some(crate::light::PEARL) {
+            let mut distance = if old.is_some_and(|v| self.terrain.emits(v)) {
                 0
             } else {
                 8
             };
-            crate::light::lamps(&self.edits, k, |p| {
+            crate::light::lamps(self.terrain, &self.edits, k, |p| {
                 let d = (x - p[0]).abs() + (y - p[1]).abs() + (z - p[2]).abs();
                 distance = distance.min(d);
             });
@@ -359,8 +359,8 @@ impl Game {
             }
         } else if self.terrain.islands {
             mask |= self.sky_below(cell);
-            let mut near = old == Some(crate::light::PEARL);
-            crate::light::lamps(&self.edits, crate::stream::key(x, z), |p| {
+            let mut near = old.is_some_and(|v| self.terrain.emits(v));
+            crate::light::lamps(self.terrain, &self.edits, crate::stream::key(x, z), |p| {
                 near |= (0..3).map(|i| (cell[i] - p[i]).abs()).sum::<i32>() <= 7;
             });
             if near {

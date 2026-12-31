@@ -180,6 +180,34 @@ mod tests {
         check(&mut g, NoField);
     }
 
+    #[cfg(feature = "lava-light")]
+    #[test]
+    fn cooling_lava_takes_away_the_light_but_keeps_irrigation() {
+        use crate::fluid::{LAVA, WATER};
+        let mut g = Game::new(Terrain::islands(8111));
+        g.sun_offset = crate::light::DAY / 2;
+        let seed = [-16, 71, 15];
+        let bed = below(seed);
+        assert!(g.modify(bed, FIELD));
+        assert!(g.modify(seed, SEED));
+        assert!(g.modify([-17, 70, 15], WATER));
+        g.cultivate(bed, g.sim.node(bed).unwrap());
+        assert_eq!(g.growth(seed), Growth::Dark);
+        let source = [-16, 72, 17];
+        assert!(g.modify(source, LAVA));
+        assert_eq!(g.growth(seed), Growth::Growing);
+        let state = save::encode(&g, 1);
+        save::decode(&state).unwrap().restore(&mut g);
+        assert_eq!(g.growth(seed), Growth::Growing);
+        assert!(g.modify(above(source), WATER));
+        g.fluid_update(source, g.sim.node(source).unwrap());
+        assert_eq!(g.block(source), 12);
+        assert_eq!(g.growth(seed), Growth::Dark);
+        let cooled = save::encode(&g, 2);
+        save::decode(&cooled).unwrap().restore(&mut g);
+        assert_eq!(g.growth(seed), Growth::Dark);
+    }
+
     #[test]
     fn harvester_inspection_matches_the_next_scheduled_action() {
         use HarvestState::*;

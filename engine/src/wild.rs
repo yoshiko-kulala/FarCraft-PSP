@@ -490,6 +490,39 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "lava-light")]
+    #[test]
+    fn natural_night_spawn_uses_the_same_lava_threshold_as_a_den() {
+        // First draw at tick 39000 is (+2,+4). Keep both kinds of floor
+        // at the same height and just move the light across its cutoff.
+        for (dx, level, spawn) in [(5, 5, false), (6, 3, true)] {
+            for den in [false, true] {
+                let mut g = Game::new(Terrain::islands(7));
+                g.ticks = 39_000;
+                g.sun_offset = 15_000;
+                g.player.pos = [8.5, 81., 8.5];
+                g.player.grounded = true;
+                assert!(g.modify([8, 80, 8], 3));
+                let p = [10, 80, 12];
+                assert!(g.modify(p, if den { DEN } else { 3 }));
+                assert!(g.modify([10 + dx, 81, 12], crate::fluid::LAVA));
+                assert_eq!(g.den_light(above(p)), level);
+                if den {
+                    let info = g.den_info(p).unwrap();
+                    assert_eq!(info.state == DenState::Ready, spawn);
+                    g.den(p);
+                } else {
+                    g.wildlife();
+                }
+                let found = g
+                    .sim
+                    .active(g.player.base)
+                    .any(|b| b.kind == KEEL && b.cell == above(p));
+                assert_eq!(found, spawn);
+            }
+        }
+    }
+
     #[test]
     fn raised_floor_keeps_nearby_ground_and_respects_host_distance() {
         let t = Terrain::islands(7);

@@ -655,6 +655,16 @@ fn main() {
     println!("byte-identical after 60 minutes");
 }
 
+// The recorded schedules below use the original PEARL-only room. Select
+// its lighting before preloading anything, even in an all-features test.
+#[cfg(all(test, feature = "lamp-prefix"))]
+fn original_lighting(_g: &mut Game) {
+    #[cfg(feature = "lava-light")]
+    {
+        _g.terrain.lava_light = false;
+    }
+}
+
 // Step the same island at the measured four-VBlank cadence. No GPU
 // instructions or wall-clock assumptions enter the reference geometry.
 #[cfg(feature = "lamp-prefix")]
@@ -666,6 +676,7 @@ fn tower_replacements_reach_the_renderer_during_production() {
     let data = save::encode(&g, 1);
     save::decode(&data).unwrap().restore(&mut g);
     g.paused = false;
+    original_lighting(&mut g);
     let fresh = |game: &Game| {
         let mut s = Stream::new(game.terrain, 1, DETAIL_LIMIT);
         #[cfg(feature = "spans")]
@@ -732,6 +743,7 @@ fn several_cutters_make_progress_while_both_shafts_collect() {
             let data = save::encode(&g, 1);
             save::decode(&data).unwrap().restore(&mut g);
             g.paused = false;
+            original_lighting(&mut g);
             let fresh = |game: &Game| {
                 let mut s = Stream::new(game.terrain, 1, DETAIL_LIMIT);
                 s.focus(game.player.base, [-0.56, -0.82], [0.; 2]);
@@ -917,6 +929,7 @@ fn grouped_edits(yield_after_build: bool) {
     let data = save::encode(&g, 1);
     save::decode(&data).unwrap().restore(&mut g);
     g.paused = false;
+    original_lighting(&mut g);
     let fresh = |g: &Game| {
         let mut s = Stream::new(g.terrain, 1, DETAIL_LIMIT);
         s.focus(g.player.base, [0., -1.], [0.; 2]);
@@ -997,6 +1010,7 @@ fn first_return(retain: bool) {
     let data = save::encode(&g, 1);
     save::decode(&data).unwrap().restore(&mut g);
     g.paused = false;
+    original_lighting(&mut g);
     let center = g.player.base;
     let mut s = Stream::new(g.terrain, 6, DETAIL_LIMIT);
     s.allocation = Allocation::Spans;
@@ -1053,10 +1067,54 @@ fn first_return(retain: bool) {
     );
 }
 
+#[cfg(feature = "lava-light")]
+#[test]
+fn glowing_cutters_relight_and_clear_their_neighbors_after_reload() {
+    use farcraft::stream::{Stream, DETAIL_LIMIT};
+    let mut g = cutters();
+    let bytes = save::encode(&g, 1);
+    save::decode(&bytes).unwrap().restore(&mut g);
+    assert!(g.terrain.lava_light);
+    g.paused = false;
+    let fresh = |g: &Game| {
+        let mut s = Stream::new(g.terrain, 2, DETAIL_LIMIT);
+        s.focus([0, 0], [0., -1.], [0.; 2]);
+        s.preload_batch(&g.edits, usize::MAX, |_, _| {});
+        s
+    };
+    let mut s = fresh(&g);
+    for _ in 0..4 {
+        advance(&mut g, 6);
+        assert!(!g.pending.is_empty());
+        for (k, mask) in g.pending.drain(..) {
+            s.dirty_sections(k, mask);
+        }
+        s.focus([0, 0], [0., -1.], [0.; 2]);
+        for _ in 0..80 {
+            if s.pending() == 0 {
+                break;
+            }
+            s.step_with(&g.edits);
+        }
+        assert_eq!(s.pending(), 0);
+        let reference = fresh(&g);
+        for (a, b) in s.slots.iter().zip(reference.slots) {
+            assert_eq!(a.key, b.key);
+            assert!(
+                a.mesh.vertices == b.mesh.vertices,
+                "stale light in {:?}",
+                a.key
+            );
+            assert_eq!(a.rim, b.rim);
+        }
+    }
+    assert_eq!(s.stats.rejected, 0);
+}
+
 // The offline timing analysis needs the actual set of dirty keys at
 // every tick, including the first tick after a PPSSPP slot is restored.
 #[test]
-fn cutter_trace_changes_only_the_same_three_keys_every_six_ticks() {
+fn cutter_trace_changes_only_the_expected_keys_every_six_ticks() {
     let mut g = cutters();
     save::decode(&save::encode(&g, 1)).unwrap().restore(&mut g);
     g.paused = false;
@@ -1070,9 +1128,30 @@ fn cutter_trace_changes_only_the_same_three_keys_every_six_ticks() {
         if dt % 6 == 0 {
             cycles += 1;
             g.pending.sort_unstable();
-            assert_eq!(g.pending.len(), 3);
-            for (x, &(key, mask)) in g.pending.iter().enumerate() {
-                assert_eq!(key, [x as i32, 0], "tick {dt}");
+            // A changing obstacle next to each lava feed also changes
+            // light in the surrounding chunks when emission is enabled.
+            let expected: &[[i32; 2]] = if cfg!(feature = "lava-light") {
+                &[
+                    [-1, 0],
+                    [-1, 1],
+                    [0, 0],
+                    [0, 1],
+                    [1, 0],
+                    [1, 1],
+                    [2, 0],
+                    [2, 1],
+                ]
+            } else {
+                &[[0, 0], [1, 0], [2, 0]]
+            };
+            assert_eq!(
+                g.pending.len(),
+                expected.len(),
+                "tick {dt}: {:?}",
+                g.pending
+            );
+            for (&(key, mask), &target) in g.pending.iter().zip(expected) {
+                assert_eq!(key, target, "tick {dt}");
                 assert_ne!(mask, 0);
             }
             g.pending.clear();

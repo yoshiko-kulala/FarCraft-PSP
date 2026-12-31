@@ -236,7 +236,21 @@ def machine_accent(frame):
     return color.hex()
 
 
-def quarry_frame(frame):
+def check_roof_lava(wet, dry, lit):
+    """The bank, source and stream brighten together. The drained bed stays dark."""
+    if any(len(frame) != 480*272*3 for frame in (wet, dry)):
+        raise ValueError("incomplete lava channel")
+    low, high = (130, 250) if lit else (30, 100)
+    for x, y in ((120, 96), (205, 95), (360, 100), (308, 39)):
+        band = slice((480*y+x)*3, (480*y+x+18)*3, 3)
+        if not 30 < sum(dry[band])/18 < 90 or not low < sum(wet[band])/18 < high:
+            raise ValueError("wrong lava or bank light")
+    edge = (480*120+13)*3
+    if wet[edge:edge+54] != dry[edge:edge+54]:
+        raise ValueError("distant shore changed under lava light")
+
+
+def quarry_frame(frame, *, lava_light=False):
     """Separate the mesh from the outline and the mining bar above it."""
     if len(frame) != 480 * 272 * 3:
         raise ValueError("incomplete quarry frame")
@@ -247,9 +261,16 @@ def quarry_frame(frame):
 
     # A loaded basalt cube is purple, the exposed machine behind it is grey.
     pixels = b"".join(strip(210, y, 60) for y in range(90, 110))
-    purple = sum(b > g+18 for g, b in zip(pixels[1::3], pixels[2::3]))
-    grey = sum(g >= r+5 and abs(g-b) < 10 for r, g, b in zip(
-        pixels[::3], pixels[1::3], pixels[2::3]))
+    if lava_light:
+        # Warm basalt retains a blue and red excess over green. The lit
+        # machine instead has descending red, green and blue components.
+        triples = list(zip(pixels[::3], pixels[1::3], pixels[2::3]))
+        purple = sum(12 <= r-g <= 24 and 14 <= b-g <= 24 for r, g, b in triples)
+        grey = sum(1 <= r-g <= 15 and 1 <= g-b <= 20 for r, g, b in triples)
+    else:
+        purple = sum(b > g+18 for g, b in zip(pixels[1::3], pixels[2::3]))
+        grey = sum(g >= r+5 and abs(g-b) < 10 for r, g, b in zip(
+            pixels[::3], pixels[1::3], pixels[2::3]))
     if max(purple, grey) < 1100:
         raise ValueError("unrecognized quarry surface")
     outline = strip(190, 72, 100).count(bytes.fromhex("ffff87")) >= 95
@@ -285,7 +306,7 @@ def check_quarry_placement(frames, on_top):
                 raise ValueError("mining must show progress without a placement warning")
 
 
-def verify_quarry(folder, label, require_sync):
+def verify_quarry(folder, label, require_sync, *, lava_light=False):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         print("FFmpeg missing, skipping quarry pixel checks", flush=True)
@@ -299,7 +320,7 @@ def verify_quarry(folder, label, require_sync):
     if label != "quarry":
         check_quarry_placement([raw[i:i+size] for i in range(0, len(raw), size)], label == "quarry-top")
         return
-    rows = [quarry_frame(raw[i:i+size]) for i in range(0, len(raw), size)]
+    rows = [quarry_frame(raw[i:i+size], lava_light=lava_light) for i in range(0, len(raw), size)]
     switches = sum(a[1] != b[1] for a, b in zip(rows, rows[1:]))
     stale = sum(rock != aim for rock, aim, _ in rows)
     print("quarry switches", switches, "mesh mismatches", stale, "of", len(rows), flush=True)
@@ -513,12 +534,15 @@ def main():
                         help="limit --group shafts to specific islands")
     parser.add_argument("--edit-frames", action="store_true",
                         help="capture steps around edits in the archive or workshop")
-    parser.add_argument("--liquid", choices=("water", "lava"),
+    parser.add_argument("--liquid", choices=("water", "lava", "roof-lava"),
                         help="limit --group bucket to one pair of fill and pour launches")
+    parser.add_argument("--quarry-reference", type=Path, help="directory of the unlit stable quarry timing control")
+    parser.add_argument("--lava-light", action="store_true",
+                        help="compare lava emission in a PPSSPP timing build for bucket or quarry")
     parser.add_argument("--flow", action="store_true",
                         help="enable FLOW before loading bucket, refill, bend or elbow in the normal PBP")
     parser.add_argument("--time-play", action="store_true",
-                        help="record PPSSPP swap intervals in active play for race, archive, foundry, cutters, quarry or workshop")
+                        help="record PPSSPP swap intervals in active play for race, archive, foundry, cutters, quarry, bucket or workshop")
     modes = parser.add_mutually_exclusive_group()
     for mode in EDIT_PREVIEWS:
         modes.add_argument(f"--preview-{mode}", dest="preview", action="store_const", const=mode,
@@ -538,8 +562,8 @@ def main():
         groups = set(choices)
     if args.edit_frames and (not args.time_play or groups - {"archive", "workshop"}):
         parser.error("--edit-frames requires --time-play with archive or workshop")
-    if args.time_play and groups - {"race", "archive", "workshop", "foundry", "cutters", "quarry"}:
-        parser.error("--time-play requires --group race, archive, foundry, cutters, quarry or workshop")
+    if args.time_play and groups - {"race", "archive", "workshop", "foundry", "cutters", "quarry", "bucket"}:
+        parser.error("--time-play requires --group race, archive, foundry, cutters, quarry, bucket or workshop")
     lighting = os.environ.get("FC_LIGHTING")
     preview = args.preview or (lighting if lighting in EDIT_PREVIEWS else None)
     if preview and (args.preview_quads or lighting not in (None, preview)):
@@ -572,6 +596,13 @@ def main():
         folder = ROOT / "build/preview-ppsspp-auto-dense"
     if preview:
         folder = ROOT / (f"build/timing-ppsspp-{preview}" if args.time_play else f"build/preview-ppsspp-{preview}")
+    if bool(args.quarry_reference) != (args.lava_light and "quarry" in groups):
+        parser.error("a lit quarry comparison requires --quarry-reference from an unlit timing run")
+    if args.lava_light:
+        if (not args.time_play or groups - {"bucket", "quarry"} or preview
+                or args.preview_quads or lighting not in (None, "local")):
+            parser.error("--lava-light requires --time-play with bucket or quarry and local lighting")
+        folder = ROOT / "build/timing-ppsspp-lava-light"
     expect_prefix = (renderer == "stable" and not preview and lighting in (None, "local")
                      and os.environ.get("FC_EDIT_COPY", "prefix") == "prefix")
     isolated = args.preview_quads or args.time_play or preview is not None
@@ -592,6 +623,7 @@ def main():
                                env=dict(os.environ, FC_SCENE="play", FC_RENDER=renderer,
                                         FC_LIGHTING=preview or lighting or "local",
                                         FC_TIMELINE="1" if args.time_play else "0",
+                                        FC_LAVA_LIGHT=str(int(args.lava_light)),
                                         FC_MODE="baseline", FC_SEED="7"),
                                check=True, stdout=log, stderr=subprocess.STDOUT)
             else:
@@ -638,6 +670,8 @@ def main():
                 if not recalled and (name == "foundry" or name == "cutters" and preview in ("bank", "batch", "initial")):
                     raise ValueError("no mesh reuse during equipment operation")
                 print(name, "recalled", recalled, "of", generated, flush=True)
+            if trace.splitlines().count(b"FC LAVA LIGHT") != int(args.lava_light):
+                raise ValueError("wrong lava lighting mode")
             if trace.splitlines().count(b"FC EDIT PREFIX") != int(expect_prefix):
                 raise ValueError("unexpected edit copy policy")
             if (b"FC EDIT AUTO" in trace) != (edit_ms == "auto"):
@@ -703,9 +737,10 @@ def main():
                             raise ValueError("waterfall saves differ between display options")
                     verify_water_switch(dest, place)
             root = Path(tmp) / "PSP"
+        light_features = ["--features", "lava-light"] if args.lava_light else []
         if "bucket" in groups:
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
-                     str(ROOT / "engine/Cargo.toml"), "--example", "bucket", "--"]
+                     str(ROOT / "engine/Cargo.toml"), *light_features, "--example", "bucket", "--"]
             for liquid in ((args.liquid,) if args.liquid else ("water", "lava")):
                 root = Path(tmp) / liquid / "PSP"
                 base = root / save_folder
@@ -737,6 +772,9 @@ def main():
                 wet, dry, loaded, restored = [
                     (dest / f"{liquid}-{state}.png").read_bytes()
                     for state in ("fill-aim", "fill-end", "pour-before", "pour-end")]
+                if liquid == "roof-lava":
+                    check_roof_lava(water_rgb(dest / "roof-lava-fill-aim.png"),
+                                    water_rgb(dest / "roof-lava-fill-end.png"), args.lava_light)
                 moving = args.flow and liquid == "water"
                 if moving:
                     check_returned_water(water_rgb(dest / "water-fill-aim.png"),
@@ -879,10 +917,10 @@ def main():
         if args.tower_pack or groups & {"den", "unload", "rack", "machine", "quarry", "quarry_place"}:
             # build.sh can relink the same example with poll-depots while
             # PPSSPP is running. Keep the event-driven oracle independent.
-            target = ROOT / "engine/target/demo-events"
+            target = ROOT / ("engine/target/demo-lava" if args.lava_light else "engine/target/demo-events")
             subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
                             str(ROOT / "engine/Cargo.toml"), "--target-dir", target,
-                            "--example", "foundry"], cwd=ROOT, check=True)
+                            *light_features, "--example", "foundry"], cwd=ROOT, check=True)
             probe = target / "release/examples/foundry"
         quarry_cases = ["quarry"] if "quarry" in groups else []
         if "quarry_place" in groups:
@@ -911,11 +949,17 @@ def main():
             if case != "quarry":
                 check.append(case)
             subprocess.run(check, check=True)
-            verify_quarry(dest, label, expect_prefix)
+            verify_quarry(dest, label, expect_prefix, lava_light=args.lava_light)
             if args.time_play:
                 from play_timing import read_play, quarry_delays
                 rows, _ = read_play(dest, "quarry")
-                delayed = quarry_delays(rows)
+                reference = None
+                if args.quarry_reference:
+                    reference, meta = read_play(args.quarry_reference, "quarry")
+                    trace = (args.quarry_reference / "quarry.log").read_text()
+                    if meta["renderer"] != "stable" or "FC LAVA LIGHT" in trace:
+                        raise ValueError("expected stable quarry without lava lighting")
+                delayed = quarry_delays(rows, reference)
                 print("quarry delayed swaps", len(delayed), "of", len(rows), flush=True)
                 if expect_prefix and delayed:
                     raise ValueError(f"delayed mesh at tick {delayed[0]}")
