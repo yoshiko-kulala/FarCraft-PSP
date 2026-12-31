@@ -8,6 +8,12 @@
 
 各 Phase の表は到達点の記録。完了判定には個別の監査を使う。実機で [DEN の塔と満杯の箱の復旧](../benchmarks/foundry.md#実機で満杯の中央の箱を空ける)を確認。[DEN なしの地下の水路](../benchmarks/foundry.md#den-を使わない地下の水路)も PC 1 時間の連続と途中復元で 29 個、PPSSPP で落下途中から回収を確認。[PC 内 4 人の自然出現](../benchmarks/foundry.md#自然出現の塔を-4-人で-1-時間)でも同じ結果。[高床の 4 水路](../benchmarks/foundry.md#den-なしの高床と開放した水路)は PC 1 時間 30 個。実機通信は未検証。建築中に水底から浮上を続けられない問題を[修正して PC と PPSSPP で保存照合](../benchmarks/experiments.md#建築中の浮上)。[水中の色と水面の欠け](../benchmarks/experiments.md#浮上時に水面から遠景が見える問題)を改善。[水面の高さと傾斜](simulation.md#浅い流水の高さと地形の反映)、透過、[地形素材交換](terrain-tiles.md)は試験版のみ。既存の手続き生成は仮素材。長期の進行は設計段階。
 
+### 溶岩の光と造石機
+
+a52373c で[発光を試す構成](simulation.md#溶岩の明るさと暗所の判定)を追加。PC では自然出現、DEN、作物、固化と復元を確認。PPSSPP は計測版で[屋根のある水路](../benchmarks/experiments.md#屋根付き水路の溶岩光)と[二層の塔が動く造石機](../benchmarks/60fps.md#造石機で溶岩光の到達範囲を絞る)を比較した。404db66 は光の更新範囲を絞る別の計測版。発光時の平均 30.51 fps は同じ。更新待ちが残る画面は 135 → 90 枚。発光なしの 50.13 fps には届かず、通常版は従来の照明を維持。実機では未検証。
+
+Rust は通常 312 件、全機能 339 件、バケツと設備は通常 2 + 14 件、全機能 3 + 19 件。Python 185 件。光量計算の 2 構成は、範囲限定の一括ビルドが途中終了（143）したため再検査した。ライブラリはデバッグ版で発光 315 件、範囲限定 316 件。リリース版のバケツと設備は両方で 2 + 17 件。Phase 0 は PPSSPP で両言語を確認。ローカルの `results/reports/lava-light.html` は照準、明るさと交換時間の比較。`results/reports/gameplay-audit.html` は画像 254 枚と動画 71 本を含む。元の通常 PBP の水面設定と PPSSPP 計測版の溶岩光を区別する。[次の比較](backlog.md#溶岩光の次の比較)は光が変わる地形の再使用と色の飽和。
+
 ### 一人用の水面設定と給水路
 
 0484d3f の[通常 PBP](../benchmarks/experiments.md#通常版で浅瀬と滝を切り替える)で START → 下 2 回 → SELECT → START。初期値 BASIC、一人用で FLOW 4 M を選べる。PPSSPP で水位、左右の流れ、浅瀬、滝、曲がる水路、バケツ、復元、造石機を確認。[二人の海岸](multiplayer.md#一人用の水面設定と共有の海岸)では BASIC に戻り、退室後に設定が復帰。PC の Rust 通常 311 件、全機能 335 件、バケツ・搬送・浅瀬の example 24 件、Python 182 件。PPSSPP で Phase 0 の両言語を再検査。ローカルの `results/reports/shallow-water.html` に比較画像と 5 本の映像を収録。
@@ -155,10 +161,10 @@ a08bb88 の[地形素材](terrain-tiles.md)は 16×16 PNG を PC で T4 に変�
 | 12 | 描画品質改善 | 地形の 8 模様、頂点の遮蔽、遠景樹木と建築の略画、手前の補間。PC、PPSSPP、PSP go 29.38 fps。[設備の 15 模様](../benchmarks/experiments.md#倉庫の外観と貨物の追跡)は PC・PPSSPP 通常版 | 樹種は 14、空と霧は 15。遠景は最大 512 セル。水面の流れは 18 |
 | 13 | 建築・インベントリ | 9 枠、従来の 59 品目と[バケツ 3 種](save-format.md#バケツを含む-v3)、連続建築、方向、反転、v2 と v3 の持ち物。[密集した島の頂点共有と容量警告](../benchmarks/optimization-history.md#密集した島で遠景の容量を詳細地形に回す)、[容量不足後の再生成](../benchmarks/optimization-history.md#密集した島での旋回と再生成)、[設置枠と制限の表示](../benchmarks/experiments.md#設置枠と実際の設置先)。PC・PPSSPP 通常版 | [変更 65,026 件の再保存](../benchmarks/experiments.md#大規模な島への追加建築)を照合。[編集記録の移動](../benchmarks/optimization-history.md#編集記録の移動)は PPSSPP の大規模建築で 10 秒 59.94 fps。実機操作は未検証 |
 | 14 | ワールド生成 | 7 環境、砂漠の双峰、樹形、二層空洞、鉱脈。PC 54 km、PPSSPP 新規・復元 | 新生成器の実機負荷と余裕を評価 |
-| 15 | ライティング | 10 分周期、天空光、PEARL、地下の陰、局所伝播、時刻保存。PC、PPSSPP | [32 灯の作業場](../benchmarks/optimization-history.md#光源を並べた作業場)で PPSSPP 48.96 → 58.45 fps、通常版の保存を照合。[照明の連続編集](../benchmarks/optimization-history.md#pearl-を-20-回設置し-20-回撤去)は PPSSPP 10 秒で 51.95 → 59.94 fps。実機の夜間視認性と速度は未検証 |
+| 15 | ライティング | 10 分周期、天空光、PEARL、地下の陰、局所伝播、時刻保存。PC、PPSSPP。試験版で[溶岩の発光](simulation.md#溶岩の明るさと暗所の判定) | [32 灯の作業場](../benchmarks/optimization-history.md#光源を並べた作業場)で PPSSPP 48.96 → 58.45 fps、通常版の保存を照合。[照明の連続編集](../benchmarks/optimization-history.md#pearl-を-20-回設置し-20-回撤去)は PPSSPP 10 秒で 51.95 → 59.94 fps。実機の夜間視認性と速度は未検証 |
 | 16 | ワールド保存 | 3 枠各 2 世代、6 シード、新規作成と保護、再読込、[過積載の復旧](../benchmarks/experiments.md#積載上限を超えた世代の修復)、[空き枠へのコピー、置換確認、同じ世代の 2 記録の選択と保護](save-format.md#保存先の保護)。PC、PPSSPP。[同じ島を開き直す時間](../benchmarks/optimization-history.md#同じ島を読み直すときの地形再利用)を PPSSPP で 5 条件比較。[遠景も再利用](../benchmarks/optimization-history.md#同じ島の遠景を保持する)して同じ島で 0.150〜0.284 秒 | [片方の読み取りエラーと元の枠の保護](save-format.md#読めない世代からの保護)を PC・PPSSPP で検査。設備・生物・イベントは 28 で保存を確認。[読込後の追加](../benchmarks/optimization-history.md#読み込んだ島への最初の追加)で編集用の確保量を抑えた。[密集した 3 枠の切り替え](../benchmarks/experiments.md#密集した島の切り替えと空きメモリ)を計測版で 12 回、通常版で 6 回照合。実機の保存は対象外 |
 | 17 | 重力・物理 | 重力・支持・頭上停止・着地、予約と休止、[192 個が動く状態からの復元](../benchmarks/experiments.md#アイテムと落下ブロック)。PC、PPSSPP | 実機の高密度落下は未検証。1 回の描画でリスト容量を超える移動体は描画を省く |
-| 18 | 流体 | 水・溶岩、下降、水平伝播、消失、接触造石、流向。PC、PPSSPP | 流向はアイテムと生物に適用済み。自然の海は静水 |
+| 18 | 流体 | 水・溶岩、下降、水平伝播、消失、接触造石、流向。一人用で[浅瀬と滝](../benchmarks/experiments.md#通常版で浅瀬と滝を切り替える)を選択可。PC、PPSSPP | 流向はアイテムと生物に適用済み。自然の海は静水 |
 | 19 | 信号回路 | 信号 13 種、同時入力、遅延、記憶、検出、減衰。PC、PPSSPP | 全機器の実機手動操作は未検証 |
 | 20 | 可動ブロック | 押出・引戻・扉、上限、競合、プレイヤー移動。PC、PPSSPP | PC で境界を越える荷物と来訪者、乗員の頭に当たるストロークを検査。実機の多重動作は未検証 |
 | 21 | 鉄道 | 乗降、分岐、曲がり、坂、加速、検出、往復。PC、PPSSPP の通常操作で乗車・見回し・保存・再読込・降車。建築中と乗車中の[分岐案内](simulation.md#分岐案内)、乗用車と空車・積載貨車の描き分け、[荷下ろしと回収](simulation.md#車両の回収)、[64 個の受取に必要な空き](../benchmarks/experiments.md#荷下ろしと空車の回収) | [座席の不整合からの復帰](simulation.md#乗車時の衝突と保存)と[4 台での乗車同期](multiplayer.md#ホストが乗車している部屋)を検査。貨物の積み下ろしは 28 の往復輸送でも確認。乗車視点の補間は PC と PPSSPP で確認。[車外表示](simulation.md#外から見る車両)は PC と PPSSPP で確認。[ゲスト側の補間](multiplayer.md#ゲストから見た乗車中の移動)と[乗車中の再参加](multiplayer.md#乗車中に部屋を開き直す)も PC と PPSSPP で確認。実機の手動乗降は未検証 |

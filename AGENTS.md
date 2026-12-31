@@ -88,3 +88,5 @@
 車両、線路、通信の照準や L 長押しの変更後は [発車直後の線路](docs/development/multiplayer.md#車両が発車した直後の線路)を確認する。押した時点で実際に車両を狙っていたか、離すまで線路を掘らないか、押し直すと掘れるかを区別する。
 
 水面・カメラ設定の変更後は通常 PBP で [浅瀬と滝](docs/benchmarks/experiments.md#通常版で浅瀬と滝を切り替える)を確認する。`check_demo.py --group water_menu` と `--group water_cascade` で長押し、再切替と保存、`--group bucket --liquid water`、`--group bucket --liquid lava`、`--group refill`、`--group bend`、`--group elbow` はそれぞれ初期値と `--flow` で検査。[共同プレイ](docs/development/multiplayer.md#一人用の水面設定と共有の海岸)の入退室も隔離した PPSSPP で比較。実機の給水路は自己解放する専用試験に限り、通常 PBP の検証と区別する。
+
+照明、流体、出現条件の変更では[溶岩の明るさ](docs/development/simulation.md#溶岩の明るさと暗所の判定)も確認。PPSSPP と FFmpeg による[屋根と造石機の比較](docs/benchmarks/experiments.md#発光がある造石機の検査)は計測専用。通常版、Phase 0 や実機用 PRX に試験設定を引き継がない。PC の `cargo test --release --locked --manifest-path engine/Cargo.toml --lib --example bucket --example foundry --all-features` で従来の照明と発光ありの保存、搬送、地形更新を検査する。
