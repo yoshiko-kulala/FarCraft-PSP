@@ -12,8 +12,11 @@ import zlib
 
 from run_benchmark import LOCAL, ROOT, verify
 from play_timing import EDIT_PREVIEWS, check_preview, recall_counts
+from check_shallows import (
+    bank_frames, check_bend_bank, check_returned_water, check_water_menu, verify_water_switch, water_rgb,
+)
 
-START, UP, DOWN, CROSS, L, R = 8, 16, 64, 16384, 256, 512
+SELECT, START, UP, DOWN, CROSS, L, R = 1, 8, 16, 64, 16384, 256, 512
 
 
 def check_wagon_strip(raw, blocked):
@@ -497,7 +500,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 def main():
     parser = argparse.ArgumentParser()
     choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "first_bucket", "shafts", "replacement", "race",
-               "foundry", "fauna", "yard", "wagon", "wagon_pail", "wagon_full", "wagon_backup", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "rack", "quarry", "quarry_place", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "bend", "elbow", "bottleneck", "crowd", "refill", "bucket", "bucket_backup")
+               "foundry", "fauna", "yard", "wagon", "wagon_pail", "wagon_full", "wagon_backup", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "rack", "quarry", "quarry_place", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "bend", "elbow", "bottleneck", "crowd", "refill", "bucket", "bucket_backup", "water_menu", "water_cascade")
     packs = parser.add_mutually_exclusive_group()
     packs.add_argument("--natural-pack", action="store_true",
                        help="verify and export the night and day platforms and underground outlet")
@@ -510,6 +513,10 @@ def main():
                         help="limit --group shafts to specific islands")
     parser.add_argument("--edit-frames", action="store_true",
                         help="capture steps around edits in the archive or workshop")
+    parser.add_argument("--liquid", choices=("water", "lava"),
+                        help="limit --group bucket to one pair of fill and pour launches")
+    parser.add_argument("--flow", action="store_true",
+                        help="enable FLOW before loading bucket, refill, bend or elbow in the normal PBP")
     parser.add_argument("--time-play", action="store_true",
                         help="record PPSSPP swap intervals in active play for race, archive, foundry, cutters, quarry or workshop")
     modes = parser.add_mutually_exclusive_group()
@@ -568,6 +575,15 @@ def main():
     expect_prefix = (renderer == "stable" and not preview and lighting in (None, "local")
                      and os.environ.get("FC_EDIT_COPY", "prefix") == "prefix")
     isolated = args.preview_quads or args.time_play or preview is not None
+    if args.liquid and groups != {"bucket"}:
+        parser.error("--liquid requires --group bucket alone")
+    if args.flow and (isolated or not groups or groups - {"bucket", "refill", "bend", "elbow"}):
+        parser.error("--flow requires bucket, refill, bend or elbow in the normal PBP")
+    water_tests = {"water_menu", "water_cascade"}
+    if isolated:
+        if args.group and water_tests.intersection(args.group):
+            parser.error("the water switch is only in the normal PBP")
+        groups.difference_update(water_tests)
     save_folder = "FARCRAFT_PREVIEW" if isolated else "FARCRAFT_DEV"
     if args.reuse_pbp is None:
         with (dest / "build.log").open("wb") as log:
@@ -597,6 +613,12 @@ def main():
         root.mkdir()
 
         def run(name, buttons, screens, end, timeout=180):
+            if args.flow:
+                # Set the display option before loading the prepared island.
+                if buttons[2:4] != [(3.4, DOWN), (3.7, DOWN)]:
+                    raise ValueError("expected the LOOK SPEED row before loading")
+                buttons = buttons[:3] + [(3.55, SELECT)] + buttons[3:]
+                screens = [(3.675, name+"-setting"), *screens]
             keys = ",".join(f"{t}:{k}:{length[0] if length else 0.1}" for t, k, *length in buttons)
             captures = ",".join(f"{t}:{dest}/{label}.png" for t, label in screens)
             cmd = [LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software", f"--memstick={root.parent}",
@@ -607,6 +629,8 @@ def main():
             for _, label in screens:
                 if not (dest / f"{label}.png").is_file():
                     raise ValueError(f"missing capture {label}")
+            if args.flow:
+                check_water_menu(water_rgb(dest / (name+"-setting.png")), creative=True, flow=True)
             trace = (dest / f"{name}.log").read_bytes()
             check_preview(trace.decode(errors="replace"), preview or renderer)
             if preview:
@@ -631,10 +655,58 @@ def main():
                 raise ValueError("unexpected timing instrumentation")
             print(name, "ok", flush=True)
 
+        if groups & water_tests:
+            places = ["east", "west", "tank", "coast"] if "water_menu" in groups else []
+            if "water_cascade" in groups:
+                places.extend(("cascade-basic", "cascade"))
+            for variant in places:
+                name = "water-" + variant
+                place = variant.removesuffix("-basic")
+                control = variant == "cascade-basic"
+                root = Path(tmp) / name / "PSP"
+                base = root / save_folder
+                base.mkdir(parents=True)
+                first, second = base / "C.FCS", base / "D.FCS"
+                probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
+                         str(ROOT / "engine/Cargo.toml"), "--example", "shallows", "--", place, first]
+                subprocess.run(probe, cwd=ROOT, check=True)
+                original = first.read_bytes()
+                shots = dest / name
+                shots.mkdir()
+                # Basic -> flow -> basic without moving the player. Hold SELECT
+                # on the first toggle, then tap it once to switch back.
+                keys = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                        (4.3, 32), (4.6, CROSS), (4.9, CROSS), (8.4, START),
+                        (8.78, START), (9.08, DOWN), (9.38, DOWN), (9.72, SELECT, .35),
+                        (10.32, START), (14.42, START), (14.72, DOWN), (15.02, DOWN),
+                        (15.32, SELECT), (15.62, START), (15.92, START), (16.22, DOWN),
+                        (16.52, DOWN), (16.82, DOWN), (17.12, CROSS), (17.72, START),
+                        (18.02, START), (18.32, UP), (18.62, CROSS)]
+                if control:
+                    keys = [key for key in keys if key[1] != SELECT]
+                run(name, keys,
+                    [(8.66, name+"/before"), (9.64, name+"/basic"), (10.22, name+"/flow"),
+                     *((10.4+i/20, f"{name}/{i:03}") for i in range(80)),
+                     (15.24, name+"/held"), (15.54, name+"/off"), (15.84, name+"/after")], 20)
+                if first.read_bytes() != original or set(base.glob("*.FCS")) != {first, second}:
+                    raise ValueError("water settings changed the wrong generation")
+                ticks = struct.unpack_from("<I", second.read_bytes(), 60)[0] - struct.unpack_from("<I", original, 60)[0]
+                if not 260 <= ticks <= 290:
+                    raise ValueError("unexpected play time while changing the water setting")
+                idle = Path(tmp) / "idle.bin"
+                idle.write_bytes(bytes(ticks))
+                subprocess.run([*probe, second, idle], cwd=ROOT, check=True)
+                if not control:
+                    if place == "cascade":
+                        reference = Path(tmp) / "water-cascade-basic/PSP" / save_folder / "D.FCS"
+                        if reference.read_bytes() != second.read_bytes():
+                            raise ValueError("waterfall saves differ between display options")
+                    verify_water_switch(dest, place)
+            root = Path(tmp) / "PSP"
         if "bucket" in groups:
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
                      str(ROOT / "engine/Cargo.toml"), "--example", "bucket", "--"]
-            for liquid in ("water", "lava"):
+            for liquid in ((args.liquid,) if args.liquid else ("water", "lava")):
                 root = Path(tmp) / liquid / "PSP"
                 base = root / save_folder
                 base.mkdir(parents=True)
@@ -665,7 +737,11 @@ def main():
                 wet, dry, loaded, restored = [
                     (dest / f"{liquid}-{state}.png").read_bytes()
                     for state in ("fill-aim", "fill-end", "pour-before", "pour-end")]
-                if wet == dry or loaded != dry or restored != wet:
+                moving = args.flow and liquid == "water"
+                if moving:
+                    check_returned_water(water_rgb(dest / "water-fill-aim.png"),
+                                         water_rgb(dest / "water-pour-end.png"))
+                if wet == dry or loaded != dry or (not moving and restored != wet):
                     raise ValueError(f"{liquid} channel or bucket did not round trip")
             root = Path(tmp) / "PSP"
         for name in ("bend", "elbow", "bottleneck", "crowd"):
@@ -690,6 +766,8 @@ def main():
             if first.read_bytes() != original or set(base.glob("*.FCS")) != {first, second}:
                 raise ValueError(f"{name} save wrote outside its alternate generation")
             subprocess.run([*probe, first, second, dest / f"{name}.txt"], cwd=ROOT, check=True)
+            if name == "bend" and not isolated and shutil.which("ffmpeg"):
+                check_bend_bank(bank_frames(dest, "bend-%03d.png"))
             root = Path(tmp) / "PSP"
         if "refill" in groups:
             root = Path(tmp) / "refill/PSP"
@@ -719,7 +797,9 @@ def main():
             wet, dry, loaded, restored = [
                 (dest / (name+".png")).read_bytes()
                 for name in ("drain-before", "drain-end", "refill-before", "refill-end")]
-            if wet == dry or loaded != dry or restored != wet:
+            if args.flow:
+                check_returned_water(water_rgb(dest / "drain-before.png"), water_rgb(dest / "refill-end.png"))
+            if wet == dry or loaded != dry or (not args.flow and restored != wet):
                 raise ValueError("loaded channel or refill differs from the original view")
             root = Path(tmp) / "PSP"
         for location in ("archive", "workshop"):

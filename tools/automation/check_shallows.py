@@ -274,9 +274,9 @@ def check_surface(samples, place):
     print(place, "changed red samples", delta, flush=True)
 
 
-def bank_frames(folder):
+def bank_frames(folder, pattern="%03d.png"):
     raw = subprocess.check_output([
-        "ffmpeg", "-v", "error", "-i", folder / "%03d.png", "-vf", "crop=480:272:0:0",
+        "ffmpeg", "-v", "error", "-i", folder / pattern, "-vf", "crop=480:272:0:0",
         "-pix_fmt", "rgb24", "-f", "rawvideo", "-"
     ], timeout=30)
     size = 480 * 272 * 3
@@ -375,22 +375,103 @@ def cascade_shift(frames):
     return errors[0][1]
 
 
-def check_cascade(still, animated):
+def check_cascade(still, animated, *, outlet_visible=False):
     if len(still) != 80 or len(animated) != 80:
-        raise ValueError("incomplete cascade capture")
+        raise ValueError("missing cascade samples")
     for a, b in zip(still, animated):
-        # Only the projected wall (including the target outline) can change.
-        if (a[:(480*51+197)*3] != b[:(480*51+197)*3]
-                or a[(480*215+284)*3:] != b[(480*215+284)*3:]):
-            raise ValueError("moving sky or HUD")
-        for y in range(51, 215):
-            outside = slice((480*y+284)*3, (480*(y+1)+197)*3)
-            if a[outside] != b[outside]:
-                raise ValueError("changes outside cascade")
+        if len(a) != 480*272*3 or len(b) != len(a):
+            raise ValueError("incomplete cascade frame")
+        for y in range(272):
+            # The wall ends at the white target outline. The lower outlet
+            # widens until it meets the inventory hint on row 205.
+            row = y*1440
+            left, right = (197, 284) if 51 <= y <= 215 else (0, 0)
+            if outlet_visible and 200 <= y <= 215:
+                end = 396 + (y-200)*4 if y < 205 else 326
+                outlet = slice(row + 285*3, row + end*3)
+                source, bed = a[outlet], b[outlet]
+                if (a[row+284*3:row+285*3] != b[row+284*3:row+285*3]
+                        or not all(blue > green > red for red, green, blue in
+                                   zip(source[::3], source[1::3], source[2::3]))
+                        or source == bed):
+                    raise ValueError("outlet or target outline missing")
+                right = end
+            if (a[row:row+left*3] != b[row:row+left*3]
+                    or a[row+right*3:row+1440] != b[row+right*3:row+1440]):
+                raise ValueError("change outside the waterfall and its outlet")
     shift = cascade_shift(animated)
     if cascade_shift(still) != 0 or not 8 <= shift <= 12:
         raise ValueError("wrong cascade motion")
     return shift
+
+
+def water_rgb(path):
+    return subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", path, "-vf", "crop=480:272:0:0",
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=30)
+
+
+def check_water_menu(frame, creative, *, flow):
+    if len(frame) != 480*272*3:
+        raise ValueError("incomplete camera menu")
+    # The R shortcut is valid only in creative play. Check the white glyphs,
+    # excluding the left menu and the animated water beyond its panel.
+    def ink(y, start=252):
+        return sum(frame[3*(480*v+start):3*(480*v+424)].count(b"\xff\xff\xff")
+                   for v in range(y, y+10))
+    if (ink(100) > 20) != creative or any(ink(y) <= 20 for y in (67, 82, 122, 137, 152)):
+        raise ValueError("missing water guide or wrong day/night shortcut")
+    # FLOW includes "4 M" to the right of the BASIC label.
+    if (ink(122, 380) > 20) != flow:
+        raise ValueError("wrong water effect selected")
+
+
+def check_returned_water(wet, restored):
+    # Only the stream to the right of the selected source changes phase.
+    if len(wet) != 480*272*3 or len(restored) != len(wet):
+        raise ValueError("incomplete channel capture")
+    for y in range(272):
+        length = 280 if 60 <= y < 170 else 480
+        span = slice(1440*y, 1440*y + length*3)
+        if wet[span] != restored[span]:
+            raise ValueError("source, bank or HUD changed after returning the water")
+    i = (480*110+230)*3
+    r, g, b = wet[i:i+3]
+    if r < 85 or b-g <= 16 or g-r <= 17:
+        raise ValueError("missing or opaque water source")
+
+
+def verify_water_switch(dest, place):
+    shots = dest / ("water-" + place)
+
+    def read(key):
+        return water_rgb(shots / (key + ".png"))
+
+    # Clouds can cross the margins of a paused scene. Check the settings
+    # panel itself, then compare the full views at matching times below.
+    def panel(frame):
+        return b"".join(frame[(y*480+236)*3:(y*480+448)*3] for y in range(34, 200))
+
+    before, after = read("before"), read("after")
+    basic, off, flow, held = map(read, ("basic", "off", "flow", "held"))
+    if panel(basic) != panel(off) or panel(flow) != panel(held) or panel(basic) == panel(flow):
+        raise ValueError("water setting did not round trip")
+    creative = place in ("tank", "coast")
+    check_water_menu(basic, creative, flow=False)
+    check_water_menu(flow, creative, flow=True)
+    frames = bank_frames(shots)
+    if place == "cascade":
+        control = dest / "water-cascade-basic"
+        for key, values in (("before", before), ("after", after)):
+            if values != water_rgb(control / (key + ".png")):
+                raise ValueError("waterfall did not return to BASIC")
+        print("cascade shift", check_cascade(bank_frames(control), frames, outlet_visible=True), flush=True)
+    elif before != after:
+        raise ValueError(f"restoring BASIC changed the view in {place}")
+    elif place in ("east", "west"):
+        check_slope([before], frames, place)
+    elif len(set(frames)) != 1 or frames[0] == before:
+        raise ValueError("still water did not change or acquired a current")
 
 
 def check_bend_bank(frames):

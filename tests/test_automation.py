@@ -600,6 +600,16 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_wagon_frames(b"".join(frames))
 
+    def test_flow_must_be_local_to_solo_play(self):
+        from check_adhoc import check_shore_water
+        basic = bytes((66, 152, 191))*(480*272)
+        clear = bytes((111, 162, 181))*(480*272)
+        check_shore_water(basic, basic, False)
+        check_shore_water(clear, basic, True)
+        for a, b in ((basic, basic), (clear, clear), (clear, b""), (bytes([255])*len(clear), basic)):
+            with self.assertRaises(ValueError):
+                check_shore_water(a, b, True)
+
     def test_team_shore_icons_and_guest_progress_must_agree_on_who_won(self):
         from check_adhoc import check_shore_frames
         base = bytearray(480*272*3)

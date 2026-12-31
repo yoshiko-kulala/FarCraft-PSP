@@ -594,6 +594,23 @@ def check_shore_frames(raw, host, first):
         raise ValueError("unexpected guest WATER count")
 
 
+def check_shore_water(solo, shared, flow):
+    # Before either player collects the source, check the shallow sand
+    # below the reticle. In BASIC each texel is blue, even in solo play.
+    def shallow(frame):
+        if len(frame) != 480*272*3:
+            raise ValueError("incomplete shoreline")
+        red = [frame[(y*480+x)*3] for y in range(178, 208) for x in range(234, 258)]
+        if min(red) >= 90 and sum(red) < 160*len(red):
+            return True
+        if min(red) >= 50 and max(red) <= 80:
+            return False
+        raise ValueError("unexpected shoreline")
+
+    if shallow(solo) != flow or shallow(shared):
+        raise ValueError("water effects did not switch on room entry")
+
+
 def verify_team_shore(dest, first):
     for role in ("host", "guest"):
         raw = subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
@@ -760,6 +777,8 @@ def main():
                         help="travel far enough to leave a stationary guest behind")
     parser.add_argument("--cart-rejoin", action="store_true",
                         help="close and reopen the host room during a two-player ride")
+    parser.add_argument("--shore-water", choices=("basic", "flow"),
+                        help="set the host water display before entering a shared shore island")
     parser.add_argument("--shore-leave", action="store_true",
                         help="exit --team-shore after collection and wait for the host to recover the slot")
     parser.add_argument("--rack-leave", action="store_true",
@@ -846,6 +865,9 @@ def main():
         folder += "-rows"
     if options.stride:
         folder += "-stride"
+    if options.shore_water and (not options.team_shore or folder != "demo-ppsspp"
+                               or options.legacy_peer or options.auto_peer):
+        parser.error("--shore-water requires --team-shore with two normal PBPs")
     pbp = ROOT / "build" / folder / "EBOOT.PBP"
     if not pbp.is_file():
         parser.error(f"build {folder} first")
@@ -1012,6 +1034,11 @@ def main():
                     elif options.team_mining:
                         moments = [17.85, 18.67, 19.5, 20.55, 21.5, 23, 26]
                     screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
+                if options.shore_water and role == "host":
+                    if options.shore_water == "flow":
+                        # Select FLOW in the camera menu, then load the island as usual.
+                        keys = keys.replace("3.4:64:0.1,", "3.4:64:0.1,3.55:1:0.1,", 1)
+                    screens += f",3.675:{dest}/initial.png,8.66:{dest}/solo.png,25:{dest}/returned.png"
                 if options.team_wagon and role == "guest":
                     screens += "".join(f",{17.65+n/30:.4f}:{dest}/wagon-{n:03}.png" for n in range(60))
                 if options.team_shore:
@@ -1236,6 +1263,12 @@ def main():
             print("Loaded wagon crossed the guest's aim, track intact, no guest saves")
         elif options.team_shore:
             verify_team_shore(dest, options.team_shore)
+            if options.shore_water:
+                from check_shallows import check_water_menu, water_rgb
+                flow = options.shore_water == "flow"
+                check_water_menu(water_rgb(dest / "initial.png"), creative=True, flow=flow)
+                check_water_menu(water_rgb(dest / "returned.png"), creative=False, flow=flow)
+                check_shore_water(water_rgb(dest / "solo.png"), water_rgb(dest / "host-sea-00.png"), flow)
             print("One sea cell collected by", options.team_shore, "no guest saves")
         elif options.team_rack:
             verify_team_rack(dest)

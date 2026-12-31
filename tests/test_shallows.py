@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/automation"))
 from check_shallows import (
+    check_cascade, check_returned_water, check_water_menu,
     bank_shift, cascade_shift, check_bend_bank, check_drift_wall, check_hint_changes, check_refill, check_spring_hud, turn_inputs, water_row,
 )
 
@@ -15,6 +16,45 @@ def sample(step):
 
 
 class ShallowsTest(unittest.TestCase):
+    def test_camera_shortcut_is_for_creative_only(self):
+        frame = bytearray(480*272*3)
+        def write(y, x=252):
+            offset = (y*480+x)*3
+            frame[offset:offset+90] = b"\xff"*90
+
+        for row in (67, 82, 122, 137):
+            write(row)
+        with self.assertRaises(ValueError):
+            check_water_menu(frame, False, flow=False)
+        write(152)
+        check_water_menu(frame, False, flow=False)
+        with self.assertRaises(ValueError):
+            check_water_menu(frame, True, flow=False)
+        write(100)
+        check_water_menu(frame, True, flow=False)
+        with self.assertRaises(ValueError):
+            check_water_menu(frame, False, flow=False)
+        write(122, 380)
+        check_water_menu(frame, True, flow=True)
+        with self.assertRaisesRegex(ValueError, "wrong water effect"):
+            check_water_menu(frame, True, flow=False)
+
+    def test_refill_allows_a_new_current_phase_but_not_an_opaque_source(self):
+        wet = bytearray(480*272*3)
+        i = (110*480+230)*3
+        wet[i:i+3] = bytes((110, 166, 192))
+        other = wet.copy()
+        other[(110*480+351)*3] = 130
+        check_returned_water(wet, other)
+        for at in (i, (24*480+320)*3, (175*480+440)*3):
+            damaged = other.copy()
+            damaged[at] += 1
+            with self.assertRaises(ValueError):
+                check_returned_water(wet, damaged)
+        wet[i:i+3] = bytes((66, 155, 197))
+        with self.assertRaises(ValueError):
+            check_returned_water(wet, wet)
+
     def test_lower_bank_rejects_one_bright_pixel_and_short_captures(self):
         f = bytes([64, 96, 118]) * (480*272)
         frames = [f]*80
@@ -131,6 +171,22 @@ class ShallowsTest(unittest.TestCase):
             self.assertEqual(cascade_shift([frame(0), frame(motion)]), motion)
         with self.assertRaises(ValueError):
             cascade_shift([bytes(480*124*3)]*2)
+
+    def test_lower_outlet_preserves_the_outline_and_sky(self):
+        frame = bytearray(480*272*3)
+        for y in range(200, 216):
+            end = 396 + (y-200)*4 if y < 205 else 326
+            frame[(y*480+285)*3:(y*480+end)*3] = bytes((64, 152, 190))*(end-285)
+        moving = frame.copy()
+        for y in range(200, 216):
+            moving[(y*480+290)*3] = 110
+        with self.assertRaisesRegex(ValueError, "outside"):
+            check_cascade([frame]*80, [moving]*80)
+        for x, y, reason in ((284, 203, "outline"), (326, 205, "outside"), (411, 112, "outside")):
+            broken = moving.copy()
+            broken[(y*480+x)*3] = 255
+            with self.assertRaisesRegex(ValueError, reason):
+                check_cascade([frame]*80, [broken]*80, outlet_visible=True)
 
     def test_shore_hint_must_change_once_in_each_direction(self):
         frames = [b"walk"]*7 + [b"swim"]*62 + [b"walk"]*11
