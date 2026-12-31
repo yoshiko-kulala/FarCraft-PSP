@@ -736,3 +736,14 @@ unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --t
 ```
 
 FFmpeg を使用。検査は L 押下に近い画像 17 に貨車の案内があること、線路に戻ること、途中の採掘ゲージが出ないことも条件に含む。画面の抽出時刻から実機やネットワークでの入力遅延を推定しない。
+
+### 一人用の水面設定と共有の海岸
+
+通常 PBP 27ecc14b を PPSSPP 2 台で起動。島 8111。ホストが開始直後のカメラ設定で水面を選び、サバイバルの島を読み込んで入室。試験用の仮想ループバックだけで以下の手順を使う。BASIC と FLOW で入力を揃える。
+
+```sh
+unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --team-shore fill --shore-water basic --players 2 --delay-ms 12
+unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --team-shore fill --shore-water flow --players 2 --delay-ms 12
+```
+
+入室前に砂が透けて差が出る 13,252 画素を確認。入室中は BASIC に揃え、比較した各 40 枚はホスト同士、訪問者同士でそれぞれ一致。訪問者が L を保持した海水をホストが R で先にくむ。WATER 0、BUCKET 0、WATER PAIL 1。ホストの保存は両方とも 698 tick で PC と一致し、訪問者の保存なし。退出後に選択していた水面設定を確認。実機通信、別機種間の表示と FLOW のままの共同プレイは未検証。

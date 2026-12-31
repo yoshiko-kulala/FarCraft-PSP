@@ -86,3 +86,5 @@
 貨車や移動体の保存を変更したら[満載と前世代への復旧](docs/benchmarks/experiments.md#貨車の積荷と水入りバケツの空き)を確認する。上限 64 と手持ち 999 を区別し、荷下ろし、回収、軌道、原本とコピーを調べる。共有の回収操作では[応答が届かないままの再参加](docs/development/multiplayer.md#水をくんだ結果が届く前に再参加する)も試す。
 
 車両、線路、通信の照準や L 長押しの変更後は [発車直後の線路](docs/development/multiplayer.md#車両が発車した直後の線路)を確認する。押した時点で実際に車両を狙っていたか、離すまで線路を掘らないか、押し直すと掘れるかを区別する。
+
+水面・カメラ設定の変更後は通常 PBP で [浅瀬と滝](docs/benchmarks/experiments.md#通常版で浅瀬と滝を切り替える)を確認する。`check_demo.py --group water_menu` と `--group water_cascade` で長押し、再切替と保存、`--group bucket --liquid water`、`--group bucket --liquid lava`、`--group refill`、`--group bend`、`--group elbow` はそれぞれ初期値と `--flow` で検査。[共同プレイ](docs/development/multiplayer.md#一人用の水面設定と共有の海岸)の入退室も隔離した PPSSPP で比較。実機の給水路は自己解放する専用試験に限り、通常 PBP の検証と区別する。
