@@ -636,12 +636,21 @@ impl Scene {
                     }
                 }
                 if editing {
-                    #[cfg(any(feature = "tower-bank", feature = "play-bank"))]
-                    let again = (matches!(crate::RENDER, "sky-batch" | "sky-initial")
+                    #[cfg(any(
+                        feature = "tower-bank",
+                        feature = "play-bank",
+                        feature = "lava-batch"
+                    ))]
+                    let again = (cfg!(feature = "lava-batch")
+                        || matches!(crate::RENDER, "sky-batch" | "sky-initial")
                         || (cfg!(feature = "play-bank")
                             && matches!(env!("FC_LIGHTING"), "batch" | "initial")))
                         && stream.next_is_retired(edits);
-                    #[cfg(not(any(feature = "tower-bank", feature = "play-bank")))]
+                    #[cfg(not(any(
+                        feature = "tower-bank",
+                        feature = "play-bank",
+                        feature = "lava-batch"
+                    )))]
                     let again = false;
                     if !again {
                         break;

@@ -1924,6 +1924,19 @@ impl Horizon {
         }
         let old = self.last;
         self.last = Some(tag);
+        // A stationary edit can change the detail mesh and its lighting
+        // without changing any input to the coverage masks or skirts.
+        // Prove this for every publication since the last sync, including
+        // batches. Never bypass a pending guard, arrival or restored view.
+        #[cfg(feature = "static-rim")]
+        if !self.incremental
+            && self.deferred == 0
+            && old.is_some_and(|(center, n)| {
+                center == tag.0 && tag.1.wrapping_sub(n) <= u32::from(stream.unchanged_rims)
+            })
+        {
+            return;
+        }
         let center = stream.center;
         let anchor = center.map(|c| c.div_euclid(4));
         let r = self.radius;
@@ -2335,6 +2348,69 @@ fn vertical_cut_matches_each_section_including_grazing_planes() {
         }
     }
 }
+#[cfg(feature = "static-rim")]
+#[test]
+fn skip_only_unbroken_runs_of_stationary_edits_with_identical_rims() {
+    use crate::edit::Edits;
+    let t = Terrain::islands(7);
+    let center = [-3, -1];
+    let mut s = Stream::new(t, 1, 8 << 20);
+    let focus = |s: &mut Stream, k| s.focus(k, [0., 1.], [0.; 2]);
+    focus(&mut s, center);
+    let mut edits = Edits::default();
+    s.preload_batch(&edits, usize::MAX, |_, _| {});
+    let mut h = Horizon::new(512);
+    let check = |h: &mut Horizon, s: &Stream, refresh| {
+        let mut uploaded = false;
+        h.sync(s, |_| uploaded = true);
+        assert_eq!(uploaded, refresh);
+        let mut full = Horizon::new(512);
+        full.sync(s, |_| {});
+        assert_eq!(h.fallback, full.fallback);
+        assert_eq!(h.skirts, full.skirts);
+        assert_eq!(h.geometry, full.geometry);
+        let edges = |v: &Horizon| {
+            v.edges
+                .iter()
+                .map(|e| (e.x, e.z, e.end))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(edges(h), edges(&full));
+        for (a, b) in h.patches.iter().zip(&full.patches) {
+            assert_eq!((a.key, a.mask, a.heights), (b.key, b.mask, b.heights));
+        }
+    };
+    check(&mut h, &s, true);
+    let publish = |s: &mut Stream, edits: &mut Edits, x, m| {
+        assert!(edits.set(t, [x, 90, -9], m));
+        s.dirty(crate::stream::key(x, -9));
+        focus(s, center);
+        assert_eq!(s.preload_batch(edits, usize::MAX, |_, _| {}), 0);
+    };
+    for x in [-58, -42, -26] {
+        publish(&mut s, &mut edits, x, 12);
+    }
+    check(&mut h, &s, false);
+    // A later interior update in a batch must not hide the earlier edge.
+    // Recolour at the same height before removing the edge entirely.
+    for material in [3, 5, 0] {
+        publish(&mut s, &mut edits, -64, material);
+        publish(&mut s, &mut edits, -42, material);
+        check(&mut h, &s, true);
+    }
+    focus(&mut s, [-2, -1]);
+    focus(&mut s, center);
+    check(&mut h, &s, true);
+    assert!(h.fallback > 0);
+    s.preload_batch(&edits, usize::MAX, |_, _| {});
+    publish(&mut s, &mut edits, -42, 12);
+    check(&mut h, &s, true);
+    assert_eq!(h.fallback, 0);
+    publish(&mut s, &mut edits, -42, 0);
+    assert!(h.retain_standard(&s));
+    check(&mut h, &s, true);
+}
+
 #[test]
 fn retained_horizon_rebuilds_masks_and_rims_even_when_counters_match() {
     let t = Terrain::islands(7);

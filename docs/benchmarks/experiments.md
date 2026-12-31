@@ -2011,3 +2011,20 @@ python3 tools/automation/check_demo.py --time-play --group quarry --lava-bounds 
 PC の畑の初回試験ではプレイヤーの位置を変更せずに基準チャンクだけを畑に移したため、保存の読込時に不正データを検出した。通常の初期位置を保って再検査し、冷却前後で復元できた。保存の検査条件は維持した。
 
 PC の造石機 3 台は 300 tick で 50 回更新する。最初の試験は発光で更新範囲が広がり、従来の 3 チャンクだけという想定に失敗。3 台の座標に加え、従来の発光では 5 チャンク、上下左右の到達範囲を絞る方式では 4 チャンクが更新対象。各方式でキーの集合を毎回照合する。従来の計測条件でメッシュを再利用する 4 件も発光ありでは処理数が変わった。元の実機試験に合わせた照明条件を再現し、発光ありの試験を独立させた。発光ありは読込後に 6 tick ずつ進め、更新が終わるたびに周囲 25 チャンクの頂点と境界を新しい全体メッシュと比較。
+
+### 造石機で追加の画面交換を調べる
+
+[溶岩光の測定](60fps.md#光のある造石機で三つの地形を再利用)。PPSSPP の計測版専用。既存の操作を変えないと最終 tick が速い方式だけ 17,724 になった。先に終了する対照との比較は正しく拒否された。対照のポーズを 1 VBlank 遅くしても、次のフレームで 17,725 まで進んで一致しない。そこで速い方式でポーズを 1 VBlank 早めた追試を別途行う。島を開く時刻、採掘入力、撮影時刻は変えない。
+
+```sh
+python3 tools/automation/check_demo.py --time-play --group quarry
+# REF は直前の出力先。spare は同じ時刻で終了する。
+python3 tools/automation/check_demo.py --time-play --group quarry --quarry-reference "$REF" --lava-reuse spare
+# bank、batch、rim それぞれで実行。SHORT と SHA は一つ目の結果の出力先と PBP 行の値。
+python3 tools/automation/check_demo.py --time-play --group quarry --quarry-reference "$REF" --lava-reuse rim --quarry-early-pause
+python3 tools/automation/check_demo.py --time-play --group quarry --quarry-reference "$REF" --lava-reuse rim --quarry-aligned "$SHORT" --reuse-pbp "$SHA"
+```
+
+対照と追試は 17,449〜17,723 tick。275 tick で 45 回の切替、11,850 B。通常時刻の 3 方式は 276 tick で 46 回の切替、11,840 B。各保存をその時刻の PC と全体照合。上限 999 の両側の箱に対し、中央だけ 29。追加の交換を確認する際は同じ PBP の追試でログが全項目一致することを要求する。最後の 1 tick は対照の 2 種の確定面数（21,533 と 21,530）と突き合わせ、さらに本試験内でも 6 tick 周期の全交換を検査。時刻違いを一括で許容したり、最後の 1 枚を落としたりしない。
+
+各 120 枚の 30 Hz 抽出で 40 回の切替。黄色の照準、BASALT FULL と FLOW NO DROP を見比べた。照準と面の不一致は 0。溶岩の流れる方向は静止した模様だけでは判断しにくい。

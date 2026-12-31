@@ -36,6 +36,25 @@ def recall_counts(text):
     return hits, generated
 
 
+LAVA_REUSE = ("spare", "bank", "batch", "rim")
+
+
+def lava_reuse(trace, expected):
+    """Read final-stream counters, separately from per-swap samples."""
+    lines = trace.splitlines()
+    data = [s.split()[3:] for s in lines if s.startswith("FC LAVA REUSE")]
+    if not data and expected is None:
+        return None
+    if (expected not in LAVA_REUSE or len(data) != 1 or len(data[0]) != 3
+            or data[0][0] != expected or lines.count("FC LAVA LIGHT") != 1
+            or lines.count("FC LAVA BOUNDS") != 1 or lines.count("FC EDIT PREFIX") != 1):
+        raise ValueError("unexpected lit mesh reuse mode")
+    peak, history = map(int, data[0][1:])
+    if not 0 < peak < 2**32 or not 0 <= history < 2**32:
+        raise ValueError("invalid lit mesh storage")
+    return (*recall_counts(trace), peak, history)
+
+
 def parse_play(text, renderer):
     rows = []
     end = None
@@ -149,6 +168,22 @@ def quarry_delays(rows, reference=None):
         raise ValueError("ambiguous quarry phases")
     return [r["tick"] for r in rows
             if r["terrain_faces"] not in settled[r["tick"] // 6 % 2]]
+
+
+def quarry_tail(rows, aligned, control):
+    """Check an extra swap against a second run ending on the exact control tick."""
+    if (not aligned or not control or len(rows) != len(aligned) + 1 or rows[:-1] != aligned
+            or rows[-1]["tick"] != aligned[-1]["tick"] + 1):
+        raise ValueError("expected identical prefix and exactly one extra tick")
+    if quarry_delays(aligned, control):
+        raise ValueError("delayed swap in aligned quarry")
+    # Use the same two settled counts even for a phase that starts on
+    # the final swap. Never use the unverified last frame as its own oracle.
+    face_counts = {r["tick"] // 6 % 2: r["terrain_faces"] for r in control}
+    last = rows[-1]
+    if last["terrain_faces"] != face_counts[last["tick"] // 6 % 2]:
+        raise ValueError("wrong geometry in final phase")
+    return quarry_delays(rows)
 
 
 def paired_views(left, right):

@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import zlib
 
 from run_benchmark import LOCAL, ROOT, verify
-from play_timing import EDIT_PREVIEWS, check_preview, recall_counts
+from play_timing import EDIT_PREVIEWS, LAVA_REUSE, check_preview, lava_reuse, recall_counts
 from check_shallows import (
     bank_frames, check_bend_bank, check_returned_water, check_water_menu, verify_water_switch, water_rgb,
 )
@@ -536,7 +536,13 @@ def main():
                         help="capture steps around edits in the archive or workshop")
     parser.add_argument("--liquid", choices=("water", "lava", "roof-lava"),
                         help="limit --group bucket to one pair of fill and pour launches")
+    parser.add_argument("--quarry-aligned", type=Path,
+                        help="verify one extra swap against the early-pause trace from this PBP")
+    parser.add_argument("--quarry-early-pause", action="store_true",
+                        help="press pause one blank earlier for a separate tick-aligned save comparison")
     parser.add_argument("--quarry-reference", type=Path, help="directory of the unlit stable quarry timing control")
+    parser.add_argument("--lava-reuse", choices=LAVA_REUSE,
+                        help="compare one spare, three spares, grouped publications and unchanged borders")
     parser.add_argument("--lava-bounds", action="store_true", help="limit lava relighting by Manhattan distance")
     parser.add_argument("--lava-light", action="store_true",
                         help="compare lava emission in a PPSSPP timing build for bucket or quarry")
@@ -597,16 +603,24 @@ def main():
         folder = ROOT / "build/preview-ppsspp-auto-dense"
     if preview:
         folder = ROOT / (f"build/timing-ppsspp-{preview}" if args.time_play else f"build/preview-ppsspp-{preview}")
+    if args.lava_reuse:
+        if os.environ.get("FC_EDIT_COPY", "prefix") != "prefix":
+            parser.error("--lava-reuse requires the prefix control")
+        args.lava_bounds = True
     if args.lava_bounds:
         args.lava_light = True
     lava_feature = "lava-bounds" if args.lava_bounds else "lava-light"
     if bool(args.quarry_reference) != (args.lava_light and "quarry" in groups):
         parser.error("a lit quarry comparison requires --quarry-reference from an unlit timing run")
+    if args.quarry_early_pause or args.quarry_aligned:
+        if groups != {"quarry"} or not args.lava_reuse or (args.quarry_early_pause and args.quarry_aligned):
+            parser.error("select one pause comparison with the lit quarry reuse experiment")
     if args.lava_light:
         if (not args.time_play or groups - {"bucket", "quarry"} or preview
                 or args.preview_quads or lighting not in (None, "local")):
             parser.error("--lava-light requires --time-play with bucket or quarry and local lighting")
-        folder = ROOT / f"build/timing-ppsspp-{lava_feature}"
+        variant = "lava-" + args.lava_reuse if args.lava_reuse else lava_feature
+        folder = ROOT / f"build/timing-ppsspp-{variant}"
     expect_prefix = (renderer == "stable" and not preview and lighting in (None, "local")
                      and os.environ.get("FC_EDIT_COPY", "prefix") == "prefix")
     isolated = args.preview_quads or args.time_play or preview is not None
@@ -627,7 +641,7 @@ def main():
                                env=dict(os.environ, FC_SCENE="play", FC_RENDER=renderer,
                                         FC_LIGHTING=preview or lighting or "local",
                                         FC_TIMELINE="1" if args.time_play else "0",
-                                        FC_LAVA_LIGHT="bounds" if args.lava_bounds else str(int(args.lava_light)),
+                                        FC_LAVA_LIGHT=args.lava_reuse or ("bounds" if args.lava_bounds else str(int(args.lava_light))),
                                         FC_MODE="baseline", FC_SEED="7"),
                                check=True, stdout=log, stderr=subprocess.STDOUT)
             else:
@@ -674,6 +688,9 @@ def main():
                 if not recalled and (name == "foundry" or name == "cutters" and preview in ("bank", "batch", "initial")):
                     raise ValueError("no mesh reuse during equipment operation")
                 print(name, "recalled", recalled, "of", generated, flush=True)
+            usage = lava_reuse(trace.decode(errors="replace"), args.lava_reuse)
+            if usage:
+                print(name, "recalled, generated, peak mesh B, final history B", *usage, flush=True)
             if trace.splitlines().count(b"FC LAVA BOUNDS") != int(args.lava_bounds):
                 raise ValueError("wrong lighting bounds")
             if trace.splitlines().count(b"FC LAVA LIGHT") != int(args.lava_light):
@@ -946,9 +963,12 @@ def main():
                 # Left selects the 999 recovered blocks. Aim below or above
                 # the changing surface, then try to recover the placed stone.
                 action = [(9.74, 128), (10.45 if case == "gap" else 10.55, R), (12.2, L, .8)]
+            pause = 14 - int(args.quarry_early_pause) / 60
+            if args.quarry_early_pause:
+                print("quarry early pause for tick alignment", flush=True)
             run(label, [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                 (4.3, CROSS), (4.6, CROSS), (9.4, START), *action,
-                (14, START), (14.3, DOWN), (14.6, DOWN), (14.9, DOWN), (15.2, CROSS),
+                (pause, START), (14.3, DOWN), (14.6, DOWN), (14.9, DOWN), (15.2, CROSS),
                 (16, START), (16.3, START), (16.6, UP), (16.9, CROSS)],
                 shots + [(15.7, f"{label}-save")], 20)
             check = [*command, b]
@@ -965,7 +985,14 @@ def main():
                     trace = (args.quarry_reference / "quarry.log").read_text()
                     if meta["renderer"] != "stable" or "FC LAVA LIGHT" in trace:
                         raise ValueError("expected stable quarry without lava lighting")
-                delayed = quarry_delays(rows, reference)
+                if args.quarry_aligned:
+                    from play_timing import quarry_tail
+                    aligned, info = read_play(args.quarry_aligned, "quarry")
+                    if info["sha256"] != digest:
+                        raise ValueError("wrong PBP for early-pause comparison")
+                    delayed = quarry_tail(rows, aligned, reference)
+                else:
+                    delayed = quarry_delays(rows, reference)
                 print("quarry delayed swaps", len(delayed), "of", len(rows), flush=True)
                 if expect_prefix and delayed:
                     raise ValueError(f"delayed mesh at tick {delayed[0]}")

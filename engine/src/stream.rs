@@ -289,6 +289,10 @@ pub struct Stream {
     // Reversing across a boundary can evict slots without generating
     // any new meshes or changing the center seen at the next draw.
     pub(crate) focus_epoch: u32,
+    // Consecutive replacements that changed neither coverage nor any
+    // border sample. A cold publication or scroll ends the run.
+    #[cfg(feature = "static-rim")]
+    pub(crate) unchanged_rims: u8,
     pub detail_limited: bool,
     pub last_slot: usize,
     queue: Vec<Key>,
@@ -324,6 +328,8 @@ impl Stream {
             slots: (0..len).map(|_| Slot::default()).collect(),
             stats: Stats::default(),
             focus_epoch: 0,
+            #[cfg(feature = "static-rim")]
+            unchanged_rims: 0,
             detail_limited: false,
             last_slot: 0,
             queue: Vec::with_capacity(len),
@@ -404,6 +410,25 @@ impl Stream {
                 .sum();
         }
         0
+    }
+    /// Heap space for edit histories and parked survey records at query
+    /// time. Vertex buffers are already charged to bytes() and stats.peak.
+    #[cfg(feature = "mesh-recall")]
+    pub fn history_bytes(&self) -> usize {
+        let inputs = |h: &History| {
+            (h.resident.changes.capacity() + h.spare.changes.capacity())
+                * core::mem::size_of::<crate::edit::Change>()
+        };
+        #[cfg(feature = "mesh-bank")]
+        let parked = self.retired.capacity() * core::mem::size_of::<Retired>()
+            + self
+                .retired
+                .iter()
+                .map(|r| inputs(&r.history))
+                .sum::<usize>();
+        #[cfg(not(feature = "mesh-bank"))]
+        let parked = 0;
+        inputs(&self.history) + parked
     }
     pub fn bytes(&self) -> usize {
         #[cfg(feature = "mesh-bank")]
@@ -532,6 +557,10 @@ impl Stream {
         let mut overdue = false;
         let moved = self.center != center;
         if moved {
+            #[cfg(feature = "static-rim")]
+            {
+                self.unchanged_rims = 0;
+            }
             #[cfg(feature = "mesh-recall")]
             self.history.clear();
             #[cfg(feature = "mesh-bank")]
@@ -730,6 +759,10 @@ impl Stream {
         #[cfg(feature = "mesh-start")]
         {
             self.opening = None;
+        }
+        #[cfg(feature = "static-rim")]
+        {
+            self.unchanged_rims = 0;
         }
         self.stats = Stats::default();
         self.share_dense = false;
@@ -1185,6 +1218,8 @@ impl Stream {
         core::mem::swap(&mut self.work.mesh, &mut slot.mesh);
         let replaced_upper = slot.upper.is_some();
         slot.upper = upper;
+        #[cfg(feature = "static-rim")]
+        let old_rim = (slot.key == Some(job.key)).then_some(slot.rim);
         // Preserve surface samples for stitching. No terrain evaluation in the seam loop.
         for i in 0..16 {
             for (side, (x, z)) in [(0, i), (15, i), (i, 0), (i, 15)].into_iter().enumerate() {
@@ -1228,6 +1263,14 @@ impl Stream {
         }
         if let Some(field) = &mut self.occlusion {
             field.publish(i, &self.work.tile, !edits.region(job.key).is_empty());
+        }
+        #[cfg(feature = "static-rim")]
+        {
+            self.unchanged_rims = if old_rim.as_ref() == Some(&slot.rim) {
+                self.unchanged_rims.saturating_add(1)
+            } else {
+                0
+            };
         }
         slot.key = Some(job.key);
         #[cfg(feature = "fair-edits")]

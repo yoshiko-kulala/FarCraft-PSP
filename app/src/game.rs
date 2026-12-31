@@ -1867,7 +1867,7 @@ pub unsafe fn run() {
         .unwrap();
         crate::emit(&line);
     }
-    #[cfg(feature = "play-cycle")]
+    #[cfg(any(feature = "play-cycle", feature = "lava-spare"))]
     if let Some(stream) = scene.stream.as_ref() {
         line.clear();
         writeln!(
@@ -1877,6 +1877,27 @@ pub unsafe fn run() {
         )
         .unwrap();
         crate::emit(&line);
+        #[cfg(feature = "lava-spare")]
+        {
+            let mode = if cfg!(feature = "lava-rim") {
+                "rim"
+            } else if cfg!(feature = "lava-batch") {
+                "batch"
+            } else if cfg!(feature = "lava-bank") {
+                "bank"
+            } else {
+                "spare"
+            };
+            line.clear();
+            writeln!(
+                line,
+                "FC LAVA REUSE {mode} {} {}",
+                stream.stats.peak,
+                stream.history_bytes()
+            )
+            .unwrap();
+            crate::emit(&line);
+        }
     }
     crate::emit("FC EXIT\n");
 }

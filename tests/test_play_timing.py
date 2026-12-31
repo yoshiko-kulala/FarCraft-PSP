@@ -58,6 +58,38 @@ class PlayTiming(unittest.TestCase):
             with self.assertRaises(ValueError):
                 quarry_delays(lit, bad)
 
+    def test_quarry_extra_swap_needs_an_identical_replay_and_known_faces(self):
+        from play_timing import quarry_tail
+        ref = [dict(tick=t, pending=0, center_miss=0, fallback=0, rejected=0,
+                    terrain_faces=101 + t//6 % 2) for t in range(18)]
+        last = dict(ref[0], tick=18, terrain_faces=102, pending=2)
+        self.assertEqual(quarry_tail(ref+[last], ref, ref), [])
+        for bad in (dict(last, tick=19), dict(last, terrain_faces=101), dict(last, fallback=1)):
+            with self.assertRaises(ValueError):
+                quarry_tail(ref+[bad], ref, ref)
+        for short in (ref[:-1], [dict(ref[0], pending=1)]+ref[1:], []):
+            with self.assertRaises(ValueError):
+                quarry_tail(ref+[last], short, ref)
+
+    def test_lit_mesh_reuse_requires_the_exact_policy_and_counters(self):
+        from play_timing import LAVA_REUSE, lava_reuse
+        base = "FC LAVA LIGHT\nFC LAVA BOUNDS\nFC EDIT PREFIX\n"
+        self.assertIsNone(lava_reuse(base, None))
+        for mode in LAVA_REUSE:
+            record = f"FC LAVA REUSE {mode} 3145728 24000\n"
+            counts = "FC RECALLED 0 304\n"
+            trace = base + counts + record
+            self.assertEqual(lava_reuse(trace, mode), (0, 304, 3145728, 24000))
+            for bad in (base, base + record, counts + record, trace + record, trace + counts,
+                        trace.replace("24000", "-1"), trace.replace("3145728", "0"),
+                        trace.replace("FC LAVA BOUNDS", ""), trace.replace("FC EDIT PREFIX", "")):
+                with self.assertRaises(ValueError):
+                    lava_reuse(bad, mode)
+            for wrong in (None, *LAVA_REUSE):
+                if mode != wrong:
+                    with self.assertRaises(ValueError):
+                        lava_reuse(trace, wrong)
+
     def test_machine_reuse_and_foundry_window(self):
         from play_timing import recall_counts
         self.assertEqual(recall_counts("FC RECALLED 37 208"), (37, 208))

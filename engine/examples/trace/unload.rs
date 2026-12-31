@@ -454,3 +454,92 @@ fn aim_and_progress_follow_the_working_generator() {
     g.paused = false;
     mine(&mut g, 276);
 }
+
+#[cfg(all(feature = "lava-bounds", feature = "mesh-bank"))]
+#[test]
+fn reuse_only_matching_lit_quarry_chunks_and_cancel_when_the_feed_changes() {
+    use farcraft::stream::{Stream, DETAIL_LIMIT};
+    let mut g = quarry();
+    save::decode(&save::encode(&g, 1)).unwrap().restore(&mut g);
+    g.paused = false;
+    let center = g.player.base;
+    let focus = |s: &mut Stream| s.focus(center, [0., 1.], [0.; 2]);
+    let fresh = |g: &Game| {
+        let mut s = Stream::new(g.terrain, 1, DETAIL_LIMIT);
+        focus(&mut s);
+        s.preload_batch(&g.edits, usize::MAX, |_, _| {});
+        s
+    };
+    let schedule = |s: &mut Stream, g: &mut Game| {
+        for (k, mask) in g.pending.drain(..) {
+            s.dirty_sections(k, mask);
+        }
+        focus(s);
+    };
+    let check = |s: &Stream, g: &Game| {
+        assert_eq!((s.pending(), s.stats.rejected), (0, 0));
+        assert!(s.stats.peak <= DETAIL_LIMIT);
+        for (a, b) in s.slots.iter().zip(fresh(g).slots) {
+            assert_eq!(a.key, b.key);
+            assert_eq!(a.rim, b.rim);
+            assert!(
+                a.mesh.vertices == b.mesh.vertices,
+                "stale vertex in {:?}",
+                a.key
+            );
+        }
+    };
+    let mut s = fresh(&g);
+    assert_eq!(s.history_bytes(), 0);
+    for change in 0..6 {
+        advance(&mut g, 6);
+        assert_eq!(g.pending.len(), 3);
+        schedule(&mut s, &mut g);
+        for left in (1..=3).rev() {
+            assert_eq!(s.pending(), left);
+            let reuse = change >= 2;
+            assert_eq!(s.next_is_retired(&g.edits), reuse);
+            let hits = s.stats.recalled;
+            for _ in 0..8 {
+                if s.step_with(&g.edits).is_some() {
+                    break;
+                }
+            }
+            assert_eq!(s.stats.recalled - hits, u32::from(reuse));
+        }
+        check(&s, &g);
+    }
+    assert_eq!(s.stats.recalled, 12);
+    assert!(s.history_bytes() > 0);
+
+    // Remove the source after an exact match has been prepared, while
+    // the previous frame can still be reading all nine resident meshes.
+    advance(&mut g, 6);
+    schedule(&mut s, &mut g);
+    assert!(s.next_is_retired(&g.edits));
+    let resident = |s: &Stream| {
+        s.slots
+            .iter()
+            .map(|v| v.mesh.vertices.as_ptr())
+            .collect::<Vec<_>>()
+    };
+    let old = resident(&s);
+    s.prepare(&g.edits, None);
+    assert!(s.ready());
+    let source = [21, 82, 10];
+    assert_eq!(g.block(source), 17);
+    assert!(g.modify(source, 0));
+    schedule(&mut s, &mut g);
+    assert_eq!(s.publish(&g.edits), None);
+    assert_eq!(resident(&s), old);
+    assert!(!s.next_is_retired(&g.edits));
+    s.preload_batch(&g.edits, usize::MAX, |_, _| {});
+    assert_eq!(s.stats.recalled, 12);
+    check(&s, &g);
+    for cell in [[17, 82, 10], source] {
+        assert!(g.modify(cell, if cell == source { 17 } else { 0 }));
+        schedule(&mut s, &mut g);
+        s.preload_batch(&g.edits, usize::MAX, |_, _| {});
+        check(&s, &g);
+    }
+}
