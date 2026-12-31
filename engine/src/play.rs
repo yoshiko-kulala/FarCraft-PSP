@@ -136,6 +136,9 @@ pub struct Game {
     pub player: Player,
     pub paused: bool,
     pub debug: bool,
+    // A local display choice. Never encoded in world saves or room state.
+    #[cfg(feature = "play-water")]
+    pub water_effects: bool,
     pub quit: bool,
     pub sun_offset: u32,
     pub ticks: u32,
@@ -195,6 +198,8 @@ impl Game {
             player,
             paused: false,
             debug: false,
+            #[cfg(feature = "play-water")]
+            water_effects: false,
             quit: false,
             sun_offset: 0,
             ticks: 0,
@@ -613,6 +618,10 @@ impl Game {
                 self.sun_offset = (self.sun_offset + crate::light::DAY / 2) % crate::light::DAY;
             }
             if self.selected == 2 {
+                #[cfg(feature = "play-water")]
+                if pressed == SELECT && pad.keys == SELECT {
+                    self.water_effects = !self.water_effects;
+                }
                 if pressed & TRIANGLE != 0 {
                     self.bag.invert = !self.bag.invert;
                 }
@@ -1375,6 +1384,35 @@ fn leaving_menus_does_not_steer_or_repeat_held_actions() {
     }
     assert!(!g.paused);
     assert_eq!(g.player.pitch, aim);
+}
+
+#[cfg(feature = "play-water")]
+#[test]
+fn water_choice_is_local_and_edge_triggered_in_the_camera_menu() {
+    let mut g = Game::new(Terrain::islands(7));
+    let before = crate::save::encode(&g, 1);
+    let pad = |keys| Input {
+        keys,
+        ..Input::default()
+    };
+    for key in [START, 0, SELECT, 0, DOWN, 0, DOWN, 0, SELECT | L, 0] {
+        g.tick(pad(key));
+        assert!(!g.water_effects);
+    }
+    assert_eq!(g.selected, 2);
+    g.advance(250_000, |_| pad(SELECT));
+    assert!(g.water_effects && g.paused && !g.panel);
+    assert_eq!(crate::save::encode(&g, 1), before);
+    assert!(g.action.is_none());
+    g.tick(pad(0));
+    g.tick(pad(SELECT));
+    assert!(!g.water_effects);
+    g.tick(pad(0));
+    g.tick(pad(START));
+    assert!(!g.paused && !g.debug);
+    g.tick(pad(0));
+    g.tick(pad(SELECT));
+    assert!(g.debug && !g.water_effects);
 }
 
 #[test]

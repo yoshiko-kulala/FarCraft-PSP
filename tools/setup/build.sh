@@ -349,6 +349,11 @@ else
         elif [[ $FC_RENDER == colors ]]; then
             features=(--features farcraft/shade-table)
         fi
+        # Let the player opt into the effects in the normal PBP. Keep the
+        # timing comparisons and HostFS module on their own paths.
+        if [[ $out == "$ROOT/build/demo-ppsspp" ]]; then
+            features+=(--features play-water)
+        fi
         if [[ $target == ppsspp && $FC_SCENE == play && ( $FC_RESTORE_TRIAL =~ ^(spans|early|early-align|early-words|early-five)$ ||
             ( $FC_RESTORE_TRIAL == off && $FC_MESH_ALLOC == spans ) ) ]]; then
             features+=(--features spans)

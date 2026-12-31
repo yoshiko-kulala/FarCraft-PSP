@@ -94,6 +94,14 @@ pub struct Shallows {
 }
 
 impl Shallows {
+    // Only after the previous GE fence. Dropping the cache also forgets
+    // edits that may happen while the player uses the opaque path.
+    pub fn disable(&mut self) {
+        if self.key.is_some() {
+            *self = Self::default();
+        }
+    }
+
     // Call after the previous GE fence and before draining edited sections.
     pub fn begin(&mut self, g: &Game, base: [i32; 2], eye: [f32; 3], radius: i32) {
         self.sample(g, base, eye, radius, None);
@@ -1156,6 +1164,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn disabling_releases_vertices_and_forgets_the_previous_island() {
+        let (mut g, eye) = basin();
+        let mut s = Shallows::default();
+        let v = top(15, 15, 1, 1, 3, WATER);
+        s.begin(&g, [0, 0], eye, 4);
+        assert!(submit(&mut s, &v, -16, -16, 0.).is_empty());
+        s.finish();
+        assert!(!s.surfaces.is_empty());
+        s.disable();
+        s.disable();
+        assert_eq!(s.bytes(), 0);
+        assert_eq!(submit(&mut s, &v, -16, -16, 0.), v);
+        assert!(g.replace([-1, 80, -1], 0, 0));
+        g.pending.clear();
+        s.begin(&g, [0, 0], eye, 4);
+        assert_eq!(submit(&mut s, &v, -16, -16, 0.), v);
+        assert!(s.beds.is_empty() && s.surfaces.is_empty());
     }
 
     #[test]

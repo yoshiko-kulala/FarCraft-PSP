@@ -430,14 +430,24 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
         );
     }
     #[cfg(feature = "water-grade")]
-    scene.shallows.begin_resident(
-        game,
-        p.base,
-        p.eye(),
-        4,
-        scene.stream.as_ref().unwrap(),
-        edited,
-    );
+    {
+        #[cfg(feature = "play-water")]
+        let enabled = game.water_effects;
+        #[cfg(not(feature = "play-water"))]
+        let enabled = true;
+        if enabled {
+            scene.shallows.begin_resident(
+                game,
+                p.base,
+                p.eye(),
+                4,
+                scene.stream.as_ref().unwrap(),
+                edited,
+            );
+        } else {
+            scene.shallows.disable();
+        }
+    }
     if crate::SCENE == "play"
         || matches!(
             crate::VIEW,
@@ -1487,12 +1497,20 @@ pub unsafe fn run() {
         {
             #[cfg(feature = "play-timing")]
             timing.interrupt();
+            // Keep both peers on the tested opaque path. The previous
+            // frame has retired and the solo setting stays on this device.
+            #[cfg(feature = "play-water")]
+            let water = core::mem::take(&mut game.water_effects);
             crate::adhoc::run(
                 &mut game,
                 &mut scene,
                 &mut line,
                 pressed & farcraft::input::SQUARE != 0,
             );
+            #[cfg(feature = "play-water")]
+            {
+                game.water_effects = water;
+            }
             previous = clock();
             game.old = read().keys;
             game.notice = None;
@@ -1543,6 +1561,8 @@ pub unsafe fn run() {
         if let Some(action) = game.action.take() {
             let measuring = !linked && restore_trial != "off" && matches!(action, Action::Load(_));
             let requested = if measuring { clock() } else { 0 };
+            #[cfg(feature = "play-water")]
+            let water = game.water_effects;
             game.notice = Some(match action {
                 Action::Benchmark => {
                     let result = crate::trial::run(&mut line);
@@ -1665,6 +1685,11 @@ pub unsafe fn run() {
                     Err(e) => Notice::Failed(e),
                 },
             });
+            // Loading and creating replace Game, but not local preferences.
+            #[cfg(feature = "play-water")]
+            {
+                game.water_effects = water;
+            }
             previous = clock();
         }
         let (faces, calls) = frame(&mut game, &mut scene);
@@ -1807,11 +1832,11 @@ pub unsafe fn run() {
     sceGuTerm();
     #[cfg(feature = "play-timing")]
     timing.report(&mut line);
-    #[cfg(feature = "ripples")]
+    #[cfg(all(feature = "ripples", not(feature = "play-water")))]
     crate::emit("FC RIPPLES\n");
-    #[cfg(feature = "water-grade")]
+    #[cfg(all(feature = "water-grade", not(feature = "play-water")))]
     crate::emit("FC GRADE\n");
-    #[cfg(feature = "water-falls")]
+    #[cfg(all(feature = "water-falls", not(feature = "play-water")))]
     crate::emit("FC FALLS\n");
     #[cfg(feature = "renew-sources")]
     crate::emit("FC RENEW\n");
@@ -1825,7 +1850,7 @@ pub unsafe fn run() {
     crate::emit("FC SEA PAIL\n");
     #[cfg(feature = "water-pail")]
     crate::emit("FC WATER PAIL\n");
-    #[cfg(feature = "shallows")]
+    #[cfg(all(feature = "shallows", not(feature = "play-water")))]
     {
         line.clear();
         writeln!(

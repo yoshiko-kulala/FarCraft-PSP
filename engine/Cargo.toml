@@ -6,6 +6,7 @@ publish = false
 license = "MIT"
 
 [features]
+play-water = []
 ripples = []
 water-grade = ["ripples"]
 water-falls = ["water-grade"]

@@ -206,7 +206,7 @@ pub unsafe fn text(g: &Game, line: &mut String, copy_only: bool) {
             0 if env!("PV_LINK") == "0" && !g.bag.creative=>("SURVIVAL TEAM\0","HOST SHARES PACK\nWITH ALL GUESTS\nTRUSTED PLAYERS ONLY\n\nSTART LEAVES TEAM\nHOST SAVES AFTERWARD\nX   RESUME SOLO\0"),
             0|1 if g.rider().is_some()=>("CART\0","FACE KEYS   LOOK\nUP          GET OUT\n\nLEAVE CART BEFORE\nCHANGING PLAY STYLE\0"),
             1=>("PLAY STYLE\0",if g.bag.creative {"CREATIVE\n\nTRIANGLE   SURVIVAL\nX   FLIGHT / WALK\0"}else{"SURVIVAL\n\nTRIANGLE   CREATIVE\nX   RESUME\0"}),
-            2=>("CAMERA\0", if g.bag.invert {"TRIANGLE  INVERT Y\n\nY INVERTED\n\nR  DAY / NIGHT\0"}else{"TRIANGLE  INVERT Y\n\nY NORMAL\n\nR  DAY / NIGHT\0"}),
+            2=>("CAMERA\0", if g.bag.invert {"TRIANGLE  INVERT Y\nY INVERTED\0"}else{"TRIANGLE  INVERT Y\nY NORMAL\0"}),
             4=>("CHOOSE WORLD\0","LEFT / RIGHT   SLOT\nX    LOAD\n\nTRIANGLE    NEW SEED\nSQUARE   CREATE NEW\nEMPTY SLOT ONLY\nUNSAVED WORK IS LOST\0"),
             3 if protected=>("PROTECTED SLOT\0","ORIGINAL KEPT\n\nLEFT / RIGHT   SLOT\nPICK AN EMPTY SLOT\n\nX   SAVE A COPY\0"),
             3 if matches!(g.notice,Some(Notice::ConfirmSave(_)))=>("SLOT IN USE\0","X AGAIN  REPLACE\nSTART    CANCEL\n\nLEFT / RIGHT TO SAVE\nIN AN EMPTY SLOT\n\nKEEP POWER ON\0"),
@@ -228,6 +228,22 @@ pub unsafe fn text(g: &Game, line: &mut String, copy_only: bool) {
             }
         }
         line.clear();
+        if g.selected == 2 {
+            if g.bag.creative {
+                label(252, 100, "R  DAY / NIGHT\0");
+            }
+            #[cfg(feature = "play-water")]
+            {
+                let setting = if g.water_effects {
+                    "WATER     FLOW  4 M\0"
+                } else {
+                    "WATER     BASIC\0"
+                };
+                label(252, 122, setting);
+                label(252, 137, "SELECT    SWITCH\0");
+                label(252, 152, "SOLO PLAY ONLY\0");
+            }
+        }
         if g.selected == 5 && g.sprint.best != 0 {
             let best = g.sprint.best;
             write!(line, "BEST  {}.{:02} S\0", best / 60, best % 60 * 100 / 60).unwrap();
