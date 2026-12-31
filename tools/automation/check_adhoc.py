@@ -541,6 +541,30 @@ def verify_team_rack(dest):
         raise ValueError("the refilling chest count stayed frozen")
 
 
+def check_wagon_frames(raw):
+    """Confirm the guest saw cargo at the press, a bare track later and no digging."""
+    size = 480 * 272 * 3
+    if len(raw) != 60 * size:
+        raise ValueError("expected sixty wagon samples")
+    occupied = []
+    for n in range(60):
+        frame = raw[n*size:(n+1)*size]
+        x = (480*153+215)*3
+        if bytes.fromhex("ffdc80") in frame[x:x+150]:
+            raise ValueError(f"track mining after a wagon departure in sample {n}")
+        title = tuple(any(b"\xff"*3 in frame[(480*y+i)*3:(480*y+i+8)*3] for y in range(17, 25))
+                      for i in range(185, 465, 8))
+        if title == tuple(c != " " for c in "WATER PAIL X64  HOST ONLY".ljust(35)):
+            occupied.append(n)
+        elif title != tuple(c != " " for c in "TRACK    UP USE".ljust(35)):
+            raise ValueError(f"unexpected guest target in sample {n}")
+    # The closest capture to the leading edge at 18.22 s is 18.2167 s.
+    if (17 not in occupied or occupied[0] == 0 or occupied[-1] >= 30
+            or occupied != list(range(occupied[0], occupied[-1]+1))):
+        raise ValueError(f"wagon did not cross the guest aim at the press: {occupied}")
+    return occupied
+
+
 def check_shore_frames(raw, host, first):
     """At 20 Hz the guest should lose the old bar and the host may fill exactly once."""
     size = 480*272*3
@@ -713,6 +737,7 @@ def main():
                         help="use a previous ordinary PBP for one seat and check fallback")
     layouts.add_argument("--team-shore", choices=("fill", "mine"),
                          help="two players try to collect one sea cell, named action first")
+    layouts.add_argument("--team-wagon", action="store_true", help="hold L as a loaded wagon moves off the aimed rail")
     layouts.add_argument("--team-rack", action="store_true", help="mine while the host uses a live chest")
     layouts.add_argument("--team-mining", action="store_true", help="two miners share one empty slot")
     layouts.add_argument("--team-rescue", action="store_true", help="drown and respawn the host by camp")
@@ -760,9 +785,9 @@ def main():
         parser.error("--shore-leave requires --team-shore")
     if options.rack_leave and not options.team_rack:
         parser.error("--rack-leave requires --team-rack")
-    if (options.team_mining or options.team_rack or options.team_shore) and options.players != 2:
-        parser.error("--team-mining, --team-rack and --team-shore require two players")
-    options.team |= options.team_rescue or options.team_mining or options.team_rack or bool(options.team_shore)
+    if (options.team_mining or options.team_rack or options.team_shore or options.team_wagon) and options.players != 2:
+        parser.error("--team-mining, --team-rack, --team-wagon and --team-shore require two players")
+    options.team |= options.team_rescue or options.team_mining or options.team_rack or options.team_wagon or bool(options.team_shore)
     if options.team and options.exact:
         parser.error("--team uses the ordinary PBP and a manual save")
     if options.rows and not options.reuse:
@@ -896,6 +921,8 @@ def main():
                                 else ["--same"] if options.same else ["--turn"] if options.turn else [])
                         if options.shoulder == "clear":
                             args.append("--clear")
+                        if options.team_wagon:
+                            args.append("--wagon")
                         if options.team_shore:
                             args.extend(["--shore", options.team_shore])
                         if options.team_rack:
@@ -965,6 +992,8 @@ def main():
                                 "14:16384:0.15")
                         if options.team_shore:
                             keys += ",16.55:64:0.12,16.95:16384:0.45,18:256:0.46"
+                        elif options.team_wagon:
+                            keys += ",17:64:0.12,18.22:256:1.35"
                         elif options.team_rack:
                             keys += ",17:64:0.12,17.45:128:0.12,18:256:1.2"
                         elif options.team_mining:
@@ -983,6 +1012,8 @@ def main():
                     elif options.team_mining:
                         moments = [17.85, 18.67, 19.5, 20.55, 21.5, 23, 26]
                     screens = ",".join(f"{t}:{dest}/{role}-{t}.png" for t in moments)
+                if options.team_wagon and role == "guest":
+                    screens += "".join(f",{17.65+n/30:.4f}:{dest}/wagon-{n:03}.png" for n in range(60))
                 if options.team_shore:
                     screens += "".join(f",{17.61+n/20:.2f}:{dest}/{role}-sea-{n:02}.png" for n in range(40))
                 if options.team_rack and role == "host":
@@ -1115,7 +1146,13 @@ def main():
                 check_shoulder(log, options.shoulder == "clear")
                 continue
             if options.team:
-                if options.team_shore:
+                if options.team_wagon:
+                    rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
+                            if line.startswith("FC TEAM ")]
+                    if ([r[1:] for r in rows] != [(p, 0, 0, 12, 0) for p in ([1, 2] if role == "host" else [2])]
+                            or "FC ROOM LOST" in log):
+                        raise RuntimeError(f"unexpected shared stock during wagon departure: {rows}")
+                elif options.team_shore:
                     check_team_shore(log, options.team_shore, leave=options.shore_leave, host=role == "host")
                 elif options.team_rack:
                     events = check_team_rack(log, leave=options.rack_leave, host=role == "host")
@@ -1129,6 +1166,8 @@ def main():
                 directory = Path(tmp) / role / "PSP" / save_folder(role == options.auto_peer)
                 if role == "host":
                     args = ["--rescue"] if options.team_rescue else ["--mining"] if options.team_mining else []
+                    if options.team_wagon:
+                        args = ["--wagon"]
                     if options.team_shore:
                         args = ["--shore", options.team_shore]
                     if options.team_rack:
@@ -1188,6 +1227,13 @@ def main():
         if options.team_mining:
             verify_miners(dest, options.classic_room is not None)
             print("Guest replaced basalt, host took the final slot, no guest saves")
+        elif options.team_wagon:
+            raw = subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
+                                           "-i", dest / "wagon-%03d.png",
+                                           "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
+                                           "-f", "rawvideo", "-"], timeout=45)
+            print("Guest saw wagon at samples", check_wagon_frames(raw))
+            print("Loaded wagon crossed the guest's aim, track intact, no guest saves")
         elif options.team_shore:
             verify_team_shore(dest, options.team_shore)
             print("One sea cell collected by", options.team_shore, "no guest saves")

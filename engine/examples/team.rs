@@ -16,6 +16,7 @@ enum Trial {
     Meal,
     Rescue,
     Mining,
+    Wagon,
     Shore(bool),
 }
 
@@ -157,7 +158,22 @@ fn start(trial: Trial) -> Game {
             assert!(g.modify([x, 80, z], 3));
         }
     }
-    if trial == Trial::Mining {
+    if trial == Trial::Wagon {
+        use farcraft::{
+            depot::CHEST,
+            rail::{CARGO, RAIL},
+        };
+        // The first visitor arrives at x=10 facing north. The wagon
+        // crosses their aim at tick 330 and leaves at tick 342.
+        g.building = true;
+        g.bag.facing = 1;
+        for x in -18..=43 {
+            assert!(g.modify([x, 82, 6], RAIL));
+        }
+        assert!(g.modify([-19, 82, 6], CHEST));
+        assert!(g.deposit([-19, 82, 6], WATER_BUCKET, 64));
+        assert!(g.launch_cart([-18, 82, 6], CARGO));
+    } else if trial == Trial::Mining {
         // The host and the first guest can each reach two blocks, but
         // there is room for only one more in the shared pack.
         g.building = true;
@@ -197,6 +213,8 @@ fn main() {
         Trial::Rescue
     } else if args.next_if(|arg| arg == "--mining").is_some() {
         Trial::Mining
+    } else if args.next_if(|arg| arg == "--wagon").is_some() {
+        Trial::Wagon
     } else if args.next_if(|arg| arg == "--shore").is_some() {
         Trial::Shore(match args.next().unwrap().to_str().unwrap() {
             "fill" => true,
@@ -240,6 +258,20 @@ fn main() {
                 "one ration"
             }
             Trial::Rescue => "one rescue",
+            Trial::Wagon => {
+                use farcraft::rail::RAIL;
+                assert_eq!(snap.bag.count(RAIL), 0);
+                for t in 1..=snap.ticks {
+                    g.tick(Default::default());
+                    let cart = g.cart_on([10, 82, 6]);
+                    assert_eq!(cart.is_some(), (330..342).contains(&t));
+                    if let Some(b) = cart {
+                        assert_eq!((b.item, b.count), (WATER_BUCKET, 64));
+                    }
+                }
+                assert_eq!(g.total(WATER_BUCKET), 64);
+                "holding L as a full wagon departed"
+            }
             Trial::Mining => {
                 // The guest reinstalls their block. Only the host's
                 // front block should be missing at the manual save.

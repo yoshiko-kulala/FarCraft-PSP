@@ -574,6 +574,30 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 check_team_shore(bad, mode)
 
+    def test_guest_aims_at_the_wagon_without_mining_the_rail_after_departure(self):
+        from check_adhoc import check_wagon_frames
+
+        def sample(title):
+            frame = bytearray(480*272*3)
+            for i, ch in enumerate(title):
+                if ch != " ":
+                    pixel = (17*480+185+i*8)*3
+                    frame[pixel:pixel+3] = b"\xff"*3
+            return bytes(frame)
+
+        rail = sample("TRACK    UP USE")
+        wagon = sample("WATER PAIL X64  HOST ONLY")
+        frames = [rail]*14 + [wagon]*8 + [rail]*38
+        self.assertEqual(check_wagon_frames(b"".join(frames)), list(range(14, 22)))
+        with self.assertRaises(ValueError):
+            check_wagon_frames(b"".join(frames[10:] + frames[:10]))
+        with self.assertRaises(ValueError):
+            check_wagon_frames(rail*60)
+        bar = (153*480+215)*3
+        frames[31] = rail[:bar] + bytes.fromhex("ffdc80")*16 + rail[bar+48:]
+        with self.assertRaises(ValueError):
+            check_wagon_frames(b"".join(frames))
+
     def test_team_shore_icons_and_guest_progress_must_agree_on_who_won(self):
         from check_adhoc import check_shore_frames
         base = bytearray(480*272*3)
