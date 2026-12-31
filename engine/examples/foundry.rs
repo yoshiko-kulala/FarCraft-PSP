@@ -1130,7 +1130,9 @@ fn cutter_trace_changes_only_the_expected_keys_every_six_ticks() {
             g.pending.sort_unstable();
             // A changing obstacle next to each lava feed also changes
             // light in the surrounding chunks when emission is enabled.
-            let expected: &[[i32; 2]] = if cfg!(feature = "lava-light") {
+            let expected: &[[i32; 2]] = if cfg!(feature = "lava-bounds") {
+                &[[-1, 0], [0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [2, 1]]
+            } else if cfg!(feature = "lava-light") {
                 &[
                     [-1, 0],
                     [-1, 1],

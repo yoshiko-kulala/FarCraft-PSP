@@ -114,6 +114,65 @@ pub fn lamps(t: Terrain, e: &Edits, [a, b]: Key, mut visit: impl FnMut(Cell)) {
         }
     }
 }
+// A chunk samples light at local coordinates -1..=16 on every axis.
+// Only paths through the changed cell can change a previously lit vertex.
+pub(crate) fn affected([x, y, z]: Cell, radius: i32, mut visit: impl FnMut(Key, u8)) {
+    let vertical = |r| (y - r..=y + r).fold(0, |mask, h| mask | crate::edit::sections(h));
+    let full = vertical(radius);
+    let halo = radius + 1;
+    for a in (x - halo).div_euclid(16)..=(x + halo).div_euclid(16) {
+        for b in (z - halo).div_euclid(16)..=(z + halo).div_euclid(16) {
+            if cfg!(feature = "lava-bounds") {
+                let gap = |n: i32, k: i32| (16 * k - 1 - n).max(n - 16 * k - 16).max(0);
+                let remaining = radius - gap(x, a) - gap(z, b);
+                if remaining < 0 {
+                    continue;
+                }
+                if remaining < radius {
+                    visit([a, b], vertical(remaining));
+                    continue;
+                }
+            }
+            visit([a, b], full);
+        }
+    }
+}
+
+#[cfg(feature = "lava-bounds")]
+#[test]
+fn light_bounds_match_enumerating_every_reachable_cell() {
+    use crate::edit;
+    // Both signs, every position within a section and all possible
+    // distances to the closest emitter. Include world caps and corners.
+    for x in -16..0 {
+        for z in 0..16 {
+            for y in [1, 15, 16, 21, 79, 82, HEIGHT - 1] {
+                for r in 0i32..=7 {
+                    let mut expected = [0u8; 9];
+                    let slot = |[a, b]: Key| ((a + 2) * 3 + b + 1) as usize;
+                    for dx in -r..=r {
+                        let width = r - dx.abs();
+                        for dz in -width..=width {
+                            let h = width - dz.abs();
+                            for dy in -h..=h {
+                                edit::affected([x + dx, y + dy, z + dz], |k| {
+                                    expected[slot(k)] |= edit::sections(y + dy);
+                                });
+                            }
+                        }
+                    }
+                    let mut actual = [0u8; 9];
+                    affected([x, y, z], r, |k, mask| {
+                        assert_eq!(actual[slot(k)], 0);
+                        actual[slot(k)] = mask;
+                    });
+                    assert_eq!(actual, expected, "{x} {y} {z} radius {r}");
+                }
+            }
+        }
+    }
+}
+
 impl Field {
     fn index(&self, [x, y, z]: Cell) -> Option<usize> {
         let [a, b, c] = self.base;

@@ -216,7 +216,7 @@ if [[ $FC_SHORE == 1 ]]; then
 fi
 FC_LAVA_LIGHT=${FC_LAVA_LIGHT:-0}
 if [[ $FC_LAVA_LIGHT != 0 ]]; then
-    [[ $FC_LAVA_LIGHT == 1 && $target == ppsspp && $language == rust &&
+    [[ $FC_LAVA_LIGHT =~ ^(1|bounds)$ && $target == ppsspp && $language == rust &&
        $FC_SCENE == play && $FC_TIMELINE == 1 && $FC_RENDER == stable &&
        $FC_LIGHTING == local && $FC_SHORE == 0 && $FC_SHALLOWS == 0 && $FC_WADE == 0 ]] || exit 2
 fi
@@ -387,9 +387,11 @@ else
         fi
         if [[ $FC_SCENE == play && $FC_TIMELINE == 1 ]]; then
             features+=(--features play-timing)
-            if [[ $FC_LAVA_LIGHT == 1 ]]; then
-                features+=(--features lava-light)
-                out=$ROOT/build/timing-ppsspp-lava-light
+            if [[ $FC_LAVA_LIGHT != 0 ]]; then
+                variant=light
+                if [[ $FC_LAVA_LIGHT == bounds ]]; then variant=bounds; fi
+                features+=(--features "lava-$variant")
+                out=$ROOT/build/timing-ppsspp-lava-$variant
                 mkdir -p "$out"
             fi
             if [[ $FC_SHALLOWS != 0 ]]; then

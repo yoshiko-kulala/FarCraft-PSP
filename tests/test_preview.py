@@ -74,6 +74,8 @@ class PreviewBuild(unittest.TestCase):
                 ("ppsspp", {"FC_RESTORE_TRIAL": "early"}),
                 ("ppsspp", {"FC_RESTORE_TRIAL": "full"}), ("ppsspp", {"FC_POOL": "off"}),
                 ("ppsspp", {"FC_POOL": "walls"}),
+                ("psp", {"FC_RENDER": "stable", "FC_LAVA_LIGHT": "bounds"}),
+                ("ppsspp", {"FC_RENDER": "stable", "FC_LAVA_LIGHT": "bounds"}),
                 ("psp", {"FC_RENDER": "stable", "FC_LAVA_LIGHT": "1"}),
                 ("ppsspp", {"FC_RENDER": "stable", "FC_LAVA_LIGHT": "1"}),
                 ("ppsspp", {"FC_TIMELINE": "1", "FC_LAVA_LIGHT": "1"}),

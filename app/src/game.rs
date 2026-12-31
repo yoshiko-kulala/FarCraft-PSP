@@ -1403,6 +1403,8 @@ mod pace;
 pub unsafe fn run() {
     #[cfg(feature = "lava-light")]
     crate::emit("FC LAVA LIGHT\n");
+    #[cfg(feature = "lava-bounds")]
+    crate::emit("FC LAVA BOUNDS\n");
     #[cfg(feature = "play-prefix")]
     crate::emit("FC EDIT PREFIX\n");
     #[cfg(feature = "play-cycle")]

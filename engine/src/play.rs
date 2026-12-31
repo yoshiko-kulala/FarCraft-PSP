@@ -344,18 +344,7 @@ impl Game {
                 distance = distance.min(d);
             });
             if distance <= 7 {
-                let radius = 7 - distance;
-                let mut lit = 0;
-                for h in y - radius..=y + radius {
-                    lit |= edit::sections(h);
-                }
-                // The vertex samples also touch the adjacent cell.
-                let halo = radius + 1;
-                for a in (x - halo).div_euclid(16)..=(x + halo).div_euclid(16) {
-                    for b in (z - halo).div_euclid(16)..=(z + halo).div_euclid(16) {
-                        self.dirty([a, b], lit);
-                    }
-                }
+                crate::light::affected(cell, 7 - distance, |k, lit| self.dirty(k, lit));
             }
         } else if self.terrain.islands {
             mask |= self.sky_below(cell);

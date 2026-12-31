@@ -537,6 +537,7 @@ def main():
     parser.add_argument("--liquid", choices=("water", "lava", "roof-lava"),
                         help="limit --group bucket to one pair of fill and pour launches")
     parser.add_argument("--quarry-reference", type=Path, help="directory of the unlit stable quarry timing control")
+    parser.add_argument("--lava-bounds", action="store_true", help="limit lava relighting by Manhattan distance")
     parser.add_argument("--lava-light", action="store_true",
                         help="compare lava emission in a PPSSPP timing build for bucket or quarry")
     parser.add_argument("--flow", action="store_true",
@@ -596,13 +597,16 @@ def main():
         folder = ROOT / "build/preview-ppsspp-auto-dense"
     if preview:
         folder = ROOT / (f"build/timing-ppsspp-{preview}" if args.time_play else f"build/preview-ppsspp-{preview}")
+    if args.lava_bounds:
+        args.lava_light = True
+    lava_feature = "lava-bounds" if args.lava_bounds else "lava-light"
     if bool(args.quarry_reference) != (args.lava_light and "quarry" in groups):
         parser.error("a lit quarry comparison requires --quarry-reference from an unlit timing run")
     if args.lava_light:
         if (not args.time_play or groups - {"bucket", "quarry"} or preview
                 or args.preview_quads or lighting not in (None, "local")):
             parser.error("--lava-light requires --time-play with bucket or quarry and local lighting")
-        folder = ROOT / "build/timing-ppsspp-lava-light"
+        folder = ROOT / f"build/timing-ppsspp-{lava_feature}"
     expect_prefix = (renderer == "stable" and not preview and lighting in (None, "local")
                      and os.environ.get("FC_EDIT_COPY", "prefix") == "prefix")
     isolated = args.preview_quads or args.time_play or preview is not None
@@ -623,7 +627,7 @@ def main():
                                env=dict(os.environ, FC_SCENE="play", FC_RENDER=renderer,
                                         FC_LIGHTING=preview or lighting or "local",
                                         FC_TIMELINE="1" if args.time_play else "0",
-                                        FC_LAVA_LIGHT=str(int(args.lava_light)),
+                                        FC_LAVA_LIGHT="bounds" if args.lava_bounds else str(int(args.lava_light)),
                                         FC_MODE="baseline", FC_SEED="7"),
                                check=True, stdout=log, stderr=subprocess.STDOUT)
             else:
@@ -670,6 +674,8 @@ def main():
                 if not recalled and (name == "foundry" or name == "cutters" and preview in ("bank", "batch", "initial")):
                     raise ValueError("no mesh reuse during equipment operation")
                 print(name, "recalled", recalled, "of", generated, flush=True)
+            if trace.splitlines().count(b"FC LAVA BOUNDS") != int(args.lava_bounds):
+                raise ValueError("wrong lighting bounds")
             if trace.splitlines().count(b"FC LAVA LIGHT") != int(args.lava_light):
                 raise ValueError("wrong lava lighting mode")
             if trace.splitlines().count(b"FC EDIT PREFIX") != int(expect_prefix):
@@ -737,7 +743,7 @@ def main():
                             raise ValueError("waterfall saves differ between display options")
                     verify_water_switch(dest, place)
             root = Path(tmp) / "PSP"
-        light_features = ["--features", "lava-light"] if args.lava_light else []
+        light_features = ["--features", lava_feature] if args.lava_light else []
         if "bucket" in groups:
             probe = ["cargo", "run", "--quiet", "--release", "--locked", "--manifest-path",
                      str(ROOT / "engine/Cargo.toml"), *light_features, "--example", "bucket", "--"]
