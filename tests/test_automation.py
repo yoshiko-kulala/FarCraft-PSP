@@ -585,7 +585,7 @@ class AutomationTest(unittest.TestCase):
                     frame[pixel:pixel+3] = b"\xff"*3
             return bytes(frame)
 
-        rail = sample("TRACK    UP USE")
+        rail = sample("TRACK    NO CART")
         wagon = sample("WATER PAIL X64  HOST ONLY")
         frames = [rail]*14 + [wagon]*8 + [rail]*38
         self.assertEqual(check_wagon_frames(b"".join(frames)), list(range(14, 22)))
@@ -593,6 +593,8 @@ class AutomationTest(unittest.TestCase):
             check_wagon_frames(b"".join(frames[10:] + frames[:10]))
         with self.assertRaises(ValueError):
             check_wagon_frames(rail*60)
+        with self.assertRaises(ValueError):
+            check_wagon_frames(b"".join(frames[:-1] + [sample("TRACK    UP USE")]))
         bar = (153*480+215)*3
         frames[31] = rail[:bar] + bytes.fromhex("ffdc80")*16 + rail[bar+48:]
         with self.assertRaises(ValueError):

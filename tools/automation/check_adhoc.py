@@ -556,7 +556,7 @@ def check_wagon_frames(raw):
                       for i in range(185, 465, 8))
         if title == tuple(c != " " for c in "WATER PAIL X64  HOST ONLY".ljust(35)):
             occupied.append(n)
-        elif title != tuple(c != " " for c in "TRACK    UP USE".ljust(35)):
+        elif title != tuple(c != " " for c in "TRACK    NO CART".ljust(35)):
             raise ValueError(f"unexpected guest target in sample {n}")
     # The closest capture to the leading edge at 18.22 s is 18.2167 s.
     if (17 not in occupied or occupied[0] == 0 or occupied[-1] >= 30

@@ -1270,6 +1270,11 @@ pub(crate) unsafe fn overlay(
                 } else {
                     "R PLACE CARGO"
                 }
+            } else if crate::SCENE == "play"
+                && env!("PV_LINK") == "0"
+                && farcraft::rail::track(n.kind)
+            {
+                "NO CART"
             } else {
                 "UP USE"
             };
