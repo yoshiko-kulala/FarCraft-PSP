@@ -16,13 +16,14 @@ use core::array::from_fn;
 
 const DROP: usize = 8;
 const DEPTH: usize = 3;
+const LAYERS: usize = DROP + DEPTH + 2;
 const LIMIT: usize = 4096;
 const SPLITS: usize = 48;
 
 #[derive(Clone, Copy, Default)]
 struct Column {
     // Descend from the eye cell, retaining one row under the deepest bed.
-    blocks: [u8; DROP + DEPTH + 2],
+    blocks: [u8; LAYERS],
     start: usize,
     depth: usize,
     #[cfg(feature = "ripples")]
@@ -33,12 +34,8 @@ struct Column {
     held: bool,
 }
 impl Column {
-    fn sample(mut get: impl FnMut(i32) -> u8) -> Self {
-        let blocks = from_fn(|i| get(i as i32));
-        let mut col = Self {
-            blocks,
-            ..Self::default()
-        };
+    fn classify(&mut self) {
+        let blocks = &self.blocks;
         for start in 1..=DROP + 1 {
             if blocks[start - 1] != 0 || !water(blocks[start]) {
                 continue;
@@ -47,15 +44,14 @@ impl Column {
                 let bed = blocks[start + depth];
                 if !water(bed) {
                     if !matches!(bed, 0 | OPEN) && !crate::fluid::hot(bed) {
-                        col.start = start;
-                        col.depth = depth;
+                        self.start = start;
+                        self.depth = depth;
                     }
                     break;
                 }
             }
             break;
         }
-        col
     }
 }
 
@@ -250,9 +246,6 @@ impl Shallows {
                         let c = &mut self.columns[i];
                         c.held = true;
                         self.waiting = true;
-                        if c.depth != 0 {
-                            self.radius = radius;
-                        }
                         continue;
                     }
                 }
@@ -262,19 +255,31 @@ impl Shallows {
                 } else {
                     g.terrain.column(wx, wz)
                 };
-                let col = Column::sample(|i| {
-                    let h = y - i;
-                    g.edits.get([wx, h, wz]).unwrap_or_else(|| c.block(h))
-                });
-                if col.depth != 0 {
-                    self.radius = radius;
-                }
+                let col = Column {
+                    blocks: from_fn(|i| c.block(y - i as i32)),
+                    ..Column::default()
+                };
                 if previous.is_some() {
                     self.columns[i] = col;
                 } else {
                     self.columns.push(col);
                 }
             }
+        }
+        // One pair of bounds per intersecting chunk, instead of a binary
+        // search per voxel. Include the ring of neighbours used by the banks.
+        if !g.edits.0.is_empty() {
+            self.overlay(&g.edits, [x - edge, y, z - edge]);
+        }
+        for c in &mut self.columns {
+            #[cfg(feature = "water-grade")]
+            if c.held {
+                continue;
+            }
+            c.classify();
+        }
+        if self.columns.iter().any(|c| c.depth != 0) {
+            self.radius = radius;
         }
         #[cfg(feature = "water-falls")]
         {
@@ -289,6 +294,34 @@ impl Shallows {
             }
         }
         self.direct = self.clearance();
+    }
+
+    fn overlay(&mut self, edits: &crate::edit::Edits, [x, y, z]: Cell) {
+        use crate::stream::key;
+        let [x0, z0] = key(x, z);
+        let [x1, z1] = key(x + self.side - 1, z + self.side - 1);
+        for cz in z0..=z1 {
+            for cx in x0..=x1 {
+                // Inside a chunk edits are sorted by height, then Z and X.
+                let entries = edits.region([cx, cz]);
+                let first = entries.partition_point(|e| e.cell[1] <= y - LAYERS as i32);
+                for edit in &entries[first..] {
+                    let [wx, h, wz] = edit.cell;
+                    if h > y {
+                        break;
+                    }
+                    let (u, v) = (wx - x, wz - z);
+                    if (0..self.side).contains(&u) && (0..self.side).contains(&v) {
+                        let c = &mut self.columns[(v * self.side + u) as usize];
+                        #[cfg(feature = "water-grade")]
+                        if c.held {
+                            continue;
+                        }
+                        c.blocks[(y - h) as usize] = edit.material;
+                    }
+                }
+            }
+        }
     }
 
     fn clearance(&self) -> bool {
@@ -1089,6 +1122,43 @@ mod tests {
     }
 
     #[test]
+    fn water_samples_match_point_queries_at_chunk_and_layer_boundaries() {
+        let mut g = Game::new(Terrain::islands(7));
+        let mut s = Shallows::default();
+        for pass in 0..3 {
+            if pass != 0 {
+                for z in -29i32..=27 {
+                    for x in -29i32..=27 {
+                        let h = 19 + (x * 7 - z * 11).rem_euclid(17);
+                        let material =
+                            [0, 3, WATER, STREAM, OPEN, LAVA][(x + 2 * z).rem_euclid(6) as usize];
+                        g.edits
+                            .set(g.terrain, [x, h, z], if pass == 1 { material } else { 0 });
+                    }
+                }
+            }
+            for radius in [4, 8] {
+                for (x, z) in [(-17, -16), (-9, -7), (-1, 0), (7, 8), (15, 16)] {
+                    let eye = [x as f32 + 0.25, 33.25, z as f32 + 0.75];
+                    s.begin(&g, [0, 0], eye, radius);
+                    let edge = radius + 1;
+                    for (i, col) in s.columns.iter().enumerate() {
+                        let u = x + i as i32 % s.side - edge;
+                        let v = z + i as i32 / s.side - edge;
+                        let mut expected = Column {
+                            blocks: from_fn(|j| g.block([u, 33 - j as i32, v])),
+                            ..Column::default()
+                        };
+                        expected.classify();
+                        assert_eq!(col.blocks, expected.blocks, "pass {pass} at {u}, {v}");
+                        assert_eq!((col.start, col.depth), (expected.start, expected.depth));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn only_supported_water_columns_are_opened() {
         for (layers, depth) in [
             ([WATER, 3, 0, 0], 1),
@@ -1101,7 +1171,9 @@ mod tests {
             ([WATER, 0, 0, 0], 0),
             ([WATER, OPEN, 0, 0], 0),
         ] {
-            let c = Column::sample(|i| if i >= 9 { layers[i as usize - 9] } else { 0 });
+            let mut c = Column::default();
+            c.blocks[9..].copy_from_slice(&layers);
+            c.classify();
             assert_eq!(c.depth, depth);
         }
     }
