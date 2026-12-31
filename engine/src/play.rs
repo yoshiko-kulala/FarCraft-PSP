@@ -777,7 +777,13 @@ impl Game {
                 }
                 self.repeat = self.repeat.saturating_sub(1);
                 let keys = pad.keys & (L | R);
-                let cart = keys == L && self.hit.is_some_and(|h| self.cart_on(h.cell).is_some());
+                // The host advances vehicles before applying visitor input.
+                // Consume L even if the acknowledged cart has just left.
+                let cart = keys == L
+                    && (matches!(
+                        view,
+                        BuildView::Remote(Some((_, _, TargetState::Vehicle(_))))
+                    ) || self.hit.is_some_and(|h| self.cart_on(h.cell).is_some()));
                 let ready = if keys == L && view.stocked() {
                     // A machine or another player may empty the container
                     // while L is held. Require a fresh press after seeing it empty.

@@ -505,6 +505,64 @@ mod tests {
     }
 
     #[test]
+    fn a_departing_wagon_does_not_turn_the_guests_held_pickup_into_track_mining() {
+        use crate::{
+            input::L,
+            rail::{CARGO, CART, RAIL},
+        };
+        for vehicle in [CART, CARGO] {
+            let mut g = island();
+            let track = [0, 80, 0];
+            for x in 0..12 {
+                assert!(g.modify([x, 80, 0], RAIL));
+            }
+            g.bag.facing = 1;
+            assert!(g.launch_cart(track, vehicle));
+            let mut h = Host::team();
+            let mut c = Client::team().with_mining();
+            let mut v = island();
+            sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+            let guest = h.seats[0].visitor.as_mut().unwrap();
+            guest.player = Player::on_ground([0, 0], [0.5, 81., 1.5]);
+            guest.player.pitch = -1.14;
+            guest.building = true;
+            g.ticks = 4;
+            h.tick(&mut g, Input::default());
+            sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+            assert_eq!(v.hit.unwrap().cell, track);
+            assert!(v.cart_on(track).is_some());
+            // At tick 6 the host moves the cart before consuming guest L.
+            // New pages show the bare rail, but L still belongs to the cart.
+            for _ in 0..48 {
+                sync(&mut h, &mut g, &mut c, &mut v, 0, L);
+                h.tick(&mut g, Input::default());
+                assert!(g.cart_on(track).is_none());
+                assert_eq!(v.mining_percent(), 0);
+                assert_eq!(g.block(track), RAIL);
+                assert_eq!(g.bag.count(RAIL), 0);
+            }
+            sync(&mut h, &mut g, &mut c, &mut v, 0, 0);
+            assert_eq!(v.mining_percent(), 0);
+            h.tick(&mut g, Input::default());
+            for _ in 0..48 {
+                sync(&mut h, &mut g, &mut c, &mut v, 0, L);
+                h.tick(&mut g, Input::default());
+                if g.block(track) == 0 {
+                    break;
+                }
+            }
+            assert_eq!(g.block(track), 0);
+            assert_eq!(g.bag.count(RAIL), 1);
+            assert_eq!(g.sim.bodies, 1);
+            h.leave(0);
+            let bytes = save::encode(&g, 2);
+            save::decode(&bytes).unwrap().restore(&mut g);
+            assert_eq!(g.bag.count(RAIL), 1);
+            assert!(save::encode(&g, 2) == bytes);
+        }
+    }
+
+    #[test]
     fn rejoining_after_a_lost_bucket_reply_neither_duplicates_nor_loses_the_water() {
         use crate::{
             fluid::WATER,
