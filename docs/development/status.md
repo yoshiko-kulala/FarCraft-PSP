@@ -14,6 +14,8 @@ a52373c で[発光を試す構成](simulation.md#溶岩の明るさと暗所の�
 
 Rust は通常 312 件、全機能 339 件、バケツと設備は通常 2 + 14 件、全機能 3 + 19 件。Python 185 件。光量計算の 2 構成は、範囲限定の一括ビルドが途中終了（143）したため再検査した。ライブラリはデバッグ版で発光 315 件、範囲限定 316 件。リリース版のバケツと設備は両方で 2 + 17 件。Phase 0 は PPSSPP で両言語を確認。ローカルの `results/reports/lava-light.html` は照準、明るさと交換時間の比較。`results/reports/gameplay-audit.html` は画像 254 枚と動画 71 本を含む。元の通常 PBP の水面設定と PPSSPP 計測版の溶岩光を区別する。[次の比較](backlog.md#溶岩光の次の比較)は光が変わる地形の再使用と色の飽和。
 
+404db66 で[7 設備と DEN のない高床・地下の一時間試験](../benchmarks/foundry.md#溶岩光を変えたときの一時間の保存)を PC で再実施。単独、途中復元、模擬通信と照明設定をまたいで島ごとに保存が同一。出現口を溶岩で照らす場合の長期収支は未確認。
+
 ### 一人用の水面設定と給水路
 
 0484d3f の[通常 PBP](../benchmarks/experiments.md#通常版で浅瀬と滝を切り替える)で START → 下 2 回 → SELECT → START。初期値 BASIC、一人用で FLOW 4 M を選べる。PPSSPP で水位、左右の流れ、浅瀬、滝、曲がる水路、バケツ、復元、造石機を確認。[二人の海岸](multiplayer.md#一人用の水面設定と共有の海岸)では BASIC に戻り、退室後に設定が復帰。PC の Rust 通常 311 件、全機能 335 件、バケツ・搬送・浅瀬の example 24 件、Python 182 件。PPSSPP で Phase 0 の両言語を再検査。ローカルの `results/reports/shallow-water.html` に比較画像と 5 本の映像を収録。

@@ -479,3 +479,17 @@ cargo test --locked --manifest-path engine/Cargo.toml --features poll-depots --e
 python3 tools/automation/run_benchmark.py --target ppsspp --language rust --scenario walk --view tower-farm --duration 4 --capture
 python3 tools/automation/record.py tower-farm --duration 4
 ```
+
+### 溶岩光を変えたときの一時間の保存
+
+404db66 で PC のリリース構成を検査。全てゲーム内の 216,000 tick。描画は省き、実際の設備、生物、流体、保存と通信処理を使った。1 時間の電池運用、実機の無線通信、実際の FPS は対象外。4 人は同一プロセスでのホストと訪問者 3 人で、返信の欠落、退出と再参加を含む。
+
+| 島 | 光の条件 | 回収数の増分 | 終了時の保存 |
+|---|---|---|---:|
+| DEN 二層と造石機を含む 7 設備 | 通常、溶岩光、溶岩光の範囲限定 | 羽が上 1,198、下 1,199。穀物 248、玄武岩 835 | 10,341 B |
+| DEN のない高床 | 通常、範囲限定 | 4 水路で 10 / 9 / 5 / 6 | 8,643 B |
+| DEN のない地下 | 通常、範囲限定 | 4 水路で 10 / 8 / 5 / 6 | 7,442 B |
+
+`cargo run --locked --release --manifest-path engine/Cargo.toml --example foundry` に `-- --save-hour` と未使用の保存先を指定。別に `-- --room-hour` を実行。機能を無指定、`--features lava-light`、`--features lava-bounds` で切り替えた。どれも単独、途中復元、4 人で最終保存全体が一致した。3 構成の出力もファイル比較で同一。信号は 11,999 回変化、最大 4 物体、品目合計 3,966、処理の繰越 0。溶岩光はこの配置の出現口や畑の条件を変えなかった。[光源に近い場合](../development/simulation.md#溶岩の明るさと暗所の判定)には出現や成長が変わる。
+
+`--example natural_trap` は `--raised-hour` と `--underground-hour`、通信は `--raised-room-hour` と `--room-hour` を使う。それぞれの引数の後に別の新規保存先を指定。60 Hz 相当で進めた場合と 30 Hz 相当で 648 tick の落下中と 108,000 tick の二度復元した場合で、出現、着地、回収の件数と保存が一致。物理は毎秒 60 tick 固定。両構成で各水路の回収が全員に届き、ホスト保存は単独と一致した。高床と地下ごとに 4 ファイルを照合。どちらも溶岩を加えずに従来の設備を使った回帰試験で、溶岩が出現位置を照らす場合の長時間の収支は未検証。
