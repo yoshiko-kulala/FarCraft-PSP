@@ -387,7 +387,7 @@ def main():
                 (counts,) = [line.split()[3:] for line in raw_log.splitlines()
                              if line.startswith(f"PV {run} CUTTERS ")]
                 metrics["tower"].update(cutter_metrics(counts, metrics["frames"],
-                                                       batch=args.renderer in ("sky-batch", "sky-initial")))
+                                                       batch=args.renderer in ("sky-batch", "sky-rims", "sky-initial")))
                 metrics["cutter_image_changes"] = cutter_images(raw, metrics["tower"], metrics["frames"])
                 if args.renderer != "sky-window" and min(metrics["cutter_image_changes"]) < 2:
                     raise ValueError("a stone cutter never completed a visible cycle")

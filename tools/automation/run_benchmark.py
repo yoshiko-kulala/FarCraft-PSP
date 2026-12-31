@@ -151,6 +151,8 @@ def device(row, folder, prx, history):
         memory_snapshot(before, row.get("expected_partition"))
         if row.get("renderer") == "window" and not row.get("deck_geometry_checked"):
             raise RuntimeError("night deck geometry not verified")
+        if row.get("renderer") == "sky-rims" and not row.get("rims_geometry_checked"):
+            raise RuntimeError("stationary tower comparison not verified")
         if (row.get("view") == "tower-farm" and row.get("renderer") != "stable"
                 and (row.get("renderer") != "sky-cycle" or not row.get("farm_geometry_checked"))):
             raise RuntimeError("farm comparison not verified")
@@ -223,6 +225,18 @@ def check_deck_window(sample):
         raise ValueError("night deck disagrees with the verified PPSSPP culling trial")
 
 
+def check_rim_batch(sample):
+    # The PPSSPP control fixes coverage and the number of swaps. Also
+    # check the lower writeback count specific to unchanged borders.
+    expected = dict(frames=234, ticks=3191, generated=286, mesh_recalled=111,
+                    center_misses=0, rejected=0, sum_pending=6, sum_fallback=0,
+                    tower_crc32=2303835185, faces=20798, vertices=83192,
+                    draw_calls=554, display_list_bytes=38608, sum_faces=4865906,
+                    sum_vertices=19463624, sum_calls=129636, writeback_bytes=1868832)
+    if any(sample.get(k) != v for k, v in expected.items()):
+        raise ValueError("tower disagrees with the verified PPSSPP unchanged-border trial")
+
+
 def check_farm_cycle(sample):
     # Exact four-second reference from the full PPSSPP farm benchmark.
     # The device may end on another tick and uses its own PC reference.
@@ -262,6 +276,11 @@ def check_trial_prx(row, folder, output, prx):
     text = log.read_text()
     sample = parse(text, row["run_id"], row["build_id"], row["git"][:12], 4, "walk", view=row["view"], renderer=row["renderer"])
     check_trial_reference(sample, fixture.with_suffix(".fcs.txt").read_text())
+    if row["renderer"] == "sky-rims":
+        if row["view"] != "tower-lines" or row["terrain_pass"] != "both":
+            raise ValueError("unexpected unchanged-border trial")
+        check_rim_batch(sample)
+        row["rims_geometry_checked"] = True
     if row["renderer"] == "window":
         if row["view"] != "tower-deck" or row["terrain_pass"] != "both":
             raise ValueError("unexpected window trial")
@@ -356,7 +375,7 @@ SEAM_TRACES = ("splice", "fringe", "splice-fringe", "splice-pack", "splice-align
                "splice-queue", "splice-prepare", "splice-columns", "splice-lead", "splice-strips", "splice-lead-strips",
                *CROSSING_MODES)
 SEAM_MODES = (*SEAM_TRACES, "footprint", "splice-mask", "splice-rows")
-BANK_TRIALS = ("sky-bank", "sky-batch", "sky-initial")
+BANK_TRIALS = ("sky-bank", "sky-batch", "sky-rims", "sky-initial")
 CUTTER_TRIALS = ("sky-window", "sky-fair", *BANK_TRIALS)
 TOWER_TRIALS = ("sky-limit", "sky-copy", "sky-merge", "sky-slabs", "sky-cycle", "sky-shallows", *CUTTER_TRIALS)
 LIGHTING = ("lamps", "roofs", "lit", "reach", "lightwork", "litmask", "retain", "stride", "strata", "late", "relight")

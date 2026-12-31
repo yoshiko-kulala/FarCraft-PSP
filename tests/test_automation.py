@@ -1286,7 +1286,7 @@ class AutomationTest(unittest.TestCase):
         self.assertEqual(cutters(counts)["cutter_2_switches"], 13)
         self.assertEqual(cutters(counts, reuse=18)["mesh_recalled"], 18)
         multiple = "27 27 53 28 28 55 29 29 57"
-        for mode in ("sky-batch", "sky-initial"):
+        for mode in ("sky-batch", "sky-rims", "sky-initial"):
             self.assertEqual(cutters(multiple, 168, 165, mode)["mesh_recalled"], 165)
             with self.assertRaises(ValueError):
                 cutters(multiple, 168, 169, mode)
@@ -1483,6 +1483,20 @@ class AutomationTest(unittest.TestCase):
             self.check_tower_args(view)
         self.check_tower_args("tower-deck", window=True)
         self.check_tower_args("tower-farm", cycle=True)
+        self.check_tower_args("tower-lines", rims=True)
+
+    def test_tower_rims_require_the_verified_geometry_and_writeback(self):
+        sample = dict(frames=234, ticks=3191, generated=286, mesh_recalled=111,
+                      center_misses=0, rejected=0, sum_pending=6, sum_fallback=0,
+                      tower_crc32=2303835185, faces=20798, vertices=83192,
+                      draw_calls=554, display_list_bytes=38608, sum_faces=4865906,
+                      sum_vertices=19463624, sum_calls=129636, writeback_bytes=1868832)
+        runner.check_rim_batch(sample)
+        for key in sample:
+            with self.assertRaises(ValueError):
+                runner.check_rim_batch({**sample, key: sample[key]+1})
+            with self.assertRaises(ValueError):
+                runner.check_rim_batch({k: v for k, v in sample.items() if k != key})
 
     def test_farm_reuse_matches_full_ppsspp_reference(self):
         sample = dict(frames=236, ticks=3281, generated=209, mesh_recalled=35,
@@ -1509,13 +1523,13 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner.check_deck_window({k: v for k, v in sample.items() if k != key})
 
-    def check_tower_args(self, view, window=False, cycle=False):
+    def check_tower_args(self, view, window=False, cycle=False, rims=False):
         from contextlib import redirect_stderr
         from io import StringIO
         argv = ["run_benchmark.py", "--target", "psp", "--scenario", "walk", "--view", view,
                 "--duration", "4", "--partition-mib", "55"]
         if view == "tower-lines":
-            argv += ["--renderer", "sky-fair"]
+            argv += ["--renderer", "sky-rims" if rims else "sky-fair"]
         if view == "tower-water":
             argv += ["--renderer", "sky-shallows"]
         if window:
@@ -1534,6 +1548,8 @@ class AutomationTest(unittest.TestCase):
                 changes += [["--renderer", renderer], ["--renderer", renderer, "--timeline"]]
         if view != "tower-deck":
             changes.append(["--renderer", "window"])
+        if rims:
+            changes += [["--view", "tower"], ["--view", "full"], ["--view", "tower-unload"]]
         if window:
             changes += [["--view", "current"], ["--view", "full"], ["--view", "tower"]]
         for flags in changes:

@@ -642,7 +642,7 @@ impl Scene {
                         feature = "lava-batch"
                     ))]
                     let again = (cfg!(feature = "lava-batch")
-                        || matches!(crate::RENDER, "sky-batch" | "sky-initial")
+                        || matches!(crate::RENDER, "sky-batch" | "sky-rims" | "sky-initial")
                         || (cfg!(feature = "play-bank")
                             && matches!(env!("FC_LIGHTING"), "batch" | "initial")))
                         && stream.next_is_retired(edits);
@@ -1055,6 +1055,7 @@ impl Scene {
                 | "sky-fair"
                 | "sky-bank"
                 | "sky-batch"
+                | "sky-rims"
                 | "sky-initial"
         );
         let by_section = window || matches!(crate::RENDER, "slabs" | "sky-slabs" | "occlusion");
