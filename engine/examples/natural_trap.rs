@@ -447,6 +447,51 @@ fn room(trap: Trap, ticks: u32) -> Game {
     g
 }
 
+// A real team join, immediately before the first draw at (+2, +4).
+// The host is six cells from the only usable floor. Seat zero arrives
+// four cells away and seat one arrives eight cells away.
+#[test]
+fn approaching_a_dark_floor_suppresses_spawn_until_the_guest_leaves() {
+    use farcraft::crew::{Client, Host};
+    for (near, far, leave, expected) in [
+        (false, false, false, true),
+        (false, true, false, true),
+        (true, false, false, false),
+        (true, true, false, false),
+        (true, true, true, true),
+    ] {
+        let mut g = Game::new(Terrain::islands(7));
+        g.bag.creative = false;
+        g.player.base = [0; 2];
+        g.player.pos = [8.5, 81., 8.5];
+        g.player.grounded = true;
+        g.ticks = 38_999;
+        g.sun_offset = 15_000;
+        for p in [[8, 80, 8], [10, 80, 8], [6, 80, 8], [10, 80, 12]] {
+            put(&mut g, p, 3);
+        }
+        let mut h = Host::team();
+        for (seat, present) in [(0, near), (1, far)] {
+            if present {
+                let request = Client::team().request(Default::default());
+                h.reply(&mut g, seat, &request).unwrap();
+            }
+        }
+        assert_eq!(h.poses().any(|p| p.xyz() == [10, 81, 8]), near);
+        assert_eq!(h.poses().any(|p| p.xyz() == [6, 81, 8]), far);
+        if leave {
+            h.leave(0);
+        }
+        h.tick(&mut g, Default::default());
+        assert_eq!(g.ticks, 39_000);
+        let appeared = g
+            .sim
+            .active(g.player.base)
+            .any(|b| b.kind == KEEL && b.cell == [10, 81, 12]);
+        assert_eq!(appeared, expected, "near={near} far={far} leave={leave}");
+    }
+}
+
 #[test]
 fn room_recovers_a_departure_during_the_first_spawn() {
     let g = room(UNDERGROUND, 1200);
@@ -469,11 +514,163 @@ fn raised_room_keeps_one_spawn_across_disconnect_and_reload() {
     assert!(save::encode(&g, 1) == save::encode(&solo, 1));
 }
 
+// One exposed stream at night. In this seed the first draw is (+2,-4).
+// Only the visitor's landing is different between the two islands.
+const DRAW: u32 = 192_600;
+const OUTLET: Cell = [15, 65, 4];
+
+fn shared_stream(near: bool) -> Game {
+    let mut g = Game::new(Terrain::islands(7));
+    g.bag.creative = false;
+    g.player.switch(farcraft::simulation::Mode::Walk);
+    g.player.base = [0; 2];
+    g.player.pos = [8.5, 81., 8.5];
+    g.player.grounded = true;
+    g.player.yaw = 0.56;
+    g.player.pitch = -0.18;
+    g.ticks = DRAW - 420;
+    g.sun_offset = 5400;
+    g.bag.facing = 1;
+    put(&mut g, [8, 80, 8], 3);
+    put(&mut g, [if near { 10 } else { 6 }, 80, 8], 3);
+    for x in 8..=15 {
+        for z in [3, 5] {
+            put(&mut g, [x, 81, z], 3);
+        }
+        if x != 14 {
+            put(&mut g, [x, 80, 4], 3);
+        }
+    }
+    for x in [8, 15] {
+        put(&mut g, [x, 81, 4], 3);
+    }
+    for y in 66..=80 {
+        for [dx, _, dz] in farcraft::inventory::DIRECTIONS {
+            put(&mut g, [14 + dx, y, 4 + dz], 3);
+        }
+    }
+    put(&mut g, [14, 65, 4], INTAKE);
+    put(&mut g, OUTLET, CHEST);
+    put(&mut g, [9, 81, 4], WATER);
+    assert!(g.edits.0.iter().all(|e| e.material != DEN));
+    assert_eq!(g.sim.bodies, 0);
+    g
+}
+
+fn shared_observation(mut g: Game, near: bool, end: u32) -> Vec<u8> {
+    use farcraft::crew::{Client, Host};
+    let mut h = Host::team();
+    let mut client = Client::team();
+    let mut view = Game::new(Terrain::classic(0));
+    let mut born = false;
+    let mut falling = false;
+    let mut received = false;
+    let mut join = false;
+    // Keep the same visitor present for the draw and the entire fall.
+    // The controller test checks coverage from both machines separately.
+    while g.ticks < end {
+        if g.ticks >= DRAW - 240 && g.ticks < DRAW + 180 {
+            if g.ticks % 2 == 0 {
+                let data = h
+                    .reply(&mut g, 0, &client.request(Default::default()))
+                    .unwrap();
+                assert_eq!(
+                    h.poses().next().unwrap().xyz(),
+                    [if near { 10 } else { 6 }, 81, 8]
+                );
+                if client.accept(&mut view, &data).unwrap() {
+                    join = true;
+                    received |= view.ticks > DRAW + 120
+                        && view.sim.node(OUTLET).unwrap().count == u16::from(!near);
+                    view.pending.clear();
+                }
+            }
+        } else if h.active(0) {
+            h.leave(0);
+        }
+        h.tick(&mut g, Default::default());
+        g.pending.clear();
+        if g.ticks == DRAW {
+            assert_eq!(g.block([10, 81, 4]), farcraft::fluid::STREAM);
+            assert_eq!(g.visitors.len(), 1);
+        }
+        for b in g.sim.active(g.player.base).filter(|b| b.kind == KEEL) {
+            if b.age == 1 && g.ticks % 6 == 0 {
+                assert_eq!(g.ticks, DRAW);
+                // The first 10 Hz update already carries a newborn
+                // from the drawn floor at x=10 to the next water cell.
+                assert_eq!(b.cell, [11, 81, 4]);
+                born = true;
+            }
+            falling |= b.cell[0] == 14 && b.fall > 0;
+        }
+    }
+    let chest = g.sim.node(OUTLET).unwrap();
+    assert!(join && received && !h.active(0));
+    assert_eq!(born, !near);
+    assert_eq!(falling, !near);
+    assert_eq!(chest.count, u16::from(!near));
+    if !near {
+        assert_eq!(chest.item, PLUME);
+    }
+    assert_eq!(g.sim.bodies, 0);
+    assert!(!g.sim.blocked);
+    save::encode(&g, 2)
+}
+
+#[test]
+fn a_guest_close_to_the_stream_stops_the_drop_at_the_source() {
+    for near in [false, true] {
+        let mut g = shared_stream(near);
+        reload(&mut g);
+        let after = shared_observation(g, near, DRAW + 275);
+        let mut copy = Game::new(Terrain::islands(7));
+        save::decode(&after).unwrap().restore(&mut copy);
+        assert_eq!(save::encode(&copy, 2), after);
+    }
+}
+
+fn verify_shared(near: bool) {
+    use std::{env, fs, io::Write};
+    let source = env::args_os().nth(3).unwrap();
+    let mut g = shared_stream(near);
+    let bytes = save::encode(&g, 1);
+    if let Some(saved) = env::args_os().nth(4) {
+        assert_eq!(fs::read(source).unwrap(), bytes);
+        let actual = fs::read(saved).unwrap();
+        let end = save::decode(&actual).unwrap().ticks;
+        assert!((DRAW + 181..DRAW + 600).contains(&end));
+        reload(&mut g);
+        let expected = shared_observation(g, near, end);
+        assert!(
+            actual == expected,
+            "team tower differs from reference at {end}"
+        );
+        println!(
+            "team tower near={near} tick={end} plumes={} matched {} B",
+            u16::from(!near),
+            actual.len()
+        );
+    } else {
+        fs::File::create_new(source)
+            .unwrap()
+            .write_all(&bytes)
+            .unwrap();
+    }
+}
+
 #[path = "trace/tower.rs"]
 mod tower;
 
 fn main() {
     if let Some(path) = std::env::args_os().nth(1) {
+        if path == "--team-tower" {
+            return verify_shared(match std::env::args().nth(2).as_deref() {
+                Some("near") => true,
+                Some("far") => false,
+                _ => panic!("choose near or far"),
+            });
+        }
         if path == "--tower-deck" {
             let dest = std::env::args().nth(2).unwrap();
             let g = platform(true);

@@ -149,7 +149,14 @@ impl Game {
             if y + 3 < column.ground as i32 || raised {
                 q[1] = y;
             }
-            if !valid(q) || distance(q, [x, y, z]) < 6 {
+            // All visitors use the same exclusion distance as the host.
+            // Keep the four draws and the active simulation centred on
+            // the host. A den has its own occupancy and power rules.
+            if !valid(q)
+                || core::iter::once([x, y, z])
+                    .chain(self.visitors.iter().copied())
+                    .any(|v| distance(q, v) < 6)
+            {
                 continue;
             }
             let floor = self.block(below(q));
@@ -567,6 +574,41 @@ mod tests {
                 found, expected,
                 "tick {tick}, height {height}, floor {floor}"
             );
+        }
+    }
+
+    #[test]
+    fn visitor_distance_includes_height_and_does_not_disable_dens() {
+        // Tick 39000 first draws (+2, +4) across both negative boundaries.
+        let q = [0, 81, 0];
+        for (visitor, ok) in [
+            ([-1, 81, -4], false),
+            ([-1, 81, -5], true),
+            ([0, 76, 0], false),
+            ([0, 87, 0], true),
+        ] {
+            for den in [false, true] {
+                let mut world = Game::new(Terrain::islands(7));
+                world.ticks = 39_000;
+                world.sun_offset = 15_000;
+                world.player.base = [-1, -1];
+                world.player.pos = [14.5, 81., 12.5];
+                world.player.grounded = true;
+                assert!(world.modify([-2, 80, -4], 3));
+                assert!(world.modify(below(q), if den { DEN } else { 3 }));
+                world.visitors.push([15, 81, 15]);
+                world.visitors.push(visitor);
+                if den {
+                    world.den(below(q));
+                } else {
+                    world.wildlife();
+                }
+                let spawned = world
+                    .sim
+                    .active(world.player.base)
+                    .any(|v| v.kind == KEEL && v.cell == q);
+                assert_eq!(spawned, ok || den, "{visitor:?}, den={den}");
+            }
         }
     }
 
