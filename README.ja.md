@@ -2,13 +2,25 @@
 
 [English](README.md) ・ [環境構築](docs/development/setup.md) ・ [PSP go 接続手順](docs/hardware/psp-go.md)
 
-Tideglass 諸島の森を歩き、川沿いの谷を滑空し、9 枠のホットバーで建築する技術デモです。新規ワールドにはヤシの砂浜、砂漠の双峰、地下の鉱脈があります。
-Rust で独自に開発したボクセルエンジンを使い、64 MB の PSP-2000、PSP-3000、PSP go を対象にしています。
+川に沿って滑空し、砂浜に降りて、Tideglass 諸島をつなぐ鉄道を敷いてみましょう。FarCraft PSP は Rust で独自に開発しているボクセルサンドボックスのデモです。64 MB の PSP-2000、PSP-3000、PSP go を対象にしています。
+
+| 海岸を滑空 | 掘って建てる | 貨車を往復させる |
+|:---:|:---:|:---:|
+| ![森と海の間を流れる川の上を滑空](docs/showcase/coast.gif) | ![草地を掘り、9 枠のホットバーからブロックを選んで置く](docs/showcase/build.gif) | ![貨車が信号を通過し、線路の端で折り返す](docs/showcase/freight.gif) |
+
+**[プレイ動画を見る · 17 秒 · MP4](https://raw.githubusercontent.com/yoshiko-kulala/FarCraft-PSP/main/docs/showcase/gameplay.mp4)** ・ [ビルドと起動](#ビルドと起動) ・ [操作方法](#操作方法)
+
+新規ワールドにはヤシの砂浜、砂漠の双峰、地下の鉱脈があります。動画では海岸でバケツに水をくむ様子や、滝、二層のトラップタワーも紹介しています。PPSSPP でプレイと自動試験を収録した無音の映像です。設備は設営済みの島で動かし、塔の場面には実験版の描画機能を使っています。
+
+<details>
+<summary>PSP go 実機で確認したこと</summary>
 
 PPSSPP でデモを確認しました。PSP go では以前の版で XMB から地形を表示し、PSPLink で歩行、滑空、建築、RAM 内の復元を検証しました。[トラップタワーの 4 秒試験](docs/benchmarks/foundry.md#psp-go-で上下の回収を確認)では上下の階で羽を 1 個ずつ回収しました。実験版では地形更新 39 回のうち 37 回でメッシュを再利用し、平均は同じ場面で 15.05 から 19.82 fps に上がりました。
 高度 200 m、30 m/s、遠景 512 m の 5 秒間の滑空は PSP go で Phase 10 が平均 29.08 fps、直近の安定描画版が 29.18 fps でした。詳細 13×13、遠景 512 m の[実効 59.94 fps](docs/benchmarks/60fps.md) は未達です。
 ファイルの復旧は PC と PPSSPP で確認済みです。PSP go の本体メモリーへの保存は未検証です。
 ファームウェア、市販素材、ビルド済み実行ファイルは同梱していません。
+
+</details>
 
 ## ビルドと起動
 

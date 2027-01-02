@@ -2,9 +2,22 @@
 
 [日本語](README.ja.md) · [Development setup (ja)](docs/development/setup.md) · [PSP go guide (ja)](docs/hardware/psp-go.md)
 
-Explore the Tideglass islands on a PlayStation Portable. Walk through forests, glide over river valleys, and build with a nine-slot hotbar. New islands include palm-lined beaches, twin desert spires and mineral veins below the caves. FarCraft PSP is an original Rust voxel sandbox demo for the 64 MB PSP-2000, PSP-3000 and PSP go.
+Glide down a river valley, land on a beach and build a railway across the Tideglass islands. FarCraft PSP is an original voxel sandbox demo written in Rust for the 64 MB PSP-2000, PSP-3000 and PSP go.
 
-The current build is tested in PPSSPP. A PSP go booted an earlier demo from the XMB and displayed terrain. Short PSPLink runs exercised walking, gliding, building and in-memory save recovery. In a [four-second trap tower test](docs/benchmarks/foundry.md#psp-go-で上下の回収を確認), both floors collected a plume. The experimental renderer completed 39 terrain updates, reusing 37 meshes. It averaged 19.82 fps, up from 15.05 fps in the same scene. A five-second flight at 200 m altitude and 30 m/s with a 512 m horizon averaged 29.08 fps at Phase 10 and 29.18 fps in the latest stable-renderer test on that PSP go. [The 59.94 fps target](docs/benchmarks/60fps.md) at 13×13 detailed chunks and 512 m remains open. File recovery was tested on the host and in PPSSPP. Saving to the PSP go’s internal storage remains unverified. No firmware, game assets or prebuilt executables are included.
+| Glide along the coast | Dig and build | Send a cart back and forth |
+|:---:|:---:|:---:|
+| ![Flying over a river between the forest and the sea](docs/showcase/coast.gif) | ![Digging out turf and placing blocks with the nine-slot hotbar](docs/showcase/build.gif) | ![A cart passing a signal and reversing at the end of the track](docs/showcase/freight.gif) |
+
+**[Gameplay video · 17 seconds · MP4](https://raw.githubusercontent.com/yoshiko-kulala/FarCraft-PSP/main/docs/showcase/gameplay.mp4)** · [Build and play](#build-and-play) · [Controls](#controls)
+
+On a new island, look for palm-lined beaches, twin desert spires and mineral veins below the caves. The video also shows a bucket filling at the shore, a waterfall and a two-floor trap tower. These are silent PPSSPP captures from play sessions and scripted tests. The machines run on prepared islands. The tower uses an experimental renderer.
+
+<details>
+<summary>What has been tested on a PSP go?</summary>
+
+The current build is tested in PPSSPP. A PSP go booted an earlier demo from the XMB and displayed terrain. Short PSPLink runs exercised walking, gliding, building and in-memory save recovery. In a [four-second trap tower test](docs/benchmarks/foundry.md#psp-go-で上下の回収を確認), both floors collected a plume. The experimental renderer completed 39 terrain updates, reusing 37 meshes. It averaged 19.82 fps, up from 15.05 fps in the same scene. A five-second flight at 200 m altitude and 30 m/s with a 512 m horizon averaged 29.08 fps at Phase 10 and 29.18 fps in the latest stable-renderer test on that PSP go. [The 59.94 fps target](docs/benchmarks/60fps.md) at 13×13 detailed chunks and 512 m remains open. File recovery was tested on the host and in PPSSPP. Saving to the PSP go’s internal storage remains unverified. No firmware, third-party game assets or prebuilt executables are included.
+
+</details>
 
 ## Build and play
 
