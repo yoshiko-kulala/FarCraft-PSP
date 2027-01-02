@@ -133,6 +133,28 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_growth(frame, second, last)
 
+    def test_overflow_hint_needs_consistent_quantity_and_clear_margins(self):
+        from check_recovery import check_line
+        red, dark, white = (bytes.fromhex(c) for c in ("f47975", "182332", "ffffff"))
+
+        def draw(text):
+            raw = bytearray((red*4 + dark*192)*18)
+            for j, c in enumerate(text):
+                if c != " ":
+                    slot = ord(c)-32
+                    start = (196*(5+slot//8)+10+j*8+slot%8)*3
+                    raw[start:start+3] = white
+            return raw
+
+        pail = "STORE WATER PAIL X999"
+        check_line(draw(pail), 196, pail, red)
+        for broken in (draw(pail)[:-3], white+draw(pail)[3:], draw(pail)[:-3]+white,
+                       draw("STORE WATER PAIL X99 "), draw("STORE WATER PAIL X991")):
+            with self.assertRaises(ValueError):
+                check_line(broken, 196, pail, red)
+        with self.assertRaises(ValueError):
+            check_line(draw("STORE BASALT X11"), 196, "STORE BASALT X12", red)
+
     def test_recovery_hint_tracks_the_view_and_stays_inside_its_stripe(self):
         from check_camp import check_banner, check_turn
 

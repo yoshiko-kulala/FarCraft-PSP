@@ -57,6 +57,10 @@ impl Life {
         self.grave != [0; 3] && self.lost.iter().any(|&count| count != 0)
     }
 
+    fn in_reach(&self, feet: Cell) -> bool {
+        self.grave != [0; 3] && (0..3).all(|i| self.grave[i].abs_diff(feet[i]) <= 1)
+    }
+
     /// Bearing relative to the player's view. Match the pickup box before
     /// suggesting a dive or climb. Subtract integer cells before converting
     /// to floats so nearby sites remain distinct at either edge of the world.
@@ -168,6 +172,20 @@ pub fn personal(item: u8) -> bool {
     matches!(item, PICK | GUARD | RATION)
 }
 impl Game {
+    /// Minimum number to store elsewhere so that the dropped stack fits.
+    /// Prefer the selected stack when several are full at the same site.
+    pub fn recovery_storage(&self) -> Option<(u8, u16)> {
+        if self.bag.creative || !self.life.in_reach(self.player.xyz()) {
+            return None;
+        }
+        let extra = |item: u8| {
+            let total = self.life.lost[item as usize] + self.bag.count(item);
+            (total > MAX_STACK).then(|| (item, total - MAX_STACK))
+        };
+        extra(self.bag.bar[self.material])
+            .or_else(|| (1..crate::inventory::ITEMS as u8).find_map(extra))
+    }
+
     pub fn ingredients(&self, id: u8) -> Option<(Craft, [(u8, u16); 2])> {
         if self.bag.creative {
             return None;
@@ -799,7 +817,7 @@ impl Game {
             self.life.hp += 1;
             self.life.food -= 1;
         }
-        if self.life.grave != [0; 3] && (0..3).all(|i| self.life.grave[i].abs_diff(p[i]) <= 1) {
+        if self.life.in_reach(p) {
             for (count, lost) in self.bag.counts.iter_mut().zip(&mut self.life.lost) {
                 let take = (*lost).min(MAX_STACK - *count);
                 *count += take;
@@ -920,6 +938,35 @@ mod damage {
         assert_eq!(g.life.recovery_bearing(&g.player), None);
         assert_eq!(g.total(6), MAX_STACK as usize);
     }
+    #[test]
+    fn recovery_storage_counts_only_the_excess_at_the_site() {
+        use crate::inventory::WATER_BUCKET;
+        let mut g = Game::new(Terrain::islands(7));
+        g.bag.creative = false;
+        g.life.grave = [4, 80, 3];
+        g.player.pos = [4.5, 82., 3.5];
+        g.life.lost[6] = 14;
+        assert!(g.bag.add(6, 995));
+        assert_eq!(g.recovery_storage(), None);
+        g.player.pos[1] = 81.;
+        assert_eq!(g.recovery_storage(), Some((6, 10)));
+        g.vitals();
+        assert_eq!(g.recovery_storage(), Some((6, 10)));
+        g.life.lost[WATER_BUCKET as usize] = MAX_STACK;
+        assert!(g.bag.add(WATER_BUCKET, MAX_STACK));
+        assert_eq!(g.recovery_storage(), Some((6, 10)));
+        g.bag.bar[0] = WATER_BUCKET;
+        assert_eq!(g.recovery_storage(), Some((WATER_BUCKET, MAX_STACK)));
+        assert!(g.bag.take(WATER_BUCKET, MAX_STACK));
+        assert_eq!(g.recovery_storage(), Some((6, 10)));
+        assert!(g.bag.take(6, 10));
+        assert_eq!(g.recovery_storage(), None);
+        g.vitals();
+        assert!(!g.life.has_recovery());
+        assert_eq!(g.bag.count(6), MAX_STACK);
+        assert_eq!(g.bag.count(WATER_BUCKET), MAX_STACK);
+    }
+
     #[test]
     fn legacy_empty_recovery_sites_round_trip_without_misleading_the_player() {
         let mut g = Game::new(Terrain::islands(7));

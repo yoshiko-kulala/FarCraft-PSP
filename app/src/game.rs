@@ -580,6 +580,11 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
                 let width = 16 + 8 * (20 + columns(x) + columns(z)).max(24);
                 sky::rect(12, 163, width, 18, 0xff322318);
                 sky::rect(12, 163, 4, 18, 0xff80dcff);
+                if game.recovery_storage().is_some() {
+                    // Leave the mining bar at x=215 clear even for WATER PAIL.
+                    sky::rect(12, 143, 196, 18, 0xff322318);
+                    sky::rect(12, 143, 4, 18, 0xff7579f4);
+                }
             }
             sky::rect(12, 183, 208, 42, 0xff322318);
             sky::rect(20, 201, game.life.hp as i32 * 4, 4, 0xff7579f4);
@@ -1390,6 +1395,11 @@ pub(crate) unsafe fn overlay(
                 line.clear();
                 write!(line, "RECOVER {turn}  {x} {y} {z}\0").unwrap();
                 label(22, 168, line);
+                if let Some((item, count)) = game.recovery_storage() {
+                    line.clear();
+                    write!(line, "STORE {} X{count}\0", name(item)).unwrap();
+                    label(22, 148, line);
+                }
             }
         } else if game.life.grave != [0; 3] {
             line.clear();
