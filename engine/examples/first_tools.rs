@@ -4,7 +4,7 @@ use farcraft::{
     depot::{CHEST, PIPE},
     input::*,
     inventory::{BUCKET, WATER_BUCKET},
-    life::{ALLOY, KILN},
+    life::{ALLOY, CAMP, GUARD, KILN, PICK},
     play::Game,
     save,
     terrain::Terrain,
@@ -35,6 +35,19 @@ impl Run {
         for &key in buttons {
             self.hold(key, 5, "");
         }
+    }
+
+    fn harvest(&mut self, shot: &str) {
+        // Allow for a button sample either side of the nominal press.
+        // With a pick, holding L for 14 ticks also takes the next block.
+        let id = self.game.block(self.game.hit.unwrap().cell);
+        assert!(matches!(id, 1 | farcraft::life::GRAIN));
+        let ticks = match self.game.mining_time(id) {
+            4 => 5,
+            12 => 14,
+            other => panic!("unexpected harvest time {other}"),
+        };
+        self.hold(L, ticks, shot);
     }
 
     fn climb(&mut self, steps: i32) {
@@ -85,6 +98,142 @@ fn workshop(g: &Game) {
     }
 }
 
+// Continue from the first tree. These two smaller trees also supply the
+// scaffolding for a roof and enough wood to make both tools and a camp.
+fn timber(r: &mut Run) {
+    r.hold(SQUARE, 43, "");
+    r.hold(CROSS, 29, "foliage");
+    for (down, mine) in [(0, 75), (6, 52), (6, 80)] {
+        if down > 0 {
+            r.hold(CROSS, down, "");
+        }
+        r.hold(L, mine, "");
+    }
+    r.hold(SQUARE, 38, "");
+    r.hold(TRIANGLE, 12, "grove");
+    for (down, mine) in [(0, 75), (5, 60), (5, 92)] {
+        if down > 0 {
+            r.hold(CROSS, down, "");
+        }
+        r.hold(L, mine, "");
+    }
+    assert_eq!([6, 7, 11].map(|id| r.game.bag.count(id)), [11, 13, 11]);
+    r.hold(SQUARE, 26, "");
+}
+
+fn mine_with_pick(r: &mut Run) {
+    r.press(&[RIGHT, RIGHT, SELECT, R, R, R, RIGHT, RIGHT]);
+    r.hold(START, 5, "pick");
+    assert_eq!(r.game.bag.count(PICK), 1);
+    r.press(&[CROSS]);
+    r.hold(R, 5, "worn");
+    assert_eq!((r.game.bag.count(PICK), r.game.life.wear), (0, 64));
+    r.press(&[LEFT, LEFT]);
+    r.hold(TRIANGLE, 44, "roof");
+    r.hold(L, 61, "ore");
+    r.hold(SQUARE, 40, "");
+    r.hold(L, 49, "vein");
+    assert_eq!((r.game.bag.count(12), r.game.life.wear), (5, 57));
+    r.hold(CIRCLE, 40, "");
+    r.hold(TRIANGLE, 15, "");
+    r.hold(CROSS, 50, "");
+}
+
+fn check_camp(g: &Game) {
+    assert_eq!(g.life.home, [8, 30, 5]);
+    assert_eq!(g.block(g.life.home), CAMP);
+    assert_eq!(g.block([8, 30, 6]), 1);
+    assert_eq!(g.block([8, 33, 5]), 6);
+    for y in 30..=33 {
+        assert_eq!(g.block([8, y, 4]), 3);
+        assert_eq!(g.block([9, y, 5]), 11);
+        if y > 30 {
+            assert_eq!(g.block([7, y, 5]), 11);
+        }
+    }
+    for y in 31..=32 {
+        for z in 5..=6 {
+            assert_eq!(g.block([8, y, z]), 0);
+        }
+    }
+    for id in [PICK, GUARD, CAMP, ALLOY] {
+        assert_eq!(g.bag.count(id), 0);
+    }
+    assert_eq!(g.life.armor, 80);
+    assert_eq!(g.life.deaths, 0);
+}
+
+fn equip_and_build(mut r: Run) -> Game {
+    r.hold(0, 621, "alloy");
+    r.press(&[UP, SELECT, SQUARE, R, DOWN, RIGHT, RIGHT]);
+    assert_eq!(r.game.bag.count(ALLOY), 5);
+    r.hold(START, 5, "craft");
+    assert_eq!((r.game.bag.count(BUCKET), r.game.bag.count(ALLOY)), (1, 2));
+    r.press(&[CROSS, RIGHT, RIGHT, SELECT, SQUARE, RIGHT]);
+    r.hold(START, 5, "guard");
+    assert_eq!(r.game.bag.count(GUARD), 1);
+    r.press(&[CROSS]);
+    r.hold(R, 5, "equipped");
+    assert_eq!((r.game.bag.count(GUARD), r.game.life.armor), (0, 80));
+    r.press(&[SELECT, SQUARE, DOWN]);
+    r.hold(START, 5, "camp");
+    assert_eq!(r.game.bag.count(CAMP), 1);
+    r.press(&[CROSS]);
+
+    // Stand two blocks above the surface to place a slate back wall,
+    // a cedar roof and two sides. The west bank is already one block up.
+    r.hold(CROSS, 65, "");
+    r.press(&[RIGHT, RIGHT, RIGHT]);
+    r.climb(12);
+    r.press(&[LEFT, LEFT, SELECT, LEFT, CROSS]);
+    for up in [26, 5, 6, 8] {
+        r.hold(TRIANGLE, up, "");
+        r.press(&[R]);
+    }
+    r.press(&[RIGHT]);
+    r.hold(TRIANGLE, 4, "");
+    r.hold(R, 5, "canopy");
+    r.press(&[RIGHT, RIGHT, RIGHT]);
+    r.hold(CIRCLE, 8, "");
+    r.hold(CROSS, 27, "");
+    r.press(&[R]);
+    r.hold(TRIANGLE, 5, "");
+    for side in 0..2 {
+        if side == 1 {
+            r.hold(SQUARE, 16, "");
+            r.hold(CROSS, 16, "");
+        }
+        r.press(&[R]);
+        for up in [7, 9] {
+            r.hold(TRIANGLE, up, "");
+            r.press(&[R]);
+        }
+    }
+    r.hold(CIRCLE, 8, "");
+    r.hold(CROSS, 21, "");
+    r.press(&[RIGHT, RIGHT, RIGHT, RIGHT]);
+    r.hold(R, 5, "placed");
+    assert_ne!(r.game.life.home, [8, 30, 5]);
+    r.hold(UP, 5, "home");
+    r.press(&[RIGHT, SELECT, LEFT, LEFT, CROSS]);
+    r.hold(R, 5, "entry");
+
+    // Reclaim the scaffolding, keeping the shaft filled to ground level.
+    r.hold(CROSS, 40, "");
+    r.hold(L, 9, "");
+    r.hold(0, 20, "");
+    r.hold(TRIANGLE, 40, "shelter");
+    r.press(&[LEFT, LEFT, LEFT]);
+    r.hold(TRIANGLE, 8, "");
+    r.hold(0, 15, "surface");
+    assert_eq!(r.game.edit_count, 88);
+    assert_eq!(r.game.player.xyz(), [8, 30, 8]);
+    assert_eq!(r.game.life.wear, 55);
+    workshop(&r.game);
+    check_camp(&r.game);
+    r.game
+}
+
 fn play(emit: bool, checkpoint: Option<&str>) -> Game {
     let mut r = Run {
         game: Game::new(Terrain::islands(8111)),
@@ -102,7 +251,12 @@ fn play(emit: bool, checkpoint: Option<&str>) -> Game {
         r.hold(L, mine, "");
     }
     assert_eq!((r.game.bag.count(6), r.game.bag.count(7)), (5, 4));
-    r.hold(CIRCLE, 54, "");
+    let gear = checkpoint == Some("--gear");
+    if gear {
+        timber(&mut r);
+    } else {
+        r.hold(CIRCLE, 54, "");
+    }
     r.hold(CROSS, 90, "");
     r.hold(L, 360, "");
     r.hold(0, 20, "");
@@ -115,6 +269,9 @@ fn play(emit: bool, checkpoint: Option<&str>) -> Game {
         return r.game;
     }
 
+    if gear {
+        mine_with_pick(&mut r);
+    }
     let bucket = checkpoint == Some("--bucket");
     if bucket {
         // The descent took two pieces of basalt. Reach the edge of the
@@ -136,6 +293,9 @@ fn play(emit: bool, checkpoint: Option<&str>) -> Game {
     ]);
     r.hold(R, 5, "kiln");
     r.press(&[LEFT, R]);
+    if gear {
+        return equip_and_build(r);
+    }
     if bucket {
         r.hold(0, 385, "alloy");
         r.press(&[UP, SELECT, SQUARE, R, DOWN, RIGHT, RIGHT]);
@@ -198,6 +358,11 @@ fn check(bytes: &[u8], expected: &Game) {
     assert!(g.player.grounded);
     assert_eq!(g.bag, expected.bag);
     assert_eq!(g.edits, expected.edits);
+    assert_eq!(g.life.armor, expected.life.armor);
+    assert_eq!(g.life.wear, expected.life.wear);
+    if expected.life.armor != 0 {
+        check_camp(&g);
+    }
 }
 
 // Verify both legs against the *actual* previous generation, including the
@@ -344,7 +509,7 @@ fn grow(before: &[u8], wet: bool, emit: bool, restart: bool) -> Game {
     r.hold(CIRCLE, 80, "");
     r.hold(TRIANGLE, 19, "meadow");
     assert_eq!(r.game.hit.unwrap().cell, [16, 25, 8]);
-    r.hold(L, 14, "");
+    r.harvest("");
     assert_eq!(r.game.bag.count(1), 2);
     r.hold(CROSS, 19, "");
     r.press(&[RIGHT, SELECT, RIGHT]);
@@ -394,7 +559,7 @@ fn grow(before: &[u8], wet: bool, emit: bool, restart: bool) -> Game {
         r.hold(0, 373, "ripe");
         assert_eq!(r.game.hit.unwrap().cell, crop);
         assert_eq!(r.game.block(crop), GRAIN);
-        r.hold(L, 14, "picked");
+        r.harvest("picked");
         assert_eq!(r.game.block(crop), 0);
     } else {
         r.hold(0, 373, "grown");
@@ -448,7 +613,7 @@ fn second_crop(before: &[u8], emit: bool, restart: bool) -> Game {
     assert_eq!(r.game.block(crop), 0);
     assert_eq!(r.game.sim.node(bed).unwrap().level, 7);
     let food = r.game.life.food;
-    assert_eq!(food, 10);
+    assert_eq!(food, if r.game.life.armor > 0 { 9 } else { 10 });
     let edits = r.game.edits.clone();
     r.game.tick(Input {
         keys: START,
@@ -488,7 +653,13 @@ fn second_crop(before: &[u8], emit: bool, restart: bool) -> Game {
     }
     r.hold(0, 323, "ripe");
     assert_eq!(r.game.block(crop), GRAIN);
-    r.hold(L, 14, "picked");
+    let equipped = r.game.life.wear != 0;
+    r.harvest("picked");
+    if equipped {
+        // The pick releases L nine ticks earlier. Wait those ticks so the
+        // pack and pause menu open at the same phase as bare-handed play.
+        r.hold(0, 2, "");
+    }
     assert_eq!(stock(&r.game), [1, 2, 0, 1]);
     assert_eq!(r.game.block(crop), 0);
     assert_eq!(r.game.edits, edits);
@@ -520,7 +691,100 @@ fn harvest_twice_and_eat_a_meal_from_the_same_field() {
     assert!(save::encode(&meal, 5) == save::encode(&loaded, 5));
 }
 
-fn compare_field() {
+// PC controller continuation, including analog input. The water, lost
+// inventory and respawn position all come from the earlier playthrough.
+fn recover_after_meal(before: &[u8], reload: bool) -> Game {
+    let saved = save::decode(before).unwrap();
+    assert_eq!(saved.sequence, 4);
+    let mut g = Game::new(Terrain::islands(7));
+    saved.restore(&mut g);
+    check_camp(&g);
+    assert_eq!(g.life.wear, 52);
+    let items = g.bag.counts;
+    assert_eq!(g.bag.count(BUCKET), 1);
+    let resume = Input {
+        keys: START,
+        ..Input::default()
+    };
+    g.tick(resume);
+    assert!(g.building && !g.paused);
+
+    // Leave build mode and back into deep water. Stay until out of air.
+    let mut submerged = false;
+    for t in 0..1600 {
+        g.tick(Input {
+            keys: if t == 0 { DOWN } else { 0 },
+            y: if t < 160 { 127 } else { 0 },
+            x: 0,
+        });
+        submerged |= g.life.breath == 0;
+        if g.life.deaths != 0 {
+            break;
+        }
+    }
+    assert!(submerged);
+    assert_eq!(g.life.deaths, 1);
+    assert_eq!(g.player.xyz(), [8, 31, 5]);
+    assert_eq!(g.life.grave, [31, 21, 6]);
+    assert_eq!(g.life.lost, items);
+    assert!(g.bag.counts.iter().all(|&n| n == 0));
+    assert_eq!((g.life.hp, g.life.breath), (20, 100));
+    if reload {
+        let bytes = save::encode(&g, 5);
+        g = Game::new(Terrain::islands(7));
+        save::decode(&bytes).unwrap().restore(&mut g);
+        assert!(bytes == save::encode(&g, 5));
+        g.tick(resume);
+    }
+
+    // Back through the only opening, turn east and swim to the marker.
+    for t in 0..490 {
+        g.tick(Input {
+            x: 0,
+            y: match t {
+                0..38 => 127,
+                85.. => -127,
+                _ => 0,
+            },
+            keys: if (40..80).contains(&t) { CIRCLE } else { 0 },
+        });
+        if g.life.grave == [0; 3] {
+            break;
+        }
+    }
+    assert_eq!(g.life.grave, [0; 3]);
+    assert_eq!(g.bag.counts, items);
+    assert!(g.life.lost.iter().all(|&n| n == 0));
+    assert_eq!(g.life.deaths, 1);
+    assert_eq!(g.life.home, [8, 30, 5]);
+    // Hold swim-up to finish breathing above water.
+    for _ in 0..90 {
+        g.tick(Input {
+            keys: R,
+            ..Input::default()
+        });
+    }
+    assert_eq!(g.life.breath, 100);
+    assert_eq!(g.life.hp, 20);
+    g
+}
+
+fn verify_recovery(before: &[u8]) {
+    let continuous = recover_after_meal(before, false);
+    let restored = recover_after_meal(before, true);
+    let bytes = save::encode(&continuous, 6);
+    assert!(bytes == save::encode(&restored, 6));
+    println!(
+        "PC recovery at {:?} after {} ticks, wear {}, armor {}, {} bytes",
+        restored.player.xyz(),
+        restored.ticks,
+        restored.life.wear,
+        restored.life.armor,
+        bytes.len()
+    );
+}
+
+fn compare_field(gear: bool) {
     let mut args = std::env::args().skip(2);
     let case = args.next().unwrap();
     let source = std::fs::read(args.next().unwrap()).unwrap();
@@ -530,6 +794,19 @@ fn compare_field() {
         "meal" => (second_crop(&source, path.is_none(), false), 4),
         _ => panic!("expected wet, dry or meal"),
     };
+    if gear {
+        check_camp(&g);
+        assert_eq!(
+            g.life.wear,
+            match case.as_str() {
+                "wet" => 53,
+                "dry" => 54,
+                _ => 52,
+            }
+        );
+    } else {
+        assert_eq!((g.life.wear, g.life.armor), (0, 0));
+    }
     if let Some(path) = path {
         let bytes = std::fs::read(path).unwrap();
         let end = save::decode(&bytes).unwrap();
@@ -556,6 +833,9 @@ fn compare_field() {
                 bytes.len()
             );
         }
+        if gear && case == "meal" {
+            verify_recovery(&bytes);
+        }
     }
 }
 
@@ -563,7 +843,12 @@ fn compare_shore() {
     let mut args = std::env::args().skip(2);
     let dig = std::env::args().nth(5).as_deref() == Some("--dig");
     let initial = std::fs::read(args.next().unwrap()).unwrap();
-    check(&initial, &play(false, Some("--bucket")));
+    let route = if save::decode(&initial).unwrap().life.armor != 0 {
+        "--gear"
+    } else {
+        "--bucket"
+    };
+    check(&initial, &play(false, Some(route)));
     let mut before = initial;
     for returning in [false, true] {
         let actual = std::fs::read(args.next().unwrap()).unwrap();
@@ -589,13 +874,13 @@ fn compare_shore() {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--field") {
-        return compare_field();
-    }
-    if std::env::args().nth(1).as_deref() == Some("--shore") {
-        return compare_shore();
-    }
     let arg = std::env::args().nth(1);
+    match arg.as_deref() {
+        Some("--field") => return compare_field(false),
+        Some("--gear-field") => return compare_field(true),
+        Some("--shore") => return compare_shore(),
+        _ => {}
+    }
     if matches!(arg.as_deref(), Some("--tunnel" | "--alloy")) {
         use std::io::Write;
         let game = play(false, arg.as_deref());
@@ -612,6 +897,18 @@ fn main() {
             game.player.yaw,
             game.player.pitch
         );
+        return;
+    }
+    if matches!(arg.as_deref(), Some("--gear-route" | "--gear")) {
+        let expected = play(arg.as_deref() == Some("--gear-route"), Some("--gear"));
+        if arg.as_deref() == Some("--gear") {
+            let bytes = std::fs::read(std::env::args().nth(2).unwrap()).unwrap();
+            check(&bytes, &expected);
+            println!(
+                "Island 8111 with pick, armor, bucket and sheltered camp, restored {} bytes at tick {}",
+                bytes.len(), save::decode(&bytes).unwrap().ticks
+            );
+        }
         return;
     }
     if matches!(arg.as_deref(), Some("--bucket-route" | "--bucket")) {
@@ -632,6 +929,33 @@ fn main() {
             "Restored matching island, pack, two chests, kiln, loaded pipe and surface position"
         );
     }
+}
+
+#[test]
+fn forge_equipment_and_register_a_sheltered_camp() {
+    let g = play(false, Some("--gear"));
+    check(&save::encode(&g, 1), &g);
+}
+
+#[test]
+fn keep_the_camp_while_carrying_water_growing_food_and_eating() {
+    let initial = play(false, Some("--gear"));
+    let sea = shore_leg(&save::encode(&initial, 1), 389, false, false);
+    let mut reference = None;
+    for restart in [false, true] {
+        let first = grow(&sea, true, false, restart);
+        check_camp(&first);
+        assert_eq!(first.life.wear, 53);
+        let meal = second_crop(&save::encode(&first, 3), false, restart);
+        check_camp(&meal);
+        assert_eq!((meal.life.wear, meal.life.food), (52, 15));
+        let bytes = save::encode(&meal, 4);
+        if let Some(previous) = reference {
+            assert!(bytes == previous);
+        }
+        reference = Some(bytes);
+    }
+    verify_recovery(&reference.unwrap());
 }
 
 #[test]

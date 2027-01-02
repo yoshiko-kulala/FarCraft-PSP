@@ -583,7 +583,12 @@ def survival_route(script, prefix="first"):
                (4.3, 4096), (4.6, 4096), (4.9, 4096), (5.2, 4096),
                (5.5, 32768), (5.8, 32768), (9.7, START)]
     screens = [(9.55, prefix + "-island")]
-    return ascent_route(script, buttons, screens, prefix, record=prefix == "forged")
+    buttons, screens, end = ascent_route(script, buttons, screens, prefix, record=prefix in ("forged", "armored"))
+    if prefix == "armored":
+        # A creature walks behind the camp during the first few updates.
+        # Compare two resumptions, not a pre-pause frame to a later tick.
+        screens.append((round(buttons[-4][0] + 0.25, 5), prefix + "-resumed"))
+    return buttons, screens, end
 
 
 def ascent_route(script, buttons, screens, prefix, *, record=False):
@@ -647,7 +652,7 @@ START → WORLD → 左右で選択 → × を 2 回 → START で再開しま�
 
 def main():
     parser = argparse.ArgumentParser()
-    choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "first_bucket", "shafts", "replacement", "race",
+    choices = ("worlds", "controls", "night", "physics", "survival", "first_tools", "first_bucket", "first_gear", "shafts", "replacement", "race",
                "foundry", "fauna", "yard", "wagon", "wagon_pail", "wagon_full", "wagon_backup", "rescue", "flooded_camp", "lava_basin", "lava_channel", "lava_stairs", "kit", "guard", "guard_reload", "copies", "ride", "archive", "workshop", "turnout", "passenger", "placement", "recovery", "density", "prefix", "chest", "warehouse", "kiln", "sorting", "den", "cutters", "unload", "rack", "quarry", "quarry_place", "machine", "swim", "dive", "natural_trap", "deck_day", "deck_night", "edge_sleep", "edge_awake", "current", "bend", "elbow", "bottleneck", "crowd", "refill", "bucket", "bucket_backup", "water_menu", "water_cascade")
     packs = parser.add_mutually_exclusive_group()
     packs.add_argument("--natural-pack", action="store_true",
@@ -1977,31 +1982,32 @@ def main():
                 else:
                     print("FFmpeg missing, skipping equipment pixel check", flush=True)
             root = Path(tmp) / "PSP"
-        for route in ("first_tools", "first_bucket"):
+        for route, prefix, mode in (("first_tools", "first", ""),
+                                    ("first_bucket", "forged", "--bucket"),
+                                    ("first_gear", "armored", "--gear")):
             if route not in groups:
                 continue
-            bucket = route == "first_bucket"
-            prefix = "forged" if bucket else "first"
             root = Path(tmp) / route / "PSP"
             root.mkdir(parents=True)
             program = ["cargo", "run", "--quiet", "--locked", "--manifest-path",
                        str(ROOT / "engine/Cargo.toml"), "--example", "first_tools", "--"]
-            script = subprocess.check_output([*program, "--bucket-route" if bucket else "--route"], text=True)
+            script = subprocess.check_output([*program, mode+"-route" if mode else "--route"], text=True)
             buttons, shots, end = survival_route(script, prefix)
             run(route, buttons, sorted(shots), end, timeout=420)
             save = root / save_folder / "A.FCS"
-            subprocess.run([*program, *(["--bucket"] if bucket else []), save], check=True)
+            subprocess.run([*program, *([mode] if mode else []), save], check=True)
             original = save.read_bytes()
             run(prefix+"-restore", [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                  (4.3, CROSS), (4.6, CROSS), (9.7, START), (10.4, START), (10.7, UP), (11, CROSS)],
-                [(10.1, prefix+"-restored")], 13)
+                [(9.95 if route == "first_gear" else 10.1, prefix+"-restored")], 13)
             if save.read_bytes() != original or save.with_name("B.FCS").exists():
                 raise ValueError("restoring changed the survival save")
-            if (dest / f"{prefix}-surface.png").read_bytes() != (dest / f"{prefix}-restored.png").read_bytes():
+            view = "resumed" if route == "first_gear" else "surface"
+            if (dest / f"{prefix}-{view}.png").read_bytes() != (dest / f"{prefix}-restored.png").read_bytes():
                 raise ValueError("restoring changed the survival view")
-            if bucket and not isolated:
+            if mode and not isolated:
                 # Only this test's new world, never a player's memory stick.
-                with (dest / "forged.fcs").open("xb") as out:
+                with (dest / f"{prefix}.fcs").open("xb") as out:
                     out.write(original)
         if "survival" in groups:
             root = Path(tmp) / "survival/PSP"

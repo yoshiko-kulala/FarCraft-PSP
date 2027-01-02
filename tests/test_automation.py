@@ -54,9 +54,23 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_meal_icons(pack, selected[::-1])
 
+    def test_camp_compares_the_view_after_resuming(self):
+        from check_demo import survival_route, START
+        sample = "0 30 surface"
+        for prefix in ("first", "forged", "armored"):
+            buttons, shots, _ = survival_route(sample, prefix)
+            times = {label: t for t, label in shots}
+            self.assertLess(times[prefix+"-surface"], buttons[-9][0])
+            if prefix == "armored":
+                self.assertEqual(buttons[-4][1], START)
+                self.assertAlmostEqual(times["armored-resumed"] - buttons[-4][0], 0.25)
+                self.assertLess(times["armored-resumed"], buttons[-3][0])
+            else:
+                self.assertNotIn(prefix+"-resumed", times)
+
     def test_food_change_requires_all_four_rows(self):
         from check_harvest import check_meal_food
-        for food in [0, 10, 16, 20]:
+        for food in [0, 9, 10, 15, 16, 20]:
             row = bytes.fromhex("f8d474")*(3*food) + bytes.fromhex("182332")*(60-3*food)
             check_meal_food(row*4, food)
             with self.assertRaises(ValueError):

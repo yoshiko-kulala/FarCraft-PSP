@@ -67,7 +67,7 @@ def check_meal_icons(pack, selected):
         raise ValueError("hotbar and inventory icons disagree")
 
 
-def check_crop_images(dest, case):
+def check_crop_images(dest, case, gear):
     def sample(label, area):
         return subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
                                         "-i", dest / f"{case}-{label}.png", "-vf", "crop="+area,
@@ -84,7 +84,8 @@ def check_crop_images(dest, case):
         # 0.9 s is the jump apex, before the separate R press plants the seed.
         check_crop_strip(strip("009"), green=False, wet_field=True)
         check_growth(strip("sprout"), strip("progress"), strip("ripe"))
-        for label, food in (("seeds", 10), ("serve", 10), ("eat", 16), ("restored", 16)):
+        before = 9 if gear else 10
+        for label, food in (("seeds", before), ("serve", before), ("eat", before+6), ("restored", before+6)):
             check_meal_food(sample(label, "60:4:108:201"), food)
     else:
         field, sown = strip("plant"), strip("sown")
@@ -100,12 +101,18 @@ def check_crop_images(dest, case):
         raise ValueError("the harvest view changed on reload")
 
 
-def route(script, case):
+def route(script, case, gear=False):
     buttons = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
                (4.3, CROSS), (4.6, CROSS), (9.7, START)]
     buttons, shots, end = ascent_route(script, buttons, [], case)
     stop = buttons[-9][0]
     shots.extend((round(10.12+i/10, 5), f"{case}-{i:03}") for i in range(int((stop-10.12)*10)))
+    if case == "meal" and gear:
+        # After loading the equipped survivor the first input arrived a
+        # tick early. Shift the entire trace, including the harvest and its
+        # captures. Moving START alone leaves the field timer out of phase.
+        buttons = [(round(t+1/59.94, 5) if t >= 10.1 else t, *rest) for t, *rest in buttons]
+        shots = [(round(t+1/59.94, 5), label) for t, label in shots]
     return buttons, sorted(shots), end
 
 
@@ -127,9 +134,9 @@ def run_game(tmp, dest, package, label, inputs):
         raise ValueError("incomplete field capture")
 
 
-def check(source, data, package, dest, case):
+def check(source, data, package, dest, case, gear):
     program = ["cargo", "run", "--quiet", "--locked", "--manifest-path", ROOT / "engine/Cargo.toml",
-               "--example", "first_tools", "--", "--field", case, source]
+               "--example", "first_tools", "--", "--gear-field" if gear else "--field", case, source]
     script = subprocess.check_output(program, text=True)
     with TemporaryDirectory(dir=LOCAL) as tmp:
         root = Path(tmp)
@@ -141,7 +148,7 @@ def check(source, data, package, dest, case):
         if case == "meal":
             previous, current = current, previous
         previous.write_bytes(data)
-        run_game(root, dest, pbp, case, route(script, case))
+        run_game(root, dest, pbp, case, route(script, case, gear))
         if set(saves.glob("*.FCS")) != {previous, current} or previous.read_bytes() != data:
             raise ValueError("lost the previous generation")
         result = current.read_bytes()
@@ -153,7 +160,7 @@ def check(source, data, package, dest, case):
         run_game(root, dest, pbp, case+"-load", restore)
         if current.read_bytes() != result or previous.read_bytes() != data or source.read_bytes() != data:
             raise ValueError("restoring changed a generation")
-        check_crop_images(dest, case)
+        check_crop_images(dest, case, gear)
         print(case, "saved and restored", len(result), "bytes", flush=True)
 
 
@@ -161,6 +168,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="sea.fcs from check_shore.py without --refill, or wet.fcs for --case meal")
     parser.add_argument("--case", choices=("wet", "dry", "meal"), action="append")
+    parser.add_argument("--gear", action="store_true", help="continue the first_gear camp with an equipped pick")
     args = parser.parse_args()
     if args.case and "meal" in args.case and len(set(args.case)) != 1:
         parser.error("meal requires the first harvest save from --case wet")
@@ -177,7 +185,7 @@ def main():
     dest.mkdir()
     print(dest, hashlib.sha256(package).hexdigest(), flush=True)
     for case in dict.fromkeys(args.case or ("wet", "dry")):
-        check(source, data, package, dest, case)
+        check(source, data, package, dest, case, args.gear)
 
 
 if __name__ == "__main__":

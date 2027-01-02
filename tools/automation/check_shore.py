@@ -1,4 +1,4 @@
-"""Replay the normal first_bucket save in an isolated PPSSPP controller build."""
+"""Replay the normal first_bucket or first_gear save in an isolated PPSSPP controller build."""
 import argparse
 import hashlib
 import json
@@ -205,7 +205,7 @@ def run(source, radius, dest, refill, dig, pail):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path, help="forged.fcs from check_demo.py --group first_bucket")
+    parser.add_argument("source", type=Path, help="forged.fcs or armored.fcs from check_demo.py")
     parser.add_argument("--radius", type=int, choices=(0, 4, 8), action="append")
     parser.add_argument("--refill", action="store_true", help="isolated reservoir experiment at 4 m")
     parser.add_argument("--dig", action="store_true", help="mine the replenished source with L")
