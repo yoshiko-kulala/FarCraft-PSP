@@ -339,6 +339,45 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "outside"):
                 lava_shift(a, bad)
 
+    def test_bend_and_wall_move_in_opposite_directions_and_leave_the_source_still(self):
+        from check_demo import lava_course_shift
+
+        def sample(bend, dy, lip):
+            frame = bytearray(480 * 272 * 3)
+
+            def fill(x, y, width, height, shift):
+                for r in range(y, y + height):
+                    for c in range(x, x + width):
+                        frame[3 * (r*480+c)] = 175 + ((r-shift)**2 + 3*c) % 71
+
+            if bend:
+                fill(280, 90, 11, 33, dy)
+            else:
+                fill(294, 148, 21, 80, dy)
+                fill(289, 124, 30, 17, lip)
+            return frame
+
+        for channel, speed in (("lava-bend", -2), ("lava-drop", 6)):
+            bend = channel == "lava-bend"
+            a, b = sample(bend, 0, 0), sample(bend, speed, 1)
+            self.assertEqual(lava_course_shift(a, b, channel, True), speed)
+            for prev, next_frame in ((a, a), (b, a), (a, a[:-3]), (a, sample(bend, 4, 1))):
+                with self.assertRaises(ValueError):
+                    lava_course_shift(prev, next_frame, channel, True)
+            for x, y in ((240, 120), (271, 145), (380, 138), (301, 255), (10, 20)):
+                bad = b.copy()
+                bad[3*(480*y+x)] ^= 1
+                with self.assertRaisesRegex(ValueError, "outside"):
+                    lava_course_shift(a, bad, channel, True)
+        lip_only = sample(False, 0, 1)
+        self.assertEqual(lava_course_shift(a, lip_only, "lava-drop", False), 0)
+        with self.assertRaisesRegex(ValueError, "vertical"):
+            lava_course_shift(a, b, "lava-drop", False)
+        with self.assertRaisesRegex(ValueError, "reversed"):
+            lava_course_shift(a, lip_only, "lava-drop", True)
+        with self.assertRaisesRegex(ValueError, "lip"):
+            lava_course_shift(a, sample(False, 6, 0), "lava-drop", True)
+
     def test_lava_motion_requires_matching_phases_and_a_dry_interval(self):
         from check_demo import verify_lava_cycle
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,8 +1,9 @@
-//! Scroll only a uniformly fed, horizontal stream. A single direction is
-//! meaningful for the whole greedy rectangle or we retain the original face.
+//! Scroll only a uniformly fed stream. Keep the original greedy rectangle
+//! when its cells disagree or the upstream pressure is missing.
 use super::Vertex;
 use crate::{
-    dynamics::{above, plus, Sim},
+    dynamics::{above, plus, Node, Sim},
+    edit::Cell,
     fluid::{hot, strength, MOLTEN},
     inventory::DIRECTIONS,
     stream::Key,
@@ -23,17 +24,112 @@ pub enum Span<'a> {
     Moving([Vertex; 4]),
 }
 
+fn inlet(sim: &Sim, p: Cell, node: Node) -> Option<u8> {
+    // A delayed removal can leave an old face in the node.
+    let [dx, _, dz] = *DIRECTIONS.get(node.face as usize)?;
+    let supply = sim.node(plus(p, [-dx, 0, -dz]))?;
+    (hot(supply.kind) && strength(supply) == node.level + 1).then_some(node.face)
+}
+
+#[cfg(feature = "molten-falls")]
+fn heading(sim: &Sim, p: Cell, node: Node) -> Option<u8> {
+    let incoming = inlet(sim, p, node)?;
+    // At a corner the incoming face points into the bank. Take the
+    // unique downstream step only if that cell is actually fed from p.
+    let mut outlet = None;
+    if node.level > 1 {
+        for (face, d) in DIRECTIONS.into_iter().enumerate() {
+            let q = plus(p, d);
+            if sim.node(q).is_some_and(|n| {
+                n.kind == MOLTEN && n.level == node.level - 1 && n.face == face as u8
+            }) && !sim.node(above(q)).is_some_and(|n| hot(n.kind))
+            {
+                if outlet.is_some() {
+                    return None;
+                }
+                outlet = Some(face as u8);
+            }
+        }
+    }
+    Some(outlet.unwrap_or(incoming))
+}
+
+#[cfg(feature = "molten-falls")]
+fn falling(sim: &Sim, [x, z]: Key, phase: i32, quad: &[Vertex; 4]) -> Option<[Vertex; 4]> {
+    let [a, low, b] = quad[0].xyz;
+    let [c, top, d] = quad[3].xyz;
+    // Only single-column sides. The first edge follows the vertex
+    // winding of Face::corners, so it also tells us the owning cell.
+    let [i, j, _] = quad[1].xyz;
+    let (ix, iz) = match (c - a, d - b) {
+        (0, 1) => (a - i8::from(j != low), b),
+        (1, 0) => (a, b - i8::from(i != a)),
+        _ => return None,
+    };
+    let mut p = [
+        16 * x + i32::from(ix),
+        i32::from(low),
+        16 * z + i32::from(iz),
+    ];
+    let first = sim.node(p)?;
+    if first.kind != MOLTEN || !(1..=4).contains(&first.level) {
+        return None;
+    }
+    // Verify the full visible side and trace its head even when the
+    // mesh ends at a section boundary. Bound the work for deep shafts.
+    let mut fed = false;
+    for rise in 0..8 {
+        let next = above(p);
+        let supply = sim.node(next);
+        if supply
+            .is_some_and(|n| n.kind == MOLTEN && n.level == first.level && n.face == first.face)
+        {
+            p = next;
+            continue;
+        }
+        if next[1] < i32::from(top) {
+            return None;
+        }
+        fed = if let Some(n) = supply.filter(|n| hot(n.kind)) {
+            n.kind == crate::fluid::LAVA && strength(n) == first.level
+        } else {
+            // A lone horizontal cell on a bank has no downward flow.
+            let below = crate::dynamics::below(p);
+            (rise > 0
+                || sim.node(below).is_some_and(|n| {
+                    n.kind == MOLTEN && n.level == first.level && n.face == first.face
+                }))
+                && inlet(sim, p, first).is_some()
+        };
+        break;
+    }
+    if !fed {
+        return None;
+    }
+    let origin = (-8 * i32::from(top) - phase).rem_euclid(32) as u8;
+    let row = crate::voxel::surface(MOLTEN, 3).0;
+    let mut result = *quad;
+    for v in &mut result {
+        let [i, y, k] = v.xyz;
+        v.uv = [
+            origin + 8 * (top - y) as u8,
+            row + 8 * (i - a + k - b) as u8,
+        ];
+    }
+    Some(result)
+}
+
 fn scroll(sim: &Sim, [x, z]: Key, phase: i32, quad: &[Vertex; 4]) -> Option<[Vertex; 4]> {
     let [a, y, b] = quad[0].xyz;
     let [c, top, d] = quad[3].xyz;
-    if quad[0].pad != MOLTEN
-        || y != top
-        || quad[1].xyz[0] != a
-        || c <= a
-        || d <= b
-        || c - a > 8
-        || d - b > 8
-    {
+    if quad[0].pad != MOLTEN {
+        return None;
+    }
+    #[cfg(feature = "molten-falls")]
+    if top > y {
+        return falling(sim, [x, z], phase, quad);
+    }
+    if y != top || quad[1].xyz[0] != a || c <= a || d <= b || c - a > 8 || d - b > 8 {
         return None;
     }
     let mut direction = None;
@@ -43,19 +139,18 @@ fn scroll(sim: &Sim, [x, z]: Key, phase: i32, quad: &[Vertex; 4]) -> Option<[Ver
             let node = sim.node(p)?;
             if node.kind != MOLTEN
                 || !(1..=3).contains(&node.level)
-                || direction.is_some_and(|face| face != node.face)
                 || sim.node(above(p)).is_some_and(|v| hot(v.kind))
             {
                 return None;
             }
-            // A delayed removal or a vertical supply can leave an old
-            // face in the node. Require a live horizontal pressure drop.
-            let [dx, _, dz] = *DIRECTIONS.get(node.face as usize)?;
-            let inlet = sim.node(plus(p, [-dx, 0, -dz]))?;
-            if !hot(inlet.kind) || strength(inlet) != node.level + 1 {
+            #[cfg(feature = "molten-falls")]
+            let next = heading(sim, p, node)?;
+            #[cfg(not(feature = "molten-falls"))]
+            let next = inlet(sim, p, node)?;
+            if direction.is_some_and(|face| face != next) {
                 return None;
             }
-            direction = Some(node.face);
+            direction = Some(next);
         }
     }
     let [dx, _, dz] = DIRECTIONS[direction? as usize];
@@ -110,7 +205,6 @@ mod tests {
     use super::*;
     use crate::{
         dynamics::{chunk, Node},
-        edit::Cell,
         fluid::{LAVA, STREAM},
     };
 
@@ -240,6 +334,97 @@ mod tests {
         }
         s.forget([-3, 81, 1]);
         fixed(&s, &left);
+    }
+
+    #[cfg(feature = "molten-falls")]
+    #[test]
+    fn only_a_single_live_outlet_can_turn_a_corner() {
+        let p = [-1, 81, -1];
+        let q = top(15, 15, 1, 1);
+        for (face, [x, _, z]) in DIRECTIONS.into_iter().enumerate() {
+            let mut s = Sim::default();
+            let source = plus(p, [-x, 0, -z]);
+            put(&mut s, source, LAVA, 0, 0);
+            put(&mut s, p, MOLTEN, face as u8, 3);
+            let turn = (face + 1) % 4;
+            let [dx, _, dz] = DIRECTIONS[turn];
+            let next = plus(p, DIRECTIONS[turn]);
+            put(&mut s, next, MOLTEN, turn as u8, 2);
+            let moved = scroll(&s, [-1, -1], 4, &q).unwrap();
+            assert_eq!(moved[1].uv[0] as i32 - moved[0].uv[0] as i32, 8 * dz);
+            assert_eq!(moved[2].uv[0] as i32 - moved[0].uv[0] as i32, 8 * dx);
+            let split = plus(p, [x, 0, z]);
+            put(&mut s, split, MOLTEN, face as u8, 2);
+            assert!(scroll(&s, [-1, -1], 4, &q).is_none());
+            put(&mut s, above(split), MOLTEN, face as u8, 2);
+            assert_eq!(scroll(&s, [-1, -1], 4, &q), Some(moved));
+            s.forget(source);
+            assert!(scroll(&s, [-1, -1], 4, &q).is_none());
+        }
+    }
+
+    #[cfg(feature = "molten-falls")]
+    #[test]
+    fn falls_on_all_sides_join_at_section_edges_and_require_supply() {
+        let key = [-1, 0];
+        let mut s = Sim::default();
+        for y in 79..82 {
+            put(&mut s, [-1, y, 0], MOLTEN, 3, 3);
+        }
+        put(&mut s, [0, 81, 0], LAVA, 0, 0);
+        for dir in [0, 1, 4, 5] {
+            let side = |y: u8, height: u8, width: u8| {
+                let (w, h) = if dir < 2 {
+                    (height, width)
+                } else {
+                    (width, height)
+                };
+                crate::meshing::Face {
+                    origin: [15, y, 0],
+                    dir,
+                    width: w,
+                    height: h,
+                    material: MOLTEN,
+                }
+                .corners()
+                .map(|p| Vertex {
+                    xyz: p.map(|c| c as i8),
+                    ..top(0, 0, 1, 1)[0]
+                })
+            };
+            let up = side(80, 2, 1);
+            let down = side(79, 1, 1);
+            for phase in 0..32 {
+                let a = scroll(&s, key, phase, &up).unwrap();
+                let b = scroll(&s, key, phase, &down).unwrap();
+                for (index, v) in a.iter().enumerate() {
+                    assert_eq!(
+                        (v.xyz, v.color, v.pad),
+                        (up[index].xyz, up[index].color, MOLTEN)
+                    );
+                    if v.xyz[1] == 80 {
+                        let other = b.iter().find(|n| n.xyz == v.xyz).unwrap();
+                        assert_eq!((v.uv[0] % 32, v.uv[1]), (other.uv[0] % 32, other.uv[1]));
+                    }
+                }
+                assert_eq!(a[0].uv[0] - a[3].uv[0], 16);
+                assert_eq!(a[3].uv[1] - a[0].uv[1], 8);
+                assert_eq!(a[0].uv[0] % 32, ((32 - phase) % 32) as u8);
+            }
+            for missing in [[-1, 80, 0], [-1, 81, 0], [0, 81, 0]] {
+                let mut stale = s.clone();
+                stale.forget(missing);
+                assert!(scroll(&stale, key, 0, &up).is_none());
+                assert!(scroll(&stale, key, 0, &down).is_none());
+            }
+            assert!(scroll(&s, key, 0, &side(80, 2, 2)).is_none());
+            let mut lone = s.clone();
+            lone.forget([-1, 80, 0]);
+            assert!(scroll(&lone, key, 0, &side(81, 1, 1)).is_none());
+            put(&mut lone, [-1, 81, 0], MOLTEN, 1, 4);
+            put(&mut lone, [-1, 82, 0], LAVA, 0, 0);
+            assert!(scroll(&lone, key, 0, &side(81, 1, 1)).is_some());
+        }
     }
 
     #[test]

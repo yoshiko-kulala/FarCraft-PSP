@@ -36,7 +36,7 @@ def recall_counts(text):
     return hits, generated
 
 
-LAVA_REUSE = ("spare", "bank", "batch", "rim", "tone", "hue", "current", "streams")
+LAVA_REUSE = ("spare", "bank", "batch", "rim", "tone", "hue", "current", "streams", "falls")
 
 
 def lava_reuse(trace, expected):
@@ -126,7 +126,7 @@ WINDOWS = {"quarry": (2, 3), "archive": (2, 3), "foundry": (2, 3), "cutters": (2
 
 # The first launch opens the pack to make the pail, the second already
 # has the full pail selected. Compare only the interval containing R.
-for liquid in ("water", "lava", "roof-lava"):
+for liquid in ("water", "lava", "roof-lava", "lava-bend", "lava-drop"):
     WINDOWS[f"{liquid}-fill"] = (3, 4)
     WINDOWS[f"{liquid}-pour"] = (2, 3)
 
