@@ -2207,3 +2207,37 @@ python3 tools/automation/check_demo.py --group first_gear
 # 上の実行で表示された出力先を RUN に指定する
 python3 tools/automation/check_recovery.py --island "$RUN/armored.fcs"
 ```
+
+## 水中で空気が切れてから再起動
+
+[食後の海岸](#海中の荷物を拠点から取りに戻る)では、従来は GUARD によって酸素切れのダメージも半減していた。防具を壊して長く潜れると、息継ぎの必要な時刻が防具の残量で変わってしまう。6a7100f から酸素切れは防具を消費せず体力を 2 減らす。被弾後の待ち時間は他の攻撃と共通で 5 回の生存更新（30 tick）。呼吸は目の高さにある水源または流水で毎秒 10 減り、満タンは 100。セーブ形式は不変。
+
+島 8111 の食事後 7,041 tick の保存を再利用した。PC で防具だけを変え、海まで同じ入力を与えた。最初の酸素切れダメージはすべて 7,740 tick。死亡地点は (31, 21, 6)。
+
+| 最初の防具 | 従来の死亡 tick | 従来の残り | 修正後の死亡 tick | 修正後の残り |
+|---:|---:|---:|---:|---:|
+| 0 | 8,010 | 0 | 8,010 | 0 |
+| 1 | 8,040 | 0 | 8,010 | 1 |
+| 40 | 8,310 | 0 | 8,010 | 40 |
+| 80 | 8,310 | 40 | 8,010 | 80 |
+
+PPSSPP は装備を変更せず 80 のまま、入力再生版 ad9e78bf で海へ移動。復帰は 8,010 tick。8,360 tick の保存 4,260 B と回収して浮上した 8,959 tick の保存 4,287 B は PC とバイト一致。通常版で復帰後の方角も検査した。旧版 e45143ea と持ち物・地形編集・位置は一致。防具と復帰直後の無敵時間のほか、付近の Tuft 1 体の位置が変化。プレイヤーが以前より 5 秒早く拠点に戻っている。
+
+別の試行では、入力再生版で 7,747 tick に水中で保存し、同じファイルのコピーを通常版 380d39b2 で 2 回読み込んだ。以降はメニューとボタンだけの操作。各経路で直前の世代を保護し、3 回の保存（各 4,220 B）を PC と照合した。
+
+| 操作 | 画面と保存 |
+|---|---|
+| 浮上せず待つ | 再開直後は体力 18。次の減少は 7,770 tick。倒れると拠点で体力 20、呼吸 100 に復帰し、荷物の方角を表示 |
+| R で浮上する | 追加のダメージなし。約 2 秒で呼吸ゲージが満タンに戻る。最初の体力回復は 7,920 tick。死亡も荷物の移動もない |
+
+通常版の建築中の浮上も 8,332 B が PC と一致。予備防具を着けて 2 回目の落下後は HP 12、DEF 73、予備なしなら HP 9、DEF 0。途中復元でも同じ。PC で Keel の近接攻撃が防具ありで 2、なしで 3 のダメージになることを確認。PSP 実機と通信中の防具ありの窒息は未確認。
+
+```sh
+# 食事後の保存先を MEAL、復帰後の出力先を TRIP に指定
+FC_SCENE=play FC_TIMELINE=1 FC_SHORE=camp ./tools/setup/build.sh rust ppsspp 1
+./tools/setup/demo.sh 7
+python3 tools/automation/check_camp.py "$MEAL/meal.fcs"
+python3 tools/automation/check_camp.py --turn "$TRIP/home.fcs"
+python3 tools/automation/check_camp.py --air "$MEAL/meal.fcs"
+python3 tools/automation/check_demo.py --group guard --group guard_reload --group swim
+```
