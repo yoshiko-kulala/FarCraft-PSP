@@ -720,6 +720,62 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 check_team_shore(bad, mode)
 
+    def test_tower_requires_one_visible_crossing_only_with_a_distant_guest(self):
+        from check_adhoc import check_tower_frames
+        size = 480*272*3
+        movie = bytearray(90*size)
+        with self.assertRaisesRegex(ValueError, "water"):
+            check_tower_frames(movie, "near")
+        for n in range(90):
+            for x, y, rgb in ((173, 126, "1d4360"), (170, 145, "383f51")):
+                i = n*size+(480*y+x)*3
+                movie[i:i+3] = bytes.fromhex(rgb)
+
+        def trail(xs, first=40):
+            for n, x in enumerate(xs, first):
+                start = n*size+(480*111+x)*3
+                movie[start:start+30] = bytes.fromhex("574a70")*10
+
+        self.assertEqual(check_tower_frames(movie, "near"), [])
+        with self.assertRaises(ValueError):
+            check_tower_frames(movie, "far")
+        with self.assertRaises(ValueError):
+            check_tower_frames(movie[:size], "near")
+        trail([250, 278, 278, 322])
+        self.assertEqual(check_tower_frames(movie, "far"),
+                         [(40, 254), (41, 282), (42, 282), (43, 326)])
+        with self.assertRaises(ValueError):
+            check_tower_frames(movie, "near")
+        trail([310], first=39)
+        with self.assertRaises(ValueError):
+            check_tower_frames(movie, "far")
+
+    def test_two_players_must_observe_the_natural_draw_and_collection(self):
+        from check_adhoc import check_team_tower
+        host = "FC TEAM 192201 1 0 0 12 0\n"
+        joined = "FC TEAM 192392 2 0 0 12 0\nFC TEAM 192601 2 0 0 11 0\n"
+
+        def records(values):
+            return "".join(f"FC ROOM LIVE {192540+i*60} 23 {b} {p}\n"
+                           for i, (b, p) in enumerate(values))
+
+        quiet = records([(0, 0)]*4)
+        active = records([(0, 0), (1, 0), (1, 0), (0, 1)])
+        for prefix in (host, ""):
+            for name, expected, other in (("near", quiet, active), ("far", active, quiet)):
+                header = prefix + joined
+                log = header + expected
+                self.assertEqual(check_team_tower(log, name, bool(prefix)), (192540, 192720))
+                for invalid in (header + other, header, log + "FC ROOM LOST\n",
+                                log.replace("192392", "192600"), log.replace("23 ", "0 "),
+                                log.replace("11 0", "12 0"), log.replace("192601", "192599"),
+                                log.replace("192540", "192410"), log.rsplit("FC ROOM LIVE", 1)[0]):
+                    with self.assertRaises(RuntimeError):
+                        check_team_tower(invalid, name, bool(prefix))
+        for bad in (active.replace(" 1 0", " 0 0"), active.replace(" 0 1", " 0 2")):
+            with self.assertRaises(RuntimeError):
+                check_team_tower(joined + bad, "far", False)
+
     def test_guest_aims_at_the_wagon_without_mining_the_rail_after_departure(self):
         from check_adhoc import check_wagon_frames
 

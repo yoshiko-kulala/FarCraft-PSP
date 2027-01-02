@@ -620,6 +620,79 @@ def verify_team_shore(dest, first):
         check_shore_frames(raw, role == "host", first)
 
 
+def check_tower_frames(raw, distance):
+    """Track Keel's purple crest in the host's fixed view of the night stream."""
+    size = 480*272*3
+    if len(raw) != 90*size:
+        raise ValueError("expected ninety host tower samples")
+    crest = bytes.fromhex("574a70")
+    trail = []
+    for n in range(90):
+        # A blank image or a missing stream cannot count as a quiet lane.
+        for x, y, rgb in ((173, 126, b"\x1d\x43\x60"), (170, 145, b"\x38\x3f\x51")):
+            if not raw.startswith(rgb, n*size + (480*y+x)*3):
+                raise ValueError("missing water or bank in tower frame")
+        xs = []
+        for y in range(103, 133):
+            start = n*size + (480*y+210)*3
+            row = raw[start:start+160*3]
+            if crest in row:
+                xs.extend(x for x in range(160) if row.startswith(crest, 3*x))
+        if len(xs) >= 10:
+            trail.append((n, 210 + sum(xs)//len(xs)))
+    if distance == "near":
+        if trail:
+            raise ValueError(f"creature visible by a nearby visitor: {trail}")
+    elif (len(trail) < 4 or trail[0][0] < 30 or trail[-1][0] > 60
+          or trail[-1][1] - trail[0][1] < 50
+          or any(m != n+1 or y < x for (n, x), (m, y) in zip(trail, trail[1:]))):
+        raise ValueError(f"missing or reversed natural tower crossing: {trail}")
+    return trail
+
+
+def verify_tower_frames(dest, distance):
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-xerror", "-threads", "1",
+                                   "-i", dest / "host-tower-%03d.png", "-vf", "crop=480:272:0:0",
+                                   "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=60)
+    return check_tower_frames(raw, distance)
+
+
+def check_team_tower(log, distance, host):
+    """Require both players to be present across the natural draw and landing."""
+    draw = 192600
+    packs = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
+             if line.startswith("FC TEAM ")]
+    samples = [tuple(map(int, line.split()[3:])) for line in log.splitlines()
+               if line.startswith("FC ROOM LIVE ")]
+    # The spawn tick is also a hunger tick (every 1800 ticks). The
+    # visitor can first observe it in a slightly later network revision.
+    expected = [(2, 0, 0, 12, 0), (2, 0, 0, 11, 0)]
+    if host:
+        expected.insert(0, (1, 0, 0, 12, 0))
+    if ([p[1:] for p in packs] != expected or "FC ROOM LOST" in log
+            or not packs[-2][0] < draw <= packs[-1][0] < draw + 60):
+        raise RuntimeError(f"unexpected team during natural spawn {packs}")
+    if (not samples or samples[0][0] >= draw or samples[-1][0] < draw + 120
+            or any(not 0 < b[0]-a[0] <= 120 for a, b in zip(samples, samples[1:]))):
+        raise RuntimeError("incomplete natural tower observation")
+    far = distance == "far"
+    seen = False
+    for tick, nodes, bodies, plumes in samples:
+        if nodes < 3 or bodies not in (0, 1) or plumes not in (0, 1):
+            raise RuntimeError("invalid tower population")
+        if not far or tick < draw:
+            if bodies or plumes:
+                raise RuntimeError(f"unexpected natural spawn at {tick}")
+        elif tick >= draw + 120:
+            if bodies or plumes != 1:
+                raise RuntimeError(f"missing collection at {tick}")
+        elif bodies == 1 and plumes == 0:
+            seen = True
+    if far and not seen:
+        raise RuntimeError("missed the creature before collection")
+    return samples[0][0], samples[-1][0]
+
+
 def check_team_shore(log, first, *, leave=False, host=True):
     rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
             if line.startswith("FC TEAM ")]
@@ -752,6 +825,8 @@ def main():
                         help="run the adaptive PPSSPP preview on one ordinary seat")
     parser.add_argument("--classic-room", choices=("host","guest"),
                         help="use a previous ordinary PBP for one seat and check fallback")
+    layouts.add_argument("--team-tower", choices=("near", "far"),
+                         help="observe the same night stream with a guest four or eight cells away")
     layouts.add_argument("--team-shore", choices=("fill", "mine"),
                          help="two players try to collect one sea cell, named action first")
     layouts.add_argument("--team-wagon", action="store_true", help="hold L as a loaded wagon moves off the aimed rail")
@@ -804,9 +879,11 @@ def main():
         parser.error("--shore-leave requires --team-shore")
     if options.rack_leave and not options.team_rack:
         parser.error("--rack-leave requires --team-rack")
+    if options.team_tower and options.players != 2:
+        parser.error("--team-tower requires a host and a guest")
     if (options.team_mining or options.team_rack or options.team_shore or options.team_wagon) and options.players != 2:
         parser.error("--team-mining, --team-rack, --team-wagon and --team-shore require two players")
-    options.team |= options.team_rescue or options.team_mining or options.team_rack or options.team_wagon or bool(options.team_shore)
+    options.team |= bool(options.team_tower) or options.team_rescue or options.team_mining or options.team_rack or options.team_wagon or bool(options.team_shore)
     if options.team and options.exact:
         parser.error("--team uses the ordinary PBP and a manual save")
     if options.rows and not options.reuse:
@@ -844,6 +921,8 @@ def main():
         fixture = "shoulder"
     if options.team:
         fixture = "foundry" if options.team_rack else "team"
+        if options.team_tower:
+            fixture = "natural_trap"
     if options.cart_frames and not options.cart_motion:
         parser.error("--cart-frames requires --cart-motion")
     if options.cart_motion and not options.ride:
@@ -943,6 +1022,8 @@ def main():
                                 else ["--same"] if options.same else ["--turn"] if options.turn else [])
                         if options.shoulder == "clear":
                             args.append("--clear")
+                        if options.team_tower:
+                            args.extend(["--team-tower", options.team_tower])
                         if options.team_wagon:
                             args.append("--wagon")
                         if options.team_shore:
@@ -1020,7 +1101,7 @@ def main():
                             keys += ",17:64:0.12,17.45:128:0.12,18:256:1.2"
                         elif options.team_mining:
                             keys += ",17:64:0.12,17.45:128:0.12,18:256:1.65,20.15:512:0.12"
-                        elif not options.team_rescue:
+                        elif not options.team_rescue and not options.team_tower:
                             keys += (",17:64:0.12,17.5:1:0.12,18:256:0.12,18.4:512:0.12,"
                                      "18.8:512:0.12,19.2:512:0.12,19.6:64:0.12,20:8:0.12,"
                                      "21:16384:0.12,22:512:0.12")
@@ -1039,6 +1120,8 @@ def main():
                         # Select FLOW in the camera menu, then load the island as usual.
                         keys = keys.replace("3.4:64:0.1,", "3.4:64:0.1,3.55:1:0.1,", 1)
                     screens += f",3.675:{dest}/initial.png,8.66:{dest}/solo.png,25:{dest}/returned.png"
+                if options.team_tower:
+                    screens += "".join(f",{16.71+n/15:.3f}:{dest}/{role}-tower-{n:03}.png" for n in range(90))
                 if options.team_wagon and role == "guest":
                     screens += "".join(f",{17.65+n/30:.4f}:{dest}/wagon-{n:03}.png" for n in range(60))
                 if options.team_shore:
@@ -1173,7 +1256,10 @@ def main():
                 check_shoulder(log, options.shoulder == "clear")
                 continue
             if options.team:
-                if options.team_wagon:
+                if options.team_tower:
+                    ticks = check_team_tower(log, options.team_tower, role == "host")
+                    print(role, "observed the natural spawn window", ticks, flush=True)
+                elif options.team_wagon:
                     rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
                             if line.startswith("FC TEAM ")]
                     if ([r[1:] for r in rows] != [(p, 0, 0, 12, 0) for p in ([1, 2] if role == "host" else [2])]
@@ -1193,6 +1279,8 @@ def main():
                 directory = Path(tmp) / role / "PSP" / save_folder(role == options.auto_peer)
                 if role == "host":
                     args = ["--rescue"] if options.team_rescue else ["--mining"] if options.team_mining else []
+                    if options.team_tower:
+                        args = ["--team-tower", options.team_tower]
                     if options.team_wagon:
                         args = ["--wagon"]
                     if options.team_shore:
@@ -1254,6 +1342,9 @@ def main():
         if options.team_mining:
             verify_miners(dest, options.classic_room is not None)
             print("Guest replaced basalt, host took the final slot, no guest saves")
+        elif options.team_tower:
+            print("Tower crossing", verify_tower_frames(dest, options.team_tower))
+            print("Tower observed by two players, no guest saves")
         elif options.team_wagon:
             raw = subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
                                            "-i", dest / "wagon-%03d.png",
