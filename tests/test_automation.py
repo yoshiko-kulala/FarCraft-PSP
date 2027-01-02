@@ -750,6 +750,21 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_tower_frames(movie, "far")
 
+    def test_room_status_needs_the_complete_backing_and_text(self):
+        from check_adhoc import check_room_status
+        for row in (17, 51, 99, 107):
+            frame = bytearray(b"\x18\x23\x32"*(480*272))
+            with self.assertRaises(ValueError):
+                check_room_status(frame, row, True)
+            for i in range(319):
+                pixel = (480*(row+i//200)+232+i%200)*3
+                frame[pixel:pixel+3] = b"\xff"*3
+            check_room_status(frame, row, True)
+            check_room_status(frame, row, False)
+            frame[(480*(row-5)+224)*3] = 255
+            with self.assertRaises(ValueError):
+                check_room_status(frame, row, False)
+
     def test_landing_camera_requires_a_visible_scene_and_free_center(self):
         from check_adhoc import check_landing_view
         frame = bytearray(480*272*3)

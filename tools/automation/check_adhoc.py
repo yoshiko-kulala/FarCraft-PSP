@@ -463,12 +463,35 @@ def check_landing_view(frame):
         raise ValueError("another player obstructs the center on arrival")
 
 
+def check_room_status(frame, row, guest):
+    """The room text must have an opaque backing even in front of clouds."""
+    if len(frame) != 480*272*3:
+        raise ValueError("incomplete room frame")
+    bg = b"\x18\x23\x32"
+    white = b"\xff\xff\xff"
+    letters = 0
+    for y in range(row-5, row+13):
+        for x in range(224, 468):
+            i = 3*(480*y+x)
+            color = frame[i:i+3]
+            if color == white and 232 <= x < 464 and row <= y < row+8:
+                letters += 1
+            elif color != bg:
+                raise ValueError(f"uncovered room label at {x},{y}")
+    # The four digits of the host's room number vary between sessions.
+    if (guest and letters != 319) or (not guest and not 200 <= letters <= 400):
+        raise ValueError(f"missing room status text ({letters} white pixels)")
+
+
 def verify_landing_views(dest, roles):
     for role in roles:
-        frame = subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
-                                         "-i", dest / f"{role}-16.png", "-vf", "crop=480:272:0:0",
-                                         "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=30)
-        check_landing_view(frame)
+        for second in (16, 23):
+            frame = subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
+                                             "-i", dest / f"{role}-{second}.png", "-vf", "crop=480:272:0:0",
+                                             "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=30)
+            if second == 16:
+                check_landing_view(frame)
+            check_room_status(frame, 51 if second == 23 and role != "host" else 17, role != "host")
 
 
 def check_landings(guests):

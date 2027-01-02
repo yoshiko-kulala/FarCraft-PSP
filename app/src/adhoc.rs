@@ -25,6 +25,32 @@ const ROOM_RADIUS: i32 = 6;
 const ROOM_CHUNKS: usize = ((2 * ROOM_RADIUS + 1) * (2 * ROOM_RADIUS + 1)) as usize;
 const LOAD_BATCH: usize = 3;
 
+fn status_row(view: &Game, scene: &Scene) -> i32 {
+    if !view.building
+        && view.player.mode != farcraft::simulation::Mode::Glide
+        && view.route_name.is_none()
+    {
+        return 17;
+    }
+    // Tall target panels and the route map use the second row too.
+    if view.debug
+        || scene.junction.is_some()
+        || scene.kiln.is_some()
+        || scene.harvester.is_some()
+        || scene.sorter.is_some()
+        || scene.den.is_some()
+        || scene.seed_status.is_some()
+    {
+        if view.sim.blocked {
+            107
+        } else {
+            99
+        }
+    } else {
+        51
+    }
+}
+
 #[derive(Default)]
 struct Link {
     stage: u8,
@@ -648,9 +674,25 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
             writeln!(line, "FC READY {} {} {}", initial_tick, view.ticks, updates).unwrap();
             emit(line);
         }
+        let status;
         if hosting || count > 0 {
             scene.guest_us = us;
             let (faces, _) = game::frame(view, scene);
+            // Submit the backing before finishing the list. The CPU text
+            // below uses the exact same position after the GE has finished.
+            status = if !team || !view.panel || lost {
+                let long = !hosting && (lost || found.is_none());
+                let x = if long { 224 } else { 232 };
+                let y = status_row(view, scene);
+                sceGuDisable(GuState::DepthTest);
+                sceGuDepthMask(1);
+                crate::sky::rect(x - 8, y - 5, 476 - x, 18, 0xff322318);
+                sceGuDepthMask(0);
+                sceGuEnable(GuState::DepthTest);
+                Some((x, y))
+            } else {
+                None
+            };
             sceGuFinish();
             scene.prepare_next(view);
             ge::wait();
@@ -742,18 +784,8 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
         } else {
             write!(line, "{kind} {name}  {players}/4   START LEAVE\0").unwrap();
         }
-        // Leave the target and timer rows of the ordinary HUD clear.
-        let row = if view.building || view.player.mode == farcraft::simulation::Mode::Glide {
-            if view.debug || scene.junction.is_some() {
-                99
-            } else {
-                51
-            }
-        } else {
-            17
-        };
-        if !team || !view.panel || lost {
-            game::label(232, row, line);
+        if let Some((x, y)) = status {
+            game::label(x, y, line);
         }
         sceGuDebugFlush();
         sceDisplayWaitVblankStart();
