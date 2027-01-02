@@ -750,6 +750,35 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_tower_frames(movie, "far")
 
+    def test_tower_expiration_is_checked_per_tick_even_when_the_frame_spans_the_draw(self):
+        from check_adhoc import check_tower_leave
+        pre = ("FC TEAM 192203 1 0 0 12 0\nFC TEAM 192281 2 0 0 12 0\n"
+               "FC ROOM LIVE 192281 19 0 0\nFC ROOM LIVE 192360 23 0 0\n"
+               "FC ROOM LIVE 192420 23 0 0\nFC ROOM LIVE 192480 23 0 0\n"
+               "FC ROOM LIVE 192540 23 0 0\n")
+        final = "FC TEAM 192601 1 0 0 11 0\n"
+        for tick in (192599, 192600, 192601):
+            event = f"FC ROOM EXPIRED {tick} 1\n"
+            log = pre + event + final
+            self.assertEqual(check_tower_leave(log, host=True), tick)
+            for bad in (pre + final, log + event, log + "FC ROOM LOST\n",
+                        log.replace("23 0 0", "23 1 0"), log.replace("19 0 0", "19 0 1"),
+                        log.replace("EXPIRED", "EXPIRED 1"), log.replace("11 0", "12 0"),
+                        log.replace("11 0", "11 1"), log.replace("192540", "192480"),
+                        log.replace("1 0 0 11", "2 0 0 11")):
+                with self.assertRaises(RuntimeError):
+                    check_tower_leave(bad, host=True)
+        early = ("FC ROOM EXPIRED 192580 1\nFC TEAM 192580 1 0 0 12 0\n" + final)
+        late = ("FC TEAM 192600 2 0 0 11 0\nFC ROOM LIVE 192600 23 0 0\n"
+                "FC ROOM EXPIRED 192621 1\nFC TEAM 192622 1 0 0 11 0\n")
+        self.assertEqual(check_tower_leave(pre + early, host=True), 192580)
+        self.assertEqual(check_tower_leave(pre + late, host=True), 192621)
+        guest = "FC TEAM 192300 2 0 0 12 0\nFC ROOM LIVE 192300 23 0 0\n"
+        self.assertIsNone(check_tower_leave(guest, host=False))
+        for bad in (guest + late, guest + "FC ROOM EXPIRED 192600 1\n", guest.replace("192300", "192600")):
+            with self.assertRaises(RuntimeError):
+                check_tower_leave(bad, host=False)
+
     def test_two_players_must_observe_the_natural_draw_and_collection(self):
         from check_adhoc import check_team_tower
         host = "FC TEAM 192201 1 0 0 12 0\n"

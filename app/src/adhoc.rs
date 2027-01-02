@@ -432,6 +432,9 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
             }
             acc += us.min(250000) * 60;
             while acc >= 1000000 {
+                // A frame can advance several ticks. Record a timeout on
+                // the exact world update, before the next FC TEAM sample.
+                let visitors = if team { host.poses().count() } else { 0 };
                 if tracing {
                     let before = host.building_counts(g);
                     let presses = host.building_presses(g, input);
@@ -496,6 +499,17 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                     }
                 } else {
                     host.tick(g, input);
+                }
+                if g.visitors.len() < visitors {
+                    line.clear();
+                    writeln!(
+                        line,
+                        "FC ROOM EXPIRED {} {}",
+                        g.ticks,
+                        visitors - g.visitors.len()
+                    )
+                    .unwrap();
+                    emit(line);
                 }
                 acc -= 1000000;
             }

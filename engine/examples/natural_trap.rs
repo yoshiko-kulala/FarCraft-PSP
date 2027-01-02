@@ -557,8 +557,13 @@ fn shared_stream(near: bool) -> Game {
     g
 }
 
-fn shared_observation(mut g: Game, near: bool, end: u32) -> Vec<u8> {
-    use farcraft::crew::{Client, Host};
+fn shared_observation(mut g: Game, near: bool, end: u32, expiry: Option<u32>) -> Vec<u8> {
+    use farcraft::crew::{Client, Host, TIMEOUT};
+    let last_request = expiry.map(|tick| {
+        assert!(near && (DRAW - 120..=DRAW + 150).contains(&tick));
+        tick - TIMEOUT - 1
+    });
+    let spawn = !near || expiry.is_some_and(|tick| tick <= DRAW);
     let mut h = Host::team();
     let mut client = Client::team();
     let mut view = Game::new(Terrain::classic(0));
@@ -566,11 +571,12 @@ fn shared_observation(mut g: Game, near: bool, end: u32) -> Vec<u8> {
     let mut falling = false;
     let mut received = false;
     let mut join = false;
-    // Keep the same visitor present for the draw and the entire fall.
-    // The controller test checks coverage from both machines separately.
+    // For a timeout, replay the last acknowledged request and silence.
+    // A connected visitor otherwise stays for the entire fall.
     while g.ticks < end {
-        if g.ticks >= DRAW - 240 && g.ticks < DRAW + 180 {
-            if g.ticks % 2 == 0 {
+        if g.ticks >= DRAW - 360 && g.ticks < DRAW + 180 {
+            let last = last_request.unwrap_or(DRAW + 180);
+            if g.ticks == last || (g.ticks < last && g.ticks % 2 == 0) {
                 let data = h
                     .reply(&mut g, 0, &client.request(Default::default()))
                     .unwrap();
@@ -585,14 +591,22 @@ fn shared_observation(mut g: Game, near: bool, end: u32) -> Vec<u8> {
                     view.pending.clear();
                 }
             }
-        } else if h.active(0) {
+        } else if expiry.is_none() && h.active(0) {
             h.leave(0);
         }
         h.tick(&mut g, Default::default());
         g.pending.clear();
+        if let Some(tick) = expiry {
+            if g.ticks >= DRAW - 350 {
+                assert_eq!(h.active(0), g.ticks < tick);
+            }
+        }
         if g.ticks == DRAW {
             assert_eq!(g.block([10, 81, 4]), farcraft::fluid::STREAM);
-            assert_eq!(g.visitors.len(), 1);
+            assert_eq!(
+                g.visitors.len(),
+                usize::from(expiry.is_none_or(|tick| tick > DRAW))
+            );
         }
         for b in g.sim.active(g.player.base).filter(|b| b.kind == KEEL) {
             if b.age == 1 && g.ticks % 6 == 0 {
@@ -606,11 +620,11 @@ fn shared_observation(mut g: Game, near: bool, end: u32) -> Vec<u8> {
         }
     }
     let chest = g.sim.node(OUTLET).unwrap();
-    assert!(join && received && !h.active(0));
-    assert_eq!(born, !near);
-    assert_eq!(falling, !near);
-    assert_eq!(chest.count, u16::from(!near));
-    if !near {
+    assert!(join && (received || expiry.is_some()) && !h.active(0));
+    assert_eq!(born, spawn);
+    assert_eq!(falling, spawn);
+    assert_eq!(chest.count, u16::from(spawn));
+    if spawn {
         assert_eq!(chest.item, PLUME);
     }
     assert_eq!(g.sim.bodies, 0);
@@ -623,10 +637,135 @@ fn a_guest_close_to_the_stream_stops_the_drop_at_the_source() {
     for near in [false, true] {
         let mut g = shared_stream(near);
         reload(&mut g);
-        let after = shared_observation(g, near, DRAW + 275);
+        let after = shared_observation(g, near, DRAW + 275, None);
         let mut copy = Game::new(Terrain::islands(7));
         save::decode(&after).unwrap().restore(&mut copy);
         assert_eq!(save::encode(&copy, 2), after);
+    }
+}
+
+#[test]
+fn a_silent_visitor_expires_before_on_or_after_the_draw() {
+    let run = |expiry| shared_observation(shared_stream(true), true, DRAW + 275, Some(expiry));
+    let before = run(DRAW - 120);
+    let after = run(DRAW + 150);
+    assert!(before != after);
+    assert!(before == run(DRAW));
+    assert!(after == run(DRAW + 1));
+}
+
+#[test]
+fn a_timed_out_visitor_stops_blocking_the_same_draw_as_an_explicit_departure() {
+    use farcraft::crew::{shared_state, Client, Host, TIMEOUT};
+    for age in [TIMEOUT - 1, TIMEOUT, TIMEOUT + 1, TIMEOUT + 2] {
+        let run = |leave: bool| {
+            let mut g = shared_stream(true);
+            while g.ticks < DRAW - age {
+                g.tick(Default::default());
+            }
+            let mut h = Host::team();
+            let mut c = Client::team();
+            // Deliver one request, then drop all traffic through the draw.
+            h.reply(&mut g, 0, &c.request(Default::default())).unwrap();
+            while g.ticks < DRAW + 6 {
+                if leave && g.ticks == DRAW - age + TIMEOUT {
+                    h.leave(0);
+                }
+                h.tick(&mut g, Default::default());
+                if g.ticks == DRAW {
+                    assert_eq!(h.active(0), age <= TIMEOUT);
+                    assert_eq!(g.visitors.is_empty(), age > TIMEOUT);
+                    let born = g.sim.active(g.player.base).any(|b| b.kind == KEEL);
+                    assert_eq!(born, age > TIMEOUT, "silent for {age} ticks");
+                }
+            }
+            assert!(!h.active(0));
+            c.reconnect();
+            let mut view = Game::new(Terrain::classic(0));
+            let mut received = false;
+            let mut history = Vec::new();
+            let start = g.ticks;
+            while g.ticks < DRAW + 180 {
+                history.push(shared_state(&g));
+                let reply = h.reply(&mut g, 0, &c.request(Default::default())).unwrap();
+                if c.accept(&mut view, &reply).unwrap() {
+                    // A revision can span several replies. Compare the
+                    // host at the tick the visitor received, including jobs.
+                    assert!(history[(view.ticks - start) as usize] == shared_state(&view));
+                    assert!(save::encode(&view, c.revision) == h.state(0).unwrap());
+                    received |= view.ticks > DRAW + 120;
+                }
+                h.tick(&mut g, Default::default());
+                if g.ticks == DRAW + 54 {
+                    if age > TIMEOUT {
+                        assert!(g
+                            .sim
+                            .active(g.player.base)
+                            .any(|b| b.kind == KEEL && b.fall > 0));
+                    }
+                    reload(&mut g);
+                }
+            }
+            assert!(received);
+            assert_eq!(g.sim.node(OUTLET).unwrap().count, u16::from(age > TIMEOUT));
+            save::encode(&g, 8)
+        };
+        assert!(run(false) == run(true));
+    }
+}
+
+#[test]
+fn guest_movement_crossing_the_six_cell_edge_affects_the_next_world_update() {
+    use farcraft::{
+        crew::{Client, Host},
+        input::Input,
+    };
+    // At 4.8 m/s the 19th step back takes the visitor from z=9.94 to
+    // z=10.02. From z=10.5 the seventh step forward crosses the same edge.
+    for (approaching, lead, before, after, spawn) in [
+        (false, 18, 9, 10, false),
+        (false, 19, 10, 10, true),
+        (true, 6, 10, 9, true),
+        (true, 7, 9, 9, false),
+    ] {
+        let mut g = shared_stream(true);
+        for z in 9..=12 {
+            put(&mut g, [10, 80, z], 3);
+        }
+        while g.ticks < DRAW - 60 {
+            g.tick(Default::default());
+        }
+        let mut h = Host::team();
+        let mut c = Client::team();
+        let mut view = Game::new(Terrain::classic(0));
+        while g.ticks < DRAW {
+            let y = if approaching && g.ticks < DRAW - 35 {
+                127
+            } else if g.ticks < DRAW - 1 - lead {
+                0
+            } else if approaching {
+                -127
+            } else {
+                127
+            };
+            let request = c.request(Input {
+                y,
+                ..Input::default()
+            });
+            let reply = h.reply(&mut g, 0, &request).unwrap();
+            c.accept(&mut view, &reply).unwrap();
+            if g.ticks == DRAW - 1 {
+                assert_eq!(h.poses().next().unwrap().xyz(), [10, 81, before]);
+            }
+            h.tick(&mut g, Default::default());
+        }
+        assert_eq!(g.visitors, [[10, 81, after]]);
+        assert_eq!(g.sim.active(g.player.base).any(|b| b.kind == KEEL), spawn);
+        h.leave(0);
+        while g.ticks < DRAW + 180 {
+            h.tick(&mut g, Default::default());
+        }
+        assert_eq!(g.sim.node(OUTLET).unwrap().count, u16::from(spawn));
     }
 }
 
@@ -641,14 +780,18 @@ fn verify_shared(near: bool) {
         let end = save::decode(&actual).unwrap().ticks;
         assert!((DRAW + 181..DRAW + 600).contains(&end));
         reload(&mut g);
-        let expected = shared_observation(g, near, end);
+        let expiry = env::args().nth(5).map(|flag| {
+            assert_eq!(flag, "--expiry");
+            env::args().nth(6).unwrap().parse::<u32>().unwrap()
+        });
+        let expected = shared_observation(g, near, end, expiry);
         assert!(
             actual == expected,
             "team tower differs from reference at {end}"
         );
         println!(
             "team tower near={near} tick={end} plumes={} matched {} B",
-            u16::from(!near),
+            u16::from(!near || expiry.is_some_and(|tick| tick <= DRAW)),
             actual.len()
         );
     } else {

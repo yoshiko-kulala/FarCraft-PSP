@@ -657,6 +657,48 @@ def verify_tower_frames(dest, distance):
     return check_tower_frames(raw, distance)
 
 
+def check_tower_leave(log, *, host):
+    """The last visitor can time out between two rendered FC TEAM rows."""
+    draw = 192600
+    rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
+            if line.startswith("FC TEAM ")]
+    samples = [tuple(map(int, line.split()[3:])) for line in log.splitlines()
+               if line.startswith("FC ROOM LIVE ")]
+    expired = [tuple(map(int, line.split()[3:])) for line in log.splitlines()
+               if line.startswith("FC ROOM EXPIRED ")]
+    if ("FC ROOM LOST" in log or not samples or not rows
+            or any(len(p) != 6 for p in rows)
+            or any(len(s) != 4 or s[1] < 3 or s[2:] != (0, 0) for s in samples)
+            or any(a[0] >= b[0] for a, b in zip(rows, rows[1:]))
+            or any(not 0 < b[0]-a[0] <= 120 for a, b in zip(samples, samples[1:]))):
+        raise RuntimeError("incomplete or occupied tower before timeout")
+    if not host:
+        if (expired or len(rows) != 1 or rows[0][1:] != (2, 0, 0, 12, 0)
+                or not rows[0][0] <= samples[0][0] <= samples[-1][0] < draw):
+            raise RuntimeError("visitor did not leave before the natural draw")
+        return None
+    if len(expired) != 1 or len(expired[0]) != 2 or expired[0][1] != 1:
+        raise RuntimeError(f"expected one timeout, got {expired}")
+    tick = expired[0][0]
+    if (not draw - 120 <= tick <= draw + 150 or len(rows) not in (3, 4)
+            or rows[0][1:] != (1, 0, 0, 12, 0)
+            or rows[1][1:] != (2, 0, 0, 12, 0)
+            or not rows[1][0] <= samples[0][0] < tick - 120
+            or not tick - 75 <= samples[-1][0] < tick):
+        raise RuntimeError("missing host observation across the silent interval")
+    # Several updates in one display frame can merge both changes. Check
+    # each observed state at its own tick, including the hunger transition.
+    for t, *state in rows[1:]:
+        if state != [2 if t < tick else 1, 0, 0, 12 if t < draw else 11, 0]:
+            raise RuntimeError(f"inconsistent team state at {t}")
+    for change in (tick, draw):
+        if not any(change <= row[0] < change + 15 for row in rows):
+            raise RuntimeError("missing team transition")
+    if any(a[1:] == b[1:] for a, b in zip(rows, rows[1:])):
+        raise RuntimeError("duplicate team transition")
+    return tick
+
+
 def check_team_tower(log, distance, host):
     """Require both players to be present across the natural draw and landing."""
     draw = 192600
@@ -854,6 +896,8 @@ def main():
                         help="close and reopen the host room during a two-player ride")
     parser.add_argument("--shore-water", choices=("basic", "flow"),
                         help="set the host water display before entering a shared shore island")
+    parser.add_argument("--tower-leave", type=float, metavar="SECONDS",
+                        help="leave --team-tower near before the draw to check when the slot expires")
     parser.add_argument("--shore-leave", action="store_true",
                         help="exit --team-shore after collection and wait for the host to recover the slot")
     parser.add_argument("--rack-leave", action="store_true",
@@ -879,6 +923,8 @@ def main():
         parser.error("--shore-leave requires --team-shore")
     if options.rack_leave and not options.team_rack:
         parser.error("--rack-leave requires --team-rack")
+    if options.tower_leave is not None and (options.team_tower != "near" or not 15.8 <= options.tower_leave <= 18.6):
+        parser.error("--tower-leave requires --team-tower near and a time from 15.8 to 18.6")
     if options.team_tower and options.players != 2:
         parser.error("--team-tower requires a host and a guest")
     if (options.team_mining or options.team_rack or options.team_shore or options.team_wagon) and options.players != 2:
@@ -1105,7 +1151,8 @@ def main():
                             keys += (",17:64:0.12,17.5:1:0.12,18:256:0.12,18.4:512:0.12,"
                                      "18.8:512:0.12,19.2:512:0.12,19.6:64:0.12,20:8:0.12,"
                                      "21:16384:0.12,22:512:0.12")
-                        keys += ",19.8:8:0.1" if options.rack_leave or options.shore_leave else ",24:8:0.1"
+                        leave = options.tower_leave or (19.8 if options.rack_leave or options.shore_leave else 24)
+                        keys += f",{leave}:8:0.1"
                     keys += ",28:16:0.1,28.4:16384:0.1"
                     moments = [9, 13, 16, 19.9, 20.5, 23, 26]
                     if options.team_shore:
@@ -1173,6 +1220,7 @@ def main():
         flows, worlds, plan = [], [], []
         rides = []
         meals = 0
+        tower_expiry = None
         for role in roles:
             log = (dest / f"{role}.log").read_text(errors="replace")
             if options.auto_peer:
@@ -1256,7 +1304,12 @@ def main():
                 check_shoulder(log, options.shoulder == "clear")
                 continue
             if options.team:
-                if options.team_tower:
+                if options.tower_leave is not None:
+                    tick = check_tower_leave(log, host=role == "host")
+                    if role == "host":
+                        tower_expiry = tick
+                        print("Host timed out the tower visitor at", tick, flush=True)
+                elif options.team_tower:
                     ticks = check_team_tower(log, options.team_tower, role == "host")
                     print(role, "observed the natural spawn window", ticks, flush=True)
                 elif options.team_wagon:
@@ -1288,6 +1341,8 @@ def main():
                     if options.team_rack:
                         args = ["--team-rack"]
                     extra = list(map(str, events)) if options.team_rack else []
+                    if tower_expiry is not None:
+                        extra.extend(["--expiry", str(tower_expiry)])
                     if options.rack_leave or options.shore_leave:
                         extra.append("--lost")
                     subprocess.run([ROOT / "engine/target/release/examples" / fixture, *args,
@@ -1343,8 +1398,9 @@ def main():
             verify_miners(dest, options.classic_room is not None)
             print("Guest replaced basalt, host took the final slot, no guest saves")
         elif options.team_tower:
-            print("Tower crossing", verify_tower_frames(dest, options.team_tower))
-            print("Tower observed by two players, no guest saves")
+            expected = "far" if tower_expiry is not None and tower_expiry <= 192600 else options.team_tower
+            print("Tower crossing", verify_tower_frames(dest, expected))
+            print("Verified tower and host save, no guest saves")
         elif options.team_wagon:
             raw = subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
                                            "-i", dest / "wagon-%03d.png",

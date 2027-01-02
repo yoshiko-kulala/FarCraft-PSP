@@ -356,6 +356,14 @@ impl Host {
         let previous = g.ticks;
         let edits = g.edit_count;
         self.frames = self.frames.wrapping_add(1);
+        // Expire all seats before sampling positions. Otherwise the world
+        // and earlier seats still see a departed visitor on the first tick
+        // past the timeout, while the final room snapshot omits them.
+        for i in 0..SEATS {
+            if self.active(i) && self.frames.wrapping_sub(self.seats[i].last) > TIMEOUT {
+                self.leave(i);
+            }
+        }
         g.peers(self.poses());
         let local = if g.visitors.is_empty() {
             BuildView::Local
@@ -388,10 +396,6 @@ impl Host {
                 continue;
             }
             let age = self.frames.wrapping_sub(self.seats[i].last);
-            if age > TIMEOUT {
-                self.leave(i);
-                continue;
-            }
             self.update_visitors(g, i);
             let s = &mut self.seats[i];
             if let Some(v) = s.visitor.as_mut() {
