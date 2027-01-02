@@ -432,6 +432,59 @@ def stride_holds(log, host):
     return plan
 
 
+def team_fixture_args(options):
+    """Use the same mutually exclusive layout to prepare and replay the save."""
+    if options.team_landing:
+        return ["--landing"]
+    if options.team_tower:
+        return ["--team-tower", options.team_tower]
+    if options.team_wagon:
+        return ["--wagon"]
+    if options.team_shore:
+        return ["--shore", options.team_shore]
+    if options.team_rack:
+        return ["--team-rack"]
+    if options.team_rescue:
+        return ["--rescue"]
+    if options.team_mining:
+        return ["--mining"]
+    return []
+
+
+def check_landing_view(frame):
+    """Look around the reticle before opening the build menu on the small deck."""
+    if len(frame) != 480*272*3:
+        raise ValueError("incomplete landing frame")
+    center = [bytes(frame[i:i+3]) for y in range(90, 170)
+              for i in range((480*y+200)*3, (480*y+280)*3, 3)]
+    if center.count(b"\xff\xff\xff") < 10 or len(set(center)) < 32:
+        raise ValueError("missing landscape or reticle on arrival")
+    if any(bytes.fromhex(rgb) in center for rgb in ("3ca686", "389a7c", "2c7961")):
+        raise ValueError("another player obstructs the center on arrival")
+
+
+def verify_landing_views(dest, roles):
+    for role in roles:
+        frame = subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
+                                         "-i", dest / f"{role}-16.png", "-vf", "crop=480:272:0:0",
+                                         "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=30)
+        check_landing_view(frame)
+
+
+def check_landings(guests):
+    """Match first accepted positions independent of network arrival order."""
+    landings = []
+    for log in guests:
+        events = [tuple(map(int, line.split()[3:])) for line in log.splitlines()
+                  if line.startswith("FC ROOM LANDING ")]
+        if len(events) != 1:
+            raise RuntimeError("expected a single first landing per guest")
+        landings.append(events[0])
+    if sorted(landings) != [(-1, 0, 0), (0, 0, 1), (1, 0, 0)]:
+        raise RuntimeError(f"unexpected guest landings relative to the host: {landings}")
+    return landings
+
+
 def check_team(log, players, host):
     rows = [tuple(map(int, line.split()[2:])) for line in log.splitlines()
             if line.startswith("FC TEAM ")]
@@ -867,6 +920,8 @@ def main():
                         help="run the adaptive PPSSPP preview on one ordinary seat")
     parser.add_argument("--classic-room", choices=("host","guest"),
                         help="use a previous ordinary PBP for one seat and check fallback")
+    layouts.add_argument("--team-landing", action="store_true",
+                         help="four survivors arrive on five blocks and share a ration")
     layouts.add_argument("--team-tower", choices=("near", "far"),
                          help="observe the same night stream with a guest four or eight cells away")
     layouts.add_argument("--team-shore", choices=("fill", "mine"),
@@ -925,11 +980,14 @@ def main():
         parser.error("--rack-leave requires --team-rack")
     if options.tower_leave is not None and (options.team_tower != "near" or not 15.8 <= options.tower_leave <= 18.6):
         parser.error("--tower-leave requires --team-tower near and a time from 15.8 to 18.6")
+    if options.team_landing and options.players != 4:
+        parser.error("--team-landing requires four players")
     if options.team_tower and options.players != 2:
         parser.error("--team-tower requires a host and a guest")
     if (options.team_mining or options.team_rack or options.team_shore or options.team_wagon) and options.players != 2:
         parser.error("--team-mining, --team-rack, --team-wagon and --team-shore require two players")
-    options.team |= bool(options.team_tower) or options.team_rescue or options.team_mining or options.team_rack or options.team_wagon or bool(options.team_shore)
+    team_args = team_fixture_args(options)
+    options.team |= bool(team_args)
     if options.team and options.exact:
         parser.error("--team uses the ordinary PBP and a manual save")
     if options.rows and not options.reuse:
@@ -1068,18 +1126,7 @@ def main():
                                 else ["--same"] if options.same else ["--turn"] if options.turn else [])
                         if options.shoulder == "clear":
                             args.append("--clear")
-                        if options.team_tower:
-                            args.extend(["--team-tower", options.team_tower])
-                        if options.team_wagon:
-                            args.append("--wagon")
-                        if options.team_shore:
-                            args.extend(["--shore", options.team_shore])
-                        if options.team_rack:
-                            args.append("--team-rack")
-                        if options.team_rescue:
-                            args.append("--rescue")
-                        if options.team_mining:
-                            args.append("--mining")
+                        args.extend(team_args)
                         if options.stock_drain:
                             args.append("--drain")
                         if options.cart_long:
@@ -1220,6 +1267,7 @@ def main():
         flows, worlds, plan = [], [], []
         rides = []
         meals = 0
+        landing_logs = []
         tower_expiry = None
         for role in roles:
             log = (dest / f"{role}.log").read_text(errors="replace")
@@ -1329,23 +1377,16 @@ def main():
                     check_rescue(log, len(roles), role == "host")
                 else:
                     meals += check_team(log, len(roles), role == "host")
+                    if options.team_landing and role != "host":
+                        landing_logs.append(log)
                 directory = Path(tmp) / role / "PSP" / save_folder(role == options.auto_peer)
                 if role == "host":
-                    args = ["--rescue"] if options.team_rescue else ["--mining"] if options.team_mining else []
-                    if options.team_tower:
-                        args = ["--team-tower", options.team_tower]
-                    if options.team_wagon:
-                        args = ["--wagon"]
-                    if options.team_shore:
-                        args = ["--shore", options.team_shore]
-                    if options.team_rack:
-                        args = ["--team-rack"]
                     extra = list(map(str, events)) if options.team_rack else []
                     if tower_expiry is not None:
                         extra.extend(["--expiry", str(tower_expiry)])
                     if options.rack_leave or options.shore_leave:
                         extra.append("--lost")
-                    subprocess.run([ROOT / "engine/target/release/examples" / fixture, *args,
+                    subprocess.run([ROOT / "engine/target/release/examples" / fixture, *team_args,
                                     directory / "C.FCS", directory / "D.FCS", *extra], check=True)
                 elif list(directory.glob("*.FCS")):
                     raise RuntimeError("guest saved a visiting world")
@@ -1423,6 +1464,9 @@ def main():
         elif options.team_rescue:
             print("One host rescue, shared recovery of 18 items pending, no guest saves")
         elif options.team:
+            if options.team_landing:
+                print("Guest offsets", check_landings(landing_logs))
+                verify_landing_views(dest, roles)
             if meals != 1:
                 raise RuntimeError(f"one ration fed {meals} players")
             print("One ration consumed by one guest, no guest saves")

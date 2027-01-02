@@ -750,6 +750,46 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_tower_frames(movie, "far")
 
+    def test_landing_camera_requires_a_visible_scene_and_free_center(self):
+        from check_adhoc import check_landing_view
+        frame = bytearray(480*272*3)
+        start = (480*130+200)*3
+        with self.assertRaises(ValueError):
+            check_landing_view(frame)
+        frame[start:start+240] = bytes(range(210)) + b"\xff"*30
+        check_landing_view(frame)
+        for rgb in ("3ca686", "389a7c", "2c7961"):
+            frame[start:start+3] = bytes.fromhex(rgb)
+            with self.assertRaises(ValueError):
+                check_landing_view(frame)
+
+    def test_prepare_and_replay_select_the_same_team_fixture(self):
+        from types import SimpleNamespace
+        from check_adhoc import team_fixture_args
+        flags = dict(team_landing="--landing", team_rack="--team-rack", team_mining="--mining",
+                     team_rescue="--rescue", team_wagon="--wagon", team_shore="--shore",
+                     team_tower="--team-tower")
+        options = SimpleNamespace(**dict.fromkeys(flags, False))
+        self.assertEqual(team_fixture_args(options), [])
+        for mode, flag in flags.items():
+            values = {"team_shore": ["mine", "fill"], "team_tower": ["near", "far"]}.get(mode, [True])
+            for value in values:
+                setattr(options, mode, value)
+                expected = [flag] if value is True else [flag, value]
+                self.assertEqual(team_fixture_args(options), expected)
+            setattr(options, mode, False)
+
+    def test_three_visitors_cannot_share_the_hosts_floor(self):
+        from check_adhoc import check_landings
+        left = "FC ROOM LANDING -1 0 0\n"
+        right = "FC ROOM LANDING 1 0 0\n"
+        rear = "FC ROOM LANDING 0 0 1\n"
+        self.assertEqual(check_landings([rear, right, left]), [(0, 0, 1), (1, 0, 0), (-1, 0, 0)])
+        for bad in ("", left, right, rear + rear, "FC ROOM LANDING 0 0 0\n",
+                    "FC ROOM LANDING 0 0 -1\n", "FC ROOM LANDING 0 1 1\n"):
+            with self.assertRaises(RuntimeError):
+                check_landings([left, right, bad])
+
     def test_tower_expiration_is_checked_per_tick_even_when_the_frame_spans_the_draw(self):
         from check_adhoc import check_tower_leave
         pre = ("FC TEAM 192203 1 0 0 12 0\nFC TEAM 192281 2 0 0 12 0\n"

@@ -481,7 +481,7 @@ impl Host {
         if seq == 0 {
             return None;
         }
-        let s = self.seats.get_mut(id)?;
+        let s = self.seats.get(id)?;
         let mining = version == TEAM_MINING;
         let precise = matches!(version, BOUNDS | TEAM_BOUNDS | TEAM_MINING);
         let switching = precise != s.precise || mining != s.mining;
@@ -491,12 +491,16 @@ impl Host {
             return None;
         }
         if s.visitor.is_none() {
+            // Several joins or departures can precede the next world tick.
+            // Choose the landing against the seats still in the room now.
+            g.peers(self.poses());
             let mut guest = Box::new(Game::new(g.terrain));
             guest.visitor = true;
             guest.bag.creative = !self.team;
             team::relocate(g, &mut guest, id, false);
-            s.visitor = Some(guest);
+            self.seats[id].visitor = Some(guest);
         }
+        let s = &mut self.seats[id];
         if seq <= s.seq {
             return None;
         }

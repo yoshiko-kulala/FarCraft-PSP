@@ -74,7 +74,22 @@ fn nearby(g: &Game, id: usize) -> Player {
             }
         }
     }
-    let p = Player::spawn(
+    // No room for the usual spacing. On a small deck, keep the
+    // host's forward cell free if either side or the rear is usable.
+    // Face away so the host does not fill the new player's view either.
+    let (s, c) = libm::sincosf(g.player.yaw);
+    let (fx, fz) = if s.abs() > c.abs() {
+        (s.signum() as i32, 0)
+    } else {
+        (0, -c.signum() as i32)
+    };
+    for (dx, dz) in [(fz, -fx), (-fz, fx), (-fx, -fz), (fx, fz)] {
+        if let Some(mut p) = landing(g, [x + dx, y, z + dz]) {
+            p.yaw = libm::atan2f(dx as f32, -dz as f32);
+            return p;
+        }
+    }
+    let p = Player::spawn_avoiding(
         &crate::play::Local {
             terrain: g.terrain,
             tile: &g.tile,
@@ -82,6 +97,7 @@ fn nearby(g: &Game, id: usize) -> Player {
             origin: g.origin,
         },
         g.player.base,
+        |feet| g.occupied(feet) || g.occupied(above(feet)),
     );
     let feet = p.xyz();
     if crate::fluid::hot(g.block(below(feet)))
@@ -133,6 +149,38 @@ mod tests {
             }
         }
         panic!("no complete team state");
+    }
+
+    #[test]
+    fn visitors_arriving_before_the_next_tick_reserve_distinct_floors() {
+        let mut g = island();
+        // Block the first landing so two seats prefer the same alternate.
+        assert!(g.modify([0, 80, -2], 0));
+        let mut h = Host::team();
+        let join = |h: &mut Host, g: &mut Game, id| {
+            let mut c = Client::team();
+            let mut view = Game::new(Terrain::classic(0));
+            sync(h, g, &mut c, &mut view, id, 0);
+            let feet = view.player.xyz();
+            assert_eq!(h.seats[id].visitor.as_ref().unwrap().player.xyz(), feet);
+            assert!(!view.other_at(feet));
+            feet
+        };
+        let initial = g.ticks;
+        let first = join(&mut h, &mut g, 0);
+        let second = join(&mut h, &mut g, 1);
+        let third = join(&mut h, &mut g, 2);
+        assert_eq!(g.ticks, initial);
+        assert_eq!(
+            [first, second, third],
+            [[-4, 81, -2], [-2, 81, 0], [-2, 81, -4]]
+        );
+        h.tick(&mut g, Input::default());
+        assert_eq!(g.visitors, [first, second, third]);
+        h.leave(1);
+        assert_eq!(join(&mut h, &mut g, 1), second);
+        h.tick(&mut g, Input::default());
+        assert_eq!(g.visitors, [first, second, third]);
     }
 
     #[test]

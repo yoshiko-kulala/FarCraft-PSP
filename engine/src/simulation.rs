@@ -71,9 +71,17 @@ impl Player {
         }
     }
     pub fn spawn(w: &impl Blocks, near: Key) -> Self {
+        Self::spawn_avoiding(w, near, |_| false)
+    }
+
+    pub(crate) fn spawn_avoiding(
+        w: &impl Blocks,
+        near: Key,
+        occupied: impl Fn([i32; 3]) -> bool,
+    ) -> Self {
         // Visit columns by increasing Manhattan distance, preserving the old
-        // z/x tie break. Only a completely hot chunk needs its one-cell apron.
-        let mut best = 3;
+        // z/x tie break. Include the apron if only hot or occupied sites exist.
+        let mut best = 5;
         let mut result = Self::on_ground(near, [8.5, 1., 8.5]);
         for apron in [false, true] {
             for [x, z] in spawn_columns(apron) {
@@ -89,11 +97,21 @@ impl Player {
                     continue;
                 };
                 let score = if crate::fluid::hot(m) {
-                    2
+                    4
                 } else if crate::fluid::liquid(m) || matches!(m, 6 | 7 | 11 | crate::motion::OPEN) {
                     1
                 } else {
                     0
+                };
+                // Empty floors (0/1), then shared floors (2/3). Lava (4)
+                // never outranks the only safe landing, even if it is free.
+                if score >= best {
+                    continue;
+                }
+                let score = if score < 2 && occupied([wx, y + 1, wz]) {
+                    score + 2
+                } else {
+                    score
                 };
                 if score < best {
                     result =
@@ -356,6 +374,49 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn visitor_surface_search_skips_occupied_columns_including_the_chunk_edge() {
+        struct Floor;
+        impl Blocks for Floor {
+            fn block(&self, _: i32, y: i32, _: i32) -> u8 {
+                if y == 80 {
+                    3
+                } else {
+                    0
+                }
+            }
+        }
+        let center = [-8, 81, -8];
+        let base = [-1, -1];
+        assert_eq!(Player::spawn(&Floor, base).xyz(), center);
+        let side = Player::spawn_avoiding(&Floor, base, |p| p == center);
+        assert_eq!(side.xyz(), [-8, 81, -9]);
+        // If the entire search area in this chunk is occupied, use
+        // a free column one step beyond its edge and rebase the result.
+        let outside = Player::spawn_avoiding(&Floor, base, |[x, _, z]| x < 0 && z < 0);
+        assert_eq!(outside.xyz(), [0, 81, -8]);
+        assert_eq!(outside.base, [0, -1]);
+        assert_eq!(Player::spawn_avoiding(&Floor, base, |_| true).xyz(), center);
+    }
+
+    #[test]
+    fn visitor_surface_search_prefers_a_shared_dry_floor_to_lava() {
+        struct Platform;
+        impl Blocks for Platform {
+            fn block(&self, x: i32, y: i32, z: i32) -> u8 {
+                if y != 80 {
+                    0
+                } else if [x, z] == [8, 8] {
+                    3
+                } else {
+                    crate::fluid::MOLTEN
+                }
+            }
+        }
+        let p = Player::spawn_avoiding(&Platform, [0; 2], |feet| feet == [8, 81, 8]);
+        assert_eq!(p.xyz(), [8, 81, 8]);
+    }
+
     #[test]
     fn spawn_reads_the_center_first_and_searches_past_molten_terrain() {
         struct Island {

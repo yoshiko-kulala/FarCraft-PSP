@@ -351,6 +351,21 @@ pub unsafe fn run(g: &mut Game, scene: &mut Scene, line: &mut String, hosting: b
                             if !refreshed {
                                 received_at = Some(clock());
                                 emit("FC ROOM JOINED\n");
+                                if team {
+                                    if let Some(&[hx, hy, hz]) = view.visitors.first() {
+                                        let [x, y, z] = view.player.xyz();
+                                        line.clear();
+                                        writeln!(
+                                            line,
+                                            "FC ROOM LANDING {} {} {}",
+                                            x - hx,
+                                            y - hy,
+                                            z - hz
+                                        )
+                                        .unwrap();
+                                        emit(line);
+                                    }
+                                }
                                 if bounds {
                                     emit("FC ROOM BOUNDS\n");
                                 }

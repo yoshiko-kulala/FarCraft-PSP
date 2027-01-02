@@ -14,6 +14,7 @@ use std::{env, fs, io::Write};
 #[derive(Clone, Copy, PartialEq)]
 enum Trial {
     Meal,
+    Landing,
     Rescue,
     Mining,
     Wagon,
@@ -155,7 +156,9 @@ fn start(trial: Trial) -> Game {
     g.player.pitch = -0.1;
     for z in 5..12 {
         for x in 5..12 {
-            assert!(g.modify([x, 80, z], 3));
+            if trial != Trial::Landing || (x - 8_i32).abs() + (z - 8_i32).abs() <= 1 {
+                assert!(g.modify([x, 80, z], 3));
+            }
         }
     }
     if trial == Trial::Wagon {
@@ -207,9 +210,80 @@ fn start(trial: Trial) -> Game {
     g
 }
 
+#[test]
+fn guests_face_outward_on_the_sides_and_rear_of_a_small_platform() {
+    use farcraft::crew::{Client, Host};
+    for [fx, fz] in [[0, -1], [0, 1], [-1, 0], [1, 0]] {
+        let mut g = start(Trial::Landing);
+        g.player.yaw = libm::atan2f(fx as f32, -fz as f32);
+        let mut host = Host::team();
+        for id in 0..3 {
+            host.reply(&mut g, id, &Client::team().request(Default::default()))
+                .unwrap();
+        }
+        host.tick(&mut g, Default::default());
+        assert_eq!(g.visitors.len(), 3);
+        for p in host.poses() {
+            let [x, y, z] = p.xyz();
+            let (dx, dz) = (x - 8, z - 8);
+            assert_eq!(y, 81);
+            assert_eq!(dx.abs() + dz.abs(), 1);
+            assert!(fx * dx + fz * dz <= 0);
+            let [sx, _, sz] = p.direction();
+            assert!(sx * dx as f32 + sz * dz as f32 > 0.95);
+        }
+    }
+}
+
+#[test]
+fn four_survivors_arrive_on_a_small_platform_without_sharing_a_column() {
+    use farcraft::crew::{Client, Host};
+    for delay in [false, true] {
+        let mut g = start(Trial::Landing);
+        let mut host = Host::team();
+        let mut cells = vec![g.player.xyz()];
+        for id in 0..3 {
+            let mut c = Client::team().with_mining();
+            let mut view = Game::new(g.terrain);
+            let mut accepted = false;
+            for _ in 0..8 {
+                let packet = host
+                    .reply(&mut g, id, &c.request(Default::default()))
+                    .unwrap();
+                if c.accept(&mut view, &packet).unwrap() {
+                    accepted = true;
+                    break;
+                }
+            }
+            assert!(accepted);
+            let p = view.player.xyz();
+            assert!(
+                !cells.contains(&p),
+                "visitor {id} landed on an occupied floor {p:?}"
+            );
+            cells.push(p);
+            if delay {
+                host.tick(&mut g, Default::default());
+            }
+        }
+        assert_eq!(cells, [[8, 81, 8], [7, 81, 8], [9, 81, 8], [8, 81, 9]]);
+        for _ in 0..120 {
+            host.tick(&mut g, Default::default());
+            assert_eq!(g.visitors, cells[1..]);
+        }
+        let mut solo = start(Trial::Landing);
+        while solo.ticks < g.ticks {
+            solo.tick(Default::default());
+        }
+        assert_eq!(save::encode(&g, 2), save::encode(&solo, 2));
+    }
+}
+
 fn main() {
     let mut args = env::args_os().skip(1).peekable();
-    let trial = if args.next_if(|arg| arg == "--rescue").is_some() {
+    let trial = if args.next_if(|arg| arg == "--landing").is_some() {
+        Trial::Landing
+    } else if args.next_if(|arg| arg == "--rescue").is_some() {
         Trial::Rescue
     } else if args.next_if(|arg| arg == "--mining").is_some() {
         Trial::Mining
@@ -253,7 +327,7 @@ fn main() {
                 );
                 "shared sea cell"
             }
-            Trial::Meal => {
+            Trial::Meal | Trial::Landing => {
                 assert!(g.bag.take(GRAIN, 2));
                 "one ration"
             }
