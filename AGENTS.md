@@ -103,3 +103,5 @@ README の公開用映像は `docs/showcase/` の確認済み GIF 3 本と無音
 共同サバイバルの参加位置を変更したら [5 マスの足場に入る 4 人](docs/development/multiplayer.md#共同サバイバルで狭い足場に入る)を確認する。入室順に依存しない初期位置、照準の周囲の視界、食料を消費した人数とホストの保存を検査。通信は引き続き PPSSPP の隔離したループバックだけを使う。
 
 初期装備・CAMP・採掘時間や収穫を変えたら、[島 8111 の拠点と食事](docs/benchmarks/experiments.md#素手から屋根のある拠点と食事まで)を確認する。`first_gear` はアイコンと登録前後の案内を含む。画面比較はメニューを閉じてから同じ時間で撮り、セーブは畑の更新予定も含めて検査する。海までの入力再生、通常版の収穫、[海中での死亡と回収](docs/benchmarks/experiments.md#海中の荷物を拠点から取りに戻る)を区別する。復帰・呼吸・防具・回収場所の変更では `check_camp.py` で食事後からの 2 世代を照合し、通常版の `--turn` で方角も確認。旧形式の空の回収地点が読めることと、実際に荷物のある地点だけ案内することを確認する。上下、満杯、収納と回収の組み合わせは通常版 [check_recovery.py](docs/benchmarks/experiments.md#持ち切れない荷物と上下の回収) で検査する。
+
+拠点の登録や着地を変更したら [頭上の空きと登録先](docs/benchmarks/experiments.md#拠点の上が塞がれた場合) を確認する。`check_recovery.py --case set --case other` は足元、`--island` は `first_gear` の `armored.fcs` から頭の位置を塞ぐ。PPSSPP の登録・撤去と PC だけの死亡試験を分ける。
