@@ -31,6 +31,14 @@ impl Blocks for Local<'_> {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CampStatus {
+    Available,
+    Registered,
+    Blocked,
+    HomeBlocked,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Save,
     Load(Option<crate::save::Choice>),
@@ -422,6 +430,19 @@ impl Game {
         }
         let cell = self.hit?.cell;
         (self.edits.get(cell) == Some(crate::life::CAMP)).then_some(self.life.home == cell)
+    }
+
+    /// Describe the current column, including a falling stream above it.
+    /// Respawn still checks incoming lava and visitor landing rules.
+    pub fn camp_status(&self) -> Option<CampStatus> {
+        let registered = self.camp_registered()?;
+        let open = self.clear_camp(self.hit?.cell);
+        Some(match (registered, open) {
+            (false, true) => CampStatus::Available,
+            (true, true) => CampStatus::Registered,
+            (false, false) => CampStatus::Blocked,
+            (true, false) => CampStatus::HomeBlocked,
+        })
     }
 
     /// Keep placement hints off during a held dig, including the tick

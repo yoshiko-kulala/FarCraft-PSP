@@ -42,20 +42,25 @@ class AutomationTest(unittest.TestCase):
     def test_camp_marker_needs_a_change_of_label_and_color(self):
         from check_demo import check_camp_strip
         dark = bytes.fromhex("182332")
-        for active, color, label in ((False, "ffdc80", "CAMP   UP SET HOME"),
-                                     (True, "65eba2", "CAMP   HOME SET")):
+        for active, blocked, color, label in (
+                (False, False, "ffdc80", "CAMP   UP SET HOME"),
+                (True, False, "65eba2", "CAMP   HOME SET"),
+                (False, True, "f47975", "CAMP   BLOCKED  CHECK ABOVE"),
+                (True, True, "f47975", "CAMP   HOME BLOCKED  CHECK ABOVE")):
             row = bytes.fromhex(color)*4 + dark*290
             strip = bytearray(row*18)
             for i, c in enumerate(label):
                 if c != " ":
                     at = (294*6+11+i*8)*3
                     strip[at:at+9] = b"\xff"*9
-            check_camp_strip(strip, active)
+            check_camp_strip(strip, active, blocked=blocked)
             with self.assertRaises(ValueError):
-                check_camp_strip(strip, not active)
+                check_camp_strip(strip, not active, blocked=blocked)
+            with self.assertRaises(ValueError):
+                check_camp_strip(strip, active, blocked=not blocked)
             for bad in (strip[:-1], row*18, strip[:-3]+b"\xff"*3):
                 with self.assertRaises(ValueError):
-                    check_camp_strip(bad, active)
+                    check_camp_strip(bad, active, blocked=blocked)
 
     def test_camp_icons_require_distinct_shapes_on_both_panels(self):
         from check_demo import check_camp_icons

@@ -5,7 +5,7 @@ use farcraft::{
     camera,
     input::Input,
     inventory::{name, COMPASS},
-    play::{Action, Game, Notice},
+    play::{Action, CampStatus, Game, Notice},
     save::LoadState,
     simulation::Mode,
     terrain::Terrain,
@@ -604,8 +604,12 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             scene.junction = game.rider_junction();
         }
         if game.building {
-            if let Some(registered) = camp_status(game) {
-                let accent = if registered { 0xffa2eb65 } else { 0xff80dcff };
+            if let Some(status) = camp_status(game) {
+                let accent = match status {
+                    CampStatus::Available => 0xff80dcff,
+                    CampStatus::Registered => 0xffa2eb65,
+                    CampStatus::HomeBlocked | CampStatus::Blocked => 0xff7579f4,
+                };
                 sky::rect(174, 12, 294, 18, 0xff322318);
                 sky::rect(174, 12, 4, 18, accent);
             } else if let Some((cell, n)) = game
@@ -970,9 +974,9 @@ unsafe fn kiln_labels(k: farcraft::life::Kiln, line: &mut String) {
     );
 }
 
-fn camp_status(game: &Game) -> Option<bool> {
+fn camp_status(game: &Game) -> Option<CampStatus> {
     if crate::SCENE == "play" && env!("PV_LINK") == "0" {
-        game.camp_registered()
+        game.camp_status()
     } else {
         None
     }
@@ -1229,11 +1233,12 @@ pub(crate) unsafe fn overlay(
             .unwrap();
         }
         label(248, 241, line);
-        if let Some(registered) = camp_status(game) {
-            let tip = if registered {
-                "CAMP   HOME SET\0"
-            } else {
-                "CAMP   UP SET HOME\0"
+        if let Some(status) = camp_status(game) {
+            let tip = match status {
+                CampStatus::Available => "CAMP   UP SET HOME\0",
+                CampStatus::Registered => "CAMP   HOME SET\0",
+                CampStatus::Blocked => "CAMP   BLOCKED  CHECK ABOVE\0",
+                CampStatus::HomeBlocked => "CAMP   HOME BLOCKED  CHECK ABOVE\0",
             };
             label(185, 17, tip);
         } else if let Some(wagon) = game.hit.and_then(|h| game.cart_on(h.cell)) {

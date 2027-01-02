@@ -33,6 +33,11 @@ fn on(v: bool) -> u8 {
 impl Game {
     pub fn interact(&mut self, p: Cell) -> bool {
         if self.block(p) == crate::life::CAMP {
+            // Do not displace a working home with a covered site. An
+            // existing registration survives a later obstruction.
+            if !self.bag.creative && !self.clear_camp(p) {
+                return false;
+            }
             self.life.home = p;
             return true;
         }

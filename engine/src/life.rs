@@ -620,14 +620,29 @@ impl Game {
         self.life.cooldown = 5;
     }
     pub(crate) fn clear_camp(&self, [x, y, z]: Cell) -> bool {
-        if self.block([x, y, z]) != CAMP {
+        let site = [x, y, z];
+        if self.edits.get(site) != Some(CAMP) {
             return false;
         }
+        // This check also runs while aiming at CAMP. Reuse the collision
+        // tile and skip empty sky above both terrain and the highest edit.
+        // Edits in a chunk are sorted by height first.
+        let (a, b) = (x - self.origin[0], z - self.origin[1]);
+        let column = if (-1..=16).contains(&a) && (-1..=16).contains(&b) {
+            self.tile.col(a, b)
+        } else {
+            self.terrain.column(x, z)
+        };
+        let natural = column.crest().max(i32::from(column.trunk));
+        let top = self
+            .edits
+            .region(chunk(site))
+            .last()
+            .map_or(natural, |c| natural.max(c.cell[1]));
         // A falling stream may still be several updates above the camp.
         // Match fluid_update: only air transmits the fall. A solid roof
         // protects the camp even if there is lava further up the column.
-        let column = self.terrain.column(x, z);
-        for h in y + 1..crate::terrain::HEIGHT {
+        for h in y + 1..=top {
             let m = self.edits.get([x, h, z]).unwrap_or_else(|| column.block(h));
             if m != 0 {
                 return h > y + 2 && !crate::fluid::hot(m);
@@ -938,6 +953,56 @@ mod damage {
         assert_eq!(g.life.recovery_bearing(&g.player), None);
         assert_eq!(g.total(6), MAX_STACK as usize);
     }
+    #[test]
+    fn camp_column_matches_full_scan_in_and_beyond_the_cached_tile() {
+        use crate::{
+            fluid::LAVA,
+            terrain::{HEIGHT, LIMIT},
+        };
+        use alloc::vec;
+        let mut g = Game::new(Terrain::islands(8111));
+        g.bag.creative = false;
+        let protected = [-4, 83, 4];
+        for [x, z] in [
+            [0, 0],
+            [-1, -1],
+            [16, 16],
+            [17, 16],
+            [-17, -16],
+            [LIMIT, -LIMIT],
+        ] {
+            for y in [1, 8, 23, 45, 80, 93, 95] {
+                let cell = [x, y, z];
+                for edits in [
+                    vec![],
+                    vec![(1, 2)],
+                    vec![(2, 3)],
+                    vec![(1, 0), (2, 0)],
+                    vec![(1, 0), (2, 0), (14, LAVA)],
+                    vec![(1, 0), (2, 0), (3, 6), (14, LAVA)],
+                ] {
+                    g.edits = Default::default();
+                    g.life.home = protected;
+                    assert!(g.edits.set(g.terrain, cell, CAMP));
+                    for (dy, m) in edits {
+                        if y + dy < HEIGHT {
+                            g.edits.set(g.terrain, [x, y + dy, z], m);
+                        }
+                    }
+                    let expected = (y + 1..HEIGHT)
+                        .find_map(|h| {
+                            let m = g.block([x, h, z]);
+                            (m != 0).then_some(h > y + 2 && !crate::fluid::hot(m))
+                        })
+                        .unwrap_or(true);
+                    assert_eq!(g.clear_camp(cell), expected, "site {cell:?}");
+                    assert_eq!(g.interact(cell), expected);
+                    assert_eq!(g.life.home, if expected { cell } else { protected });
+                }
+            }
+        }
+    }
+
     #[test]
     fn recovery_storage_counts_only_the_excess_at_the_site() {
         use crate::inventory::WATER_BUCKET;

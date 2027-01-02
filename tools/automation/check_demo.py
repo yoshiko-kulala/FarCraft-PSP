@@ -177,11 +177,11 @@ def check_placement_pixels(frame, stage):
     return total
 
 
-def check_camp_strip(rgb, registered):
+def check_camp_strip(rgb, registered, *, blocked=False):
     """Verify the accent, label bounds and spacing at the targeted camp."""
     if len(rgb) != 294*18*3:
         raise ValueError("incomplete camp hint")
-    mark = bytes.fromhex("65eba2" if registered else "ffdc80")
+    mark = bytes.fromhex("f47975" if blocked else "65eba2" if registered else "ffdc80")
     ink, dark = b"\xff"*3, bytes.fromhex("182332")
     visible = set()
     for y in range(18):
@@ -194,7 +194,10 @@ def check_camp_strip(rgb, registered):
                 visible.add((x-11)//8)
             elif pixel != dark:
                 raise ValueError("camp hint outside its backing")
-    label = "CAMP   HOME SET" if registered else "CAMP   UP SET HOME"
+    if blocked:
+        label = "CAMP   HOME BLOCKED  CHECK ABOVE" if registered else "CAMP   BLOCKED  CHECK ABOVE"
+    else:
+        label = "CAMP   HOME SET" if registered else "CAMP   UP SET HOME"
     if visible != {i for i, char in enumerate(label) if char != " "}:
         raise ValueError(f"expected {label}")
 
