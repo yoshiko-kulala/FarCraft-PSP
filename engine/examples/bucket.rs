@@ -293,3 +293,89 @@ fn two_channels_round_trip_across_a_held_shoulder_and_reload() {
         assert_eq!(save::decode(&empty).unwrap().sequence, 3);
     }
 }
+
+#[cfg(feature = "molten-motion")]
+#[test]
+fn lava_scroll_uses_real_cross_chunk_faces_after_bucket_and_reload() {
+    use farcraft::render::{
+        molten::{self, Span},
+        Work, LIMIT_QUADS,
+    };
+    let original = save::encode(&channel(LAVA), 1);
+    let dry = replay(&original, LAVA, false, 202, 75);
+    let poured = replay(&dry, LAVA, true, 276, 51);
+    let mut before = Vec::<Vec<farcraft::render::Vertex>>::new();
+    for (data, wet) in [(&original, true), (&dry, false), (&poured, true)] {
+        let mut g = Game::new(Terrain::islands(7));
+        save::decode(data).unwrap().restore(&mut g);
+        check_flow(&g, if wet { LAVA } else { 0 });
+        let mut remaining = molten::LIMIT;
+        let mut edges = Vec::new();
+        for x in 0..2 {
+            let key = [x, 0];
+            let mut work = Work::default();
+            work.tile.generate(g.terrain, x, 0);
+            work.tile.fill(&mut work.section, 80);
+            g.edits.overlay(&mut work.section, key, 80);
+            assert!(work.mesh.append(&work.section, 80, LIMIT_QUADS));
+            let input = &work.mesh.vertices;
+            let saved = input.clone();
+            if wet {
+                assert!(molten::candidate(&g.sim.regions[&key]));
+            } else {
+                // Even a stale, still-resident mesh must stop moving.
+                molten::filter(
+                    &g.sim,
+                    g.ticks,
+                    key,
+                    &before[x as usize],
+                    &mut remaining,
+                    |span| {
+                        assert!(matches!(span, Span::Resident(_)));
+                    },
+                );
+            }
+            let mut consumed = 0;
+            molten::filter(
+                &g.sim,
+                g.ticks,
+                key,
+                input,
+                &mut remaining,
+                |span| match span {
+                    Span::Resident(vertices) => {
+                        assert_eq!(vertices, &input[consumed..consumed + vertices.len()]);
+                        consumed += vertices.len();
+                    }
+                    Span::Moving(q) => {
+                        for (v, base) in q.iter().zip(&input[consumed..]) {
+                            assert_eq!((v.xyz, v.color, v.pad), (base.xyz, base.color, MOLTEN));
+                            assert_eq!(v.xyz[1], 82);
+                        }
+                        assert!(q[2].uv[0] > q[0].uv[0]);
+                        edges.push((
+                            x * 16 + q[0].xyz[0] as i32,
+                            x * 16 + q[2].xyz[0] as i32,
+                            q[0].uv[0] % 32,
+                            q[2].uv[0] % 32,
+                        ));
+                        consumed += 4;
+                    }
+                },
+            );
+            assert_eq!(consumed, input.len());
+            assert_eq!(*input, saved);
+            if before.len() < 2 {
+                before.push(saved);
+            }
+        }
+        assert_eq!(edges.len(), if wet { 2 } else { 0 });
+        if wet {
+            assert_eq!(
+                (edges[0].0, edges[0].1, edges[1].0, edges[1].1),
+                (14, 16, 16, 17)
+            );
+            assert_eq!(edges[0].3, edges[1].2);
+        }
+    }
+}

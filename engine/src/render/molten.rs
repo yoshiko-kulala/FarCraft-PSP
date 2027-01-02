@@ -12,6 +12,12 @@ use crate::{
 // 32 bytes in this frame's command list, never the resident mesh.
 pub const LIMIT: usize = 16;
 
+/// Rule out small regions without any molten nodes before walking their
+/// vertices. In dense regions skip the precheck, never truncate the search.
+pub fn candidate(region: &crate::dynamics::Region) -> bool {
+    region.nodes.len() > 64 || region.nodes.values().any(|node| node.kind == MOLTEN)
+}
+
 pub enum Span<'a> {
     Resident(&'a [Vertex]),
     Moving([Vertex; 4]),
@@ -134,6 +140,32 @@ mod tests {
             pad: MOLTEN,
         })
     }
+    #[test]
+    fn precheck_excludes_only_proven_dry_regions_and_tracks_edits() {
+        let mut sim = Sim::default();
+        let key = [-1, 0];
+        for i in 0..64 {
+            put(
+                &mut sim,
+                [-1, i, 2],
+                if i % 2 == 0 { LAVA } else { STREAM },
+                0,
+                0,
+            );
+        }
+        assert!(!candidate(&sim.regions[&key]));
+        put(&mut sim, [-1, 63, 2], MOLTEN, 1, 3);
+        assert!(candidate(&sim.regions[&key]));
+        sim.forget([-1, 63, 2]);
+        assert!(!candidate(&sim.regions[&key]));
+        for i in 63..=64 {
+            put(&mut sim, [-1, i, 2], LAVA, 0, 0);
+        }
+        assert!(candidate(&sim.regions[&key]));
+        put(&mut sim, [-1, 64, 2], MOLTEN, 2, 1);
+        assert!(candidate(&sim.regions[&key]));
+    }
+
     #[test]
     fn all_directions_are_tick_based_and_preserve_mesh() {
         for (face, [dx, _, dz]) in DIRECTIONS.into_iter().enumerate() {

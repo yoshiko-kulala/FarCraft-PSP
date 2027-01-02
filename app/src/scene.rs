@@ -1176,21 +1176,35 @@ impl Scene {
                 raw(v);
             };
             #[cfg(feature = "lava-current")]
+            let lava = || {
+                let g = game?;
+                if x.abs() > 16 || z.abs() > 16 {
+                    return None;
+                }
+                let slot = self.stream.as_ref()?.slots.get(slot_id)?;
+                let key = slot.key?;
+                if slot.dirty_sections != 0 {
+                    return None;
+                }
+                let region = g.sim.regions.get(&key)?;
+                if cfg!(feature = "lava-streams") && !render::molten::candidate(region) {
+                    return None;
+                }
+                Some((g, key))
+            };
+            #[cfg(feature = "lava-streams")]
+            let active = lava();
+            #[cfg(feature = "lava-current")]
             let mut submit = |v: &[Vertex]| {
                 use render::molten::{filter, Span};
-                let Some(g) = game else { return submit(v) };
-                if scrolls == 0 || x.abs() > 16 || z.abs() > 16 {
+                if scrolls == 0 {
                     return submit(v);
                 }
-                let Some(slot) = self.stream.as_ref().and_then(|s| s.slots.get(slot_id)) else {
+                #[cfg(not(feature = "lava-streams"))]
+                let active = lava();
+                let Some((g, key)) = active else {
                     return submit(v);
                 };
-                let Some(key) = slot.key else {
-                    return submit(v);
-                };
-                if slot.dirty_sections != 0 || !g.sim.regions.contains_key(&key) {
-                    return submit(v);
-                }
                 filter(&g.sim, g.ticks, key, v, &mut scrolls, |span| match span {
                     Span::Resident(original) => submit(original),
                     Span::Moving(face) => {

@@ -1882,7 +1882,9 @@ pub unsafe fn run() {
         crate::emit(&line);
         #[cfg(feature = "lava-spare")]
         {
-            let mode = if cfg!(feature = "lava-current") {
+            let mode = if cfg!(feature = "lava-streams") {
+                "streams"
+            } else if cfg!(feature = "lava-current") {
                 "current"
             } else if cfg!(feature = "lava-hue") {
                 "hue"

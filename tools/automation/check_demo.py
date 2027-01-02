@@ -249,7 +249,7 @@ def check_roof_lava(wet, dry, lit, *, variant=None):
     if wet[edge:edge+54] != dry[edge:edge+54]:
         raise ValueError("distant shore changed under lava light")
 
-    if variant in ("hue", "tone", "current"):
+    if variant in ("hue", "tone", "current", "streams"):
         # Sample the source above the crosshair, then the stone above it.
         # The red-only control deliberately reproduces a green cast.
         for y in range(70, 122):
@@ -338,7 +338,7 @@ def quarry_frame(frame, *, lava_light=False, variant=None):
         purple = sum(12 <= r-g <= 24 and 14 <= b-g <= 24 for r, g, b in triples)
         if variant == "tone":
             grey = sum(1 <= g-r <= 8 and 1 <= g-b <= 20 for r, g, b in triples)
-        elif variant in ("hue", "current"):
+        elif variant in ("hue", "current", "streams"):
             grey = sum(1 <= r-g <= 13 and 0 <= g-b <= 14 for r, g, b in triples)
         else:
             grey = sum(1 <= r-g <= 15 and 1 <= g-b <= 20 for r, g, b in triples)
@@ -679,7 +679,7 @@ def main():
         folder = ROOT / "build/preview-ppsspp-auto-dense"
     if preview:
         folder = ROOT / (f"build/timing-ppsspp-{preview}" if args.time_play else f"build/preview-ppsspp-{preview}")
-    if args.lava_reuse == "current" and "bucket" in groups and args.liquid != "roof-lava":
+    if args.lava_reuse in ("current", "streams") and "bucket" in groups and args.liquid != "roof-lava":
         parser.error("the lava current comparison needs --liquid roof-lava")
     if args.lava_reuse:
         if os.environ.get("FC_EDIT_COPY", "prefix") != "prefix":
@@ -881,7 +881,7 @@ def main():
                 if moving:
                     check_returned_water(water_rgb(dest / "water-fill-aim.png"),
                                          water_rgb(dest / "water-pour-end.png"))
-                if args.lava_reuse == "current":
+                if args.lava_reuse in ("current", "streams"):
                     verify_lava_cycle(dest, wet, restored, dry)
                     moving = True
                 if wet == dry or loaded != dry or (not moving and restored != wet):
