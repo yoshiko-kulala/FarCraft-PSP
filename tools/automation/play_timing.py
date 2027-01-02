@@ -36,7 +36,7 @@ def recall_counts(text):
     return hits, generated
 
 
-LAVA_REUSE = ("spare", "bank", "batch", "rim", "tone", "hue")
+LAVA_REUSE = ("spare", "bank", "batch", "rim", "tone", "hue", "current")
 
 
 def lava_reuse(trace, expected):

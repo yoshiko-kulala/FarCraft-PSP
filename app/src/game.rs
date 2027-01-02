@@ -457,6 +457,9 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     {
         scene.daylight = game.sun();
     }
+    #[cfg(feature = "lava-current")]
+    let metrics = scene.draw_scene(p.eye(), p.yaw, p.pitch, Some(game));
+    #[cfg(not(feature = "lava-current"))]
     let metrics = scene.frame(p.eye(), p.yaw, p.pitch);
     if matches!(crate::VIEW, "nohud" | "sky" | "faronly" | "nearonly") {
         return metrics;
@@ -1879,7 +1882,9 @@ pub unsafe fn run() {
         crate::emit(&line);
         #[cfg(feature = "lava-spare")]
         {
-            let mode = if cfg!(feature = "lava-hue") {
+            let mode = if cfg!(feature = "lava-current") {
+                "current"
+            } else if cfg!(feature = "lava-hue") {
                 "hue"
             } else if cfg!(feature = "lava-tone") {
                 "tone"

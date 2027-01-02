@@ -958,6 +958,23 @@ impl Scene {
         }))
     }
     pub unsafe fn frame(&mut self, eye: [f32; 3], yaw: f32, pitch: f32) -> (usize, usize) {
+        self.draw_scene(
+            eye,
+            yaw,
+            pitch,
+            #[cfg(feature = "lava-current")]
+            None,
+        )
+    }
+    pub(crate) unsafe fn draw_scene(
+        &mut self,
+        eye: [f32; 3],
+        yaw: f32,
+        pitch: f32,
+        #[cfg(feature = "lava-current")] game: Option<&farcraft::play::Game>,
+    ) -> (usize, usize) {
+        #[cfg(feature = "lava-current")]
+        let mut scrolls = render::molten::LIMIT;
         let submission = crate::clock();
         let night = 15 - farcraft::light::sky(self.daylight);
         let sky = if night > 8 { 0xffaa8069 } else { 0xffe8d8b3 };
@@ -1157,6 +1174,34 @@ impl Scene {
                     }
                 }
                 raw(v);
+            };
+            #[cfg(feature = "lava-current")]
+            let mut submit = |v: &[Vertex]| {
+                use render::molten::{filter, Span};
+                let Some(g) = game else { return submit(v) };
+                if scrolls == 0 || x.abs() > 16 || z.abs() > 16 {
+                    return submit(v);
+                }
+                let Some(slot) = self.stream.as_ref().and_then(|s| s.slots.get(slot_id)) else {
+                    return submit(v);
+                };
+                let Some(key) = slot.key else {
+                    return submit(v);
+                };
+                if slot.dirty_sections != 0 || !g.sim.regions.contains_key(&key) {
+                    return submit(v);
+                }
+                filter(&g.sim, g.ticks, key, v, &mut scrolls, |span| match span {
+                    Span::Resident(original) => submit(original),
+                    Span::Moving(face) => {
+                        // Stable, indexed PPSSPP trial only. Just like the
+                        // actor vertices, this copy lives until list completion.
+                        let storage =
+                            sceGuGetMemory(size_of::<[Vertex; 4]>() as i32).cast::<[Vertex; 4]>();
+                        storage.write(face);
+                        submit(&*storage);
+                    }
+                });
             };
             #[cfg(feature = "shallows")]
             let mut submit =

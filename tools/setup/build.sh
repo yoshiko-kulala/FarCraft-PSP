@@ -219,8 +219,8 @@ if [[ $FC_SHORE == 1 ]]; then
 fi
 FC_LAVA_LIGHT=${FC_LAVA_LIGHT:-0}
 if [[ $FC_LAVA_LIGHT != 0 ]]; then
-    if [[ $FC_LAVA_LIGHT =~ ^(spare|bank|batch|rim|tone|hue)$ && $FC_EDIT_COPY != prefix ]]; then exit 2; fi
-    [[ $FC_LAVA_LIGHT =~ ^(1|bounds|spare|bank|batch|rim|tone|hue)$ && $target == ppsspp && $language == rust &&
+    if [[ $FC_LAVA_LIGHT =~ ^(spare|bank|batch|rim|tone|hue|current)$ && $FC_EDIT_COPY != prefix ]]; then exit 2; fi
+    [[ $FC_LAVA_LIGHT =~ ^(1|bounds|spare|bank|batch|rim|tone|hue|current)$ && $target == ppsspp && $language == rust &&
        $FC_SCENE == play && $FC_TIMELINE == 1 && $FC_RENDER == stable &&
        $FC_LIGHTING == local && $FC_SHORE == 0 && $FC_SHALLOWS == 0 && $FC_WADE == 0 ]] || exit 2
 fi

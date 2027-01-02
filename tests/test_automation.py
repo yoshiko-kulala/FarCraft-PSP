@@ -318,6 +318,56 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "hue"):
             check_roof_lava(wet, dry, True, variant="hue")
 
+    def test_lava_motion_requires_rightward_drift_with_stationary_shores(self):
+        from check_demo import lava_shift
+
+        def shifted(offset):
+            frame = bytearray(480*272*3)
+            for y in range(65, 163):
+                for x in range(308, 480):
+                    frame[3*(y*480+x)] = 175 + ((x-offset)**2 + y) % 71
+            return frame
+
+        a, b = shifted(0), shifted(14)
+        self.assertEqual(lava_shift(a, b), 14)
+        for l, r in ((a, a), (b, a), (a, shifted(6)), (a, a[:-1])):
+            with self.assertRaises(ValueError):
+                lava_shift(l, r)
+        for x, y in ((285, 96), (301, 161), (380, 64), (367, 163), (27, 15)):
+            bad = b.copy()
+            bad[3*(y*480+x)] ^= 1
+            with self.assertRaisesRegex(ValueError, "outside"):
+                lava_shift(a, bad)
+
+    def test_lava_motion_requires_matching_phases_and_a_dry_interval(self):
+        from check_demo import verify_lava_cycle
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def shot(step, i):
+                return root / f"roof-lava-{step}-{i:03}.png"
+
+            for step, start, stop in (("fill", 31, 44), ("pour", 68, 80)):
+                for i in range(start, stop):
+                    shot(step, i).write_bytes(bytes([min((i-start)//2, 5)]))
+            for step, start, stop in (("fill", 53, 80), ("pour", 0, 10)):
+                for i in range(start, stop):
+                    shot(step, i).write_bytes(b"dry")
+
+            def check():
+                verify_lava_cycle(root, bytes([3]), bytes([5]), b"dry")
+
+            with patch("check_demo.water_rgb"), patch("check_demo.lava_shift", return_value=14) as motion:
+                check()
+                self.assertEqual(motion.call_count, 5)
+            shot("pour", 7).write_bytes(b"bright")
+            with self.assertRaisesRegex(ValueError, "empty channel"):
+                check()
+            shot("pour", 7).write_bytes(b"dry")
+            shot("pour", 72).write_bytes(b"wrong")
+            with self.assertRaisesRegex(ValueError, "phases"):
+                check()
+
     def test_quarry_distinguishes_the_rendered_rock_from_the_target(self):
         from check_demo import quarry_frame
         frame = bytearray(480*272*3)

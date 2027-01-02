@@ -6,6 +6,8 @@ use crate::{
     voxel::shade,
 };
 mod layer;
+#[cfg(feature = "molten-motion")]
+pub mod molten;
 use alloc::vec::Vec;
 pub use layer::Layer;
 pub const BATCH: usize = 4096;

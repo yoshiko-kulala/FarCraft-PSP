@@ -249,7 +249,7 @@ def check_roof_lava(wet, dry, lit, *, variant=None):
     if wet[edge:edge+54] != dry[edge:edge+54]:
         raise ValueError("distant shore changed under lava light")
 
-    if variant in ("hue", "tone"):
+    if variant in ("hue", "tone", "current"):
         # Sample the source above the crosshair, then the stone above it.
         # The red-only control deliberately reproduces a green cast.
         for y in range(70, 122):
@@ -259,9 +259,65 @@ def check_roof_lava(wet, dry, lit, *, variant=None):
         for y in range(46, 62):
             i = (480*y+194)*3
             bank = wet[i:i+92*3]
-            if not all(160 < r < 240 and g > b and (r > g if variant == "hue" else r < g)
+            if not all(160 < r < 240 and g > b and (r > g if variant != "tone" else r < g)
                        for r, g, b in zip(bank[::3], bank[1::3], bank[2::3])):
                 raise ValueError("wrong lava highlight hue")
+
+
+def lava_shift(a, b):
+    """Track the surface to the right of the fixed source in the roof trial."""
+    if len(a) != 480*272*3 or len(a) != len(b):
+        raise ValueError("incomplete lava flow frame")
+    # The sloping left edge of the downstream face runs from (291,65)
+    # to (304,162). Keep both shores, the entire source and the UI fixed.
+    for y in range(272):
+        width = 290 + (y-65)*13//98 if 65 <= y <= 162 else 480
+        band = slice(y*1440, y*1440+3*width)
+        if a[band] != b[band]:
+            raise ValueError("movement outside lava stream")
+
+    def error(offset):
+        total = 0
+        for y in range(73, 151, 5):
+            i = 3*(y*480+334)
+            j = i+3*offset
+            total += sum(abs(x-z) for x, z in zip(a[i:i+345:3], b[j:j+345:3]))
+        return total
+
+    # Find the best shift without assuming a direction. Check for a clear
+    # improvement over the same screen positions, not just changed pixels.
+    distance, offset = min((error(k), k) for k in range(-20, 21))
+    if not (12 <= offset <= 17 and 4*distance < error(0)):
+        raise ValueError("missing or reversed lava flow")
+    return offset
+
+
+def verify_lava_cycle(folder, wet, restored, dry):
+    def path(step, i):
+        return folder / f"roof-lava-{step}-{i:03}.png"
+
+    def phases(step, start, stop):
+        frames = []
+        for i in range(start, stop):
+            png = path(step, i)
+            if not frames or frames[-1].read_bytes() != png.read_bytes():
+                frames.append(png)
+        return frames
+
+    # Use the two uninterrupted windows with the bucket selected. The
+    # samples can repeat, but all six distinct full frames must recur.
+    first = phases("fill", 31, 44)
+    second = phases("pour", 68, 80)
+    cycle = [p.read_bytes() for p in first]
+    if (len(cycle) != 6 or len(set(cycle)) != 6 or cycle != [p.read_bytes() for p in second]
+            or wet not in cycle or restored != cycle[-1]):
+        raise ValueError("lava phases did not repeat after reloading")
+    if any(path(step, i).read_bytes() != dry for step, start, stop in
+           (("fill", 53, 80), ("pour", 0, 10)) for i in range(start, stop)):
+        raise ValueError("empty channel still moving")
+    frames = [water_rgb(p) for p in first]
+    shifts = [lava_shift(a, b) for a, b in zip(frames, frames[1:])]
+    print("lava motion in pixels", shifts, flush=True)
 
 
 def quarry_frame(frame, *, lava_light=False, variant=None):
@@ -282,7 +338,7 @@ def quarry_frame(frame, *, lava_light=False, variant=None):
         purple = sum(12 <= r-g <= 24 and 14 <= b-g <= 24 for r, g, b in triples)
         if variant == "tone":
             grey = sum(1 <= g-r <= 8 and 1 <= g-b <= 20 for r, g, b in triples)
-        elif variant == "hue":
+        elif variant in ("hue", "current"):
             grey = sum(1 <= r-g <= 13 and 0 <= g-b <= 14 for r, g, b in triples)
         else:
             grey = sum(1 <= r-g <= 15 and 1 <= g-b <= 20 for r, g, b in triples)
@@ -562,7 +618,7 @@ def main():
                         help="press pause one blank earlier for a separate tick-aligned save comparison")
     parser.add_argument("--quarry-reference", type=Path, help="directory of the unlit stable quarry timing control")
     parser.add_argument("--lava-reuse", choices=LAVA_REUSE,
-                        help="compare one spare, three spares, grouped updates, unchanged borders and highlight colors")
+                        help="compare one spare, three spares, grouped updates, unchanged borders, highlights and lava flow")
     parser.add_argument("--lava-bounds", action="store_true", help="limit lava relighting by Manhattan distance")
     parser.add_argument("--lava-light", action="store_true",
                         help="compare lava emission in a PPSSPP timing build for bucket or quarry")
@@ -623,6 +679,8 @@ def main():
         folder = ROOT / "build/preview-ppsspp-auto-dense"
     if preview:
         folder = ROOT / (f"build/timing-ppsspp-{preview}" if args.time_play else f"build/preview-ppsspp-{preview}")
+    if args.lava_reuse == "current" and "bucket" in groups and args.liquid != "roof-lava":
+        parser.error("the lava current comparison needs --liquid roof-lava")
     if args.lava_reuse:
         if os.environ.get("FC_EDIT_COPY", "prefix") != "prefix":
             parser.error("--lava-reuse requires the prefix control")
@@ -823,6 +881,9 @@ def main():
                 if moving:
                     check_returned_water(water_rgb(dest / "water-fill-aim.png"),
                                          water_rgb(dest / "water-pour-end.png"))
+                if args.lava_reuse == "current":
+                    verify_lava_cycle(dest, wet, restored, dry)
+                    moving = True
                 if wet == dry or loaded != dry or (not moving and restored != wet):
                     raise ValueError(f"{liquid} channel or bucket did not round trip")
             root = Path(tmp) / "PSP"
