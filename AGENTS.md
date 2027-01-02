@@ -99,3 +99,5 @@ README の公開用映像は `docs/showcase/` の確認済み GIF 3 本と無音
 曲がり角と落下する溶岩の検査は [計測版の 2 水路](docs/benchmarks/experiments.md#曲がる溶岩と滝) で `--liquid lava-bend` と `--liquid lava-drop`、`--lava-reuse streams` と `--lava-reuse falls` を組み合わせる。PC で `cargo test --locked --manifest-path engine/Cargo.toml --features molten-falls --lib --example bucket` を使い、途中復元と再開直後の更新も照合。実機用には組み込まない。
 
 自然出現の距離を変更したら [水路の近くと離れた足場](docs/development/multiplayer.md#自然出現する水路と二人の距離)を隔離した PPSSPP で比較し、DEN の通電・占有と自然出現の距離制限を分けて検査する。[PC の地下と高床の 1 時間](docs/benchmarks/foundry.md#参加者までの距離による自然出現の制限)は移動中や実機通信とは別に記録する。
+
+共同サバイバルの参加位置を変更したら [5 マスの足場に入る 4 人](docs/development/multiplayer.md#共同サバイバルで狭い足場に入る)を確認する。入室順に依存しない初期位置、照準の周囲の視界、食料を消費した人数とホストの保存を検査。通信は引き続き PPSSPP の隔離したループバックだけを使う。
