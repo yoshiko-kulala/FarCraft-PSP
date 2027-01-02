@@ -352,6 +352,27 @@ mod tests {
     use super::*;
     use crate::{life::PLUME, terrain::Terrain};
     #[test]
+    fn guard_still_absorbs_a_melee_hit() {
+        for (armor, hp, left) in [(0, 17, 0), (1, 18, 0), (80, 18, 77)] {
+            let mut g = Game::new(Terrain::islands(7));
+            g.bag.creative = false;
+            g.life.armor = armor;
+            g.player.pos = [8.5, 81., 8.5];
+            for z in 7..=8 {
+                assert!(g.modify([8, 80, z], 3));
+            }
+            assert!(g.wild([8, 81, 7], KEEL));
+            for _ in 0..8 {
+                g.dynamics();
+                if g.life.hp < 20 {
+                    break;
+                }
+            }
+            assert_eq!((g.life.hp, g.life.armor), (hp, left));
+        }
+    }
+
+    #[test]
     fn hostile_navigation_attack_and_melee_drop() {
         let mut g = Game::new(Terrain::islands(7));
         for x in 3..=12 {

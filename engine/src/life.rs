@@ -608,11 +608,14 @@ mod tests {
 }
 
 impl Game {
-    pub fn hurt(&mut self, mut amount: u8) {
+    pub fn hurt(&mut self, amount: u8) {
+        self.take_damage(amount, true);
+    }
+    fn take_damage(&mut self, mut amount: u8, use_armor: bool) {
         if self.bag.creative || self.life.cooldown > 0 {
             return;
         }
-        if self.life.armor > 0 {
+        if use_armor && self.life.armor > 0 {
             self.life.armor = self.life.armor.saturating_sub(amount);
             amount = amount.div_ceil(2);
         }
@@ -809,10 +812,11 @@ impl Game {
         if crate::fluid::hot(m) || crate::fluid::hot(self.block(p)) {
             self.hurt(5);
         }
-        if matches!(m, 5 | 62) {
+        if matches!(m, crate::fluid::WATER | crate::fluid::STREAM) {
             self.life.breath = self.life.breath.saturating_sub(1);
             if self.life.breath == 0 {
-                self.hurt(2);
+                // Running out of air shares the hit timer but cannot wear out a guard.
+                self.take_damage(2, false);
             }
         } else {
             self.life.breath = (self.life.breath + 6).min(100);
@@ -881,6 +885,50 @@ mod damage {
             ] {
                 life.grave = [x + dx, y, z];
                 assert_eq!(life.recovery_bearing(&p), Some(word));
+            }
+        }
+    }
+    #[test]
+    fn drowning_ignores_armor_and_keeps_the_hit_interval_across_a_save() {
+        use crate::fluid::{STREAM, WATER};
+        for water in [WATER, STREAM] {
+            for armor in [0, 1, 40, 80] {
+                let mut g = Game::new(Terrain::islands(73));
+                g.bag.creative = false;
+                g.ticks = 60;
+                g.player.pos = [3.5, 84., 4.5];
+                let head = [3, 85, 4];
+                assert!(g.replace(head, water, 0));
+                if water == STREAM {
+                    g.sim.change(head, |n| n.level = 6);
+                }
+                g.life.armor = armor;
+                g.life.breath = 2;
+                g.vitals();
+                assert_eq!((g.life.breath, g.life.hp), (1, 20));
+                g.vitals();
+                assert_eq!((g.life.breath, g.life.hp, g.life.armor), (0, 18, armor));
+                let data = save::encode(&g, 1);
+                let mut loaded = Game::new(Terrain::islands(7));
+                save::decode(&data).unwrap().restore(&mut loaded);
+                assert!(save::encode(&loaded, 1) == data);
+                for game in [&mut g, &mut loaded] {
+                    for _ in 0..4 {
+                        game.vitals();
+                        assert_eq!(game.life.hp, 18);
+                    }
+                    game.vitals();
+                    assert_eq!((game.life.hp, game.life.armor), (16, armor));
+                    assert!(game.replace(head, 0, 0));
+                    for _ in 0..5 {
+                        game.vitals();
+                    }
+                    assert_eq!((game.life.hp, game.life.breath), (16, 30));
+                    game.hurt(3);
+                    assert_eq!(game.life.hp, if armor == 0 { 13 } else { 14 });
+                    assert_eq!(game.life.armor, armor.saturating_sub(3));
+                }
+                assert!(save::encode(&g, 2) == save::encode(&loaded, 2));
             }
         }
     }

@@ -192,22 +192,54 @@ class AutomationTest(unittest.TestCase):
             return bytes(38*208*3) + b"".join(row)*4
 
         full = frame(20, 40)
-        home = [None, full] + [frame(i, 0) for i in range(19, 0, -1)] + [full]
+        home = [None, full] + [frame(i, 0) for i in range(18, 0, -2)] + [full]
         back = [None, full, frame(20, 35), full]
         check_vitals(home, back)
         for end in (back[:-1], [None, full, full], [None, frame(20, 0), full],
                     [None, frame(19, 35), full], [None, full[:-3]]):
             with self.assertRaises(ValueError):
                 check_vitals(home, end)
-        home[2] = frame(19, 1)
+        with self.assertRaises(ValueError):
+            check_vitals([None, full] + [frame(i, 0) for i in range(19, 0, -1)] + [full], back)
+        home[2] = frame(18, 1)
         with self.assertRaises(ValueError):
             check_vitals(home, back)
+
+    def test_oxygen_reload_requires_a_single_respawn_or_an_uninjured_ascent(self):
+        from check_camp import check_air_reload
+
+        def frame(hp, air, marker=False):
+            raw = bytearray(38*208*3)
+            if marker:
+                raw[:208*18*3] = (bytes.fromhex("ffdc80")*4 + bytes.fromhex("182332")*204)*18
+                for j, c in enumerate("RECOVER RIGHT  31 21 6"):
+                    if c != " ":
+                        off = (208*5+10+j*8)*3
+                        raw[off:off+3] = b"\xff"*3
+            row = [bytes.fromhex("182332")]*208
+            row[8:8+hp*4] = [bytes.fromhex("f47975")]*(hp*4)
+            row[161:161+air] = [bytes.fromhex("80e3fc")]*air
+            return bytes(raw) + b"".join(row)*4
+
+        wait = [frame(18, 0)]*3
+        for hp in range(16, 0, -2):
+            wait.extend([frame(hp, 0)]*5)
+        wait.extend([frame(20, 40, True)]*15)
+        rise = [frame(18, 0)]*3 + [frame(18, 20)]*12 + [frame(18, 40)]*14 + [frame(19, 40)]*29
+        check_air_reload(wait, rise)
+        for a, b in ((wait[1:], rise), (wait[2:]+wait[-2:], rise), (wait, wait),
+                     (wait[:-1]+[frame(20, 40)], rise), (wait, rise[:-1]+[frame(19, 0)])):
+            with self.assertRaises(ValueError):
+                check_air_reload(a, b)
 
     def test_camp_trip_checks_both_crossings_without_hiding_a_missing_chunk(self):
         from check_camp import check_trip
         log = "FC CAMP\nFC EXIT\n"
         home = dict(chunk_x=0, chunk_z=0, center_miss=0, rejected=0, fallback=0, pending=0)
         sea = dict(home, chunk_x=1)
+        check_trip(log, [sea, sea], False, submerged=True)
+        with self.assertRaises(ValueError):
+            check_trip(log, [sea, home], False, submerged=True)
         for returning, a, b in ((False, sea, home), (True, home, sea)):
             edge = dict(b, fallback=13, pending=13)
             check_trip(log, [a, edge, edge, b], returning)

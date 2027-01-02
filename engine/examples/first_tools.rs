@@ -701,6 +701,7 @@ fn recover_after_meal(before: &[u8], reload: bool) -> Game {
     check_camp(&g);
     assert_eq!(g.life.wear, 52);
     let items = g.bag.counts;
+    let armor = g.life.armor;
     assert_eq!(g.bag.count(BUCKET), 1);
     let resume = Input {
         keys: START,
@@ -723,6 +724,7 @@ fn recover_after_meal(before: &[u8], reload: bool) -> Game {
         }
     }
     assert!(submerged);
+    assert_eq!(g.life.armor, armor);
     assert_eq!(g.life.deaths, 1);
     assert_eq!(g.player.xyz(), [8, 31, 5]);
     assert_eq!(g.life.grave, [31, 21, 6]);
@@ -823,7 +825,7 @@ fn camp_leg(before: &[u8], returning: bool, elapsed: u32) -> Vec<u8> {
         }
     }
     assert_eq!(g.ticks, start + elapsed);
-    assert_eq!((g.life.deaths, g.life.armor, g.life.wear), (1, 40, 52));
+    assert_eq!((g.life.deaths, g.life.armor, g.life.wear), (1, 80, 52));
     assert_eq!((g.life.hp, g.life.breath), (20, 100));
     assert_eq!(g.life.home, [8, 30, 5]);
     assert!(!g.sim.blocked && g.sim.deferred == 0);
@@ -850,6 +852,110 @@ fn camp_leg(before: &[u8], returning: bool, elapsed: u32) -> Vec<u8> {
         bytes.len()
     );
     bytes
+}
+
+// The first leg uses the controller replay. After the cold start the
+// ordinary PBP only needs a choice between no input and holding R.
+fn air_leg(before: &[u8], action: &str, elapsed: u32) -> Vec<u8> {
+    let saved = save::decode(before).unwrap();
+    let seq = saved.sequence;
+    let mut g = Game::new(Terrain::islands(7));
+    saved.restore(&mut g);
+    assert!(before == save::encode(&g, seq));
+    check_camp(&g);
+    let dive = action == "air";
+    assert!(matches!(action, "air" | "wait" | "rise"));
+    assert_eq!(seq, if dive { 4 } else { 5 });
+    assert!(elapsed.abs_diff(if dive { 708 } else { 360 }) <= 3);
+    if !dive {
+        assert_eq!((g.life.breath, g.life.hp), (0, 18));
+        assert!((3..=5).contains(&g.life.cooldown));
+    }
+    let pack = g.bag.counts;
+    let mut changed = None;
+    g.tick(Input {
+        keys: START,
+        ..Input::default()
+    });
+    for t in 0..elapsed {
+        let pad = if dive {
+            farcraft::benchmark::camp_recovery(t, false)
+        } else {
+            Input {
+                keys: if action == "rise" && (12..354).contains(&t) {
+                    R
+                } else {
+                    0
+                },
+                ..Input::default()
+            }
+        };
+        let hp = g.life.hp;
+        g.tick(pad);
+        if g.life.hp != hp && changed.is_none() {
+            changed = Some(g.ticks);
+        }
+        assert_eq!(g.life.armor, 80);
+        if action == "rise" {
+            assert!(g.life.hp >= 18);
+        }
+    }
+    match action {
+        "air" => {
+            assert_eq!((g.life.breath, g.life.hp), (0, 18));
+            assert_eq!(g.player.xyz(), [31, 21, 6]);
+        }
+        "wait" => {
+            assert_eq!((g.life.breath, g.life.hp), (100, 20));
+            assert_eq!(g.player.xyz(), [8, 31, 5]);
+            assert_eq!(g.life.grave, [31, 21, 6]);
+            assert_eq!(g.life.lost, pack);
+            assert_eq!(g.life.deaths, 1);
+            assert!(g.bag.counts.iter().all(|&n| n == 0));
+        }
+        _ => {
+            assert_eq!(g.life.breath, 100);
+            assert!(!g.life.has_recovery());
+        }
+    }
+    if action != "wait" {
+        check_camp(&g);
+        assert_eq!(g.bag.counts, pack);
+    }
+    let bytes = save::encode(&g, seq + 1);
+    save::decode(&bytes).unwrap().restore(&mut g);
+    assert!(bytes == save::encode(&g, seq + 1));
+    println!(
+        "{action} HP {} change {changed:?} tick {} armor {} bytes {}",
+        g.life.hp,
+        g.ticks,
+        g.life.armor,
+        bytes.len()
+    );
+    bytes
+}
+
+fn compare_air() {
+    let mut args = std::env::args().skip(2);
+    let meal = std::fs::read(args.next().unwrap()).unwrap();
+    let mut air = Vec::new();
+    for action in ["air", "wait", "rise"] {
+        let before = if action == "air" { &meal } else { &air };
+        let bytes = std::fs::read(args.next().unwrap()).unwrap();
+        let last = save::decode(&bytes).unwrap();
+        let elapsed = last.ticks - save::decode(before).unwrap().ticks;
+        let expected = air_leg(before, action, elapsed);
+        assert!(
+            bytes == expected,
+            "{action} differs at {:?}, feet {:?} velocity {:?}",
+            bytes.iter().zip(&expected).position(|(a, b)| a != b),
+            last.player.pos,
+            last.player.velocity
+        );
+        if action == "air" {
+            air = bytes;
+        }
+    }
 }
 
 fn compare_camp() {
@@ -964,6 +1070,7 @@ fn main() {
         Some("--gear-field") => return compare_field(true),
         Some("--shore") => return compare_shore(),
         Some("--camp") => return compare_camp(),
+        Some("--air") => return compare_air(),
         _ => {}
     }
     if matches!(arg.as_deref(), Some("--tunnel" | "--alloy")) {
@@ -1044,6 +1151,9 @@ fn keep_the_camp_while_carrying_water_growing_food_and_eating() {
     verify_recovery(&before);
     let home = camp_leg(&before, false, 1320);
     camp_leg(&home, true, 600);
+    let underwater = air_leg(&before, "air", 708);
+    air_leg(&underwater, "wait", 360);
+    air_leg(&underwater, "rise", 360);
 }
 
 #[test]

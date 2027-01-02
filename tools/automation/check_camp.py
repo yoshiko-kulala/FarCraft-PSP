@@ -12,7 +12,7 @@ from check_shore import record_leg
 from run_benchmark import LOCAL, ROOT, verify
 
 
-def check_trip(trace, motion, returning):
+def check_trip(trace, motion, returning, *, submerged=False):
     lines = trace.splitlines()
     if lines.count("FC CAMP") != 1 or lines.count("FC EXIT") != 1 or "FC SHORE" in lines:
         raise ValueError("wrong input trace or missing exit")
@@ -31,6 +31,8 @@ def check_trip(trace, motion, returning):
             raise ValueError("unexpected growth of the outer strip")
         limit = row["fallback"]
     expected = [(0, 0), (1, 0)] if returning else [(1, 0), (0, 0)]
+    if submerged:
+        expected = [(1, 0)]
     if regions != expected:
         raise ValueError(f"wrong camp transitions {regions}")
     if motion[-1]["fallback"] or motion[-1]["pending"]:
@@ -97,7 +99,7 @@ def check_vitals(home, back):
     hp = health(home)
     oxygen = air(home)
     changes = [v for i, v in enumerate(hp) if i == 0 or hp[i-1] != v]
-    if changes != list(range(80, 0, -4)) + [80] or oxygen[0] != 40 or oxygen[-1] != 40:
+    if changes != list(range(80, 0, -8)) + [80] or oxygen[0] != 40 or oxygen[-1] != 40:
         raise ValueError("expected one drowning and a full recovery")
     if any(o for h, o in zip(hp, oxygen) if h < 80):
         raise ValueError("health fell before air ran out")
@@ -117,7 +119,7 @@ def check_images(dest):
     ahead = banner(back[30])
     check_banner(ahead, "AHEAD")
     stripe = bytes.fromhex("ffdc80")*4
-    for frames, initial, first, last in ((home, False, 211, 213), (back, True, 76, 79)):
+    for frames, initial, first, last in ((home, False, 161, 163), (back, True, 76, 79)):
         flags = [r.startswith(stripe) for r in frames[1:]]
         changes = [i for i, (a, b) in enumerate(zip([initial]+flags, flags), 1) if a != b]
         if len(changes) != 1 or not first <= changes[0] <= last:
@@ -128,7 +130,7 @@ def check_images(dest):
             raise ValueError("unnecessary turn on a straight approach")
 
 
-def run(source, dest):
+def run(source, dest, air=False):
     folder = ROOT / "build/timing-ppsspp-stable-camp"
     verify(folder, "farcraft-psp.prx")
     package = (folder / "EBOOT.PBP").read_bytes()
@@ -142,35 +144,111 @@ def run(source, dest):
         saves.mkdir(parents=True)
         a, b = saves / "A.FCS", saves / "B.FCS"
         b.write_bytes(meal)
-        for name, previous, current, seconds in (("home", b, a, 22), ("return", a, b, 10)):
+        legs = [("air", b, a, 11.8)] if air else [("home", b, a, 22), ("return", a, b, 10)]
+        for name, previous, current, seconds in legs:
             original = previous.read_bytes()
             trace, motion, totals = record_leg(mem, dest, name, digest, seconds, frequency=10)
             if previous.read_bytes() != original or set(saves.glob("*.FCS")) != {a, b}:
                 raise ValueError("lost the previous save")
             data = current.read_bytes()
             (dest / (name + ".fcs")).write_bytes(data)
-            check_trip(trace, motion, name == "return")
+            check_trip(trace, motion, name == "return", submerged=air)
             totals["sha256"] = digest
             (dest / (name + "-active.json")).write_text(json.dumps(totals, indent=2)+"\n")
             print(name, len(data), "bytes", len(motion), "swaps", totals["center_miss"], "center misses", flush=True)
-    check_images(dest)
     if source.read_bytes() != meal:
         raise ValueError("meal save has changed")
+    if air:
+        resume_air(dest)
+        compare_air(source, dest)
+        return
+    check_images(dest)
     subprocess.run(["cargo", "run", "--quiet", "--locked", "--manifest-path", ROOT / "engine/Cargo.toml",
                     "--example", "first_tools", "--", "--camp", source, dest / "home.fcs", dest / "return.fcs"],
                    check=True)
 
 
-def turn(source, dest):
-    """Load the previous generation in an ordinary PBP and turn with Circle."""
-    from check_harvest import run_game
-    from check_demo import START, DOWN, UP, CROSS
+def check_air_reload(wait, rise):
+    if len(wait) != 58 or len(rise) != 58:
+        raise ValueError("incomplete underwater replay")
+    stripe = bytes.fromhex("ffdc80")*4
+    for frames in (wait, rise):
+        hp = [status_bar(r, 8, 80, "f47975") for r in frames]
+        air = [status_bar(r, 161, 40, "80e3fc") for r in frames]
+        marks = [banner(r).startswith(stripe) for r in frames]
+        if hp[0] != 72 or air[0] != 0:
+            raise ValueError("missing initial damage")
+        if frames is rise:
+            if any(marks) or min(hp) != 72 or hp != sorted(hp) or hp[-1] != 76:
+                raise ValueError("lost health or items on ascent")
+            if air != sorted(air) or air[6] == 0 or air[22] != 40:
+                raise ValueError("failed to breathe after swimming up")
+        else:
+            changes = [i for i in range(1, len(hp)) if hp[i] != hp[i-1]]
+            if [hp[i] for i in changes] != list(range(64, 0, -8)) + [80]:
+                raise ValueError("wrong drowning damage after restart")
+            if not (2 <= changes[0] <= 4 and 43 <= changes[-1] <= 45):
+                raise ValueError("lost drowning interval across a save")
+            for i, frame in enumerate(frames):
+                after = i >= changes[-1]
+                if marks[i] != after or air[i] != (40 if after else 0):
+                    raise ValueError("incorrect oxygen or recovery marker")
+                if after:
+                    check_banner(banner(frame), "RIGHT")
+
+
+def compare_air(source, dest):
+    check_air_reload(hud_frames(dest, "wait", 58), hud_frames(dest, "rise", 58))
+    subprocess.run(["cargo", "run", "--quiet", "--locked", "--manifest-path", ROOT / "engine/Cargo.toml",
+                    "--example", "first_tools", "--", "--air", source, dest / "air.fcs",
+                    dest / "wait.fcs", dest / "rise.fcs"], check=True)
+
+
+def ordinary_pbp(dest):
     folder = ROOT / "build/demo-ppsspp"
     verify(folder, "farcraft-psp.prx")
     package = (folder / "EBOOT.PBP").read_bytes()
     if package != (ROOT / "build/demo/EBOOT.PBP").read_bytes():
         raise ValueError("ordinary PBP differs from verified build")
     print(dest, hashlib.sha256(package).hexdigest(), flush=True)
+    return package
+
+
+def resume_air(dest):
+    """Replay from just after the first loss of health, with ordinary inputs."""
+    from check_harvest import run_game
+    from check_demo import START, DOWN, UP, CROSS, R
+    package = ordinary_pbp(dest)
+    start = (dest / "air.fcs").read_bytes()
+    for label in ("wait", "rise"):
+        with TemporaryDirectory(dir=LOCAL) as tmp:
+            mem = Path(tmp)
+            pbp = mem / "EBOOT.PBP"
+            pbp.write_bytes(package)
+            saves = mem / "PSP/FARCRAFT_DEV"
+            saves.mkdir(parents=True)
+            a, b = saves / "A.FCS", saves / "B.FCS"
+            a.write_bytes(start)
+            keys = [(2.8, START), (3.1, DOWN), (3.4, DOWN), (3.7, DOWN), (4, DOWN),
+                    (4.3, CROSS), (4.6, CROSS), (8.4, START)]
+            if label == "rise":
+                keys.append((8.6, R, 5.7))
+            keys.extend([(14.4, START), (14.7, DOWN), (15., DOWN), (15.3, DOWN),
+                         (15.6, CROSS), (16.4, START), (16.7, START), (17., UP), (17.3, CROSS)])
+            shots = [(round(8.52+i/10, 2), f"{label}-{i:03}") for i in range(58)]
+            shots.append((16.2, label+"-saved"))
+            run_game(mem, dest, pbp, label, (keys, shots, 20))
+            if set(saves.glob("*.FCS")) != {a, b} or a.read_bytes() != start:
+                raise ValueError("submerged save overwritten")
+            (dest / (label+".fcs")).write_bytes(b.read_bytes())
+            print(label, b.stat().st_size, "bytes", flush=True)
+
+
+def turn(source, dest):
+    """Load the previous generation in an ordinary PBP and turn with Circle."""
+    from check_harvest import run_game
+    from check_demo import START, DOWN, UP, CROSS
+    package = ordinary_pbp(dest)
     data = source.read_bytes()
     with TemporaryDirectory(dir=LOCAL) as tmp:
         mem = Path(tmp)
@@ -193,7 +271,9 @@ def turn(source, dest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="meal.fcs from check_harvest.py or home.fcs for --turn")
-    parser.add_argument("--turn", action="store_true", help="check recovery directions in the ordinary PBP")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--air", action="store_true", help="save when out of air, then wait or swim up")
+    group.add_argument("--turn", action="store_true", help="check recovery directions in the ordinary PBP")
     args = parser.parse_args()
     os.umask(0o077)
     dest = ROOT / "results/screenshots" / f"camp-{secrets.token_hex(4)}"
@@ -201,7 +281,7 @@ def main():
     if args.turn:
         turn(args.source.resolve(), dest)
     else:
-        run(args.source.resolve(), dest)
+        run(args.source.resolve(), dest, args.air)
 
 
 if __name__ == "__main__":
