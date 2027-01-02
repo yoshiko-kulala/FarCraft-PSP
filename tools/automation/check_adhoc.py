@@ -463,7 +463,7 @@ def check_landing_view(frame):
         raise ValueError("another player obstructs the center on arrival")
 
 
-def check_room_status(frame, row, guest):
+def check_room_status(frame, row, guest, players=4):
     """The room text must have an opaque backing even in front of clouds."""
     if len(frame) != 480*272*3:
         raise ValueError("incomplete room frame")
@@ -479,16 +479,22 @@ def check_room_status(frame, row, guest):
             elif color != bg:
                 raise ValueError(f"uncovered room label at {x},{y}")
     # The four digits of the host's room number vary between sessions.
-    if (guest and letters != 319) or (not guest and not 200 <= letters <= 400):
+    # In the guest label only the player count varies between these fixtures.
+    expected = {2: 320, 4: 319}.get(players)
+    if (guest and letters != expected) or (not guest and not 200 <= letters <= 400):
         raise ValueError(f"missing room status text ({letters} white pixels)")
+
+
+def room_rgb(path):
+    return subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
+                                    "-i", path, "-vf", "crop=480:272:0:0",
+                                    "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=30)
 
 
 def verify_landing_views(dest, roles):
     for role in roles:
         for second in (16, 23):
-            frame = subprocess.check_output(["ffmpeg", "-v", "error", "-threads", "1",
-                                             "-i", dest / f"{role}-{second}.png", "-vf", "crop=480:272:0:0",
-                                             "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=30)
+            frame = room_rgb(dest / f"{role}-{second}.png")
             if second == 16:
                 check_landing_view(frame)
             check_room_status(frame, 51 if second == 23 and role != "host" else 17, role != "host")
@@ -596,6 +602,9 @@ def verify_team_rack(dest):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("FFmpeg is required to check the shared chest")
+    for role, at, row in (("host", 16.85, 51), ("host", 23.5, 51),
+                          ("guest", 16.85, 17), ("guest", 17.8, 51)):
+        check_room_status(room_rgb(dest / f"{role}-{at}.png"), row, role == "guest", players=2)
     counts = set()
     for at, bag, chest, stale, warn in [
             (17.8, 949, 999, False, False),
@@ -623,11 +632,12 @@ def check_wagon_frames(raw):
     if len(raw) != 60 * size:
         raise ValueError("expected sixty wagon samples")
     occupied = []
+    mining = []
     for n in range(60):
         frame = raw[n*size:(n+1)*size]
         x = (480*153+215)*3
         if bytes.fromhex("ffdc80") in frame[x:x+150]:
-            raise ValueError(f"track mining after a wagon departure in sample {n}")
+            mining.append(n)
         title = tuple(any(b"\xff"*3 in frame[(480*y+i)*3:(480*y+i+8)*3] for y in range(17, 25))
                       for i in range(185, 465, 8))
         if title == tuple(c != " " for c in "WATER PAIL X64  HOST ONLY".ljust(35)):
@@ -637,7 +647,9 @@ def check_wagon_frames(raw):
     # The closest capture to the leading edge at 18.22 s is 18.2167 s.
     if (17 not in occupied or occupied[0] == 0 or occupied[-1] >= 30
             or occupied != list(range(occupied[0], occupied[-1]+1))):
-        raise ValueError(f"wagon did not cross the guest aim at the press: {occupied}")
+        raise ValueError(f"missed wagon at press (17), cargo samples {occupied}, mining samples {mining}")
+    if mining:
+        raise ValueError(f"track mining during wagon trial in samples {mining}")
     return occupied
 
 
@@ -1471,6 +1483,9 @@ def main():
                                            "-vf", "crop=480:272:0:0", "-pix_fmt", "rgb24",
                                            "-f", "rawvideo", "-"], timeout=45)
             print("Guest saw wagon at samples", check_wagon_frames(raw))
+            size = 480*272*3
+            for i in range(0, len(raw), size):
+                check_room_status(raw[i:i+size], 99, True, players=2)
             print("Loaded wagon crossed the guest's aim, track intact, no guest saves")
         elif options.team_shore:
             verify_team_shore(dest, options.team_shore)

@@ -761,6 +761,12 @@ class AutomationTest(unittest.TestCase):
                 frame[pixel:pixel+3] = b"\xff"*3
             check_room_status(frame, row, True)
             check_room_status(frame, row, False)
+            with self.assertRaises(ValueError):
+                check_room_status(frame, row, True, players=2)
+            frame[pixel+3:pixel+6] = b"\xff"*3
+            check_room_status(frame, row, True, players=2)
+            with self.assertRaises(ValueError):
+                check_room_status(frame, row, True, players=4)
             frame[(480*(row-5)+224)*3] = 255
             with self.assertRaises(ValueError):
                 check_room_status(frame, row, False)
@@ -883,8 +889,12 @@ class AutomationTest(unittest.TestCase):
             check_wagon_frames(b"".join(frames[:-1] + [sample("TRACK    UP USE")]))
         bar = (153*480+215)*3
         frames[31] = rail[:bar] + bytes.fromhex("ffdc80")*16 + rail[bar+48:]
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "track mining during wagon"):
             check_wagon_frames(b"".join(frames))
+        late = [rail]*29 + [wagon]*8 + [rail]*23
+        late[25] = frames[31]
+        with self.assertRaisesRegex(ValueError, r"missed wagon.*cargo samples \[29,.*mining samples \[25\]"):
+            check_wagon_frames(b"".join(late))
 
     def test_flow_must_be_local_to_solo_play(self):
         from check_adhoc import check_shore_water
