@@ -784,6 +784,90 @@ fn verify_recovery(before: &[u8]) {
     );
 }
 
+fn camp_leg(before: &[u8], returning: bool, elapsed: u32) -> Vec<u8> {
+    use farcraft::benchmark::camp_recovery;
+    let s = save::decode(before).unwrap();
+    let mut g = Game::new(Terrain::islands(7));
+    let seq = if returning { 5 } else { 4 };
+    assert_eq!(s.sequence, seq);
+    s.restore(&mut g);
+    assert_eq!(g.terrain, Terrain::islands(8111));
+    assert_eq!(g.life.home, [8, 30, 5]);
+    assert!(!g.bag.creative && g.paused);
+    let start = g.ticks;
+    let items = if returning {
+        assert_eq!(g.life.deaths, 1);
+        assert_eq!(g.player.xyz(), [8, 31, 5]);
+        assert!(elapsed.abs_diff(600) <= 3);
+        g.life.lost
+    } else {
+        check_camp(&g);
+        assert_eq!(g.player.xyz(), [24, 23, 7]);
+        assert_eq!(g.life.food, 15);
+        assert!(elapsed.abs_diff(1320) <= 3);
+        g.bag.counts
+    };
+    assert_eq!(items[BUCKET as usize], 1);
+    g.tick(Input {
+        keys: START,
+        ..Default::default()
+    });
+    let mut air = 100;
+    let mut change = None;
+    for t in 0..elapsed {
+        let was = (g.life.deaths, g.life.grave);
+        g.tick(camp_recovery(t, returning));
+        air = air.min(g.life.breath);
+        if was != (g.life.deaths, g.life.grave) {
+            assert!(change.replace(g.ticks).is_none());
+        }
+    }
+    assert_eq!(g.ticks, start + elapsed);
+    assert_eq!((g.life.deaths, g.life.armor, g.life.wear), (1, 40, 52));
+    assert_eq!((g.life.hp, g.life.breath), (20, 100));
+    assert_eq!(g.life.home, [8, 30, 5]);
+    assert!(!g.sim.blocked && g.sim.deferred == 0);
+    if returning {
+        assert!((1..100).contains(&air));
+        assert_eq!(g.life.grave, [0; 3]);
+        assert!(g.life.lost.iter().all(|&n| n == 0));
+        assert_eq!(g.bag.counts, items);
+        assert_eq!(g.player.xyz(), [30, 22, 7]);
+    } else {
+        assert_eq!(air, 0);
+        assert_eq!(g.life.grave, [31, 21, 6]);
+        assert!(g.bag.counts.iter().all(|&n| n == 0));
+        assert_eq!(g.life.lost, items);
+        assert_eq!(g.player.xyz(), [8, 31, 5]);
+    }
+    let bytes = save::encode(&g, seq + 1);
+    save::decode(&bytes).unwrap().restore(&mut g);
+    assert!(save::encode(&g, seq + 1) == bytes);
+    println!(
+        "camp change {} air min {air} save {} ticks, {} bytes",
+        change.unwrap(),
+        g.ticks,
+        bytes.len()
+    );
+    bytes
+}
+
+fn compare_camp() {
+    let mut files = std::env::args().skip(2).map(|p| std::fs::read(p).unwrap());
+    let mut before = files.next().unwrap();
+    for returning in [false, true] {
+        let current = files.next().unwrap();
+        let elapsed = save::decode(&current).unwrap().ticks - save::decode(&before).unwrap().ticks;
+        let expected = camp_leg(&before, returning, elapsed);
+        assert!(
+            expected == current,
+            "camp generation differs at {:?}",
+            expected.iter().zip(&current).position(|(a, b)| a != b)
+        );
+        before = current;
+    }
+}
+
 fn compare_field(gear: bool) {
     let mut args = std::env::args().skip(2);
     let case = args.next().unwrap();
@@ -879,6 +963,7 @@ fn main() {
         Some("--field") => return compare_field(false),
         Some("--gear-field") => return compare_field(true),
         Some("--shore") => return compare_shore(),
+        Some("--camp") => return compare_camp(),
         _ => {}
     }
     if matches!(arg.as_deref(), Some("--tunnel" | "--alloy")) {
@@ -955,7 +1040,10 @@ fn keep_the_camp_while_carrying_water_growing_food_and_eating() {
         }
         reference = Some(bytes);
     }
-    verify_recovery(&reference.unwrap());
+    let before = reference.unwrap();
+    verify_recovery(&before);
+    let home = camp_leg(&before, false, 1320);
+    camp_leg(&home, true, 600);
 }
 
 #[test]

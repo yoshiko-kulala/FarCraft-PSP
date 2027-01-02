@@ -90,6 +90,10 @@ class PreviewBuild(unittest.TestCase):
                 ("ppsspp", {"FC_RENDER": "stable", "FC_SHALLOWS": "8"}),
                 ("ppsspp", {"FC_RENDER": "stable", "FC_TIMELINE": "1", "FC_SHALLOWS": "9"}),
                 ("ppsspp", {"FC_TIMELINE": "1", "FC_SHALLOWS": "4"}),
+                ("psp", {"FC_RENDER": "stable", "FC_TIMELINE": "1", "FC_SHORE": "camp"}),
+                ("ppsspp", {"FC_RENDER": "stable", "FC_SHORE": "camp"}),
+                *(("ppsspp", {"FC_RENDER": "stable", "FC_TIMELINE": "1", "FC_SHORE": "camp", key: value})
+                  for key, value in (("FC_WADE", "1"), ("FC_SHALLOWS", "4"), ("FC_SEA_REFILL", "1"))),
                 ("psp", {"FC_RENDER": "stable", "FC_WADE": "1"}),
                 ("ppsspp", {"FC_RENDER": "stable", "FC_WADE": "1"}),
                 ("ppsspp", {"FC_TIMELINE": "1", "FC_WADE": "1"}),

@@ -5,7 +5,13 @@ use alloc::{string::String, vec::Vec};
 use core::fmt::Write;
 use psp::sys::sceDisplayGetVcount;
 
-const LIMIT: usize = 1024;
+// The uninterrupted descent, drowning and respawn alone need 1320 ticks.
+// Leave room for the two shorter menu-adjacent segments in this preview.
+const LIMIT: usize = if cfg!(feature = "camp-route") {
+    1664
+} else {
+    1024
+};
 type Sample = [u32; 24];
 
 pub(super) struct Trace {

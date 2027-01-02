@@ -133,6 +133,24 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_growth(frame, second, last)
 
+    def test_camp_trip_checks_both_crossings_without_hiding_a_missing_chunk(self):
+        from check_camp import check_trip
+        log = "FC CAMP\nFC EXIT\n"
+        home = dict(chunk_x=0, chunk_z=0, center_miss=0, rejected=0, fallback=0, pending=0)
+        sea = dict(home, chunk_x=1)
+        for returning, a, b in ((False, sea, home), (True, home, sea)):
+            edge = dict(b, fallback=13, pending=13)
+            check_trip(log, [a, edge, edge, b], returning)
+            for rows in ([], [a], [b, a], [a, b, a, b], [a, dict(a, fallback=1), b],
+                         [a, dict(edge, center_miss=1), b], [a, dict(edge, rejected=1), b],
+                         [a, b, edge, b], [a, dict(edge, fallback=14), b], [a, edge],
+                         [a, dict(b, pending=1)]):
+                with self.assertRaises(ValueError):
+                    check_trip(log, rows, returning)
+        for trace in ("FC CAMP\nFC EXIT ERROR", "FC EXIT", log*2, log+"FC SHORE\n"):
+            with self.assertRaises(ValueError):
+                check_trip(trace, [sea, home], False)
+
     def test_shore_coverage_needs_one_crossing_and_an_empty_queue(self):
         from check_shore import check_coverage
         start = dict(chunk_x=0, chunk_z=0, center_miss=0, rejected=0, fallback=0, pending=0)

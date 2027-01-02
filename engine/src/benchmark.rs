@@ -75,6 +75,29 @@ pub fn shore(tick: u32, returning: bool) -> crate::input::Input {
     }
 }
 
+/// Reuse the two real saves of the equipped survivor on island 8111.
+/// Each leg starts after the load menu releases START.
+pub fn camp_recovery(tick: u32, returning: bool) -> crate::input::Input {
+    use crate::input::{Input, CIRCLE, DOWN, R};
+    let Some(t) = tick.checked_sub(30) else {
+        return Input::default();
+    };
+    Input {
+        x: 0,
+        y: match (returning, t) {
+            (false, 0..160) | (true, 0..38) => 127,
+            (true, 85..436) => -127,
+            _ => 0,
+        },
+        keys: match (returning, t) {
+            (false, 0) => DOWN,
+            (true, 40..80) => CIRCLE,
+            (true, 436..600) => R,
+            _ => 0,
+        },
+    }
+}
+
 pub const N: i16 = 12;
 pub fn voxel(scene: &str, [x, y, z]: [i16; 3]) -> bool {
     if [x, y, z].iter().any(|v| !(0..N).contains(v)) {

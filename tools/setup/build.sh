@@ -211,8 +211,9 @@ if [[ $FC_SHALLOWS != 0 || $FC_WADE == 1 ]]; then
        $FC_SCENE == play && $FC_TIMELINE == 1 && $FC_RENDER == stable && $FC_LIGHTING == local ]] || exit 2
 fi
 export FC_SHORE=${FC_SHORE:-0}
-[[ $FC_SHORE =~ ^[01]$ ]] || exit 2
-if [[ $FC_SHORE == 1 ]]; then
+[[ $FC_SHORE =~ ^(0|1|camp)$ ]] || exit 2
+if [[ $FC_SHORE == camp && $FC_SHALLOWS != 0 ]]; then exit 2; fi
+if [[ $FC_SHORE != 0 ]]; then
     [[ $target == ppsspp && $language == rust && $FC_SCENE == play &&
        $FC_TIMELINE == 1 && $FC_RENDER == stable && $FC_LIGHTING == local &&
        $FC_WADE == 0 && $FC_WATER_RENEW == 0 && $FC_LOCAL_TILES == 0 ]] || exit 2
@@ -424,7 +425,11 @@ else
                 fi
                 mkdir -p "$out"
             fi
-            if [[ $FC_SHORE == 1 ]]; then
+            if [[ $FC_SHORE == camp ]]; then
+                features+=(--features camp-route)
+                out=$out-camp
+                mkdir -p "$out"
+            elif [[ $FC_SHORE == 1 ]]; then
                 features+=(--features shore-route)
                 out=$out-shore
                 if [[ $FC_SEA_REFILL == 1 ]]; then

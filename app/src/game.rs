@@ -1568,7 +1568,11 @@ pub unsafe fn run() {
             let playing = !game.paused && !game.panel && input.keys == 0;
             game.advance(us, |tick| match shore {
                 Some((start, returning)) if playing => {
-                    farcraft::benchmark::shore(tick.wrapping_sub(start), returning)
+                    #[cfg(feature = "camp-route")]
+                    let pad = farcraft::benchmark::camp_recovery;
+                    #[cfg(not(feature = "camp-route"))]
+                    let pad = farcraft::benchmark::shore;
+                    pad(tick.wrapping_sub(start), returning)
                 }
                 _ => input,
             });
@@ -1664,11 +1668,28 @@ pub unsafe fn run() {
                         #[cfg(feature = "shore-route")]
                         {
                             use farcraft::inventory::{BUCKET, WATER_BUCKET};
+                            let island = world == 0 && game.terrain == Terrain::islands(8111);
                             let pails = (game.bag.count(BUCKET), game.bag.count(WATER_BUCKET));
-                            shore = (world == 0
-                                && game.terrain == Terrain::islands(8111)
-                                && matches!(pails, (1, 0) | (0, 1)))
-                            .then_some((game.ticks, pails.1 == 1));
+                            #[cfg(not(feature = "camp-route"))]
+                            {
+                                shore = (island && matches!(pails, (1, 0) | (0, 1)))
+                                    .then_some((game.ticks, pails.1 == 1));
+                            }
+                            #[cfg(feature = "camp-route")]
+                            {
+                                let at_home = game.player.xyz() == [8, 31, 5]
+                                    && game.life.grave == [31, 21, 6]
+                                    && game.life.lost[BUCKET as usize] == 1
+                                    && pails == (0, 0);
+                                let at_sea = game.player.xyz() == [24, 23, 7]
+                                    && game.life.deaths == 0
+                                    && pails == (1, 0);
+                                shore = (island
+                                    && !game.bag.creative
+                                    && game.life.home == [8, 30, 5]
+                                    && (at_home || at_sea))
+                                    .then_some((game.ticks, at_home));
+                            }
                         }
                         game.bind(world);
                         game.old = input.keys;
@@ -1868,8 +1889,10 @@ pub unsafe fn run() {
     crate::emit("FC RENEW\n");
     #[cfg(feature = "wade")]
     crate::emit("FC WADE\n");
-    #[cfg(feature = "shore-route")]
+    #[cfg(all(feature = "shore-route", not(feature = "camp-route")))]
     crate::emit("FC SHORE\n");
+    #[cfg(feature = "camp-route")]
+    crate::emit("FC CAMP\n");
     #[cfg(feature = "sea-refill")]
     crate::emit("FC SEA REFILL\n");
     #[cfg(feature = "sea-pail")]

@@ -79,27 +79,24 @@ def check_dig(rows):
         raise ValueError(f"unexpected mining steps {held}")
 
 
-def leg(mem, dest, returning, radius, digest, refill, dig, pail):
-    name = "pour" if returning else "fill"
+def record_leg(mem, dest, name, digest, seconds, *, frequency=20, dig=False):
     # SELECT is never injected. Resume, save and leave through the real menus.
-    seconds = 4 if returning else 6.5
     keys = [LOAD]
-    if dig and not returning:
+    if dig:
         keys.append("14.1:256:0.45")
     for i, mask in enumerate((8, 64, 64, 64, 16384, 8, 8, 16, 16384)):
         keys.append(f"{8.4+seconds+i*0.4:.2f}:{mask}:0.1")
-    frames = int(seconds*20)
-    shots = [f"{8.42+i/20:.2f}:{dest}/{name}-{i:03}.png" for i in range(frames)]
+    frames = int(seconds*frequency)
+    shots = [f"{8.42+i/frequency:.2f}:{dest}/{name}-{i:03}.png" for i in range(frames)]
     shots.append(f"{8.4+seconds+1.92:.2f}:{dest}/{name}-saved.png")
     with (dest / f"{name}.log").open("wb") as log:
         subprocess.run([LOCAL / "squashfs-root/bin/PPSSPPHeadless", "--graphics=software",
-                        f"--memstick={mem}", "--timeout-emulated=21", "--press="+",".join(keys),
+                        f"--memstick={mem}", f"--timeout-emulated={max(21, int(seconds)+15)}", "--press="+",".join(keys),
                         "--screenshot-at="+",".join(shots), mem / "EBOOT.PBP"],
                        cwd=mem, env=dict(os.environ, HOME=str(mem)), timeout=240,
                        stdout=log, stderr=subprocess.STDOUT, check=True)
     trace = (dest / f"{name}.log").read_bytes()
     text = trace.decode()
-    size = check_stage(text, radius, refill, pail)
     if (mem / "PSP/FARCRAFT_DEV").exists() or any(
             not (dest / f"{name}-{i:03}.png").is_file() for i in range(frames)):
         raise RuntimeError("unexpected storage or missing captures")
@@ -109,11 +106,19 @@ def leg(mem, dest, returning, radius, digest, refill, dig, pail):
         raise ValueError("unexpected menu transitions")
     motion = [r for r in rows if r["segment"] == 2]
     totals = summary(motion)
+    if abs(totals["elapsed_us"]/1e6-seconds) > 0.25:
+        raise ValueError("interrupted playback")
+    return text, motion, totals
+
+
+def leg(mem, dest, returning, radius, digest, refill, dig, pail):
+    name = "pour" if returning else "fill"
+    text, motion, totals = record_leg(mem, dest, name, digest, 4 if returning else 6.5,
+                                     dig=dig and not returning)
+    size = check_stage(text, radius, refill, pail)
     if dig and not returning:
         check_dig(motion)
     totals["covered_frames"] = check_coverage(motion, returning)
-    if abs(totals["elapsed_us"]/1e6-seconds) > 0.25:
-        raise ValueError("interrupted playback")
     totals.update(surface_bytes=size, radius=radius, sha256=digest, refill=refill, dig=dig, pail=pail)
     (dest / f"{name}-active.json").write_text(json.dumps(totals, indent=2)+"\n")
     print(name, totals["frames"], "exchanges", round(totals["fps"], 2), "fps", size, "B", flush=True)
