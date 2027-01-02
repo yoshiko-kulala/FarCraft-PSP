@@ -77,6 +77,30 @@ fn ceilings<const MERGE: bool>(t: Terrain, e: &Edits, k: Key, tile: &Tile) -> [u
     tops
 }
 
+// Apply a shoulder to bright RGB565 reds after the flood. Keep at least
+// the original material contribution to red. All warm sources use
+// the same light field, including PEARL in the experimental world.
+#[cfg(feature = "warm-tone")]
+fn warm_red(base: u32, lamp: u32) -> u32 {
+    let value = base + lamp;
+    if value <= 24 {
+        value
+    } else {
+        base.max(24 + ((value - 24 + 2) >> 2))
+    }
+}
+
+// Preserve the original channel ratios to within one RGB565 step. Red
+// alone can otherwise fall below green on a warm white surface.
+#[cfg(feature = "warm-hue")]
+fn scale_highlight(original: u32, toned: u32, green: u32, blue: u32) -> (u32, u32) {
+    if toned < original {
+        (green * toned / original, blue * toned / original)
+    } else {
+        (green, blue)
+    }
+}
+
 // A 16-cell section and a halo wider than the maximum reach. A cell is
 // enqueued once, starting from *all* lamps, so brighter paths win.
 #[derive(Default)]
@@ -355,13 +379,91 @@ impl Field {
             let c = vert.color as u32;
             let gain = ambient.max(lamp as u32);
             let light = lamp as u32;
-            vert.color = (((c & 31) * gain / 16 + light).min(31)
-                | ((((c >> 5) & 63) * gain / 16 + light).min(63) << 5)
-                | (((c >> 11) * gain / 16 + light / 4).min(31) << 11))
-                as u16;
+            let base = (c & 31) * gain / 16;
+            let red = (base + light).min(31);
+            let green = (((c >> 5) & 63) * gain / 16 + light).min(63);
+            let blue = ((c >> 11) * gain / 16 + light / 4).min(31);
+            #[cfg(feature = "warm-tone")]
+            let (red, green, blue) = if t.lava_light {
+                let toned = warm_red(base, light);
+                #[cfg(feature = "warm-hue")]
+                let (green, blue) = scale_highlight(red, toned, green, blue);
+                (toned, green, blue)
+            } else {
+                (red, green, blue)
+            };
+            vert.color = (red | (green << 5) | (blue << 11)) as u16;
         }
     }
 }
+#[cfg(feature = "warm-tone")]
+#[test]
+fn bright_reds_keep_material_contrast_without_changing_the_light_field() {
+    // Both skylight gains and every possible RGB565 red and lamp level.
+    for ambient in [6, 16] {
+        for surface in 0..32 {
+            let mut previous = 0;
+            for light in 0..=15 {
+                let base = surface * ambient.max(light) / 16;
+                let red = warm_red(base, light);
+                assert!((base..=(base + light).min(31)).contains(&red));
+                assert!(red >= previous);
+                if base + light <= 24 || light == 0 {
+                    assert_eq!(red, base + light);
+                }
+                if base != 31 {
+                    assert!(red < 31);
+                }
+                previous = red;
+            }
+        }
+    }
+    let mut t = Terrain::islands(7);
+    let mut tile = Tile::default();
+    tile.generate(t, 0, 0);
+    let mut field = Field::default();
+    let mut e = Edits::default();
+    let shade = |field: &mut Field, t, edits: &Edits| {
+        let mut vertex = Vertex {
+            uv: [0; 2],
+            color: 0x8414,
+            xyz: [0, 90, 3],
+            pad: 0,
+        };
+        field.shade(
+            t,
+            edits,
+            [0, 0],
+            80,
+            &tile,
+            core::slice::from_mut(&mut vertex),
+        );
+        vertex.color
+    };
+    for source in [PEARL, crate::fluid::LAVA, crate::fluid::MOLTEN] {
+        assert!(e.set(t, [-1, 90, 3], source));
+        t.lava_light = false;
+        let classic = shade(&mut field, t, &e);
+        t.lava_light = true;
+        let level = |f: &mut Field| f.amount(t, &e, [0, 90, 3], DAY / 2);
+        assert_eq!(level(&mut field), 13);
+        let toned = shade(&mut field, t, &e);
+        assert_eq!(toned & 31, warm_red(20, 15) as u16);
+        assert_eq!(level(&mut field), 13);
+        if source == PEARL {
+            assert_eq!(classic & 31, 31);
+            #[cfg(not(feature = "warm-hue"))]
+            assert_eq!(toned & !31, classic & !31);
+            #[cfg(feature = "warm-hue")]
+            assert_eq!((toned >> 5 & 63, toned >> 11), (47 * 27 / 31, 19 * 27 / 31));
+        } else {
+            assert_eq!(classic, 0x8414);
+        }
+        assert!(e.set(t, [-1, 90, 3], 0));
+        assert_eq!(shade(&mut field, t, &e), 0x8414);
+    }
+}
+
 #[test]
 fn roof_occlusion_and_seam_removal() {
     let t = Terrain::islands(7);

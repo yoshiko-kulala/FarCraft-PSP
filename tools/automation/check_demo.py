@@ -236,7 +236,7 @@ def machine_accent(frame):
     return color.hex()
 
 
-def check_roof_lava(wet, dry, lit):
+def check_roof_lava(wet, dry, lit, *, variant=None):
     """The bank, source and stream brighten together. The drained bed stays dark."""
     if any(len(frame) != 480*272*3 for frame in (wet, dry)):
         raise ValueError("incomplete lava channel")
@@ -249,8 +249,22 @@ def check_roof_lava(wet, dry, lit):
     if wet[edge:edge+54] != dry[edge:edge+54]:
         raise ValueError("distant shore changed under lava light")
 
+    if variant in ("hue", "tone"):
+        # Sample the source above the crosshair, then the stone above it.
+        # The red-only control deliberately reproduces a green cast.
+        for y in range(70, 122):
+            i = (480*y+194)*3
+            if not all(175 < r < 250 for r in wet[i:i+92*3:3]):
+                raise ValueError("dark or clipped lava source")
+        for y in range(46, 62):
+            i = (480*y+194)*3
+            bank = wet[i:i+92*3]
+            if not all(160 < r < 240 and g > b and (r > g if variant == "hue" else r < g)
+                       for r, g, b in zip(bank[::3], bank[1::3], bank[2::3])):
+                raise ValueError("wrong lava highlight hue")
 
-def quarry_frame(frame, *, lava_light=False):
+
+def quarry_frame(frame, *, lava_light=False, variant=None):
     """Separate the mesh from the outline and the mining bar above it."""
     if len(frame) != 480 * 272 * 3:
         raise ValueError("incomplete quarry frame")
@@ -263,10 +277,15 @@ def quarry_frame(frame, *, lava_light=False):
     pixels = b"".join(strip(210, y, 60) for y in range(90, 110))
     if lava_light:
         # Warm basalt retains a blue and red excess over green. The lit
-        # machine instead has descending red, green and blue components.
+        # machine has descending RGB except in the red-only control.
         triples = list(zip(pixels[::3], pixels[1::3], pixels[2::3]))
         purple = sum(12 <= r-g <= 24 and 14 <= b-g <= 24 for r, g, b in triples)
-        grey = sum(1 <= r-g <= 15 and 1 <= g-b <= 20 for r, g, b in triples)
+        if variant == "tone":
+            grey = sum(1 <= g-r <= 8 and 1 <= g-b <= 20 for r, g, b in triples)
+        elif variant == "hue":
+            grey = sum(1 <= r-g <= 13 and 0 <= g-b <= 14 for r, g, b in triples)
+        else:
+            grey = sum(1 <= r-g <= 15 and 1 <= g-b <= 20 for r, g, b in triples)
     else:
         purple = sum(b > g+18 for g, b in zip(pixels[1::3], pixels[2::3]))
         grey = sum(g >= r+5 and abs(g-b) < 10 for r, g, b in zip(
@@ -306,7 +325,7 @@ def check_quarry_placement(frames, on_top):
                 raise ValueError("mining must show progress without a placement warning")
 
 
-def verify_quarry(folder, label, require_sync, *, lava_light=False):
+def verify_quarry(folder, label, require_sync, *, lava_light=False, variant=None):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         print("FFmpeg missing, skipping quarry pixel checks", flush=True)
@@ -320,7 +339,8 @@ def verify_quarry(folder, label, require_sync, *, lava_light=False):
     if label != "quarry":
         check_quarry_placement([raw[i:i+size] for i in range(0, len(raw), size)], label == "quarry-top")
         return
-    rows = [quarry_frame(raw[i:i+size], lava_light=lava_light) for i in range(0, len(raw), size)]
+    rows = [quarry_frame(raw[i:i+size], lava_light=lava_light, variant=variant)
+            for i in range(0, len(raw), size)]
     switches = sum(a[1] != b[1] for a, b in zip(rows, rows[1:]))
     stale = sum(rock != aim for rock, aim, _ in rows)
     print("quarry switches", switches, "mesh mismatches", stale, "of", len(rows), flush=True)
@@ -542,7 +562,7 @@ def main():
                         help="press pause one blank earlier for a separate tick-aligned save comparison")
     parser.add_argument("--quarry-reference", type=Path, help="directory of the unlit stable quarry timing control")
     parser.add_argument("--lava-reuse", choices=LAVA_REUSE,
-                        help="compare one spare, three spares, grouped publications and unchanged borders")
+                        help="compare one spare, three spares, grouped updates, unchanged borders and highlight colors")
     parser.add_argument("--lava-bounds", action="store_true", help="limit lava relighting by Manhattan distance")
     parser.add_argument("--lava-light", action="store_true",
                         help="compare lava emission in a PPSSPP timing build for bucket or quarry")
@@ -797,7 +817,8 @@ def main():
                     for state in ("fill-aim", "fill-end", "pour-before", "pour-end")]
                 if liquid == "roof-lava":
                     check_roof_lava(water_rgb(dest / "roof-lava-fill-aim.png"),
-                                    water_rgb(dest / "roof-lava-fill-end.png"), args.lava_light)
+                                    water_rgb(dest / "roof-lava-fill-end.png"), args.lava_light,
+                                    variant=args.lava_reuse)
                 moving = args.flow and liquid == "water"
                 if moving:
                     check_returned_water(water_rgb(dest / "water-fill-aim.png"),
@@ -975,7 +996,8 @@ def main():
             if case != "quarry":
                 check.append(case)
             subprocess.run(check, check=True)
-            verify_quarry(dest, label, expect_prefix, lava_light=args.lava_light)
+            verify_quarry(dest, label, expect_prefix, lava_light=args.lava_light,
+                          variant=args.lava_reuse)
             if args.time_play:
                 from play_timing import read_play, quarry_delays
                 rows, _ = read_play(dest, "quarry")

@@ -75,7 +75,7 @@ class PreviewBuild(unittest.TestCase):
                 ("ppsspp", {"FC_RESTORE_TRIAL": "full"}), ("ppsspp", {"FC_POOL": "off"}),
                 ("ppsspp", {"FC_POOL": "walls"}),
                 *((target, {"FC_RENDER": "stable", "FC_LAVA_LIGHT": mode})
-                  for target in ("psp", "ppsspp") for mode in ("spare", "bank", "batch", "rim")),
+                  for target in ("psp", "ppsspp") for mode in ("spare", "bank", "batch", "rim", "tone", "hue")),
                 ("ppsspp", {"FC_RENDER": "stable", "FC_TIMELINE": "1",
                             "FC_EDIT_COPY": "sections", "FC_LAVA_LIGHT": "bank"}),
                 ("psp", {"FC_RENDER": "stable", "FC_LAVA_LIGHT": "bounds"}),

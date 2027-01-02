@@ -296,6 +296,28 @@ class AutomationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "shore"):
             check_roof_lava(bright, dry, True)
 
+    def test_lava_shoulders_keep_the_source_visible_and_detect_color_reversal(self):
+        from check_demo import check_roof_lava
+        dry = bytes([50]) * (480*272*3)
+        wet = bytearray(bytes([205, 160, 110]) * (480*272))
+        edge = (480*120+13)*3
+        wet[edge:edge+54] = dry[edge:edge+54]
+        check_roof_lava(wet, dry, True, variant="hue")
+        with self.assertRaisesRegex(ValueError, "hue"):
+            check_roof_lava(wet, dry, True, variant="tone")
+        source = (480*70+194)*3
+        for value in (255, 90):
+            wet[source] = value
+            with self.assertRaisesRegex(ValueError, "source"):
+                check_roof_lava(wet, dry, True, variant="hue")
+        wet[source] = 205
+        for y in range(46, 62):
+            i = (y*480+194)*3
+            wet[i:i+92*3] = bytes([192, 211, 150])*92
+        check_roof_lava(wet, dry, True, variant="tone")
+        with self.assertRaisesRegex(ValueError, "hue"):
+            check_roof_lava(wet, dry, True, variant="hue")
+
     def test_quarry_distinguishes_the_rendered_rock_from_the_target(self):
         from check_demo import quarry_frame
         frame = bytearray(480*272*3)
@@ -329,6 +351,16 @@ class AutomationTest(unittest.TestCase):
         for y in range(90, 110):
             fill(210, y, 60, "534b42")
         self.assertEqual(quarry_frame(frame, lava_light=True), (False, False, 0))
+        # Red-only compression makes stone green, whereas hue-preserving
+        # compression can quantize its blue and green to the same value.
+        for mode, rgb in (("tone", "373c39"), ("hue", "373535")):
+            for y in range(90, 110):
+                fill(210, y, 60, rgb)
+            self.assertEqual(quarry_frame(frame, lava_light=True, variant=mode), (False, False, 0))
+            for other in (None, "tone", "hue"):
+                if other != mode:
+                    with self.assertRaisesRegex(ValueError, "surface"):
+                        quarry_frame(frame, lava_light=True, variant=other)
         for bad in (frame[:-3], bytearray(len(frame))):
             with self.assertRaises(ValueError):
                 quarry_frame(bad)
