@@ -747,3 +747,27 @@ unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --t
 ```
 
 入室前に砂が透けて差が出る 13,252 画素を確認。入室中は BASIC に揃え、比較した各 40 枚はホスト同士、訪問者同士でそれぞれ一致。訪問者が L を保持した海水をホストが R で先にくむ。WATER 0、BUCKET 0、WATER PAIL 1。ホストの保存は両方とも 698 tick で PC と一致し、訪問者の保存なし。退出後に選択していた水面設定を確認。実機通信、別機種間の表示と FLOW のままの共同プレイは未検証。
+
+### 自然出現する水路と二人の距離
+
+bcd3376 と f465180。島 7、通常 PBP、遅延指定 12 ms。二つの PPSSPP は外部と分離した一時ネットワーク内のループバックで通信する。設営済みの夜の島をホストが読み込んで共同サバイバルを開く。参加者が立つ足場は 1 マス。水路とホストの位置は固定し、足場を東西に移す。距離は足元の整数座標の 3 軸の差の絶対値の和。
+
+```sh
+source tools/setup/env.sh
+cargo build --release --locked --manifest-path engine/Cargo.toml --example natural_trap
+FC_SCENE=play FC_SEED=7 FC_MODE=baseline ./tools/setup/build.sh rust ppsspp 1
+unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --team-tower near --players 2 --delay-ms 12
+unshare --user --map-root-user --net python3 tools/automation/check_adhoc.py --team-tower far --players 2 --delay-ms 12
+```
+
+FFmpeg を使用。出現候補 (10, 81, 4)、ホスト (8, 81, 8)。最初の候補を調べるのは 192,600 tick。ホストの 192,280〜192,840 tick と参加者の 192,300〜192,841 tick で途中の記録を確認。空腹の更新も重なり FOOD は 12 から 11 に変化する。空腹の変化を想定しなかった最初の判定を修正して旧版も再照合した。
+
+| 通常 PBP の SHA-256 先頭 | 参加者の位置 | 距離 | 出現 | 羽の合計 |
+|---|---|---:|---:|---:|
+| 27ecc14b | (10, 81, 8) | 4 | 1 | 1 |
+| 01965f8f | (10, 81, 8) | 4 | 0 | 0 |
+| 01965f8f | (6, 81, 8) | 8 | 1 | 1 |
+
+16.71 秒から両視点を 15 Hz で各 90 枚抽出。ホストの画像で水面と岸の 2 点を確認し、Keel の紫色が移る位置を追う。旧版の距離 4 と新版の距離 8 で画像 41〜46 の中心は x=259、289、289、315、336、336。新版の距離 4 では一度も現れなかった。参加者側の修正前後も比較。距離 4 の旧版は画像 42〜47 に敵が映っていた。夜は石との明度差が小さく、視点によっては敵の上部しか見えない。距離 8 の参加者からは出現地点が視野の外にある。
+
+両条件とも 192,720 tick のホストと 192,721 tick の参加者で流路の移動体は 0、羽は表のとおり。縦穴の底と回収箱は画面から見えないので、PC の通常処理で落下を確認し、退出後のホスト保存を照合した。新版で 192,877 tick の各 2,466 B が一致。訪問者の保存なし。旧版は距離 4 の出現で検査失敗。旧版の保存一致は主張しない。移動中の距離判定、通信の切断直後、実機同士は未検証。

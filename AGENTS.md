@@ -97,3 +97,5 @@ README の公開用映像は `docs/showcase/` の確認済み GIF 3 本と無音
 流れる溶岩の描画は [回収と再設置](docs/benchmarks/experiments.md#溶岩の流れる方向と回収) で源、岸、下流、空の水路を区別する。PC の `cargo test --locked --manifest-path engine/Cargo.toml --features molten-motion --example bucket` を実行する。PPSSPP は `check_demo.py --time-play --group bucket --liquid roof-lava` に `--lava-reuse hue`、`current`、`streams` を個別に指定。造石機でも同じ比較を行う。発光と流れは計測版限定。
 
 曲がり角と落下する溶岩の検査は [計測版の 2 水路](docs/benchmarks/experiments.md#曲がる溶岩と滝) で `--liquid lava-bend` と `--liquid lava-drop`、`--lava-reuse streams` と `--lava-reuse falls` を組み合わせる。PC で `cargo test --locked --manifest-path engine/Cargo.toml --features molten-falls --lib --example bucket` を使い、途中復元と再開直後の更新も照合。実機用には組み込まない。
+
+自然出現の距離を変更したら [水路の近くと離れた足場](docs/development/multiplayer.md#自然出現する水路と二人の距離)を隔離した PPSSPP で比較し、DEN の通電・占有と自然出現の距離制限を分けて検査する。[PC の地下と高床の 1 時間](docs/benchmarks/foundry.md#参加者までの距離による自然出現の制限)は移動中や実機通信とは別に記録する。
