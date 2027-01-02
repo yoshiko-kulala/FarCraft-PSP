@@ -8,7 +8,7 @@
 |:---:|:---:|:---:|
 | ![森と海の間を流れる川の上を滑空](docs/showcase/coast.gif) | ![草地を掘り、9 枠のホットバーからブロックを選んで置く](docs/showcase/build.gif) | ![貨車が信号を通過し、線路の端で折り返す](docs/showcase/freight.gif) |
 
-**[プレイ動画を見る · 17 秒 · MP4](https://raw.githubusercontent.com/yoshiko-kulala/FarCraft-PSP/main/docs/showcase/gameplay.mp4)** ・ [ビルドと起動](#ビルドと起動) ・ [操作方法](#操作方法)
+**[プレイ動画をダウンロード · 17 秒 · MP4 · 640 KiB](https://raw.githubusercontent.com/yoshiko-kulala/FarCraft-PSP/main/docs/showcase/gameplay.mp4)** ・ [ビルドと起動](#ビルドと起動) ・ [操作方法](#操作方法)
 
 新規ワールドにはヤシの砂浜、砂漠の双峰、地下の鉱脈があります。動画では海岸でバケツに水をくむ様子や、滝、二層のトラップタワーも紹介しています。PPSSPP でプレイと自動試験を収録した無音の映像です。設備は設営済みの島で動かし、塔の場面には実験版の描画機能を使っています。
 

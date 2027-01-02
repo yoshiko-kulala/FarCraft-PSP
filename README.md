@@ -8,7 +8,7 @@ Glide down a river valley, land on a beach and build a railway across the Tidegl
 |:---:|:---:|:---:|
 | ![Flying over a river between the forest and the sea](docs/showcase/coast.gif) | ![Digging out turf and placing blocks with the nine-slot hotbar](docs/showcase/build.gif) | ![A cart passing a signal and reversing at the end of the track](docs/showcase/freight.gif) |
 
-**[Gameplay video · 17 seconds · MP4](https://raw.githubusercontent.com/yoshiko-kulala/FarCraft-PSP/main/docs/showcase/gameplay.mp4)** · [Build and play](#build-and-play) · [Controls](#controls)
+**[Download the gameplay video · 17 seconds · MP4 · 640 KiB](https://raw.githubusercontent.com/yoshiko-kulala/FarCraft-PSP/main/docs/showcase/gameplay.mp4)** · [Build and play](#build-and-play) · [Controls](#controls)
 
 On a new island, look for palm-lined beaches, twin desert spires and mineral veins below the caves. The video also shows a bucket filling at the shore, a waterfall and a two-floor trap tower. These are silent PPSSPP captures from play sessions and scripted tests. The machines run on prepared islands. The tower uses an experimental renderer.
 
