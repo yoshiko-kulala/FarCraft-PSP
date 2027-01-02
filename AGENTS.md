@@ -94,3 +94,5 @@ README の公開用映像は `docs/showcase/` の確認済み GIF 3 本と無音
 照明、流体、出現条件の変更では[溶岩の明るさ](docs/development/simulation.md#溶岩の明るさと暗所の判定)も確認。PPSSPP と FFmpeg による[屋根と造石機の比較](docs/benchmarks/experiments.md#発光がある造石機の検査)は計測専用。通常版、Phase 0 や実機用 PRX に試験設定を引き継がない。PC の `cargo test --release --locked --manifest-path engine/Cargo.toml --lib --example bucket --example foundry --all-features` で従来の照明と発光ありの保存、搬送、地形更新を検査する。
 
 流れる溶岩の描画は [回収と再設置](docs/benchmarks/experiments.md#溶岩の流れる方向と回収) で源、岸、下流、空の水路を区別する。PC の `cargo test --locked --manifest-path engine/Cargo.toml --features molten-motion --example bucket` を実行する。PPSSPP は `check_demo.py --time-play --group bucket --liquid roof-lava` に `--lava-reuse hue`、`current`、`streams` を個別に指定。造石機でも同じ比較を行う。発光と流れは計測版限定。
+
+曲がり角と落下する溶岩の検査は [計測版の 2 水路](docs/benchmarks/experiments.md#曲がる溶岩と滝) で `--liquid lava-bend` と `--liquid lava-drop`、`--lava-reuse streams` と `--lava-reuse falls` を組み合わせる。PC で `cargo test --locked --manifest-path engine/Cargo.toml --features molten-falls --lib --example bucket` を使い、途中復元と再開直後の更新も照合。実機用には組み込まない。
