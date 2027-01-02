@@ -133,6 +133,49 @@ class AutomationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_growth(frame, second, last)
 
+    def test_recovery_hint_tracks_the_view_and_stays_inside_its_stripe(self):
+        from check_camp import check_banner, check_turn
+
+        def label(word):
+            raw = bytearray((bytes.fromhex("ffdc80")*4 + bytes.fromhex("182332")*204)*18)
+            for j, c in enumerate(f"RECOVER {word}  31 21 6"):
+                if c != " ":
+                    start = (208*5+10+j*8+ord(c)%8)*3
+                    raw[start:start+3] = b"\xff"*3
+            return bytes(raw)
+
+        frames = [label("RIGHT")]*65
+        for i, word in ((18, "AHEAD"), (31, "LEFT"), (45, "BEHIND")):
+            frames[i] = label(word)
+        check_turn(frames)
+        for strip in (frames[0][:-3], frames[31], b"\0"*3 + frames[0][3:], frames[0][:-3]+b"\xff"*3):
+            with self.assertRaises(ValueError):
+                check_banner(strip, "RIGHT")
+        frames[18] = frames[0]
+        with self.assertRaises(ValueError):
+            check_turn(frames)
+
+    def test_drowning_cannot_damage_health_with_air_or_on_the_return_swim(self):
+        from check_camp import check_vitals
+
+        def frame(hp, air):
+            row = [bytes.fromhex("182332")]*208
+            row[8:8+hp*4] = [bytes.fromhex("f47975")]*(hp*4)
+            row[161:161+air] = [bytes.fromhex("80e3fc")]*air
+            return bytes(38*208*3) + b"".join(row)*4
+
+        full = frame(20, 40)
+        home = [None, full] + [frame(i, 0) for i in range(19, 0, -1)] + [full]
+        back = [None, full, frame(20, 35), full]
+        check_vitals(home, back)
+        for end in (back[:-1], [None, full, full], [None, frame(20, 0), full],
+                    [None, frame(19, 35), full], [None, full[:-3]]):
+            with self.assertRaises(ValueError):
+                check_vitals(home, end)
+        home[2] = frame(19, 1)
+        with self.assertRaises(ValueError):
+            check_vitals(home, back)
+
     def test_camp_trip_checks_both_crossings_without_hiding_a_missing_chunk(self):
         from check_camp import check_trip
         log = "FC CAMP\nFC EXIT\n"

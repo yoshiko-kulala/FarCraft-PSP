@@ -52,6 +52,49 @@ impl Default for Life {
     }
 }
 impl Life {
+    /// An older save may retain a site even when the pack was empty.
+    pub fn has_recovery(&self) -> bool {
+        self.grave != [0; 3] && self.lost.iter().any(|&count| count != 0)
+    }
+
+    /// Bearing relative to the player's view. Match the pickup box before
+    /// suggesting a dive or climb. Subtract integer cells before converting
+    /// to floats so nearby sites remain distinct at either edge of the world.
+    pub fn recovery_bearing(&self, player: &crate::simulation::Player) -> Option<&'static str> {
+        if !self.has_recovery() {
+            return None;
+        }
+        let [x, y, z] = player.xyz();
+        let [gx, gy, gz] = self.grave;
+        if gx.abs_diff(x) <= 1 && gz.abs_diff(z) <= 1 {
+            return Some(if gy.abs_diff(y) <= 1 {
+                "HERE"
+            } else if gy < y {
+                "BELOW"
+            } else {
+                "ABOVE"
+            });
+        }
+        let (dx, dz) = ((gx - x) as f32, (gz - z) as f32);
+        let (sin, cos) = libm::sincosf(player.yaw);
+        let forward = sin * dx - cos * dz;
+        let right = cos * dx + sin * dz;
+        // At a distance allow about 14 degrees of error. Up close, do not
+        // turn away from a straight approach that already passes within
+        // one cell of the site. Project the pickup box onto the right axis.
+        let tolerance = (forward.abs() * 0.25).max(sin.abs() + cos.abs());
+        Some(if right.abs() <= tolerance {
+            if forward > 0. {
+                "AHEAD"
+            } else {
+                "BEHIND"
+            }
+        } else if right > 0. {
+            "RIGHT"
+        } else {
+            "LEFT"
+        })
+    }
     /// An equipped item has left the bag. Spare stock is independent.
     pub fn equipped(&self, item: u8) -> bool {
         match item {
@@ -774,6 +817,41 @@ mod damage {
     use super::*;
     use crate::{input::Input, save, terrain::Terrain};
     #[test]
+    fn recovery_uses_view_yaw_across_negative_chunks_and_world_edges() {
+        use crate::{simulation::Player, terrain::LIMIT};
+        use core::f32::consts::FRAC_PI_2;
+        let mut life = Life::default();
+        let mut p = Player::on_ground([0, 0], [0.5, 31., 0.5]);
+        assert_eq!(life.recovery_bearing(&p), None);
+        life.lost[6] = 1;
+        for x in [-LIMIT + 4, -16, 0, LIMIT - 4] {
+            p.base[0] = x.div_euclid(16);
+            p.pos[0] = x.rem_euclid(16) as f32 + 0.5;
+            p.pitch = -1.3;
+            life.grave = [x + 3, 26, 0];
+            for (quarter, word) in [(0, "RIGHT"), (1, "AHEAD"), (2, "LEFT"), (-1, "BEHIND")] {
+                p.yaw = quarter as f32 * FRAC_PI_2;
+                assert_eq!(life.recovery_bearing(&p), Some(word));
+            }
+            p.yaw = 0.;
+            for (dx, y, z, word) in [
+                (1, 30, 1, "HERE"),
+                (0, 33, 0, "ABOVE"),
+                (-1, 29, -1, "BELOW"),
+                (-2, 29, -1, "LEFT"),
+                (-1, 32, -8, "AHEAD"),
+                (-1, 32, -2, "AHEAD"),
+                (1, 32, -2, "AHEAD"),
+                (-2, 32, -2, "LEFT"),
+                (2, 32, -2, "RIGHT"),
+                (0, 30, 2, "BEHIND"),
+            ] {
+                life.grave = [x + dx, y, z];
+                assert_eq!(life.recovery_bearing(&p), Some(word));
+            }
+        }
+    }
+    #[test]
     fn environment_gear_and_rescue() {
         let mut g = Game::new(Terrain::islands(73));
         g.bag.creative = false;
@@ -833,13 +911,39 @@ mod damage {
         g.vitals();
         assert_eq!(g.bag.count(6), MAX_STACK);
         assert_eq!(g.life.lost[6], 14);
+        assert_eq!(g.life.recovery_bearing(&g.player), Some("HERE"));
         assert_eq!(g.life.grave, [4, 80, 3]);
         assert!(g.bag.take(6, 14));
         g.vitals();
         assert_eq!(g.bag.count(6), MAX_STACK);
         assert_eq!(g.life.grave, [0; 3]);
+        assert_eq!(g.life.recovery_bearing(&g.player), None);
         assert_eq!(g.total(6), MAX_STACK as usize);
     }
+    #[test]
+    fn legacy_empty_recovery_sites_round_trip_without_misleading_the_player() {
+        let mut g = Game::new(Terrain::islands(7));
+        g.bag.creative = false;
+        g.life.deaths = 1;
+        // Early worlds recorded the position even when nothing was dropped.
+        let old_site = [-19, 82, 31];
+        g.life.grave = old_site;
+        let original = save::encode(&g, 3);
+        assert_eq!(original[4], 2);
+        save::decode(&original).unwrap().restore(&mut g);
+        assert_eq!(save::encode(&g, 3), original);
+        assert_eq!(g.life.grave, old_site);
+        assert_eq!(g.life.recovery_bearing(&g.player), None);
+        // A subsequent death with stock must still choose the new position.
+        g.player.pos = [4.5, 80., 3.5];
+        g.player.base = [0, 0];
+        assert!(g.bag.add(6, 1));
+        g.die();
+        assert_eq!(g.life.grave, [4, 80, 3]);
+        assert_eq!(g.life.lost[6], 1);
+        assert!(g.life.recovery_bearing(&g.player).is_some());
+    }
+
     #[test]
     fn empty_bag_does_not_leave_an_empty_recovery_site() {
         let mut g = Game::new(Terrain::islands(7));

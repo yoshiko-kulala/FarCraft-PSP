@@ -386,6 +386,10 @@ unsafe fn wire(game: &Game, [x, y, z]: [i32; 3], color: u32) {
         v.cast(),
     );
 }
+fn recovery_hint() -> bool {
+    crate::SCENE == "play" && env!("PV_LINK") == "0"
+}
+
 pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
     let p = if crate::MODE == "railstep" {
         game.player
@@ -567,6 +571,16 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             sky::rect(15, 249, (p.airspeed() * 2.3) as i32, 7, 0xff80e5ff);
         }
         if !game.bag.creative {
+            if recovery_hint() && game.life.has_recovery() {
+                // "RECOVER BEHIND  X YY Z", including signs and two margins.
+                let [x, _, z] = game.life.grave;
+                let columns = |v: i32| {
+                    1 + v.unsigned_abs().checked_ilog10().unwrap_or(0) as i32 + i32::from(v < 0)
+                };
+                let width = 16 + 8 * (20 + columns(x) + columns(z)).max(24);
+                sky::rect(12, 163, width, 18, 0xff322318);
+                sky::rect(12, 163, 4, 18, 0xff80dcff);
+            }
             sky::rect(12, 183, 208, 42, 0xff322318);
             sky::rect(20, 201, game.life.hp as i32 * 4, 4, 0xff7579f4);
             sky::rect(108, 201, game.life.food as i32 * 3, 4, 0xff74d4f8);
@@ -1370,8 +1384,14 @@ pub(crate) unsafe fn overlay(
         }
     }
     if !game.bag.creative {
-        if game.life.grave != [0; 3] {
-            let [x, y, z] = game.life.grave;
+        let [x, y, z] = game.life.grave;
+        if recovery_hint() {
+            if let Some(turn) = game.life.recovery_bearing(&p) {
+                line.clear();
+                write!(line, "RECOVER {turn}  {x} {y} {z}\0").unwrap();
+                label(22, 168, line);
+            }
+        } else if game.life.grave != [0; 3] {
             line.clear();
             write!(line, "RECOVER {x} {y} {z}\0").unwrap();
             label(16, 168, line);
