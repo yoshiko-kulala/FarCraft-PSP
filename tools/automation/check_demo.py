@@ -177,6 +177,59 @@ def check_placement_pixels(frame, stage):
     return total
 
 
+def check_camp_strip(rgb, registered):
+    """Verify the accent, label bounds and spacing at the targeted camp."""
+    if len(rgb) != 294*18*3:
+        raise ValueError("incomplete camp hint")
+    mark = bytes.fromhex("65eba2" if registered else "ffdc80")
+    ink, dark = b"\xff"*3, bytes.fromhex("182332")
+    visible = set()
+    for y in range(18):
+        row = rgb[y*294*3:(y+1)*294*3]
+        if not row.startswith(mark*4):
+            raise ValueError("camp status color mismatch")
+        for x in range(4, 294):
+            pixel = row[x*3:x*3+3]
+            if pixel == ink and 5 <= y < 13:
+                visible.add((x-11)//8)
+            elif pixel != dark:
+                raise ValueError("camp hint outside its backing")
+    label = "CAMP   HOME SET" if registered else "CAMP   UP SET HOME"
+    if visible != {i for i, char in enumerate(label) if char != " "}:
+        raise ValueError(f"expected {label}")
+
+
+def check_camp_icons(pack, hotbar):
+    if len(pack) != 3 or pack != hotbar:
+        raise ValueError("equipment differs between pack and hotbar")
+    shapes = []
+    for tile, color in zip(pack, ("d9f2fa", "ffce69", "ffbc70")):
+        pixels = [tile[i:i+3] for i in range(0, len(tile), 3)]
+        shape = {i for i, pixel in enumerate(pixels) if pixel != bytes.fromhex("162130")}
+        if (len(tile) != 768 or not 60 <= len(shape) <= 180 or
+                pixels.count(bytes.fromhex(color)) < 8 or
+                any(len(shape ^ other) < 30 for other in shapes)):
+            raise ValueError("missing or indistinguishable equipment icon")
+        shapes.append(shape)
+
+
+def verify_camp(folder):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("FFmpeg missing, skipping camp pixel checks", flush=True)
+        return
+
+    def sample(stage, crop):
+        return subprocess.check_output([ffmpeg, "-v", "error", "-i", folder / f"armored-{stage}.png",
+                                        "-vf", "crop="+crop, "-pix_fmt", "rgb24",
+                                        "-f", "rawvideo", "-"], timeout=30)
+
+    tiles = [sample("camp", f"16:16:{x}:{y}") for x, y in ((179, 91), (322, 91), (322, 122))]
+    check_camp_icons(tiles, [sample(stage, "16:16:72:237") for stage in ("worn", "equipped", "home")])
+    check_camp_strip(sample("placed", "294:18:174:12"), False)
+    check_camp_strip(sample("home", "294:18:174:12"), True)
+
+
 def check_gear_stock(frame, empty=False):
     """Show the warning only when there is neither equipped gear nor a spare."""
     if len(frame) != 480 * 272 * 3:
@@ -2005,6 +2058,8 @@ def main():
             view = "resumed" if route == "first_gear" else "surface"
             if (dest / f"{prefix}-{view}.png").read_bytes() != (dest / f"{prefix}-restored.png").read_bytes():
                 raise ValueError("restoring changed the survival view")
+            if route == "first_gear" and not isolated:
+                verify_camp(dest)
             if mode and not isolated:
                 # Only this test's new world, never a player's memory stick.
                 with (dest / f"{prefix}.fcs").open("xb") as out:

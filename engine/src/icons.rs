@@ -3,7 +3,7 @@
 //! these display choices never enter the inventory or a save.
 use crate::{
     inventory::{BUCKET, LAVA_BUCKET, WATER_BUCKET},
-    life::{FIELD, GRAIN, RATION, SEED},
+    life::{CAMP, FIELD, GRAIN, GUARD, PICK, RATION, SEED},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +93,59 @@ const LOAF: &[Patch] = &[
     paint(10, 6, 2, 2, 0xffefae),
 ];
 
+// A curved head with a pale cutting edge and a bound wooden shaft.
+const MATTOCK: &[Patch] = &[
+    BACK,
+    paint(6, 4, 4, 10, 0x995032),
+    paint(6, 5, 2, 9, 0xfab965),
+    paint(6, 12, 4, 3, 0xbd6c39),
+    paint(6, 12, 2, 2, 0xffda85),
+    paint(3, 3, 10, 3, 0x81a6ba),
+    paint(2, 4, 2, 3, 0xa2c0cb),
+    paint(1, 6, 2, 2, 0xd9f2fa),
+    paint(12, 4, 2, 3, 0x81a6ba),
+    paint(13, 6, 2, 2, 0x81a6ba),
+    paint(3, 2, 10, 2, 0xd9f2fa),
+    paint(6, 1, 4, 5, 0x465975),
+    paint(6, 1, 3, 3, 0x9bb8ca),
+    paint(6, 1, 2, 1, 0xd9f2fa),
+    paint(6, 7, 4, 1, 0x874832),
+];
+
+// A blue cuirass with an open collar and two brass shoulder plates.
+const VEST: &[Patch] = &[
+    BACK,
+    paint(3, 2, 10, 13, 0x36547d),
+    paint(3, 3, 9, 10, 0x629bd1),
+    paint(4, 4, 4, 8, 0x8ddbf3),
+    paint(6, 2, 4, 3, 0x162130),
+    paint(7, 5, 2, 1, 0x36547d),
+    paint(1, 3, 4, 5, 0xca833d),
+    paint(11, 3, 4, 5, 0xca833d),
+    paint(2, 2, 3, 4, 0xffce69),
+    paint(11, 2, 3, 4, 0xffce69),
+    paint(3, 11, 10, 2, 0x794735),
+    paint(6, 11, 4, 2, 0xffce69),
+];
+
+// A tent with a ridge pole, a sunlit slope and a dark open entrance.
+const TENT: &[Patch] = &[
+    BACK,
+    paint(7, 1, 2, 4, 0xfde0a2),
+    paint(9, 1, 4, 2, 0x68e8bb),
+    paint(1, 12, 14, 2, 0xbf543d),
+    paint(2, 10, 12, 3, 0xea7455),
+    paint(3, 8, 10, 3, 0xea7455),
+    paint(4, 6, 8, 3, 0xea7455),
+    paint(6, 4, 4, 3, 0xea7455),
+    paint(2, 11, 3, 2, 0xffbc70),
+    paint(3, 9, 3, 2, 0xffbc70),
+    paint(4, 7, 3, 2, 0xffbc70),
+    paint(6, 4, 2, 3, 0xffbc70),
+    paint(6, 11, 4, 3, 0x162130),
+    paint(7, 8, 2, 3, 0x162130),
+];
+
 const fn pail(fill: u32) -> [Patch; 8] {
     [
         BACK,
@@ -116,6 +169,9 @@ pub fn layers(item: u8) -> Option<&'static [Patch]> {
         SEED => SPROUT,
         GRAIN => EAR,
         RATION => LOAF,
+        PICK => MATTOCK,
+        GUARD => VEST,
+        CAMP => TENT,
         BUCKET => &EMPTY,
         WATER_BUCKET => &WATER,
         LAVA_BUCKET => &LAVA,
@@ -142,8 +198,8 @@ mod tests {
     }
 
     #[test]
-    fn crop_silhouettes_differ_even_without_color() {
-        let ids = [FIELD, SEED, GRAIN, RATION];
+    fn item_silhouettes_differ_even_without_color() {
+        let ids = [FIELD, SEED, GRAIN, RATION, PICK, GUARD, CAMP, BUCKET];
         for (i, &id) in ids.iter().enumerate() {
             let a = pixels(id);
             for &other in &ids[..i] {
@@ -153,7 +209,10 @@ mod tests {
                     .zip(b)
                     .filter(|(x, y)| (**x == BACK.abgr) != (*y == BACK.abgr))
                     .count();
-                assert!(different >= 30);
+                assert!(
+                    different >= 30,
+                    "items {id} and {other} differ by {different} pixels"
+                );
             }
         }
         assert!(layers(0).is_none() && layers(255).is_none());

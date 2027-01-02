@@ -415,6 +415,15 @@ impl Game {
             .contains(&item)
             .then(|| (item, self.bag.count(item)))
     }
+    /// Registration only. Respawn checks the surroundings again on death.
+    pub fn camp_registered(&self) -> Option<bool> {
+        if !self.building || self.bag.creative {
+            return None;
+        }
+        let cell = self.hit?.cell;
+        (self.edits.get(cell) == Some(crate::life::CAMP)).then_some(self.life.home == cell)
+    }
+
     /// Keep placement hints off during a held dig, including the tick
     /// when the target changed and there is no progress bar to draw.
     pub fn digging(&self) -> bool {
@@ -1299,6 +1308,42 @@ fn gathering_tracks_the_outlined_cell_instead_of_the_selected_slot() {
     });
     assert_eq!(g.gathering(), None);
 }
+#[test]
+fn camp_status_follows_the_aim_and_survives_a_reload() {
+    let mut g = Game::new(Terrain::islands(8111));
+    g.player.pitch = -1.5;
+    g.bag.creative = false;
+    let press = |g: &mut Game, keys| {
+        g.tick(Input {
+            keys,
+            ..Input::default()
+        });
+        g.tick(Input::default());
+    };
+    press(&mut g, DOWN);
+    let cell = g.hit.unwrap().cell;
+    assert_eq!(g.camp_registered(), None);
+    assert!(g.modify(cell, crate::life::CAMP));
+    assert_eq!(g.camp_registered(), Some(false));
+    press(&mut g, UP);
+    assert_eq!(g.camp_registered(), Some(true));
+    let saved = crate::save::encode(&g, 1);
+    let mut g = Game::new(Terrain::islands(7));
+    crate::save::decode(&saved).unwrap().restore(&mut g);
+    press(&mut g, START);
+    assert_eq!(g.camp_registered(), Some(true));
+    // Replacing the block leaves the saved coordinates but removes the hint.
+    assert!(g.modify(cell, 3));
+    assert_eq!(g.camp_registered(), None);
+    assert!(g.modify(cell, crate::life::CAMP));
+    assert_eq!(g.camp_registered(), Some(true));
+    g.bag.creative = true;
+    assert_eq!(g.camp_registered(), None);
+    g.bag.creative = false;
+    press(&mut g, DOWN);
+    assert_eq!(g.camp_registered(), None);
+}
+
 #[test]
 fn assign_hotbar_with_buttons() {
     let mut g = Game::new(Terrain::classic(7));

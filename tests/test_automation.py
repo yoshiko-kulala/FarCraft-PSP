@@ -39,6 +39,38 @@ class AutomationTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check_wagon_strip(bad, full)
 
+    def test_camp_marker_needs_a_change_of_label_and_color(self):
+        from check_demo import check_camp_strip
+        dark = bytes.fromhex("182332")
+        for active, color, label in ((False, "ffdc80", "CAMP   UP SET HOME"),
+                                     (True, "65eba2", "CAMP   HOME SET")):
+            row = bytes.fromhex(color)*4 + dark*290
+            strip = bytearray(row*18)
+            for i, c in enumerate(label):
+                if c != " ":
+                    at = (294*6+11+i*8)*3
+                    strip[at:at+9] = b"\xff"*9
+            check_camp_strip(strip, active)
+            with self.assertRaises(ValueError):
+                check_camp_strip(strip, not active)
+            for bad in (strip[:-1], row*18, strip[:-3]+b"\xff"*3):
+                with self.assertRaises(ValueError):
+                    check_camp_strip(bad, active)
+
+    def test_camp_icons_require_distinct_shapes_on_both_panels(self):
+        from check_demo import check_camp_icons
+        def icon(color, size):
+            return bytes.fromhex(color)*size + bytes.fromhex("162130")*(256-size)
+
+        pack = [icon("d9f2fa", 70), icon("ffce69", 110), icon("ffbc70", 150)]
+        check_camp_icons(pack, pack)
+        with self.assertRaises(ValueError):
+            check_camp_icons(pack, pack[::-1])
+        for tile in (pack[0][:-1], icon("d9f2fa", 106), icon("d9f2fa", 256), icon("ffffff", 70)):
+            bad = [tile, *pack[1:]]
+            with self.assertRaises(ValueError):
+                check_camp_icons(bad, bad)
+
     def test_crop_icons_require_distinct_shapes_and_matching_hotbar(self):
         from check_harvest import check_meal_icons
         def tile(color, size):

@@ -585,7 +585,11 @@ pub unsafe fn frame(game: &mut Game, scene: &mut Scene) -> (usize, usize) {
             scene.junction = game.rider_junction();
         }
         if game.building {
-            if let Some((cell, n)) = game
+            if let Some(registered) = camp_status(game) {
+                let accent = if registered { 0xffa2eb65 } else { 0xff80dcff };
+                sky::rect(174, 12, 294, 18, 0xff322318);
+                sky::rect(174, 12, 4, 18, accent);
+            } else if let Some((cell, n)) = game
                 .hit
                 .and_then(|h| game.sim.node(h.cell).map(|n| (h.cell, n)))
             {
@@ -947,6 +951,14 @@ unsafe fn kiln_labels(k: farcraft::life::Kiln, line: &mut String) {
     );
 }
 
+fn camp_status(game: &Game) -> Option<bool> {
+    if crate::SCENE == "play" && env!("PV_LINK") == "0" {
+        game.camp_registered()
+    } else {
+        None
+    }
+}
+
 fn show_liquid(kind: u8) -> bool {
     crate::SCENE == "play" && env!("PV_LINK") == "0" && farcraft::fluid::liquid(kind)
 }
@@ -1198,7 +1210,14 @@ pub(crate) unsafe fn overlay(
             .unwrap();
         }
         label(248, 241, line);
-        if let Some(wagon) = game.hit.and_then(|h| game.cart_on(h.cell)) {
+        if let Some(registered) = camp_status(game) {
+            let tip = if registered {
+                "CAMP   HOME SET\0"
+            } else {
+                "CAMP   UP SET HOME\0"
+            };
+            label(185, 17, tip);
+        } else if let Some(wagon) = game.hit.and_then(|h| game.cart_on(h.cell)) {
             use farcraft::inventory::MAX_STACK;
             use farcraft::rail::{CARGO, CART, HAUL};
             let id = if wagon.kind == HAUL { CARGO } else { CART };
