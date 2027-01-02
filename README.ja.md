@@ -43,7 +43,7 @@ PPSSPP 専用の地形描画の試験版は `FC_SCENE=play FC_RENDER=splice-quad
 
 GE の描画中に編集の再計算を進める試験版は `FC_SCENE=play FC_RENDER=splice-quads FC_LIGHTING=deferred FC_EDIT_MS=auto ./tools/setup/build.sh rust ppsspp 1` で作ります。PPSSPP で `build/preview-ppsspp-auto/EBOOT.PBP` を開いてください。試験版同士は同じ 3 枠を使います。選択枠が地形の更新より先に動く場合があります。[編集の比較](docs/benchmarks/optimization-history.md#床の編集と次の区画の再計算)に両方の反映時点を記載しています。
 
-密集した島を試すには、上の自動予算版のコマンドに `FC_MESH_ALLOC=early-words` を加え、PPSSPP で `build/preview-ppsspp-auto-dense/EBOOT.PBP` を開きます。この試験版は頂点を共有するかどうかを早めに判断し、4 バイトずつ照合します。[素材を散らした島の 169 区画を表示](docs/benchmarks/optimization-history.md#密集した島で頂点の共有を始める時期)できました。さらに密集した島では DETAIL LIMIT が表示される場合があります。共有する段の最後の 1 面だけが異なると停止する不具合があるため、通常版、試験版とも 4dc7993 以降を使ってください。
+密集した島を試すには、上の自動予算版のコマンドに `FC_MESH_ALLOC=early-words` を加え、PPSSPP で `build/preview-ppsspp-auto-dense/EBOOT.PBP` を開きます。この試験版は頂点を共有するかどうかを早めに判断し、4 バイトずつ照合します。[素材を散らした島の 169 区画を表示](docs/benchmarks/optimization-history.md#密集した島で頂点の共有を始める時期)できました。さらに密集した島では DETAIL LIMIT が表示される場合があります。共有する段の最後の 1 面だけが異なると停止する不具合があるため、通常版、試験版とも f7d6b3a 以降を使ってください。
 
 通常版は線路、収納箱、機械を見分けやすくするため、独自の模様を 15 種追加しています。`FC_EQUIPMENT=classic ./tools/setup/demo.sh 7` で従来の模様に戻せます。短時間の PSPLink 版は常に従来の表示です。
 

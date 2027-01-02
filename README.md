@@ -37,7 +37,7 @@ For the optional PPSSPP terrain preview, run `FC_SCENE=play FC_RENDER=splice-qua
 
 To try scheduling edits while the GE draws, run `FC_SCENE=play FC_RENDER=splice-quads FC_LIGHTING=deferred FC_EDIT_MS=auto ./tools/setup/build.sh rust ppsspp 1`. Open `build/preview-ppsspp-auto/EBOOT.PBP` in PPSSPP. The previews share the same three test islands. The target outline may move before the new surface appears. The [edit tests (ja)](docs/benchmarks/optimization-history.md#床の編集と次の区画の再計算) compare the two effects.
 
-For dense islands, add `FC_MESH_ALLOC=early-words` to the automatic preview command above. Open `build/preview-ppsspp-auto-dense/EBOOT.PBP` in PPSSPP. This preview starts checking for reusable geometry earlier and compares four bytes at a time. It [covered all 169 chunks on one heavily edited island (ja)](docs/benchmarks/optimization-history.md#密集した島で頂点の共有を始める時期). Larger builds can still trigger DETAIL LIMIT. Use builds from 4dc7993 or later to avoid a crash when only the last face of a shared section differs.
+For dense islands, add `FC_MESH_ALLOC=early-words` to the automatic preview command above. Open `build/preview-ppsspp-auto-dense/EBOOT.PBP` in PPSSPP. This preview starts checking for reusable geometry earlier and compares four bytes at a time. It [covered all 169 chunks on one heavily edited island (ja)](docs/benchmarks/optimization-history.md#密集した島で頂点の共有を始める時期). Larger builds can still trigger DETAIL LIMIT. Use builds from f7d6b3a or later to avoid a crash when only the last face of a shared section differs.
 
 The PBP adds 15 original patterns to distinguish rails, crates and machinery. Run `FC_EQUIPMENT=classic ./tools/setup/demo.sh 7` to build it with the earlier textures. The short PSPLink build always uses the earlier textures.
 
